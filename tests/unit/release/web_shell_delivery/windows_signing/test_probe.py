@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import base64
-import json
-import os
-import subprocess
 import sys
 import unittest
-from pathlib import Path
 
-PROBE = Path(__file__).resolve().parents[5] / "tools/web_shell/windows/signing/probe.ps1"
+from tests.unit.release.web_shell_delivery.windows_signing.powershell import run_fixture
 
 _SETUP = r"""Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
-$source=[IO.File]::ReadAllText('__PROBE__')
+$source=[IO.File]::ReadAllText('__SOURCE__')
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Probe syntax differs.'}
@@ -115,19 +110,7 @@ try {
 @unittest.skipUnless(sys.platform == "win32", "Native PowerShell parser required")
 class SigningScanGateTests(unittest.TestCase):
     def invoke(self, script: str) -> dict:
-        setup = _SETUP.replace("__PROBE__", str(PROBE).replace("'", "''"))
-        encoded = base64.b64encode((setup + script).encode("utf-16le")).decode()
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            # A pwsh -> Python -> powershell.exe chain otherwise inherits PS7 modules.
-            env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=15,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        return json.loads(result.stdout)
+        return run_fixture(self, "probe.ps1", _SETUP + script, timeout=15)
 
     def gate(self, case: str, expected: bool) -> None:
         observed = self.invoke("$case='" + case + "'\n" + _GATE)

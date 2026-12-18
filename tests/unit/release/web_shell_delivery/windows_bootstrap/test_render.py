@@ -26,6 +26,16 @@ class WindowsBootstrapRenderingTests(unittest.TestCase):
             signer_sha256=["c" * 64, "d" * 64],
         )
 
+    def powershell(self, reason, *flags):
+        powershell = (
+            os.environ.get("BRANESPACE_TEST_POWERSHELL")
+            or shutil.which("powershell.exe")
+            or shutil.which("pwsh")
+        )
+        if not powershell:
+            self.skipTest(reason)
+        return [powershell, *flags, "-NoProfile", "-NonInteractive"]
+
     def test_native_updater_fixture_preserves_executables_larger_than_service_records(self):
         from tests.unit.release.web_shell_delivery.windows_bootstrap.update_fixture import prepare
 
@@ -40,13 +50,7 @@ class WindowsBootstrapRenderingTests(unittest.TestCase):
         self.assertLess((root / "old/content/desktop/update.ps1").stat().st_size, 64 * 1024)
 
     def test_named_verifier_arguments_survive_a_typed_update_selection_parameter(self):
-        powershell = (
-            os.environ.get("BRANESPACE_TEST_POWERSHELL")
-            or shutil.which("powershell.exe")
-            or shutil.which("pwsh")
-        )
-        if not powershell:
-            self.skipTest("PowerShell argument binder required")
+        powershell = self.powershell("PowerShell argument binder required", "-NoLogo")
         script = render_installer(**self.selection)
         verification = re.search(
             r"(\$\w+=@\{Directory=\$workspace;.*?)(?=\s+\$scope=)", script, re.S
@@ -77,16 +81,7 @@ function Get-BranespaceVerifiedPayload {
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "binder.ps1"
         path.write_text(probe)
         result = subprocess.run(
-            [
-                powershell,
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(path),
-            ],
+            [*powershell, "-ExecutionPolicy", "Bypass", "-File", str(path)],
             capture_output=True,
             text=True,
             timeout=15,
@@ -105,13 +100,7 @@ function Get-BranespaceVerifiedPayload {
         self.assertNotIn("$PSScriptRoot", script)
 
     def test_interrupted_public_update_uses_original_pins_and_requires_a_choice(self):
-        powershell = (
-            os.environ.get("BRANESPACE_TEST_POWERSHELL")
-            or shutil.which("powershell.exe")
-            or shutil.which("pwsh")
-        )
-        if not powershell:
-            self.skipTest("PowerShell required for the installer selection checks")
+        powershell = self.powershell("PowerShell required for the installer selection checks")
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         directory = Path("tools/web_shell/windows/delivery")
         report_source = (directory / "inspect_pending.ps1").read_text()
@@ -267,15 +256,7 @@ $outcomes = foreach ($case in (Get-Content -LiteralPath $Cases -Raw | ConvertFro
 ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
 """)
         run = subprocess.run(
-            [
-                powershell,
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(driver),
-                str(probe),
-                str(inputs),
-            ],
+            [*powershell, "-File", str(driver), str(probe), str(inputs)],
             text=True,
             capture_output=True,
             timeout=20,
@@ -342,13 +323,7 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         self.assertLess(end, script.index("$staging=[Branespace.BootstrapStagingV3]::new()"))
         self.assertNotIn("$env:", check)
 
-        powershell = (
-            os.environ.get("BRANESPACE_TEST_POWERSHELL")
-            or shutil.which("powershell.exe")
-            or shutil.which("pwsh")
-        )
-        if not powershell:
-            self.skipTest("PowerShell required to execute the installer prerequisite")
+        powershell = self.powershell("PowerShell required to execute the installer prerequisite")
 
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "system").mkdir()
@@ -376,15 +351,7 @@ Check 'Install' $fresh
 """
         )
         result = subprocess.run(
-            [
-                powershell,
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(probe),
-            ],
+            [*powershell, "-ExecutionPolicy", "Bypass", "-File", str(probe)],
             cwd=root,
             capture_output=True,
             text=True,

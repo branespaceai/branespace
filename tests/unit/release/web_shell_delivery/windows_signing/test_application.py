@@ -2,17 +2,10 @@
 
 from __future__ import annotations
 
-import base64
-import json
-import os
-import subprocess
 import sys
 import unittest
-from pathlib import Path
 
-SOURCE = (
-    Path(__file__).resolve().parents[5] / "tools/web_shell/windows/signing/application_inputs.ps1"
-)
+from tests.unit.release.web_shell_delivery.windows_signing.powershell import run_fixture
 
 _SETUP = r"""Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -97,21 +90,9 @@ $record=Join-Path $work 'signed-native/native-inputs.json'
 @unittest.skipUnless(sys.platform == "win32", "Native Windows PowerShell required")
 class ApplicationSigningTests(unittest.TestCase):
     def invoke(self, script: str, case: str) -> dict:
-        setup = _SETUP.replace("__SOURCE__", str(SOURCE).replace("'", "''"))
-        program = setup + "\n$case='" + case + "'\ntry {\n" + script
+        program = _SETUP + "\n$case='" + case + "'\ntry {\n" + script
         program += "\n} finally {Remove-Item -LiteralPath $work -Recurse -Force}"
-        encoded = base64.b64encode(program.encode("utf-16le")).decode()
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            # A pwsh -> Python -> powershell.exe chain otherwise inherits PS7 modules.
-            env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=15,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        return json.loads(result.stdout)
+        return run_fixture(self, "application_inputs.ps1", program, timeout=15)
 
     def test_exact_unsigned_native_inputs_are_captured_without_signing(self):
         self.assertEqual(

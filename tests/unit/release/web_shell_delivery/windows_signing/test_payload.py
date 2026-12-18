@@ -1,14 +1,9 @@
 """Native catalog construction and closed manifest admission, without signatures."""
 
-import base64
-import json
-import os
-import subprocess
 import sys
 import unittest
-from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parents[5] / "tools/web_shell/windows/signing/payload_catalog.ps1"
+from tests.unit.release.web_shell_delivery.windows_signing.powershell import run_fixture
 
 SCRIPT = r"""Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
@@ -53,25 +48,8 @@ try {
 @unittest.skipUnless(sys.platform == "win32", "Native Windows catalogs required")
 class PayloadCatalogTests(unittest.TestCase):
     def invoke(self, mode, case, script=SCRIPT):
-        program = (
-            "$mode='"
-            + mode
-            + "';$case='"
-            + case
-            + "';\n"
-            + script.replace("__SOURCE__", str(SOURCE).replace("'", "''"))
-        )
-        encoded = base64.b64encode(program.encode("utf-16le")).decode()
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        return json.loads(result.stdout)
+        program = f"$mode='{mode}';$case='{case}';\n" + script
+        return run_fixture(self, "payload_catalog.ps1", program, timeout=20)
 
     def test_selected_manifest_is_captured_without_remote_effects(self):
         self.assertEqual(

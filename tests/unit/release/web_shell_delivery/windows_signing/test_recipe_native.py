@@ -1,14 +1,10 @@
 """Windows signing input custody checks; no credentials or signing requests."""
 
-import base64
-import json
-import os
-import subprocess
 import sys
 import unittest
-from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parents[5] / "tools/web_shell/windows/signing/nuget_package.ps1"
+from tests.unit.release.web_shell_delivery.windows_signing.powershell import run_fixture
+
 SCRIPT = r"""$ErrorActionPreference='Stop';Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 . '__SOURCE__'
@@ -42,20 +38,7 @@ try {
 @unittest.skipUnless(sys.platform == "win32", "Native Windows file stream checks required")
 class NativeRecipeInputTests(unittest.TestCase):
     def invoke(self, case):
-        script = (
-            "$case='" + case + "'\n" + SCRIPT.replace("__SOURCE__", str(SOURCE).replace("'", "''"))
-        )
-        encoded = base64.b64encode(script.encode("utf-16le")).decode()
-        result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-            env={key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=20,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        return json.loads(result.stdout)
+        return run_fixture(self, "nuget_package.ps1", f"$case='{case}'\n" + SCRIPT, timeout=20)
 
     def test_exact_capture_makes_no_signing_request(self):
         self.assertEqual(self.invoke("success"), {"accepted": True, "signing_calls": 0})
