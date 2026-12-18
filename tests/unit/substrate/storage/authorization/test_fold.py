@@ -306,6 +306,10 @@ class CurrentCeremonyFixture(refresh_fixture.fixture.OAuthDiscoveryScenario):
         with self.network((reply,)):
             return self.refresh(previous, vault)
 
+    def _refresh_ready(self):
+        self._rotate(*self.initial(), "current.projection.fixture")
+        return self._state()
+
     @classmethod
     def _seed_journal(cls, token):
         with ExitStack() as cleanup:

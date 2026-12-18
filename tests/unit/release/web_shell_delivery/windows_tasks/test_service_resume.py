@@ -726,7 +726,7 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
         request = running_package_support.resume_task_request(
             self.paths, self.selected, self.start_task
         )
-        stub(self, windows, "_task_request", side_effect=request)
+        self.scheduler = stub(self, windows, "_task_request", side_effect=request)
         self.process = None
         self.addCleanup(self.cleanup_child)
 

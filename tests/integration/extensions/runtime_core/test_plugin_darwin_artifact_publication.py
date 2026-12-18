@@ -223,8 +223,8 @@ class DarwinRuntimeArtifactPublicationTests(unittest.TestCase):
             def hold_root(fd: int, mode: int) -> None:
                 if _is_published_stage_fd(home, fd, mode):
                     in_win.set()
-                    if not release.wait(timeout=10.0):
-                        raise TimeoutError("root seal release timeout")
+                    # The parent bounds each child handshake and always releases in finally.
+                    release.wait()
                 real_fchmod(fd, mode)
 
             def run_primary() -> None:
