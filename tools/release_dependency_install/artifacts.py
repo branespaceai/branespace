@@ -40,51 +40,43 @@ def inspect_core_artifacts(
     """Validate and capture the exact qualified Core artifact directory."""
 
     root = _canonical_private_directory(artifact_directory)
-    expected_names = {
-        f"branespace-{CORE_VERSION}-py3-none-any.whl",
-        f"branespace-{CORE_VERSION}.tar.gz",
-        "SHA256SUMS",
-    }
-    before_root = _identity(root.lstat())
-    try:
-        children = tuple(sorted(root.iterdir(), key=lambda path: path.name))
-    except OSError as exc:
-        raise ReleaseValidationError("Core artifact directory is unavailable") from exc
-    if {path.name for path in children} != expected_names:
-        raise ReleaseValidationError("Core artifact directory inventory is invalid")
     artifacts = ReleaseArtifacts(
         directory=root,
         wheel=root / f"branespace-{CORE_VERSION}-py3-none-any.whl",
         sdist=root / f"branespace-{CORE_VERSION}.tar.gz",
         checksums=root / "SHA256SUMS",
     )
+    before_root = _identity(root.lstat())
+    try:
+        names = {path.name for path in root.iterdir()}
+    except OSError as exc:
+        raise ReleaseValidationError("Core artifact directory is unavailable") from exc
+    if names != {artifacts.wheel.name, artifacts.sdist.name, artifacts.checksums.name}:
+        raise ReleaseValidationError("Core artifact directory inventory is invalid")
     source_payloads = release_source_payloads_from_git(runtime_pin)
     validate_wheel(artifacts.wheel, source_payloads=source_payloads)
     validate_sdist(artifacts.sdist, source_payloads=source_payloads)
     validate_checksums(artifacts)
+    archives = (("core_wheel", artifacts.wheel), ("core_sdist", artifacts.sdist))
     captured = tuple(
         _capture_file(path, label=role)
-        for role, path in (
-            ("core_wheel", artifacts.wheel),
-            ("core_sdist", artifacts.sdist),
-            ("checksums", artifacts.checksums),
-        )
+        for role, path in (*archives, ("checksums", artifacts.checksums))
     )
     by_role = {role: contents for role, contents, _identity_value in captured}
-    expected_checksums = (
-        f"{hashlib.sha256(by_role['core_wheel']).hexdigest()}  {artifacts.wheel.name}\n"
-        f"{hashlib.sha256(by_role['core_sdist']).hexdigest()}  {artifacts.sdist.name}\n"
-    ).encode("ascii")
-    if by_role["checksums"] != expected_checksums:
+    digests = {
+        role: (path.name, hashlib.sha256(by_role[role]).hexdigest()) for role, path in archives
+    }
+    expected_checksums = "".join(f"{digest}  {name}\n" for name, digest in digests.values())
+    if by_role["checksums"] != expected_checksums.encode("ascii"):
         raise ReleaseValidationError("Core artifact checksum snapshot is invalid")
     if compatibility_lock is not None:
-        _validate_lock_coordinates(
-            compatibility_lock,
-            wheel=artifacts.wheel,
-            wheel_bytes=by_role["core_wheel"],
-            sdist=artifacts.sdist,
-            sdist_bytes=by_role["core_sdist"],
+        records = _mapping(
+            compatibility_lock.get("artifacts"), label="compatibility lock artifacts"
         )
+        for role, (name, digest) in digests.items():
+            record = _mapping(records.get(role), label=f"compatibility lock {role}")
+            if record != {"bundle_path": f"artifacts/{name}", "sha256": f"sha256:{digest}"}:
+                raise ReleaseValidationError("Core artifacts do not match the compatibility lock")
     after_root = _identity(root.lstat())
     if before_root != after_root:
         raise ReleaseValidationError("Core artifact directory changed during inspection")
@@ -152,27 +144,6 @@ def _capture_file(path: Path, *, label: str) -> tuple[str, bytes, tuple[int, ...
     if _identity(before) != _identity(after):
         raise ReleaseValidationError(f"{label} artifact changed while read")
     return label, contents, _identity(after)
-
-
-def _validate_lock_coordinates(
-    lock: Mapping[str, object],
-    *,
-    wheel: Path,
-    wheel_bytes: bytes,
-    sdist: Path,
-    sdist_bytes: bytes,
-) -> None:
-    artifacts = _mapping(lock.get("artifacts"), label="compatibility lock artifacts")
-    for role, path, contents in (
-        ("core_wheel", wheel, wheel_bytes),
-        ("core_sdist", sdist, sdist_bytes),
-    ):
-        record = _mapping(artifacts.get(role), label=f"compatibility lock {role}")
-        if record != {
-            "bundle_path": f"artifacts/{path.name}",
-            "sha256": f"sha256:{hashlib.sha256(contents).hexdigest()}",
-        }:
-            raise ReleaseValidationError("Core artifacts do not match the compatibility lock")
 
 
 def _mapping(value: object, *, label: str) -> Mapping[str, object]:

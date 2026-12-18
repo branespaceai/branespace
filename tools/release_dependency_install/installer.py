@@ -6,7 +6,7 @@ import hashlib
 import os
 import stat
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +15,8 @@ from tools.compatibility.compatibility_lock import validate_compatibility_lock_b
 from tools.compatibility.compatibility_primitives import CompatibilityLockError
 from tools.release_dependency_install.artifacts import (
     CoreArtifactSnapshot,
+    _identity,
+    _mapping,
     inspect_core_artifacts,
     validate_core_artifacts_current,
 )
@@ -159,61 +161,13 @@ def install_server_environment(
     """Install exact server dependencies, pip, and L-bound Core into a fresh venv."""
 
     require_isolated_release_interpreter(context="server environment installation")
-    validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
-    dev_lock_bytes = _read_runtime_lock(DEV_LOCK)
-    server_lock_bytes = _read_runtime_lock(SERVER_LOCK)
-    wheelhouse = inspect_locked_wheelhouse(
-        dependency_wheelhouse,
-        dev_lock_bytes,
-        include_bundled_pip=True,
-    )
-    compatibility = _capture_compatibility_lock(compatibility_lock)
-    _validate_lock_authority(
-        compatibility.value,
+    plan = _prepare_server_plan(
+        runtime_pin=runtime_pin,
         build_profile=build_profile,
-        runtime_pin=runtime_pin,
-        dev_lock_bytes=dev_lock_bytes,
-        server_lock_bytes=server_lock_bytes,
-    )
-    artifacts = inspect_core_artifacts(
-        artifact_directory,
-        runtime_pin=runtime_pin,
-        compatibility_lock=compatibility.value,
-    )
-    environment = inspect_fresh_environment(python)
-    _require_separate_paths(
-        REPOSITORY_ROOT.resolve(),
-        wheelhouse.root,
-        compatibility.path,
-        artifacts.root,
-        environment.prefix,
-    )
-    selected = _server_wheels(
-        wheelhouse,
-        server_lock_bytes=server_lock_bytes,
-    )
-    installed_wheels = _installed_wheels(selected, artifacts)
-    expected = {
-        **SERVER_LOCKED_VERSIONS,
-        "pip": QUALIFIED_PIP_VERSION,
-        "branespace": CORE_VERSION,
-    }
-    custody = _InputCustody(
-        build_profile=build_profile,
-        runtime_pin=runtime_pin,
-        dev_lock_bytes=dev_lock_bytes,
-        wheelhouse=wheelhouse,
-        compatibility=compatibility,
-        server_lock_bytes=server_lock_bytes,
-        artifacts=artifacts,
-    )
-    plan = _QualifiedEnvironmentPlan(
-        environment=environment,
-        custody=custody,
-        dependency_wheels=selected,
-        core_archive=artifacts.wheel,
-        expected_packages=expected,
-        installed_wheels=installed_wheels,
+        dependency_wheelhouse=dependency_wheelhouse,
+        artifact_directory=artifact_directory,
+        python=python,
+        read_compatibility=lambda: _capture_compatibility_lock(compatibility_lock),
     )
     return _install(plan)
 
@@ -257,19 +211,8 @@ def qualified_server_smoke_environment(
         include_web_shell_starter=include_web_shell_starter,
     )
     installed = _install(plan)
-    try:
+    with _revalidate_on_exit(lambda: _validate_server_smoke_plan_current(plan), "server smoke"):
         yield installed
-    except BaseException as primary:
-        try:
-            _validate_server_smoke_plan_current(plan)
-        except BaseException as secondary:
-            primary.add_note(
-                "final server smoke environment validation also failed: "
-                f"{type(secondary).__name__}: {secondary}"
-            )
-        raise
-    else:
-        _validate_server_smoke_plan_current(plan)
 
 
 @contextmanager
@@ -289,19 +232,25 @@ def qualified_external_test_environment(
         python=python,
     )
     installed = _install(plan)
-    try:
+    with _revalidate_on_exit(lambda: _validate_external_test_plan_current(plan), "external test"):
         yield QualifiedExternalTestEnvironment(installed, plan)
+
+
+@contextmanager
+def _revalidate_on_exit(check: Callable[[], None], label: str) -> Iterator[None]:
+    try:
+        yield
     except BaseException as primary:
         try:
-            _validate_external_test_plan_current(plan)
+            check()
         except BaseException as secondary:
             primary.add_note(
-                "final external test environment validation also failed: "
+                f"final {label} environment validation also failed: "
                 f"{type(secondary).__name__}: {secondary}"
             )
         raise
     else:
-        _validate_external_test_plan_current(plan)
+        check()
 
 
 def _validate_install_plan_current(plan: _QualifiedEnvironmentPlan) -> None:
@@ -337,6 +286,27 @@ def _prepare_server_smoke_environment(
 ) -> _QualifiedEnvironmentPlan:
 
     require_isolated_release_interpreter(context="server smoke environment installation")
+    return _prepare_server_plan(
+        runtime_pin=runtime_pin,
+        build_profile=build_profile,
+        dependency_wheelhouse=dependency_wheelhouse,
+        artifact_directory=artifact_directory,
+        python=python,
+        include_web_shell_starter=include_web_shell_starter,
+        read_compatibility=None,
+    )
+
+
+def _prepare_server_plan(
+    *,
+    runtime_pin: str,
+    build_profile: BuildProfile,
+    dependency_wheelhouse: Path,
+    artifact_directory: Path,
+    python: Path,
+    include_web_shell_starter: bool = False,
+    read_compatibility: Callable[[], _CompatibilitySnapshot] | None,
+) -> _QualifiedEnvironmentPlan:
     validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
     dev_lock_bytes = _read_runtime_lock(DEV_LOCK)
     server_lock_bytes = _read_runtime_lock(SERVER_LOCK)
@@ -345,15 +315,26 @@ def _prepare_server_smoke_environment(
         dev_lock_bytes,
         include_bundled_pip=True,
     )
+    compatibility = None
+    if read_compatibility is not None:
+        compatibility = read_compatibility()
+        _validate_lock_authority(
+            compatibility.value,
+            build_profile=build_profile,
+            runtime_pin=runtime_pin,
+            dev_lock_bytes=dev_lock_bytes,
+            server_lock_bytes=server_lock_bytes,
+        )
     artifacts = inspect_core_artifacts(
         artifact_directory,
         runtime_pin=runtime_pin,
-        compatibility_lock=None,
+        compatibility_lock=compatibility.value if compatibility is not None else None,
     )
     environment = inspect_fresh_environment(python)
     _require_separate_paths(
         REPOSITORY_ROOT.resolve(),
         wheelhouse.root,
+        *((compatibility.path,) if compatibility is not None else ()),
         artifacts.root,
         environment.prefix,
     )
@@ -379,6 +360,7 @@ def _prepare_server_smoke_environment(
             dev_lock_bytes=dev_lock_bytes,
             wheelhouse=wheelhouse,
             server_lock_bytes=server_lock_bytes,
+            compatibility=compatibility,
             artifacts=artifacts,
         ),
         dependency_wheels=selected,
@@ -537,10 +519,10 @@ def _run_frozen_pip(
             if core is not None and staged_core is not None:
                 staged_receipt_wheels = dict(installed_wheels)
                 staged_receipt_wheels["branespace"] = LockedWheel(
-                    filename=core.filename,
-                    version=core.version,
-                    sha256=core.sha256,
-                    contents=core.contents,
+                    core.filename,
+                    core.version,
+                    core.sha256,
+                    core.contents,
                     source_url=staged_core.as_uri(),
                 )
                 validate_installed_environment(
@@ -588,15 +570,10 @@ def _validate_input_currentness(custody: _InputCustody) -> None:
 def _installed_wheels(
     wheels: Mapping[str, LockedWheel], artifacts: CoreArtifactSnapshot | None = None
 ) -> dict[str, LockedWheel]:
-    result: dict[str, LockedWheel] = {}
-    for name, wheel in wheels.items():
-        result[name] = LockedWheel(
-            filename=wheel.filename,
-            version=wheel.version,
-            sha256=wheel.sha256,
-            contents=wheel.contents,
-            source_url=None,
-        )
+    result = {
+        name: LockedWheel(wheel.filename, wheel.version, wheel.sha256, wheel.contents)
+        for name, wheel in wheels.items()
+    }
     if artifacts is not None:
         result["branespace"] = LockedWheel(
             filename=artifacts.wheel.name,
@@ -740,25 +717,6 @@ def _require_separate_paths(*paths: Path) -> None:
         for right in paths[index + 1 :]:
             if left == right or left in right.parents or right in left.parents:
                 raise ReleaseValidationError("release installer inputs overlap")
-
-
-def _mapping(value: object, *, label: str) -> Mapping[str, object]:
-    if type(value) is not dict:
-        raise ReleaseValidationError(f"{label} is invalid")
-    return value
-
-
-def _identity(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_gid,
-        status.st_nlink,
-        status.st_size,
-        status.st_mtime_ns,
-    )
 
 
 __all__ = (
