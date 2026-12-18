@@ -4,17 +4,23 @@ import json
 import os
 import shutil
 import sys
+import time
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
+from branespace.app.runtime.custody import direct_update
+from branespace.app.runtime.custody.registration_update import registration_update_pending
 from branespace.app.runtime.desktop import application, bundles, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
 from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import ServicePaths, load
+from branespace.app.runtime.web_shell.control import WebShellControlError
 from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
 from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.desktop.fixtures import AppReplacementFixture, NormalDirectUpdateFixture
 
@@ -25,7 +31,6 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux", "Loaded systemd definition inspection")
     def test_loaded_dropin_refuses_before_preparation_or_replacement(self):
-        from branespace.app.runtime.custody import direct_update
         from branespace.app.runtime.desktop.systemd import SystemdUserService
 
         before, state = bundles.fingerprint(self.app), self.paths.state.read_bytes()
@@ -40,122 +45,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(bundles.fingerprint(self.app), before)
         self.assertEqual(self.paths.state.read_bytes(), state)
 
-    def repair_after_updater_exit(self, stage):
-        import time
-
-        from branespace.app.runtime.custody import direct_update
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
-        from branespace.app.runtime.storage import maintenance
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
-
-        self.start_real_service()
-        other = self.add_consumer(previous_core=True)
-        original_state = other.state.read_bytes()
-        service_pid = self.service.pid
-        original = bundles.fingerprint(self.app)
-        process = os.fork()
-        if process == 0:
-            try:
-                swap, restart = bundles.swap, direct_update._restart
-                stage_intent = maintenance.stage_maintenance
-
-                def crash(*args, **kwargs):
-                    if stage == "after_exchange":
-                        swap(*args, **kwargs)
-                    elif stage == "after_readiness":
-                        restart(*args, **kwargs)
-                    elif stage == "before_database_commit":
-                        stage_intent(*args, **kwargs)
-                    os._exit(42)  # Lose all updater descriptors without cleanup.
-
-                owner, operation = {
-                    "before_guard": (direct_update.NativeApplicationGuard, "__enter__"),
-                    "before_receive": (direct_update, "_receive"),
-                    "after_exchange": (bundles, "swap"),
-                    "before_restart": (direct_update, "_restart"),
-                    "after_readiness": (direct_update, "_restart"),
-                    "after_database_commit": (maintenance, "publish_maintained_binding"),
-                    "before_database_commit": (maintenance, "stage_maintenance"),
-                }[stage]
-                with patch.object(owner, operation, side_effect=crash):
-                    self.apply()
-            except BaseException:
-                os._exit(77)
-            os._exit(78)
-        deadline = time.monotonic() + 40
-        while True:
-            settled, status = os.waitpid(process, os.WNOHANG)
-            if settled:
-                self.assertEqual(os.waitstatus_to_exitcode(status), 42)
-                break
-            if time.monotonic() >= deadline:
-                os.kill(process, 15)  # Our still-unreaped fixture process only.
-                os.waitpid(process, 0)
-                self.fail("Disposable updater did not reach its interruption point")
-            time.sleep(0.02)
-        self.assertIsNone(self.service.poll())
-        if stage in ("before_guard", "before_receive"):
-            self.assertEqual(bundles.fingerprint(self.app), original)
-        expected = self.inspect()
-        if stage == "after_readiness":
-            self.assertEqual(expected, {"state": "already_installed"})
-        else:
-            self.assertEqual(expected["state"], "update_repair_ready")
-            self.assertEqual(expected["running_instances"], 1)
-            result = self.apply(expected["expected_update"])
-            self.assertEqual((result["instances"], result["restarted_instances"]), (2, 1))
-        self.assertEqual(
-            json.loads((self.root / "resume-process.json").read_text())["pid"], service_pid
-        )
-        self.assertIsNone(self.service.poll())
-        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
-        self.assertEqual(other.state.read_bytes(), original_state)
-        self.assertEqual(capture_settled_binding(other.home).selection_revision, 2)
-        for paths in (self.paths, other):
-            self.assertFalse(registration_update_pending(paths))
-
-    def test_running_update_recovers_after_controller_exits_before_app_guard(self):
-        self.repair_after_updater_exit("before_guard")
-
-    def test_running_update_recovers_before_any_native_handles_were_dispatched(self):
-        from branespace.app.runtime.custody import direct_update
-        from branespace.app.runtime.web_shell.control import WebShellControlError
-
-        inspect = direct_update.inspect_native_update_custody
-        observations = []
-
-        def not_yet_native(observation):
-            observations.append(observation)
-            if len(observations) == 1:
-                raise WebShellControlError("Native custody response ended early.")
-            return inspect(observation)
-
-        with patch.object(
-            direct_update, "inspect_native_update_custody", side_effect=not_yet_native
-        ):
-            self.repair_after_updater_exit("before_receive")
-        self.assertGreater(len(observations), 1)
-
-    def test_running_update_recovers_after_controller_exits_after_exchange(self):
-        self.repair_after_updater_exit("after_exchange")
-
-    def test_running_update_recovers_after_controller_exits_before_restart(self):
-        self.repair_after_updater_exit("before_restart")
-
-    def test_completed_running_update_is_observed_without_another_restart(self):
-        self.repair_after_updater_exit("after_readiness")
-
-    def test_running_update_recovers_committed_but_unpublished_database_admission(self):
-        self.repair_after_updater_exit("after_database_commit")
-
-    def test_running_update_recovers_before_database_admission_was_committed(self):
-        self.repair_after_updater_exit("before_database_commit")
-
     def test_stopped_update_replaces_and_registers_without_start_or_pairing(self):
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
-        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
-
         before, state = capture_settled_binding(self.home), self.paths.state.read_bytes()
         expected = self.inspect()
         self.assertEqual((expected["instances"], expected["running_instances"]), (1, 0))
@@ -175,15 +65,13 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
 
     def test_candidate_change_after_review_never_stops_or_replaces(self):
         expected, original = self.inspect()["expected_update"], bundles.fingerprint(self.app)
-        (self.candidate / self.relative_resources / "candidate-version.txt").write_text("changed")
+        (self.candidate / self.version_path).write_text("changed")
         with self.assertRaisesRegex(DesktopServiceError, "update_selection_changed"):
             self.apply(expected)
         self.assertEqual(bundles.fingerprint(self.app), original)
         self.assertFalse((self.app.parent / ".branespace-app-updates").exists())
 
     def test_exact_installed_candidate_is_a_noop_without_database_access(self):
-        from branespace.app.runtime.custody import direct_update
-
         self.candidate.rename(self.root / "Unused.app")
         shutil.copytree(self.app, self.candidate)
         self.spec = replace(self.spec, expected_compatibility_record_sha256="sha256:" + "a" * 64)
@@ -193,8 +81,6 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertFalse((self.app.parent / ".branespace-app-updates").exists())
 
     def test_lost_exchange_acknowledgement_does_not_repeat_or_reverse(self):
-        from branespace.app.runtime.custody.direct_update import DirectUpdateIncomplete
-
         swap = bundles.swap
 
         def lose_acknowledgement(*args):
@@ -202,13 +88,13 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             raise OSError("disposable exchange acknowledgement loss")
 
         with patch.object(bundles, "swap", side_effect=lose_acknowledgement) as exchange:
-            with self.assertRaises(DirectUpdateIncomplete) as failure:
+            with self.assertRaises(direct_update.DirectUpdateIncomplete) as failure:
                 self.apply()
             exchange.assert_called_once()
         self.assertEqual(failure.exception.phase, "replacing")
         self.assertEqual(bundles.fingerprint(self.app), bundles.fingerprint(self.candidate))
         self.assertEqual(load(self.paths), self.selected)
-        self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertTrue(self.marker.exists())
         retained = next(self.app.parent.glob(".branespace-app-updates/normal-*/Retained.app"))
         changed = retained / self.relative_resources / "changed-fixture.txt"
         changed.write_text("changed")
@@ -219,11 +105,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(repair["state"], "update_repair_ready")
         with patch.object(bundles, "swap", side_effect=AssertionError("exchange replay")):
             self.assertEqual(self.apply(repair["expected_update"])["state"], "updated")
-        self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertFalse(self.marker.exists())
 
     def test_registration_failure_preserves_application_hold(self):
-        from branespace.app.runtime.custody import direct_update
-
         with (
             patch.object(
                 direct_update, "publish_registration_update", side_effect=OSError("fixture")
@@ -233,9 +117,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             self.apply()
         self.assertEqual(failure.exception.phase, "registering")
         self.assertEqual(load(self.paths), self.selected)
-        self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertTrue(self.marker.exists())
         before = self.inspect()["expected_update"]
-        candidate_version = self.candidate / self.relative_resources / "candidate-version.txt"
+        candidate_version = self.candidate / self.version_path
         original = candidate_version.read_bytes()
         candidate_version.write_bytes(b"changed")
         with self.assertRaisesRegex(DesktopServiceError, "replacement_changed"):
@@ -245,12 +129,10 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             self.assertEqual(self.apply(before)["state"], "updated")
 
     def test_unexchanged_interruption_finishes_only_the_exact_pending_candidate(self):
-        from branespace.app.runtime.custody.direct_update import DirectUpdateIncomplete
-
         original = bundles.fingerprint(self.app)
         with (
             patch.object(bundles, "swap", side_effect=OSError("interrupted before exchange")),
-            self.assertRaises(DirectUpdateIncomplete),
+            self.assertRaises(direct_update.DirectUpdateIncomplete),
         ):
             self.apply()
         self.assertEqual(bundles.fingerprint(self.app), original)
@@ -259,10 +141,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             exchange.assert_called_once()
 
     def test_partial_publication_repair_does_not_repeat_database_admission(self):
-        from branespace.app.runtime.custody import direct_repair, direct_update
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
+        from branespace.app.runtime.custody import direct_repair
 
-        other = self.add_consumer(previous_core=True)
+        other = self.add_consumer(self.previous_home())
         publish = direct_update.publish_registration_update
 
         def interrupted(*args, **kwargs):
@@ -285,11 +166,11 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(capture_settled_binding(other.home), admitted)
 
     def repair_database_publication(self, *, lose_reply=False):
-        from branespace.app.runtime.custody import direct_update, storage
+        from branespace.app.runtime.custody import storage
         from branespace.bootstrap.storage.files import read_bindings
         from branespace.bootstrap.storage.maintenance import read_maintenance
 
-        other = self.add_consumer(previous_core=True)
+        other = self.add_consumer(self.previous_home())
         before = read_bindings(other.home)[1]
         with (
             patch(
@@ -333,7 +214,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.repair_database_publication(lose_reply=True)
 
     def test_completed_native_and_private_receipts_are_read_without_repeating_completion(self):
-        from branespace.app.runtime.custody import direct_repair, direct_update
+        from branespace.app.runtime.custody import direct_repair
 
         self.add_consumer()
         complete = direct_update.complete_stopped_registration_update
@@ -349,7 +230,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             self.assertRaises(direct_update.DirectUpdateIncomplete),
         ):
             self.apply()
-        self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertFalse(self.marker.exists())
         with patch.object(
             direct_repair.NativeApplicationGuard,
             "complete",
@@ -359,8 +240,6 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual((result["instances"], result["restarted_instances"]), (2, 0))
 
     def test_interrupted_running_consumer_cannot_be_completed_as_previously_stopped(self):
-        from branespace.app.runtime.custody import direct_update
-
         self.start_real_service()
         with (
             patch.object(
@@ -371,18 +250,29 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             self.apply()
         with self.assertRaisesRegex(DesktopServiceError, "update_running_repair_required"):
             self.inspect()
-        self.assertTrue((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertTrue(self.marker.exists())
         self.assertIsNone(self.service.poll())
 
-    def test_running_core_and_shell_update_at_the_same_origin_and_pid(self):
+    def assert_service_identity(self, before):
         import http.client
 
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
-        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+        self.assertFalse(registration_update_pending(self.paths))
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
+        after = (self.home / "config/installed-runtime.sock").stat()
+        self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
+        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
+        connection = http.client.HTTPConnection("127.0.0.1", self.metadata.shell_port, timeout=5)
+        try:
+            connection.request("GET", "/api/v1/status")
+            response = connection.getresponse()
+            response.read()
+            self.assertEqual(response.status, 200)
+        finally:
+            connection.close()
 
+    def test_running_core_and_shell_update_at_the_same_origin_and_pid(self):
         self.start_real_service()
-        control = self.home / "config/installed-runtime.sock"
-        before = control.stat()
+        before = (self.home / "config/installed-runtime.sock").stat()
         expected = self.inspect()
         self.assertEqual(expected["running_instances"], 1)
         try:
@@ -396,19 +286,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             json.loads((self.root / "resume-process.json").read_text())["pid"], self.service.pid
         )
         self.assertIsNone(self.service.poll())
-        self.assertFalse(registration_update_pending(self.paths))
-        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
-        after = control.stat()
-        self.assertEqual((before.st_dev, before.st_ino), (after.st_dev, after.st_ino))
-        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
-        connection = http.client.HTTPConnection("127.0.0.1", self.metadata.shell_port, timeout=5)
-        try:
-            connection.request("GET", "/api/v1/status")
-            response = connection.getresponse()
-            response.read()
-            self.assertEqual(response.status, 200)
-        finally:
-            connection.close()
+        self.assert_service_identity(before)
 
     @unittest.skipUnless(
         os.environ.get("BRANESPACE_TEST_LAUNCHD") == "1",
@@ -416,13 +294,8 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
     )
     @unittest.skipUnless(sys.platform == "darwin", "Real launchd job ownership")
     def test_launchd_keeps_its_job_and_pid_through_the_normal_update(self):
-        import http.client
         import re
         import subprocess
-        import time
-
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
-        from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
         self.prepare_real_service(capture_logs=True)
         agent = LaunchAgent(self.paths)
@@ -457,19 +330,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual((result["state"], result["restarted_instances"]), ("updated", 1))
         self.assertEqual(job_pid(), pid)
         self.assertEqual(json.loads((self.root / "resume-process.json").read_text())["pid"], pid)
-        self.assertFalse(registration_update_pending(self.paths))
-        self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
-        after = (self.home / "config/installed-runtime.sock").stat()
-        self.assertEqual((after.st_dev, after.st_ino), (before.st_dev, before.st_ino))
-        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
-        connection = http.client.HTTPConnection("127.0.0.1", self.metadata.shell_port, timeout=5)
-        try:
-            connection.request("GET", "/api/v1/status")
-            response = connection.getresponse()
-            response.read()
-            self.assertEqual(response.status, 200)
-        finally:
-            connection.close()
+        self.assert_service_identity(before)
         agent.stop()
         self.assertFalse(agent.registered())
         self.assertFalse(management._runner_active(self.paths))
@@ -490,9 +351,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             state = prepare(group, **kwargs)
             self.assertEqual(state, "ready")
             staged = next(self.app.parent.glob(".branespace-app-updates/normal-*/Retained.app"))
-            (staged / self.relative_resources / "candidate-version.txt").write_text(
-                "changed after ready"
-            )
+            (staged / self.version_path).write_text("changed after ready")
             return state
 
         with (
@@ -505,7 +364,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertIsNone(self.service.poll())
         self.assertEqual(bundles.fingerprint(self.app), original)
         self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
-        self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertFalse(self.marker.exists())
         state = request_installed_runtime_control(
             self.home, WebShellUpdateRequest(str(uuid4()), "inspect_update")
         )
@@ -533,14 +392,12 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(json.loads(applied.getvalue())["state"], "updated")
 
     def test_two_consumers_include_code_only_database_admission_and_stopped_state(self):
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
         from branespace.data_layer.sqlite.database.manager import (
             connect_readonly_database,
             database_path,
         )
 
-        other = self.add_consumer(previous_core=True)
+        other = self.add_consumer(self.previous_home())
         before, state = capture_settled_binding(other.home), other.state.read_bytes()
         result = self.apply()
         self.assertEqual((result["instances"], result["restarted_instances"]), (2, 0))
@@ -563,15 +420,13 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             )
 
     def test_normal_update_admits_remembered_stopped_workspace_and_keeps_login_off(self):
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
         from branespace.app.runtime.desktop.systemd import SystemdUserService
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
         from branespace.data_layer.sqlite.database.manager import (
             connect_readonly_database,
             database_path,
         )
 
-        paths = self.add_consumer(previous_core=True)
+        paths = self.add_consumer(self.previous_home())
         selected = load(paths)
         startup = paths.unit if paths.platform == "linux" else paths.plist
         startup.unlink()
@@ -616,11 +471,7 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
             self.assertEqual(len(final), len(events) + 1)
 
     def test_running_and_stopped_consumers_complete_in_one_operation(self):
-        from branespace.app.runtime.custody.registration_update import registration_update_pending
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
-
-        self.start_real_service()
-        other = self.add_consumer(previous_core=True)
+        other = self.start_real_service(with_previous_consumer=True)
         state = other.state.read_bytes()
         result = self.apply()
         self.assertEqual((result["instances"], result["restarted_instances"]), (2, 1))
@@ -632,11 +483,9 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
 
     def test_undeclared_schema_recovery_blocks_before_staging_or_stop(self):
-        from branespace.app.runtime.custody import direct_update
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
         from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
 
-        other = self.add_consumer(previous_core=True)
+        other = self.add_consumer(self.previous_home())
         before = capture_settled_binding(other.home)
         inspect = direct_update.inspect_selected_core_update
 
@@ -675,14 +524,11 @@ class NormalDirectUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
         ):
             self.apply()
         self.assertEqual(bundles.fingerprint(self.app), before)
-        self.assertFalse((self.app.parent / f".{self.app.name}.branespace-update-pending").exists())
+        self.assertFalse(self.marker.exists())
 
 
 class NativeCustodyObservationTests(unittest.TestCase):
     def test_unavailable_native_holder_cannot_trigger_handle_transfer(self):
-        from branespace.app.runtime.custody import direct_update
-        from branespace.app.runtime.web_shell.control import WebShellControlError
-
         with (
             patch.object(
                 direct_update,
@@ -697,9 +543,6 @@ class NativeCustodyObservationTests(unittest.TestCase):
         receive.assert_not_called()
 
     def test_lost_transfer_reply_is_never_retried_by_observation_loop(self):
-        from branespace.app.runtime.custody import direct_update
-        from branespace.app.runtime.web_shell.control import WebShellControlError
-
         with (
             patch.object(direct_update, "inspect_native_update_custody", return_value="retained"),
             patch.object(

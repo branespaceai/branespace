@@ -1,25 +1,30 @@
 import contextlib
 import io
 import json
+import os
+import sys
+import time
 import unittest
 from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from branespace.app.cli.commands.desktop import application as command
 from branespace.app.cli.main import main
-from branespace.app.runtime.desktop import application, management, runner
+from branespace.app.runtime.custody import direct_update
+from branespace.app.runtime.custody.registration_update import registration_update_pending
+from branespace.app.runtime.desktop import application, bundles, management, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
 from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import DesktopSelection, load
 from branespace.app.runtime.desktop.systemd import SystemdUserService, definition
-from tests.unit.app.desktop.fixtures import prepared
+from branespace.app.runtime.web_shell.control import WebShellControlError
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
+from tests.unit.app.desktop.fixtures import NormalDirectUpdateFixture, prepared
 
 
 class DesktopAppUpdateTests(unittest.TestCase):
     def test_package_update_session_uses_the_platform_resources(self):
         import hashlib
-
-        from branespace.app.runtime.custody import direct_update
 
         for platform in ("darwin", "linux"):
             paths, selected = prepared(self, platform=platform)
@@ -51,8 +56,6 @@ class DesktopAppUpdateTests(unittest.TestCase):
         import socket
         import stat
         import struct
-
-        from branespace.app.runtime.custody import direct_update
 
         for size, version, uid, pid in (
             (76, 0, 0, 120),
@@ -817,3 +820,103 @@ class RecordActivationStorageLifetimeTests(unittest.TestCase):
         self.assertEqual(
             (state["state"], state["reason"]), ("needs_attention", "plugin_preparation_failed")
         )
+
+
+@unittest.skipUnless(sys.platform in {"darwin", "linux"}, "Native POSIX direct update")
+class InterruptedUpdateTests(NormalDirectUpdateFixture, unittest.TestCase):
+    def repair_after_updater_exit(self, stage):
+        from branespace.app.runtime.storage import maintenance
+
+        other = self.start_real_service(with_previous_consumer=True)
+        original_state = other.state.read_bytes()
+        service_pid = self.service.pid
+        original = bundles.fingerprint(self.app)
+        process = os.fork()
+        if process == 0:
+            try:
+                owner, operation, run_first = {
+                    "before_guard": (direct_update.NativeApplicationGuard, "__enter__", False),
+                    "before_receive": (direct_update, "_receive", False),
+                    "after_exchange": (bundles, "swap", True),
+                    "before_restart": (direct_update, "_restart", False),
+                    "after_readiness": (direct_update, "_restart", True),
+                    "after_database_commit": (maintenance, "publish_maintained_binding", False),
+                    "before_database_commit": (maintenance, "stage_maintenance", True),
+                }[stage]
+                original_operation = getattr(owner, operation)
+
+                def crash(*args, **kwargs):
+                    if run_first:
+                        original_operation(*args, **kwargs)
+                    os._exit(42)  # Lose all updater descriptors without cleanup.
+
+                with patch.object(owner, operation, side_effect=crash):
+                    self.apply()
+            except BaseException:
+                os._exit(77)
+            os._exit(78)
+        deadline = time.monotonic() + 40
+        while True:
+            settled, status = os.waitpid(process, os.WNOHANG)
+            if settled:
+                self.assertEqual(os.waitstatus_to_exitcode(status), 42)
+                break
+            if time.monotonic() >= deadline:
+                os.kill(process, 15)  # Our still-unreaped fixture process only.
+                os.waitpid(process, 0)
+                self.fail("Disposable updater did not reach its interruption point")
+            time.sleep(0.02)
+        self.assertIsNone(self.service.poll())
+        if stage in ("before_guard", "before_receive"):
+            self.assertEqual(bundles.fingerprint(self.app), original)
+        expected = self.inspect()
+        if stage == "after_readiness":
+            self.assertEqual(expected, {"state": "already_installed"})
+        else:
+            self.assertEqual(expected["state"], "update_repair_ready")
+            self.assertEqual(expected["running_instances"], 1)
+            result = self.apply(expected["expected_update"])
+            self.assertEqual((result["instances"], result["restarted_instances"]), (2, 1))
+        self.assertEqual(
+            json.loads((self.root / "resume-process.json").read_text())["pid"], service_pid
+        )
+        self.assertIsNone(self.service.poll())
+        self.assertEqual(management._origin(self.paths), self.metadata.shell_origin)
+        self.assertEqual(other.state.read_bytes(), original_state)
+        self.assertEqual(capture_settled_binding(other.home).selection_revision, 2)
+        for paths in (self.paths, other):
+            self.assertFalse(registration_update_pending(paths))
+
+    def test_running_update_recovers_after_controller_exits_before_app_guard(self):
+        self.repair_after_updater_exit("before_guard")
+
+    def test_running_update_recovers_before_any_native_handles_were_dispatched(self):
+        inspect = direct_update.inspect_native_update_custody
+        observations = []
+
+        def not_yet_native(observation):
+            observations.append(observation)
+            if len(observations) == 1:
+                raise WebShellControlError("Native custody response ended early.")
+            return inspect(observation)
+
+        with patch.object(
+            direct_update, "inspect_native_update_custody", side_effect=not_yet_native
+        ):
+            self.repair_after_updater_exit("before_receive")
+        self.assertGreater(len(observations), 1)
+
+    def test_running_update_recovers_after_controller_exits_after_exchange(self):
+        self.repair_after_updater_exit("after_exchange")
+
+    def test_running_update_recovers_after_controller_exits_before_restart(self):
+        self.repair_after_updater_exit("before_restart")
+
+    def test_completed_running_update_is_observed_without_another_restart(self):
+        self.repair_after_updater_exit("after_readiness")
+
+    def test_running_update_recovers_committed_but_unpublished_database_admission(self):
+        self.repair_after_updater_exit("after_database_commit")
+
+    def test_running_update_recovers_before_database_admission_was_committed(self):
+        self.repair_after_updater_exit("before_database_commit")

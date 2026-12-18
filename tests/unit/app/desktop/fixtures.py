@@ -1,6 +1,7 @@
 import json
 import plistlib
 import shutil
+import subprocess
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -90,6 +91,15 @@ def prepared(test, *, platform="darwin"):
     return paths, selection
 
 
+def _release_spec(home, resources, marker):
+    return WebShellLaunchSpec(
+        **{key: resources / "release" / name for key, name in application.RELEASE_FILES.items()},
+        app_home=home,
+        plugin_source_roots=(resources / "plugins",),
+        expected_compatibility_record_sha256="sha256:" + marker * 64,
+    )
+
+
 class AppReplacementFixture:
     def setUp(self):
         self.paths, original = prepared(self)
@@ -98,8 +108,8 @@ class AppReplacementFixture:
         self.source = self.paths.user_home / "Candidate.app"
         self._bundle(self.target, "a")
         self._bundle(self.source, "b")
-        self.old_spec = self._spec(original.spec, self.target, "a")
-        self.spec = self._spec(original.spec, self.source, "b")
+        self.old_spec = _release_spec(self.paths.home, self.target / "Contents/Resources", "a")
+        self.spec = _release_spec(self.paths.home, self.source / "Contents/Resources", "b")
         self.selected = replace(
             original,
             spec=self.old_spec,
@@ -152,18 +162,6 @@ class AppReplacementFixture:
         (resources / "content").write_text(marker)
 
     @staticmethod
-    def _spec(spec, app, marker):
-        resources = app / "Contents/Resources"
-        return replace(
-            spec,
-            **{
-                key: resources / "release" / name for key, name in application.RELEASE_FILES.items()
-            },
-            plugin_source_roots=(resources / "plugins",),
-            expected_compatibility_record_sha256="sha256:" + marker * 64,
-        )
-
-    @staticmethod
     def exchange(target, staged):
         # Model a completed exchange. Native atomicity is tested separately on macOS.
         temporary = staged.parent / "exchange"
@@ -180,7 +178,7 @@ class AppReplacementFixture:
 
 class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
     def setUp(self):
-        from branespace.app.runtime.custody import direct_update, registration_update
+        from branespace.app.runtime.custody import direct_update
 
         with patch("tempfile.tempdir", "/tmp" if sys.platform == "linux" else "/private/tmp"):
             super().setUp()
@@ -192,19 +190,13 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             else "Applications/Branespace.app"
         )
         target.parent.mkdir(mode=0o700, parents=True)
-        self.app.rename(target)
-        self.app, self.binaries = (
-            target,
-            target / ("bin" if sys.platform == "linux" else "Contents/MacOS"),
-        )
-        self.relative_resources = (
-            Path(".") if sys.platform == "linux" else Path("Contents/Resources")
-        )
+        self.relative_resources = self.resources.relative_to(self.app)
+        self.binaries = target / self.binaries.relative_to(self.app)
+        self.app = self.app.rename(target)
+        self.marker = target.parent / f".{target.name}.branespace-update-pending"
         self.resources = target / self.relative_resources
-        self.native_command = (
-            Path("bin/branespace")
-            if sys.platform == "linux"
-            else Path("Contents/MacOS/BranespaceCLI")
+        self.native_command = self.binaries / (
+            "branespace" if sys.platform == "linux" else "BranespaceCLI"
         )
         self.home = self.initialize_home()
         self.paths = ServicePaths(self.home, self.user, sys.platform)
@@ -213,15 +205,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
             self.home,
             InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
         )
-        self.old_spec = WebShellLaunchSpec(
-            **{
-                key: self.resources / "release" / name
-                for key, name in application.RELEASE_FILES.items()
-            },
-            expected_compatibility_record_sha256="sha256:" + "a" * 64,
-            app_home=self.home,
-            plugin_source_roots=(self.resources / "plugins",),
-        )
+        self.old_spec = _release_spec(self.home, self.resources, "a")
         self.selected = DesktopSelection(
             self.old_spec,
             self.metadata.installation_id,
@@ -230,15 +214,7 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         save(self.paths, self.selected)
         self.publish_definition(self.paths, self.selected)
         runner.record(self.paths, "stopped", attempts=[])
-        self.spec = replace(
-            self.old_spec,
-            **{
-                key: self.candidate / self.relative_resources / "release" / name
-                for key, name in application.RELEASE_FILES.items()
-            },
-            expected_compatibility_record_sha256="sha256:" + "b" * 64,
-            plugin_source_roots=(self.candidate / self.relative_resources / "plugins",),
-        )
+        self.spec = _release_spec(self.home, self.candidate / self.relative_resources, "b")
         self.verify = self.enterContext(patch.object(direct_update, "verify_web_shell_release"))
         self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
         # The test process stands in for the portable candidate interpreter.
@@ -271,9 +247,6 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         return home
 
     def publish_definition(self, paths, selected):
-        from branespace.app.runtime.desktop import systemd
-        from branespace.app.runtime.desktop.files import write_bytes
-
         if sys.platform == "linux":
             write_bytes(paths.unit, systemd.definition(paths, selected))
         else:
@@ -332,20 +305,13 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         self.service_log = (self.root / "service.log").open("w+b")
         self.addCleanup(self.service_log.close)
 
-    def start_real_service(self):
-        import subprocess
+    def start_real_service(self, *, with_previous_consumer=False):
         import time
 
+        source = self.previous_source() if with_previous_consumer else None
         self.prepare_real_service()
         self.service = subprocess.Popen(
-            [
-                str(self.app / self.native_command),
-                "shell",
-                "service",
-                "run",
-                "--home",
-                str(self.home),
-            ],
+            [str(self.native_command), "shell", "service", "run", "--home", str(self.home)],
             stdin=subprocess.DEVNULL,
             stdout=self.service_log,
             stderr=self.service_log,
@@ -353,47 +319,60 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         )
         self.addCleanup(self.stop_real_service)
         deadline = time.monotonic() + 95  # Match desktop.management._wait_ready.
-        while not (origin := management._origin(self.paths)):
-            if (code := self.service.poll()) is not None or time.monotonic() >= deadline:
-                state = runner.read_state(self.paths)
-                failure = "timeout" if code is None else f"exit {code}"
-                self.fail(f"Service startup {failure}: {state['state']} ({state['reason']})")
-            time.sleep(0.05)
-        self.assertEqual(origin, self.metadata.shell_origin)
-        self.assertTrue(management._runner_active(self.paths))
+        # Only the independent CLI initialization can overlap startup. Check
+        # service readiness even on CLI failure, before publishing any registration.
+        try:
+            other = self.previous_home(source) if source else None
+        finally:
+            while True:
+                origin = management._origin(self.paths)
+                if (code := self.service.poll()) is not None or time.monotonic() >= deadline:
+                    state = runner.read_state(self.paths)
+                    failure = "timeout" if code is None else f"exit {code}"
+                    self.fail(f"Service startup {failure}: {state['state']} ({state['reason']})")
+                if origin:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(origin, self.metadata.shell_origin)
+            self.assertTrue(management._runner_active(self.paths))
+        if other is not None:
+            return self.add_consumer(other)
 
     def stop_real_service(self):
         if self.service.poll() is None:
             self.service.terminate()
         self.service.wait(timeout=10)
 
-    def add_consumer(self, *, previous_core=False):
-        import subprocess
-
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-
-        home = self.root / "second-home"
-        if previous_core:
-            # Share only code with the class's disposable guard. Each prior home
-            # still gets a cold interpreter, real migrations and its own identity.
-            source = Path(self.build.name) / "previous-core"
-            marker = source / "branespace/disposable_previous_revision.py"
-            if not marker.exists():
-                shutil.copytree(
-                    Path(__file__).resolve().parents[4] / "branespace",
-                    marker.parent,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-                )
-                marker.write_text("# Prior fixture revision.\n")
-            result = subprocess.run(
-                [sys.executable, "-B", "-m", "branespace", "init", "--home", str(home)],
-                cwd=source,
-                capture_output=True,
-                text=True,
-                timeout=30,
+    def previous_source(self):
+        source = Path(self.build.name) / "previous-core"
+        marker = source / "branespace/disposable_previous_revision.py"
+        if not marker.exists():
+            shutil.copytree(
+                Path(__file__).resolve().parents[4] / "branespace",
+                marker.parent,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        else:
+            marker.write_text("# Prior fixture revision.\n")
+        return source
+
+    def previous_home(self, source=None):
+        """Share only prior code. Each home gets a cold CLI and real migrations."""
+        home = self.root / "second-home"
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "branespace", "init", "--home", str(home)],
+            cwd=source or self.previous_source(),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return home
+
+    def add_consumer(self, home=None):
+        if home is None:
+            from branespace.app.runtime.storage.selection import initialize_selected_core
+
+            home = self.root / "second-home"
             initialize_selected_core(home)
         metadata = persist_installed_runtime_metadata(
             home, InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued()
