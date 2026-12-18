@@ -506,22 +506,28 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             with self.subTest(package=package_name):
                 self._native_deb_package(package_name, revision)
 
-    def _native_deb_package(self, package_name, revision):
-
+    def _prepare_hook_package(self, package_format, package_name, revision):
         if package_name == "branespace":
-            self.configure_update("deb", revision=revision)
+            self.configure_update(package_format, revision=revision)
             self.digest = inventory_digest(inventory(self.app))
 
-        retained = Path(tempfile.mkdtemp(prefix="brane-deb-hook-package-", dir="/var/tmp"))
-        print(f"Disposable DEB hook preparation: {retained}", flush=True)
+        # Keep native diagnostics when the disposable input fixture is cleaned up.
+        retained = Path(
+            tempfile.mkdtemp(prefix=f"brane-{package_format}-hook-package-", dir="/var/tmp")
+        )
+        print(f"Disposable {package_format.upper()} hook preparation: {retained}", flush=True)
         result = package.prepare(
             app=self.app,
             workspace=retained / "package",
             expected_sha256=self.digest,
-            package_format="deb",
+            package_format=package_format,
             package_name=package_name,
             package_revision=revision,
         )
+        return retained, result
+
+    def _native_deb_package(self, package_name, revision):
+        retained, result = self._prepare_hook_package("deb", package_name, revision)
         self.assertEqual((retained / "package").stat().st_mode & 0o777, 0o700)
         self.assertEqual((retained / "package/payload/DEBIAN").stat().st_mode & 0o777, 0o755)
         identity = package.package_identity(result)
@@ -565,23 +571,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
                 self._native_rpm_package(package_name, revision)
 
     def _native_rpm_package(self, package_name, revision):
-
-        if package_name == "branespace":
-            self.configure_update("rpm", revision=revision)
-            self.digest = inventory_digest(inventory(self.app))
-
-        # Retain native preparation/inspection diagnostics independently of the
-        # temporary inert input, including on failure. Never install this RPM.
-        retained = Path(tempfile.mkdtemp(prefix="brane-rpm-hook-package-", dir="/var/tmp"))
-        print(f"Disposable RPM hook preparation: {retained}", flush=True)
-        result = package.prepare(
-            app=self.app,
-            workspace=retained / "package",
-            expected_sha256=self.digest,
-            package_format="rpm",
-            package_name=package_name,
-            package_revision=revision,
-        )
+        retained, result = self._prepare_hook_package("rpm", package_name, revision)
         identity = package.package_identity(result)
         self.assertTrue(result["dnf5_update_hook"])
         self.assertFalse(result["package_consumer_initialization_only"])

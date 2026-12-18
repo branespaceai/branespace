@@ -270,10 +270,8 @@ def payload_selection(
         or (not dnf4_application and not _digest(digest))
     ):
         _reject("Select the exact built native hook digest for this package format only")
-    result = {
-        (identity.target.relative_to("/") / name).as_posix(): record
-        for name, record in selected.items()
-    }
+    target = identity.target.relative_to("/")
+    result = {(target / name).as_posix(): record for name, record in selected.items()}
     result[str(identity.command.relative_to("/"))] = {
         "link": str(identity.target / "bin/branespace")
     }

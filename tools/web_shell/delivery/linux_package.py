@@ -368,7 +368,8 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         destination=paths,
     )
     names = set(read_regular_input(paths, label="RPM file list").decode().splitlines())
-    expected = {str(identity.target / name) for name in selected} | {
+    target = identity.target
+    expected = {str(target / name) for name in selected} | {
         str(identity.command),
         str(identity.menu),
     }
@@ -426,7 +427,8 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     dependencies = apt_build.debian_requirements(hook, workspace=workspace)
     payload = workspace / "payload"
     (payload / "opt").mkdir(parents=True, mode=0o700)
-    copy_payload(app, payload / identity.target.relative_to("/"), selected)
+    target = identity.target.relative_to("/")
+    copy_payload(app, payload / target, selected)
     for path in (identity.command, identity.menu, identity.apt_hook, identity.apt_configuration):
         (payload / path.relative_to("/")).parent.mkdir(parents=True, exist_ok=True)
     (payload / identity.command.relative_to("/")).symlink_to(identity.target / "bin/branespace")
@@ -446,9 +448,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     _write(control / "postinst", deb_postinst(identity), public=True)
     (control / "postinst").chmod(0o755)
     # The DEB metadata and OS-owned directories require public traversal regardless of umask.
-    for name in (
-        ".",
-        "DEBIAN",
+    system_directories = (
         "opt",
         "usr",
         "usr/bin",
@@ -458,7 +458,8 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         "etc",
         "etc/apt",
         "etc/apt/apt.conf.d",
-    ):
+    )
+    for name in (".", "DEBIAN", *system_directories):
         (payload / name).chmod(0o755)
     package = workspace / f"{identity.name}.deb"
     run_step(
@@ -489,16 +490,8 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         raise ReleaseValidationError("Debian archive checksums changed")
     if (extracted / "DEBIAN/postinst").read_text() != deb_postinst(identity):
         raise ReleaseValidationError("Debian archive initialization changed")
-    expected = {str(identity.target.relative_to("/") / name) for name in selected} | {
-        "opt",
-        "usr",
-        "usr/bin",
-        "usr/libexec",
-        "usr/share",
-        "usr/share/applications",
-        "etc",
-        "etc/apt",
-        "etc/apt/apt.conf.d",
+    expected = {str(target / name) for name in selected} | {
+        *system_directories,
         "DEBIAN",
         "DEBIAN/control",
         "DEBIAN/md5sums",
