@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,10 +21,30 @@ _GIT = "/usr/bin/git"
 
 
 class ProviderSnapshotProvenanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
+        cls.template = _scenario(root)
+
+    def scenario(self, snapshot: str = "provider.openai") -> _Scenario:
+        """Each mutation gets its own working files, index and Git objects."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        if snapshot != self.template.snapshot:
+            return _scenario(root, snapshot=snapshot)
+        return replace(
+            self.template,
+            runtime_repository=shutil.copytree(
+                self.template.runtime_repository, root / "runtime", symlinks=True
+            ),
+            provider_repository=shutil.copytree(
+                self.template.provider_repository, root / "provider", symlinks=True
+            ),
+        )
+
     def test_verifies_both_closed_provider_snapshot_identities(self) -> None:
         for snapshot in provenance.SNAPSHOT_NAMES:
-            with self.subTest(snapshot=snapshot), tempfile.TemporaryDirectory() as temporary:
-                scenario = _scenario(Path(temporary).resolve(), snapshot=snapshot)
+            with self.subTest(snapshot=snapshot):
+                scenario = self.scenario(snapshot)
 
                 coordinates = scenario.verify()
 
@@ -45,110 +65,87 @@ class ProviderSnapshotProvenanceTests(unittest.TestCase):
                 self.assertNotIn("core_pin", json.dumps(receipt).casefold())
 
     def test_cli_emits_only_the_three_canonical_coordinates(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            stdout = io.StringIO()
-            stderr = io.StringIO()
+        scenario = self.scenario()
+        stdout = io.StringIO()
+        stderr = io.StringIO()
 
-            with (
-                patch.object(provenance, "REPOSITORY_ROOT", scenario.runtime_repository),
-                redirect_stdout(stdout),
-                redirect_stderr(stderr),
-            ):
-                result = provenance.main(
-                    [
-                        "verify",
-                        "--runtime-pin",
-                        scenario.runtime_pin,
-                        "--snapshot",
-                        scenario.snapshot,
-                        "--provider-repository",
-                        str(scenario.provider_repository),
-                        "--provider-pin",
-                        scenario.provider_pin,
-                    ]
-                )
-
-            self.assertEqual(result, 0)
-            self.assertEqual(stderr.getvalue(), "")
-            self.assertEqual(
-                stdout.getvalue(),
-                json.dumps(
-                    scenario.verify().public_mapping(),
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                + "\n",
+        with (
+            patch.object(provenance, "REPOSITORY_ROOT", scenario.runtime_repository),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            result = provenance.main(
+                [
+                    "verify",
+                    "--runtime-pin",
+                    scenario.runtime_pin,
+                    "--snapshot",
+                    scenario.snapshot,
+                    "--provider-repository",
+                    str(scenario.provider_repository),
+                    "--provider-pin",
+                    scenario.provider_pin,
+                ]
             )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(
+            stdout.getvalue(), _canonical_json(scenario.verify().public_mapping()) + "\n"
+        )
 
     def test_rejects_duplicate_and_unknown_sidecar_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            scenario.sidecar_path.write_bytes(
-                b'{"schema_id":"duplicate","schema_id":"duplicate","schema_version":1}'
-            )
-            scenario.commit_runtime()
+        scenario = self.scenario()
+        scenario.sidecar_path.write_bytes(
+            b'{"schema_id":"duplicate","schema_id":"duplicate","schema_version":1}'
+        )
+        scenario.commit_runtime()
 
-            with self.assertRaisesRegex(ReleaseValidationError, "not strict JSON"):
-                scenario.verify()
+        with self.assertRaisesRegex(ReleaseValidationError, "not strict JSON"):
+            scenario.verify()
 
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            receipt = scenario.receipt()
-            receipt["unexpected"] = True
-            scenario.write_receipt(receipt)
-            scenario.commit_runtime()
+        scenario = self.scenario()
+        receipt = scenario.receipt()
+        receipt["unexpected"] = True
+        scenario.write_receipt(receipt)
+        scenario.commit_runtime()
 
-            with self.assertRaisesRegex(ReleaseValidationError, "fields are not closed"):
-                scenario.verify()
+        with self.assertRaisesRegex(ReleaseValidationError, "fields are not closed"):
+            scenario.verify()
 
     def test_rejects_duplicate_keys_in_the_raw_provider_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            scenario.manifest_path.write_bytes(
-                b'{"id":"ai.branespace.provider.openai","id":"ai.branespace.provider.openai"}'
-            )
-            scenario.provider_pin = _commit(scenario.provider_repository)
-            receipt = scenario.receipt()
-            receipt["origin"]["commit"] = scenario.provider_pin
-            scenario.write_receipt(receipt)
-            scenario.commit_runtime()
+        scenario = self.scenario()
+        scenario.manifest_path.write_bytes(
+            b'{"id":"ai.branespace.provider.openai","id":"ai.branespace.provider.openai"}'
+        )
+        scenario.commit_provider()
+        scenario.commit_runtime()
 
-            with self.assertRaisesRegex(ReleaseValidationError, "provider manifest.*strict JSON"):
-                scenario.verify()
+        with self.assertRaisesRegex(ReleaseValidationError, "provider manifest.*strict JSON"):
+            scenario.verify()
 
     def test_raw_provider_manifest_defines_the_exact_fixture_whitelist(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            manifest = json.loads(scenario.manifest_bytes.decode("utf-8"))
-            manifest["runtime_artifacts"].append("new_runtime.py")
-            (scenario.provider_repository / "new_runtime.py").write_text(
-                "def register(_context):\n    return None\n",
-                encoding="utf-8",
-            )
-            scenario.manifest_path.write_text(
-                json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-                encoding="utf-8",
-            )
-            scenario.provider_pin = _commit(scenario.provider_repository)
-            receipt = scenario.receipt()
-            receipt["origin"]["commit"] = scenario.provider_pin
-            scenario.write_receipt(receipt)
-            scenario.commit_runtime()
+        scenario = self.scenario()
+        manifest = json.loads(scenario.manifest_bytes.decode("utf-8"))
+        manifest["runtime_artifacts"].append("new_runtime.py")
+        (scenario.provider_repository / "new_runtime.py").write_text(
+            "def register(_context):\n    return None\n",
+            encoding="utf-8",
+        )
+        scenario.manifest_path.write_text(_canonical_json(manifest), encoding="utf-8")
+        scenario.commit_provider()
+        scenario.commit_runtime()
 
-            with self.assertRaisesRegex(ReleaseValidationError, "raw manifest whitelist"):
-                scenario.verify()
+        with self.assertRaisesRegex(ReleaseValidationError, "raw manifest whitelist"):
+            scenario.verify()
 
     def test_rejects_extra_or_missing_fixture_material(self) -> None:
-        cases = ("extra", "missing")
-        for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
-                scenario = _scenario(Path(temporary).resolve())
+        for case in ("extra", "missing"):
+            with self.subTest(case=case):
+                scenario = self.scenario()
                 if case == "extra":
                     (scenario.fixture_root / "extra.py").write_text(
-                        "extra = True\n",
-                        encoding="utf-8",
+                        "extra = True\n", encoding="utf-8"
                     )
                 else:
                     (scenario.fixture_root / "support.py").unlink()
@@ -158,10 +155,9 @@ class ProviderSnapshotProvenanceTests(unittest.TestCase):
                     scenario.verify()
 
     def test_rejects_unsafe_or_duplicate_fixture_paths(self) -> None:
-        cases = ("unsafe", "duplicate")
-        for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
-                scenario = _scenario(Path(temporary).resolve())
+        for case in ("unsafe", "duplicate"):
+            with self.subTest(case=case):
+                scenario = self.scenario()
                 receipt = scenario.receipt()
                 files = receipt["fixture"]["files"]
                 if case == "unsafe":
@@ -175,10 +171,9 @@ class ProviderSnapshotProvenanceTests(unittest.TestCase):
                     scenario.verify()
 
     def test_rejects_exact_byte_mode_size_and_digest_drift(self) -> None:
-        mutations = ("bytes", "mode", "size", "digest", "provider_bytes")
-        for mutation in mutations:
-            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
-                scenario = _scenario(Path(temporary).resolve())
+        for mutation in ("bytes", "mode", "size", "digest", "provider_bytes"):
+            with self.subTest(mutation=mutation):
+                scenario = self.scenario()
                 if mutation == "bytes":
                     (scenario.fixture_root / "support.py").write_text(
                         "VALUE = 'drift'\n",
@@ -203,85 +198,61 @@ class ProviderSnapshotProvenanceTests(unittest.TestCase):
                         "VALUE = 'new pinned provider bytes'\n",
                         encoding="utf-8",
                     )
-                    scenario.provider_pin = _commit(scenario.provider_repository)
-                    receipt = scenario.receipt()
-                    receipt["origin"]["commit"] = scenario.provider_pin
-                    scenario.write_receipt(receipt)
+                    scenario.commit_provider()
                 scenario.commit_runtime()
 
                 with self.assertRaisesRegex(ReleaseValidationError, "bytes, mode, or receipt"):
                     scenario.verify()
 
     def test_revalidates_worktree_currentness_after_git_object_comparison(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            target = scenario.provider_repository / "support.py"
-            with self.assertRaises(ReleaseValidationError):
-                scenario.verify_with_late_change(target)
-            self.assertEqual(target.read_text(), "late drift")
+        scenario = self.scenario()
+        target = scenario.provider_repository / "support.py"
+        with self.assertRaises(ReleaseValidationError):
+            scenario.verify_with_late_change(target)
+        self.assertEqual(target.read_text(), "late drift")
 
     def test_rejects_runtime_artifact_revision_drift(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            receipt = scenario.receipt()
-            receipt["fixture"]["runtime_artifact_revision"] = "sha256:" + "0" * 64
-            scenario.write_receipt(receipt)
-            scenario.commit_runtime()
+        scenario = self.scenario()
+        receipt = scenario.receipt()
+        receipt["fixture"]["runtime_artifact_revision"] = "sha256:" + "0" * 64
+        scenario.write_receipt(receipt)
+        scenario.commit_runtime()
 
-            with self.assertRaisesRegex(ReleaseValidationError, "revision drifted"):
-                scenario.verify()
+        with self.assertRaisesRegex(ReleaseValidationError, "revision drifted"):
+            scenario.verify()
 
     def test_rejects_dirty_or_inexact_runtime_and_provider_pins(self) -> None:
-        cases = ("runtime_pin", "provider_pin", "runtime_dirty", "provider_dirty")
-        for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
-                scenario = _scenario(Path(temporary).resolve())
-                runtime_pin = scenario.runtime_pin
-                provider_pin = scenario.provider_pin
+        for case in ("runtime_pin", "provider_pin", "runtime_dirty", "provider_dirty"):
+            with self.subTest(case=case):
+                scenario = self.scenario()
                 if case == "runtime_pin":
-                    runtime_pin = "0" * 40
+                    scenario.runtime_pin = "0" * 40
                 elif case == "provider_pin":
-                    provider_pin = "0" * 40
-                elif case == "runtime_dirty":
-                    (scenario.fixture_root / "support.py").write_text(
-                        "VALUE = 'dirty'\n",
-                        encoding="utf-8",
-                    )
+                    scenario.provider_pin = "0" * 40
                 else:
-                    (scenario.provider_repository / "support.py").write_text(
-                        "VALUE = 'dirty'\n",
-                        encoding="utf-8",
+                    root = (
+                        scenario.fixture_root
+                        if case == "runtime_dirty"
+                        else scenario.provider_repository
                     )
+                    (root / "support.py").write_text("VALUE = 'dirty'\n", encoding="utf-8")
 
                 with self.assertRaises(ReleaseValidationError):
-                    provenance.verify_provider_snapshot_provenance(
-                        runtime_repository=scenario.runtime_repository,
-                        runtime_pin=runtime_pin,
-                        snapshot=scenario.snapshot,
-                        provider_repository=scenario.provider_repository,
-                        provider_pin=provider_pin,
-                    )
+                    scenario.verify()
 
     def test_rejects_symlinked_fixture_material_and_relative_repository_paths(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            target = scenario.fixture_root / "support.py"
-            target.unlink()
-            target.symlink_to(scenario.provider_repository / "support.py")
+        scenario = self.scenario()
+        target = scenario.fixture_root / "support.py"
+        target.unlink()
+        target.symlink_to(scenario.provider_repository / "support.py")
 
-            with self.assertRaises(ReleaseValidationError):
-                scenario.verify()
+        with self.assertRaises(ReleaseValidationError):
+            scenario.verify()
 
-        with tempfile.TemporaryDirectory() as temporary:
-            scenario = _scenario(Path(temporary).resolve())
-            with self.assertRaisesRegex(ReleaseValidationError, "must be absolute"):
-                provenance.verify_provider_snapshot_provenance(
-                    runtime_repository=scenario.runtime_repository,
-                    runtime_pin=scenario.runtime_pin,
-                    snapshot=scenario.snapshot,
-                    provider_repository=Path("relative-provider"),
-                    provider_pin=scenario.provider_pin,
-                )
+        scenario = self.scenario()
+        scenario.provider_repository = Path("relative-provider")
+        with self.assertRaisesRegex(ReleaseValidationError, "must be absolute"):
+            scenario.verify()
 
 
 @dataclass(slots=True)
@@ -313,10 +284,13 @@ class _Scenario:
         return json.loads(self.sidecar_path.read_text(encoding="utf-8"))
 
     def write_receipt(self, value: dict[str, object]) -> None:
-        self.sidecar_path.write_text(
-            json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-            encoding="utf-8",
-        )
+        self.sidecar_path.write_text(_canonical_json(value), encoding="utf-8")
+
+    def commit_provider(self) -> None:
+        self.provider_pin = _commit(self.provider_repository)
+        receipt = self.receipt()
+        receipt["origin"]["commit"] = self.provider_pin
+        self.write_receipt(receipt)
 
     def commit_runtime(self) -> None:
         self.runtime_pin = _commit(self.runtime_repository)
@@ -427,10 +401,7 @@ def _scenario(
     }
     sidecar_path = runtime / provenance.PROVENANCE_RELATIVE_ROOT / f"{snapshot}.json"
     sidecar_path.parent.mkdir(parents=True)
-    sidecar_path.write_text(
-        json.dumps(sidecar, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-        encoding="utf-8",
-    )
+    sidecar_path.write_text(_canonical_json(sidecar), encoding="utf-8")
     runtime_pin = _commit(runtime)
     return _Scenario(
         snapshot=snapshot,
@@ -467,6 +438,10 @@ def _git(repository: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def _digest(contents: bytes) -> str:
     return "sha256:" + hashlib.sha256(contents).hexdigest()
 
@@ -490,13 +465,7 @@ def _independent_runtime_revision(
         "plugin_id": plugin_id,
         "artifacts": artifacts,
     }
-    canonical = json.dumps(
-        envelope,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return _digest(canonical)
+    return _digest(_canonical_json(envelope).encode("utf-8"))
 
 
 _TOP_LEVEL_FIELDS = {
