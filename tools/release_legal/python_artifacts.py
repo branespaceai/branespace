@@ -99,6 +99,8 @@ def _inspect_wheel(
     declared = declared_license(metadata)
     selected = canonical_project_license(declared) if project_license else select_license(declared)
     legal = _wheel_legal_texts(payloads, dist_info=dist_info, metadata=metadata)
+    if project_license and any(path.startswith(f"{dist_info}/sboms/") for path in payloads):
+        raise ReleaseLegalError("Core wheel contains an unowned embedded dependency SBOM")
     embedded = _embedded_cyclonedx(payloads, dist_info=dist_info, name=coordinate.name)
     component = WheelComponent(
         coordinate=coordinate,
@@ -119,8 +121,6 @@ def inspect_core_wheel(filename: str, contents: bytes, *, strict_public: bool) -
     component, metadata = _inspect_wheel(
         coordinate, contents, scope="runtime", project_license=True
     )
-    if component.embedded_cyclonedx is not None:
-        raise ReleaseLegalError("Core wheel contains an unowned embedded dependency SBOM")
     _validate_core_legal(component.legal_texts, strict_public=strict_public)
     requires_python, provides_extra, requires_dist = _core_dependency_metadata(metadata)
     return CoreArtifact(

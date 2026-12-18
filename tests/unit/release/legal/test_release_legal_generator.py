@@ -337,17 +337,15 @@ class ReleaseLegalGeneratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseLegalError, "qualified compatibility lock"):
             generate_compliance(self.fixture.spec(self.root / "out"))
 
+    def test_rejects_unowned_core_sbom(self) -> None:
+        self.fixture._write_core_wheel(sbom=self.fixture._cargo_sbom())
+        self.fixture._write_compatibility_lock()
+        with self.assertRaisesRegex(ReleaseLegalError, "unowned embedded dependency SBOM"):
+            generate_compliance(self.fixture.spec(self.root / "out"))
+        self.assertFalse((self.root / "out").exists())
+
     def test_rejects_incomplete_core_direct_requirement_contract(self) -> None:
-        contents = _wheel_bytes(
-            "branespace",
-            CORE_VERSION,
-            self.fixture.core_wheel.name,
-            license_expression=CORE_PROJECT_LICENSE,
-            project_legal=True,
-            core_requirements=CORE_REQUIREMENTS[:-1],
-        )
-        self.fixture.core_wheel.write_bytes(contents)
-        os.chmod(self.fixture.core_wheel, 0o600)
+        self.fixture._write_core_wheel(requirements=CORE_REQUIREMENTS[:-1])
         self.fixture._write_compatibility_lock()
         with self.assertRaisesRegex(ReleaseLegalError, "optional/direct dependency metadata"):
             generate_compliance(self.fixture.spec(self.root / "out"))
@@ -753,13 +751,15 @@ class _Fixture:
         self.compatibility_lock.write_bytes(_json(value))
         os.chmod(self.compatibility_lock, 0o600)
 
-    def _write_core_wheel(self, *, license_expression: str = CORE_PROJECT_LICENSE) -> None:
+    def _write_core_wheel(self, *, requirements=CORE_REQUIREMENTS, sbom=None) -> None:
         self.core_wheel.write_bytes(
             _wheel_bytes(
                 "branespace",
                 CORE_VERSION,
                 self.core_wheel.name,
-                license_expression=license_expression,
+                core_requirements=requirements,
+                sbom=sbom,
+                license_expression=CORE_PROJECT_LICENSE,
                 project_legal=True,
             )
         )
