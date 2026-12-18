@@ -683,29 +683,25 @@ class MacPackageTransactionTests(PackageTransactionFixture):
             "preparing", "registering", "repairing", "restarting", "restoring", "selected",
             "stopped", "stopping",
         }  # fmt: skip
-        try:
-            raw = (self.journal / "state").read_text().strip()
-            journal_phase = raw if raw in phases else "unexpected"
-        except OSError:
-            journal_phase = "missing"
-        except ValueError:
-            journal_phase = "unexpected"
-        try:
-            owner_root = ServicePaths(self.home, self.user, "darwin").directory.parent.parent
-            state = owner_root / "package-updates" / self.intent.update_id / "state.json"
-            raw_owner = json.loads(state.read_text()).get("phase")
-            owner_phase = raw_owner if raw_owner in phases else "unexpected"
-        except OSError:
-            owner_phase = "missing"
-        except ValueError, TypeError, AttributeError:
-            owner_phase = "unexpected"
-        receipt_name = (
-            f".{self.application.name}.branespace-update-completed-{self.intent.update_id}"
-        )
-        receipt = (self.application.parent / receipt_name).exists()
+
+        def phase(path, *, owner=False):
+            try:
+                raw = path.read_text()
+                value = json.loads(raw).get("phase") if owner else raw.strip()
+                return value if value in phases else "unexpected"
+            except OSError:
+                return "missing"
+            except ValueError, TypeError, AttributeError:
+                return "unexpected"
+
+        update = self.intent.update_id
+        root = ServicePaths(self.home, self.user, "darwin").directory.parent.parent
+        state = root / "package-updates" / update / "state.json"
+        receipt_name = f".{self.application.name}.branespace-update-completed-{update}"
+        receipt = self.application.parent / receipt_name
         return (
-            f"phase={journal_phase}, owner={owner_phase}, pending={self.pending.exists()}, "
-            f"receipt={receipt}, elapsed={elapsed:.3f}s"
+            f"phase={phase(self.journal / 'state')}, owner={phase(state, owner=True)}, "
+            f"pending={self.pending.exists()}, receipt={receipt.exists()}, elapsed={elapsed:.3f}s"
         )
 
     def test_native_vendor_replacement_completes_and_retains_both_release_trees(self):
@@ -863,7 +859,10 @@ class MacPackageTransactionTests(PackageTransactionFixture):
         request = (self.journal / "request").read_bytes()
         self.assertNotIn(os.fsencode(self.user), request)
         self.assertEqual(self.phase(process, "publish"), "1 4")
-        self.assertEqual(self.phase(process, "finish"), "1 5")
+        started = time.monotonic()
+        result = self.phase(process, "finish")
+        detail = self._failure_diagnostic(time.monotonic() - started) if result != "1 5" else None
+        self.assertEqual(result, "1 5", detail)
         self.assertEqual(self.phase(process, "finish"), "0 5")
         self.end(process)
         self.assertEqual((self.journal / "request").read_bytes(), request)
