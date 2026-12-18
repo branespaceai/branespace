@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from tests.unit.release.compatibility.test_compatibility_lock import (
     ACCEPTANCE_PROCEDURES_PATH,
+    _bundle,
+    _change_after_listing,
     _lock_fixture,
     _materialize_bundle,
 )
@@ -73,10 +75,13 @@ class CompatibilityLockTests(unittest.TestCase):
                 "spatial_local_lexical",
             ],
         )
-        self.assertIn("ollama_provider", schema["properties"]["catalogs"]["required"])
-        self.assertIn("openai_provider", schema["properties"]["catalogs"]["required"])
-        self.assertIn("public_text_link_filter", schema["properties"]["catalogs"]["required"])
-        self.assertIn("spatial_local_lexical", schema["properties"]["catalogs"]["required"])
+        for provider in (
+            "ollama_provider",
+            "openai_provider",
+            "public_text_link_filter",
+            "spatial_local_lexical",
+        ):
+            self.assertIn(provider, schema["properties"]["catalogs"]["required"])
 
     def test_external_provider_release_coordinates_are_mandatory_and_correlated(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -86,51 +91,35 @@ class CompatibilityLockTests(unittest.TestCase):
             plugins["properties"]["openai"]["allOf"][1]["properties"]["plugin_id"]["const"],
             "ai.branespace.provider.openai",
         )
-        self.assertIn("public_text_link_filter", plugins["required"])
-        self.assertEqual(
-            plugins["properties"]["public_text_link_filter"]["allOf"][1]["properties"]["plugin_id"][
-                "const"
-            ],
-            "ai.branespace.provider.public_text_link_filter",
-        )
         sidecars = schema["properties"]["provider_sidecars"]
-        self.assertIn("sequential_response_transform", sidecars["required"])
-        transform_role = schema["$defs"]["sequential_response_transform_sidecar_role"]
-        self.assertEqual(
-            transform_role["properties"]["provider_id"]["const"],
-            "ai.branespace.provider.public_text_link_filter.default",
-        )
-        self.assertEqual(
+        for plugin, plugin_id, sidecar, provider_id in (
             (
-                transform_role["properties"]["steward_plugin_id"]["const"],
-                transform_role["properties"]["contract_id"]["const"],
-                transform_role["properties"]["contract_digest"]["const"],
+                "public_text_link_filter",
+                "ai.branespace.provider.public_text_link_filter",
+                "sequential_response_transform",
+                "ai.branespace.provider.public_text_link_filter.default",
             ),
-            compatibility_tool.EXPECTED_FIXED_SIDECAR_CONTRACTS["sequential_response_transform"],
-        )
-        self.assertIn("spatial_local_lexical", plugins["required"])
-        self.assertEqual(
-            plugins["properties"]["spatial_local_lexical"]["allOf"][1]["properties"]["plugin_id"][
-                "const"
-            ],
-            "ai.branespace.spatial.local_lexical",
-        )
-        self.assertIn("spatial_semantic_neighborhood_rank", sidecars["required"])
-        spatial_role = schema["$defs"]["spatial_semantic_neighborhood_rank_sidecar_role"]
-        self.assertEqual(
-            spatial_role["properties"]["provider_id"]["const"],
-            "ai.branespace.spatial.local_lexical.default",
-        )
-        self.assertEqual(
             (
-                spatial_role["properties"]["steward_plugin_id"]["const"],
-                spatial_role["properties"]["contract_id"]["const"],
-                spatial_role["properties"]["contract_digest"]["const"],
+                "spatial_local_lexical",
+                "ai.branespace.spatial.local_lexical",
+                "spatial_semantic_neighborhood_rank",
+                "ai.branespace.spatial.local_lexical.default",
             ),
-            compatibility_tool.EXPECTED_FIXED_SIDECAR_CONTRACTS[
-                "spatial_semantic_neighborhood_rank"
-            ],
-        )
+        ):
+            self.assertIn(plugin, plugins["required"])
+            record = plugins["properties"][plugin]["allOf"][1]["properties"]
+            self.assertEqual(record["plugin_id"]["const"], plugin_id)
+            self.assertIn(sidecar, sidecars["required"])
+            role = schema["$defs"][f"{sidecar}_sidecar_role"]["properties"]
+            self.assertEqual(role["provider_id"]["const"], provider_id)
+            self.assertEqual(
+                (
+                    role["steward_plugin_id"]["const"],
+                    role["contract_id"]["const"],
+                    role["contract_digest"]["const"],
+                ),
+                compatibility_tool.EXPECTED_FIXED_SIDECAR_CONTRACTS[sidecar],
+            )
 
         wrong_fields = {
             "wrong_sidecar_plugin": ("provider_plugin_id", "ai.branespace.provider.ollama"),
@@ -204,19 +193,17 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
             completed_at_utc="2026-12-01T10:05:00Z",
             final_inventory=None,
         )
-        validate_direct_contents(
-            raw, gate_id=gate, lock=lock, procedures=registry, final_inventory=None
-        )
+
+        def validate(contents: bytes) -> None:
+            validate_direct_contents(
+                contents, gate_id=gate, lock=lock, procedures=registry, final_inventory=None
+            )
+
+        validate(raw)
         misleading = json.loads(raw)
         misleading["summary"] = old["required_assertion"]
         with self.assertRaises(ReleaseValidationError):
-            validate_direct_contents(
-                canonical_json_bytes(misleading),
-                gate_id=gate,
-                lock=lock,
-                procedures=registry,
-                final_inventory=None,
-            )
+            validate(canonical_json_bytes(misleading))
 
     def test_external_catalog_manifest_must_be_nested_under_plugin_directory(self) -> None:
         manifest = canonical_json_bytes(
@@ -234,6 +221,14 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
     def test_procedure_python_prefixes_fail_closed_when_missing_or_reordered(self) -> None:
         registry = load_acceptance_procedures(ACCEPTANCE_PROCEDURES_PATH)
         procedures = registry["procedures"]
+
+        def changed(gate: str, original: str, replacement: str) -> dict:
+            procedure = dict(procedures[gate])
+            procedure["command_template"] = procedure["command_template"].replace(
+                original, replacement, 1
+            )
+            return procedure
+
         for gate_id in (
             "core_non_live_test_suite",
             "four_role_cli_live",
@@ -241,58 +236,39 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
         ):
             for replacement in ("-B", "-S -I -B", "-I -B -S"):
                 with self.subTest(gate_id=gate_id, replacement=replacement):
-                    procedure = dict(procedures[gate_id])
-                    procedure["command_template"] = procedure["command_template"].replace(
-                        "-I -S -B",
-                        replacement,
-                        1,
-                    )
+                    procedure = changed(gate_id, "-I -S -B", replacement)
                     with self.assertRaises(CompatibilityLockError):
                         compatibility_tool._validate_procedure_command(procedure)
 
-        ordinary = procedures["architecture_contracts"]
         for replacement in ("", "-I -S -B", "-S -B"):
             with self.subTest(ordinary_replacement=replacement):
-                procedure = dict(ordinary)
-                procedure["command_template"] = procedure["command_template"].replace(
-                    " -B ",
-                    f" {replacement} ",
-                    1,
-                )
+                procedure = changed("architecture_contracts", " -B ", f" {replacement} ")
                 with self.assertRaisesRegex(CompatibilityLockError, "exact -B prefix"):
                     compatibility_tool._validate_procedure_command(procedure)
 
-        zero_skip = procedures["cli_control_matrix"]
-        mutations = (
-            zero_skip["command_template"].replace("-I -B", "-B", 1),
-            zero_skip["command_template"].replace("-I -B", "-I -S -B", 1),
-            zero_skip["command_template"].replace("--expected-tests 15", "--expected-tests 0", 1),
-            zero_skip["command_template"].replace(
+        isolation = (("-I -B", "-B"), ("-I -B", "-I -S -B"))
+        for before, after in (
+            *isolation,
+            ("--expected-tests 15", "--expected-tests 0"),
+            (
                 "tools/core_release/release_zero_skip_unittest.py",
                 "/qualified/other/tools/core_release/release_zero_skip_unittest.py",
-                1,
             ),
-        )
-        for command in mutations:
-            with self.subTest(zero_skip_command=command):
-                procedure = dict(zero_skip)
-                procedure["command_template"] = command
-                with self.assertRaisesRegex(CompatibilityLockError, "zero-skip"):
-                    compatibility_tool._validate_procedure_command(procedure)
+        ):
+            procedure = changed("cli_control_matrix", before, after)
+            with (
+                self.subTest(zero_skip_command=procedure["command_template"]),
+                self.assertRaisesRegex(CompatibilityLockError, "zero-skip"),
+            ):
+                compatibility_tool._validate_procedure_command(procedure)
 
         for gate_id in ("ollama_provider_test_suite", "openai_provider_test_suite"):
-            provider = procedures[gate_id]
-            mutations = (
-                provider["command_template"].replace("-I -B", "-B", 1),
-                provider["command_template"].replace("-I -B", "-I -S -B", 1),
-                provider["command_template"].replace(
-                    "scripts/verify.py",
-                    "scripts/other.py",
-                    1,
-                ),
-                provider["command_template"].replace("--installed-core", "--source-core", 1),
-            )
-            for command in mutations:
+            for before, after in (
+                *isolation,
+                ("scripts/verify.py", "scripts/other.py"),
+                ("--installed-core", "--source-core"),
+            ):
+                command = changed(gate_id, before, after)["command_template"]
                 with self.subTest(gate_id=gate_id, provider_command=command):
                     mutated = copy.deepcopy(registry)
                     mutated["procedures"][gate_id]["command_template"] = command
@@ -301,10 +277,8 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
                             canonical_json_bytes(mutated)
                         )
 
-    def test_descriptor_scan_detects_file_and_directory_replacement(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            _materialize_bundle(root)
+    def _assert_file_race(self, mutate: Callable[[Path, bytes], None]) -> None:
+        with _bundle() as root:
             target = root / "docs/release/0.1.0rc1-support-envelope.md"
             target_inode = target.stat().st_ino
             original = inventory_tool._descriptor_bytes
@@ -315,108 +289,57 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
                 contents = original(descriptor, status)
                 if not replaced and status.st_ino == target_inode:
                     replaced = True
-                    target.rename(root / "docs/release/displaced-support-envelope")
-                    target.write_bytes(contents)
-                    os.chmod(target, 0o600)
+                    mutate(target, contents)
                 return contents
 
             with (
-                patch.object(
-                    inventory_tool,
-                    "_descriptor_bytes",
-                    side_effect=replace_after_read,
-                ),
+                patch.object(inventory_tool, "_descriptor_bytes", side_effect=replace_after_read),
                 self.assertRaisesRegex(CompatibilityLockError, "file changed"),
             ):
                 verify_bundle(root)
 
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            _materialize_bundle(root)
-            target = root / "catalogs/memory"
-            original = inventory_tool._scan_directory
-            replaced = False
+    def _assert_directory_swap(self, root: Path, target: Path, error: str) -> None:
+        original = inventory_tool._scan_directory
+        replaced = False
 
-            def replace_after_scan(
-                descriptor: int,
-                *,
-                relative: PurePosixPath,
-                state: inventory_tool._ScanState,
-                is_root: bool,
-            ) -> inventory_tool.TreeEntry:
-                nonlocal replaced
-                result = original(
-                    descriptor,
-                    relative=relative,
-                    state=state,
-                    is_root=is_root,
-                )
-                if not replaced and relative.as_posix() == "catalogs/memory":
-                    replaced = True
-                    target.rename(root / "catalogs/displaced-memory")
-                    target.mkdir(mode=0o700)
-                return result
+        def replace_after_scan(
+            descriptor: int,
+            *,
+            relative: PurePosixPath,
+            state: inventory_tool._ScanState,
+            is_root: bool,
+        ) -> inventory_tool.TreeEntry:
+            nonlocal replaced
+            result = original(descriptor, relative=relative, state=state, is_root=is_root)
+            matches = is_root if target == root else root / relative == target
+            if matches and not replaced:
+                replaced = True
+                target.rename(target.with_name(f"displaced-{target.name}"))
+                target.mkdir(mode=0o700)
+            return result
 
-            with (
-                patch.object(
-                    inventory_tool,
-                    "_scan_directory",
-                    side_effect=replace_after_scan,
-                ),
-                self.assertRaisesRegex(CompatibilityLockError, "directory changed"),
-            ):
-                verify_bundle(root)
+        with (
+            patch.object(inventory_tool, "_scan_directory", side_effect=replace_after_scan),
+            self.assertRaisesRegex(CompatibilityLockError, error),
+        ):
+            verify_bundle(root)
+
+    def test_descriptor_scan_detects_file_and_directory_replacement(self) -> None:
+        def replace(target: Path, contents: bytes) -> None:
+            target.rename(target.with_name("displaced-support-envelope"))
+            target.write_bytes(contents)
+            os.chmod(target, 0o600)
+
+        self._assert_file_race(replace)
+        with _bundle() as root:
+            self._assert_directory_swap(root, root / "catalogs/memory", "directory changed")
 
     def test_descriptor_scan_detects_mode_races_and_root_rebinding(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            _materialize_bundle(root)
-            target = root / "docs/release/0.1.0rc1-support-envelope.md"
-            target_inode = target.stat().st_ino
-            original = inventory_tool._descriptor_bytes
-            changed = False
-
-            def change_file_mode(descriptor: int, status: os.stat_result) -> bytes:
-                nonlocal changed
-                contents = original(descriptor, status)
-                if not changed and status.st_ino == target_inode:
-                    changed = True
-                    os.chmod(target, 0o640)
-                return contents
-
-            with (
-                patch.object(
-                    inventory_tool,
-                    "_descriptor_bytes",
-                    side_effect=change_file_mode,
-                ),
-                self.assertRaisesRegex(CompatibilityLockError, "file changed"),
-            ):
-                verify_bundle(root)
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            _materialize_bundle(root)
+        self._assert_file_race(lambda target, _: os.chmod(target, 0o640))
+        with _bundle() as root:
             target = root / "catalogs/memory"
-            target_inode = target.stat().st_ino
-            original = inventory_tool._directory_names
-            target_lists = 0
-
-            def change_directory_mode(descriptor: int) -> tuple[str, ...]:
-                nonlocal target_lists
-                names = original(descriptor)
-                if os.fstat(descriptor).st_ino == target_inode:
-                    target_lists += 1
-                    if target_lists == 2:
-                        os.chmod(target, 0o750)
-                return names
-
             with (
-                patch.object(
-                    inventory_tool,
-                    "_directory_names",
-                    side_effect=change_directory_mode,
-                ),
+                _change_after_listing(target, 2, lambda: os.chmod(target, 0o750)),
                 self.assertRaisesRegex(CompatibilityLockError, "directory changed"),
             ):
                 verify_bundle(root)
@@ -426,38 +349,7 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
             root = parent / "bundle"
             root.mkdir(mode=0o700)
             _materialize_bundle(root)
-            original = inventory_tool._scan_directory
-            swapped = False
-
-            def swap_root_after_scan(
-                descriptor: int,
-                *,
-                relative: PurePosixPath,
-                state: inventory_tool._ScanState,
-                is_root: bool,
-            ) -> inventory_tool.TreeEntry:
-                nonlocal swapped
-                result = original(
-                    descriptor,
-                    relative=relative,
-                    state=state,
-                    is_root=is_root,
-                )
-                if is_root and not swapped:
-                    swapped = True
-                    root.rename(parent / "displaced-bundle")
-                    root.mkdir(mode=0o700)
-                return result
-
-            with (
-                patch.object(
-                    inventory_tool,
-                    "_scan_directory",
-                    side_effect=swap_root_after_scan,
-                ),
-                self.assertRaisesRegex(CompatibilityLockError, "root binding"),
-            ):
-                verify_bundle(root)
+            self._assert_directory_swap(root, root, "root binding")
 
     def test_descriptor_scan_rejects_aliases_specials_and_path_collisions(self) -> None:
         for attack in ("symlink", "hardlink", "fifo", "casefold", "unicode"):
