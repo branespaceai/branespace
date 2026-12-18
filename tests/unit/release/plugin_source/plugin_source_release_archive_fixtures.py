@@ -7,7 +7,6 @@ import hashlib
 import io
 import json
 import tarfile
-from collections.abc import Callable
 from pathlib import Path
 
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
@@ -30,56 +29,19 @@ def rewrite_archive_file(raw: bytes, relative: str, contents: bytes) -> bytes:
     return render_archive(members)
 
 
-def rewrite_manifest(
-    raw: bytes,
-    mutate: Callable[[dict[str, object]], object],
-) -> bytes:
-    members = read_normalized_archive(raw)
-    manifest = json.loads(members["manifest.json"].contents)
-    mutate(manifest)
-    members["manifest.json"] = ArchiveFile(0o644, canonical_json_bytes(manifest))
-    return render_archive(members)
-
-
 def rewrite_manifest_path(
     raw: bytes,
     path: tuple[str | int, ...],
     value: object,
 ) -> bytes:
-    def mutate(manifest: dict[str, object]) -> None:
-        parent: object = manifest
-        for component in path[:-1]:
-            parent = parent[component]  # type: ignore[index]
-        parent[path[-1]] = value  # type: ignore[index]
-
-    return rewrite_manifest(raw, mutate)
-
-
-def runtime_dependency_manifest_mutations(raw: bytes) -> dict[str, bytes]:
-    return {
-        "dependency-declaration": rewrite_manifest_path(
-            raw,
-            (
-                "repositories",
-                1,
-                "runtime_dependencies",
-                "declaration",
-                "declared_external_python_distributions",
-            ),
-            ["requests"],
-        ),
-        "qualification-binding": rewrite_manifest_path(
-            raw,
-            (
-                "repositories",
-                1,
-                "runtime_dependencies",
-                "qualification_binding",
-                "repository_commit",
-            ),
-            "a" * 40,
-        ),
-    }
+    members = read_normalized_archive(raw)
+    manifest = json.loads(members["manifest.json"].contents)
+    parent = manifest
+    for component in path[:-1]:
+        parent = parent[component]
+    parent[path[-1]] = value
+    members["manifest.json"] = ArchiveFile(0o644, canonical_json_bytes(manifest))
+    return render_archive(members)
 
 
 def archive_files(path: Path) -> dict[str, bytes]:
@@ -96,7 +58,7 @@ def archive_files(path: Path) -> dict[str, bytes]:
         return result
 
 
-def archive_with_link(raw: bytes) -> bytes:
+def _append_member(raw: bytes, extra: tarfile.TarInfo, content: io.BytesIO | None = None) -> bytes:
     original = gzip.decompress(raw)
     output = io.BytesIO()
     with (
@@ -106,11 +68,7 @@ def archive_with_link(raw: bytes) -> bytes:
         for member in source.getmembers():
             stream = source.extractfile(member) if member.isfile() else None
             target.addfile(member, stream)
-        link = tarfile.TarInfo("branespace-first-party-plugin-sources/extra-link")
-        link.type = tarfile.SYMTYPE
-        link.linkname = "manifest.json"
-        link.mode = 0o777
-        target.addfile(link)
+        target.addfile(extra, content)
     compressed = io.BytesIO()
     with gzip.GzipFile(
         filename="",
@@ -120,32 +78,23 @@ def archive_with_link(raw: bytes) -> bytes:
     ) as stream:
         stream.write(output.getvalue())
     return compressed.getvalue()
+
+
+def archive_with_link(raw: bytes) -> bytes:
+    link = tarfile.TarInfo("branespace-first-party-plugin-sources/extra-link")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "manifest.json"
+    link.mode = 0o777
+    return _append_member(raw, link)
 
 
 def archive_with_regular_member(raw: bytes, name: str) -> bytes:
-    original = gzip.decompress(raw)
-    output = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(original), mode="r:") as source,
-        tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as target,
-    ):
-        for member in source.getmembers():
-            stream = source.extractfile(member) if member.isfile() else None
-            target.addfile(member, stream)
-        extra = tarfile.TarInfo(name)
-        extra.type = tarfile.REGTYPE
-        extra.mode = 0o644
-        extra.size = 6
-        target.addfile(extra, io.BytesIO(b"extra\n"))
-    compressed = io.BytesIO()
-    with gzip.GzipFile(
-        filename="",
-        mode="wb",
-        fileobj=compressed,
-        mtime=SOURCE_DATE_EPOCH,
-    ) as stream:
-        stream.write(output.getvalue())
-    return compressed.getvalue()
+    extra = tarfile.TarInfo(name)
+    extra.type = tarfile.REGTYPE
+    extra.mode = 0o644
+    contents = b"extra\n"
+    extra.size = len(contents)
+    return _append_member(raw, extra, io.BytesIO(contents))
 
 
 __all__ = (
@@ -154,7 +103,5 @@ __all__ = (
     "archive_with_link",
     "archive_with_regular_member",
     "rewrite_archive_file",
-    "rewrite_manifest",
     "rewrite_manifest_path",
-    "runtime_dependency_manifest_mutations",
 )

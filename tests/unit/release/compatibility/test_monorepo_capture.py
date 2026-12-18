@@ -22,8 +22,7 @@ from tools.release_lock_creation import git_capture
 
 class MonorepoCaptureTests(unittest.TestCase):
     def test_lock_capture_uses_project_blobs_and_one_full_checkout_check(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, lock):
             inputs = {
                 r.role: (mono / r.source_subpath, r.commit) for r in fixture.spec.repositories
             }
@@ -68,8 +67,7 @@ class MonorepoCaptureTests(unittest.TestCase):
                 git_capture.read_pinned_file(source, PurePosixPath("../memory", path.name))
 
     def test_shared_checkout_with_conflicting_pins_or_dirty_siblings_is_rejected(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, _lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, _lock):
             inputs = {
                 r.role: (mono / r.source_subpath, r.commit) for r in fixture.spec.repositories
             }

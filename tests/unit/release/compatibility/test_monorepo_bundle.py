@@ -19,8 +19,7 @@ from tools.release_support import bundle
 
 class MonorepoBundleTests(unittest.TestCase):
     def test_every_bundle_catalog_reads_only_its_locked_project_blobs(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, lock):
             core = _repository(fixture.root / "core")
             template = json.loads((mono / "agentic_engine/plugin.json").read_bytes())
             for directory, plugin_id in bundle.CORE_CATALOG_PLUGINS:
@@ -87,8 +86,7 @@ class MonorepoBundleTests(unittest.TestCase):
                     )
 
     def test_constructor_and_verifier_pass_bound_projects_to_source_consumers(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, lock):
             core = _repository(fixture.root / "core")
             (core / "README.md").write_text("Core source\n")
             historical_lock = Path("docs/release/locks/compatibility-lock.json")

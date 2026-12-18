@@ -4,13 +4,21 @@ import json
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import cache
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import archive_files
-from tests.unit.release.plugin_source.test_plugin_source_release import _fixture, _git
+from tests.unit.release.plugin_source.test_plugin_source_release import (
+    _commit_fixture,
+    _fixture,
+    _git,
+    _source_template,
+    _template_root,
+)
 from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
 from tools.compatibility.compatibility_primitives import (
     CompatibilityLockError,
@@ -18,9 +26,7 @@ from tools.compatibility.compatibility_primitives import (
 )
 from tools.plugin_source_release import (
     PluginSourceReleaseError,
-    PluginSourceRepository,
     build_plugin_source_artifact,
-    validate_plugin_source_artifact,
 )
 from tools.plugin_source_release.capture import _capture_full_tree, capture_repositories
 from tools.plugin_source_release.model import ROLE_CONTRACTS
@@ -28,52 +34,45 @@ from tools.release_foundation import repository as git_repository
 from tools.web_shell.runtime_harness import runtime
 
 
-def monorepo_fixture(root):
-    fixture = _fixture(root)
-    mono = fixture.root / "monorepo"
-    mono.mkdir()
-    for repository in fixture.spec.repositories:
+@cache
+def _monorepo_template():
+    _root, sources, lock_bytes = _source_template()
+    mono = _template_root()
+    for source in sources:
         shutil.copytree(
-            repository.root, mono / repository.repository_id, ignore=shutil.ignore_patterns(".git")
+            source.root, mono / source.repository_id, ignore=shutil.ignore_patterns(".git")
         )
     (mono / "README.md").write_text("This belongs to the repository, not any project.\n")
-    _git(mono, "init", "--quiet")
-    _git(mono, "config", "user.name", "Release Fixture")
-    _git(mono, "config", "user.email", "release-fixture@example.invalid")
-    _git(mono, "add", "--all")
-    _git(mono, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "monorepo")
-    commit = _git(mono, "rev-parse", "HEAD").stdout.strip()
+    commit = _commit_fixture(mono, "monorepo")
     repositories = tuple(
-        PluginSourceRepository(
-            role=r.role,
+        replace(
+            source,
             repository_id="branespace_plugins",
             root=mono,
             commit=commit,
-            source_subpath=r.repository_id,
+            source_subpath=source.repository_id,
         )
-        for r in fixture.spec.repositories
+        for source in sources
     )
-    fixture.spec = replace(fixture.spec, repositories=repositories)
-    lock = json.loads(fixture.lock_path.read_bytes())
-    for repository in repositories:
-        lock["source_pins"][repository.role] = repository.source_pin.as_dict()
-    fixture.lock_path.write_bytes(canonical_json_bytes(lock))
-    return fixture, mono, lock
+    lock = json.loads(lock_bytes)
+    for source in repositories:
+        lock["source_pins"][source.role] = source.source_pin.as_dict()
+    return mono, repositories, canonical_json_bytes(lock)
+
+
+@contextmanager
+def monorepo_fixture():
+    with tempfile.TemporaryDirectory() as raw:
+        fixture = _fixture(Path(raw), template=_monorepo_template)
+        yield fixture, fixture.spec.repositories[0].root, json.loads(fixture.lock_path.read_bytes())
 
 
 class MonorepoSourceReleaseTests(unittest.TestCase):
     def test_build_and_replay_each_project_without_siblings(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, _lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, _lock):
             identity = build_plugin_source_artifact(fixture.spec)
             self.assertEqual(
-                identity,
-                validate_plugin_source_artifact(
-                    fixture.spec.output,
-                    expected_archive_sha256=identity.archive_sha256,
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                ),
+                identity, fixture.validate(fixture.spec.output, identity.archive_sha256)
             )
             files = archive_files(fixture.spec.output)
             records = json.loads(files["manifest.json"])["repositories"]
@@ -92,8 +91,7 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
                 self.assertNotIn(f"sources/{role}/memory/plugin.json", files)
 
     def test_historical_runtime_harness_consumes_locked_monorepo_project_paths(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, lock):
             # This archive projects just the seven external sources. The stable
             # installed harness also consumes Core stewards and Context Compaction.
             lock = {**lock, "release": {**lock["release"], "version": "0.1.0rc1"}}
@@ -128,8 +126,7 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
             )
 
     def test_common_checkout_is_verified_before_and_after_capture(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, lock):
             with (
                 patch(
                     "tools.plugin_source_release.capture.verify_and_capture_worktree",
@@ -165,8 +162,7 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
 
     def test_dirty_sibling_or_ignored_file_is_rejected(self):
         for relative in ("README.md", "memory/.cache/private.txt"):
-            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as raw:
-                fixture, mono, _lock = monorepo_fixture(Path(raw))
+            with self.subTest(relative=relative), monorepo_fixture() as (fixture, mono, _lock):
                 target = mono / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text("unrecorded\n")
@@ -175,15 +171,13 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
                 self.assertFalse(fixture.spec.output.exists())
 
     def test_duplicate_role_does_not_collapse_into_a_valid_inventory(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, _mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, _mono, lock):
             repositories = fixture.spec.repositories
             with self.assertRaises(PluginSourceReleaseError):
                 capture_repositories((*repositories, repositories[0]), compatibility_lock=lock)
 
     def test_wrong_missing_or_ambiguous_project_pin_is_rejected(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, _mono, lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, _mono, lock):
             original = lock["source_pins"]["memory"].copy()
             for change in (
                 {"source_subpath": "provider.openai"},
@@ -205,8 +199,7 @@ class MonorepoSourceReleaseTests(unittest.TestCase):
                 replace(fixture.spec.repositories[1], source_subpath="provider.openai")
 
     def test_checkout_root_cannot_be_replaced_by_project_path_or_output_parent(self):
-        with tempfile.TemporaryDirectory() as raw:
-            fixture, mono, _lock = monorepo_fixture(Path(raw))
+        with monorepo_fixture() as (fixture, mono, _lock):
             with self.assertRaises(PluginSourceReleaseError):
                 build_plugin_source_artifact(
                     replace(fixture.spec, output=mono / "candidate.tar.gz")

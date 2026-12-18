@@ -23,6 +23,7 @@ from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.plugin_source_release import (
     ROLE_NAMES,
     UNSET_STRICT_PUBLIC_POLICY,
+    PluginSourceArtifactIdentity,
     PluginSourceReleaseError,
     PluginSourceReleasePolicy,
     PluginSourceReleaseSpec,
@@ -55,6 +56,14 @@ def _workspace():
         yield _fixture(Path(raw))
 
 
+@cache
+def _archive_for_mutation() -> tuple[bytes, str]:
+    """Share only the bytes and digest. Each case mutates its own private files."""
+    with _workspace() as fixture:
+        identity = build_plugin_source_artifact(fixture.spec)
+        return fixture.spec.output.read_bytes(), identity.archive_sha256
+
+
 class PluginSourceReleaseTests(unittest.TestCase):
     def test_reproducible_closed_archive_and_public_projection(self) -> None:
         with _workspace() as fixture:
@@ -69,15 +78,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
 
             self.assertEqual(first.archive_sha256, second.archive_sha256)
             self.assertEqual(fixture.spec.output.read_bytes(), second_spec.output.read_bytes())
-            self.assertEqual(
-                first,
-                validate_plugin_source_artifact(
-                    fixture.spec.output,
-                    expected_archive_sha256=first.archive_sha256,
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                ),
-            )
+            self.assertEqual(first, fixture.validate(fixture.spec.output, first.archive_sha256))
 
             files = archives.archive_files(fixture.spec.output)
             manifest = json.loads(files["manifest.json"])
@@ -183,38 +184,22 @@ class PluginSourceReleaseTests(unittest.TestCase):
 
     def test_strict_default_policy_and_unapproved_owner_inputs_fail_closed(self) -> None:
         with _workspace() as fixture:
-            with self.assertRaisesRegex(PluginSourceReleaseError, "LICENSE policy is unset"):
-                build_plugin_source_artifact(
-                    replace(
-                        fixture.spec,
-                        output=fixture.root / "unset.tar.gz",
-                        policy=UNSET_STRICT_PUBLIC_POLICY,
-                    )
-                )
             wrong_notice = replace(fixture.policy, approved_notice_sha256="sha256:" + "0" * 64)
-            with self.assertRaisesRegex(PluginSourceReleaseError, "NOTICE differs"):
-                build_plugin_source_artifact(
-                    replace(
-                        fixture.spec,
-                        output=fixture.root / "wrong-notice.tar.gz",
-                        policy=wrong_notice,
-                    )
-                )
+            for name, policy, error in (
+                ("unset.tar.gz", UNSET_STRICT_PUBLIC_POLICY, "LICENSE policy is unset"),
+                ("wrong-notice.tar.gz", wrong_notice, "NOTICE differs"),
+            ):
+                candidate = replace(fixture.spec, output=fixture.root / name, policy=policy)
+                with self.assertRaisesRegex(PluginSourceReleaseError, error):
+                    build_plugin_source_artifact(candidate)
 
     def test_external_python_runtime_dependency_is_rejected(self) -> None:
         with _workspace() as fixture:
             contract = ROLE_BY_NAME["memory"]
-            files = list(_source_files(fixture.repositories["memory"].root))
-            runtime_index = next(
-                index for index, file in enumerate(files) if file.relative == "runtime.py"
-            )
-            files[runtime_index] = CapturedFile(
-                relative="runtime.py",
-                mode=0o644,
-                contents=b"import requests\n",
-            )
+            source = _source_files(fixture.repositories["memory"].root)
+            files = _replace_source_file(source, "runtime.py", b"import requests\n")
             with self.assertRaisesRegex(PluginSourceReleaseError, "undeclared external"):
-                derive_catalog_from_source(contract, tuple(files))
+                derive_catalog_from_source(contract, files)
 
     def test_relative_closure_is_corroborated_and_dynamic_imports_are_rejected(self) -> None:
         with _workspace() as fixture:
@@ -332,24 +317,18 @@ class PluginSourceReleaseTests(unittest.TestCase):
         path = fixture.root / f"{name}.tar.gz"
         path.write_bytes(contents)
         with self.subTest(archive=name), self.assertRaisesRegex(PluginSourceReleaseError, error):
-            validate_plugin_source_artifact(
-                path,
-                expected_archive_sha256=archives.archive_sha256(path),
-                compatibility_lock=fixture.lock_path,
-                policy=fixture.policy,
-            )
+            fixture.validate(path, archives.archive_sha256(path))
 
     def test_archive_trailing_stream_links_and_substitution_are_rejected(self) -> None:
         with _workspace() as fixture:
-            identity = build_plugin_source_artifact(fixture.spec)
+            original, digest = _archive_for_mutation()
+            fixture.spec.output.write_bytes(original)
             with self.assertRaisesRegex(PluginSourceReleaseError, "authenticated outer digest"):
-                validate_plugin_source_artifact(
+                fixture.validate(
                     fixture.spec.output,
-                    expected_archive_sha256="sha256:" + "0" * 64,
-                    compatibility_lock=fixture.root / "missing-lock.json",
-                    policy=fixture.policy,
+                    "sha256:" + "0" * 64,
+                    lock=fixture.root / "missing-lock.json",
                 )
-            original = fixture.spec.output.read_bytes()
             self._reject_archive(fixture, "trailing", original + b"trailing", "trailing")
             self._reject_archive(
                 fixture,
@@ -371,29 +350,18 @@ class PluginSourceReleaseTests(unittest.TestCase):
             raw_bytes[len(raw_bytes) // 2] ^= 1
             substituted.write_bytes(raw_bytes)
             with self.assertRaises(PluginSourceReleaseError):
-                validate_plugin_source_artifact(
-                    substituted,
-                    expected_archive_sha256=archives.archive_sha256(substituted),
-                    compatibility_lock=fixture.lock_path,
-                    policy=fixture.policy,
-                )
+                fixture.validate(substituted, archives.archive_sha256(substituted))
 
             alternate_lock = json.loads(fixture.lock_path.read_bytes())
             alternate_lock["source_pins"]["core"]["commit"] = "b" * 40
             alternate_path = fixture.root / "alternate-lock.json"
             alternate_path.write_bytes(canonical_json_bytes(alternate_lock))
             with self.assertRaisesRegex(PluginSourceReleaseError, "coordinate is invalid"):
-                validate_plugin_source_artifact(
-                    fixture.spec.output,
-                    expected_archive_sha256=identity.archive_sha256,
-                    compatibility_lock=alternate_path,
-                    policy=fixture.policy,
-                )
+                fixture.validate(fixture.spec.output, digest, lock=alternate_path)
 
     def test_noncatalog_source_epoch_and_namespace_mutations_are_rejected(self) -> None:
         with _workspace() as fixture:
-            build_plugin_source_artifact(fixture.spec)
-            original = fixture.spec.output.read_bytes()
+            original, _ = _archive_for_mutation()
 
             self._reject_archive(
                 fixture,
@@ -420,14 +388,20 @@ class PluginSourceReleaseTests(unittest.TestCase):
                     archives.rewrite_manifest_path(original, path, value),
                     error,
                 )
-            for label, mutated_bytes in archives.runtime_dependency_manifest_mutations(
-                original
-            ).items():
+            dependencies = ("repositories", 1, "runtime_dependencies")
+            for label, field, value in (
+                (
+                    "dependency-declaration",
+                    ("declaration", "declared_external_python_distributions"),
+                    ["requests"],
+                ),
+                ("qualification-binding", ("qualification_binding", "repository_commit"), "a" * 40),
+            ):
                 with self.subTest(label=label):
                     self._reject_archive(
                         fixture,
                         f"{label}-mutation",
-                        mutated_bytes,
+                        archives.rewrite_manifest_path(original, dependencies + field, value),
                         "dependency declaration or qualification binding",
                     )
 
@@ -515,18 +489,46 @@ class _Fixture:
     lock_path: Path
     policy: PluginSourceReleasePolicy
 
+    def validate(
+        self, path: Path, digest: str, *, lock: Path | None = None
+    ) -> PluginSourceArtifactIdentity:
+        return validate_plugin_source_artifact(
+            path,
+            expected_archive_sha256=digest,
+            compatibility_lock=self.lock_path if lock is None else lock,
+            policy=self.policy,
+        )
+
+
+def _template_root() -> Path:
+    directory = tempfile.TemporaryDirectory()
+    atexit.register(directory.cleanup)
+    return Path(directory.name).resolve(strict=True)
+
+
+def _commit_fixture(root: Path, message: str) -> str:
+    _git(root, "init", "--quiet")
+    _git(root, "config", "user.name", "Release Fixture")
+    _git(root, "config", "user.email", "release-fixture@example.invalid")
+    _git(root, "add", "--all")
+    _git(root, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
+    return _git(root, "rev-parse", "HEAD").stdout.strip()
+
 
 @cache
 def _source_template():
     """Only copy from this private tree. Every case gets its own files and Git objects."""
-    directory = tempfile.TemporaryDirectory()
-    atexit.register(directory.cleanup)
-    root = Path(directory.name).resolve(strict=True)
+    root = _template_root()
     repositories: dict[str, PluginSourceRepository] = {}
     for role in ROLE_NAMES:
         contract = ROLE_BY_NAME[role]
         repository_root = root / role
-        plugin_root = repository_root / contract.source_root
+        # Keep the fixture layout independent of the catalog being verified.
+        plugin_root = (
+            repository_root / "plugins/provider.computer.local_macos"
+            if role == "macos_computer_resource"
+            else repository_root
+        )
         plugin_root.mkdir(parents=True)
         manifest = {
             "id": contract.plugin_id,
@@ -554,20 +556,7 @@ def _source_template():
         )
         (repository_root / "README.md").write_text(f"# {role}\n", encoding="utf-8")
         (repository_root / ".gitignore").write_text(".cache/\n", encoding="utf-8")
-        _git(repository_root, "init", "--quiet")
-        _git(repository_root, "config", "user.name", "Release Fixture")
-        _git(repository_root, "config", "user.email", "release-fixture@example.invalid")
-        _git(repository_root, "add", "--all")
-        _git(
-            repository_root,
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "-m",
-            "fixture",
-        )
-        commit = _git(repository_root, "rev-parse", "HEAD").stdout.strip()
+        commit = _commit_fixture(repository_root, "fixture")
         repositories[role] = PluginSourceRepository(
             role=role,
             repository_id=contract.repository_id,
@@ -598,12 +587,14 @@ def _source_template():
     return root, tuple(repositories.values()), canonical_json_bytes(lock)
 
 
-def _fixture(root: Path) -> _Fixture:
+def _fixture(root: Path, *, template=_source_template) -> _Fixture:
     root = root.resolve(strict=True)
-    template, sources, lock_bytes = _source_template()
+    source_root, sources, lock_bytes = template()
     checkout = root / "repositories"
-    shutil.copytree(template, checkout, symlinks=True)
-    repositories = {r.role: replace(r, root=checkout / r.role) for r in sources}
+    shutil.copytree(source_root, checkout, symlinks=True)
+    repositories = {
+        r.role: replace(r, root=checkout / r.root.relative_to(source_root)) for r in sources
+    }
     license_path = root / "LICENSE"
     license_path.write_bytes(AGPL_3_ONLY_LICENSE.read_bytes())
     notice_path = root / "NOTICE"
@@ -623,13 +614,7 @@ def _fixture(root: Path) -> _Fixture:
         shared_notice=notice_path,
         policy=policy,
     )
-    return _Fixture(
-        root=root,
-        spec=spec,
-        repositories=repositories,
-        lock_path=lock_path,
-        policy=policy,
-    )
+    return _Fixture(root, spec, repositories, lock_path, policy)
 
 
 def _source_files(root: Path) -> tuple[CapturedFile, ...]:
