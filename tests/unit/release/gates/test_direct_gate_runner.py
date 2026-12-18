@@ -280,50 +280,22 @@ class DirectGateRunnerTests(unittest.TestCase):
                     gate_id=gate_id,
                     working_role=role,
                 )
-                artifacts = fixture.root / "artifacts"
-                artifacts.mkdir()
-                fixture.arguments["artifact_directory"] = artifacts
-                base_home = fixture.root / "base-home"
-                base_environment = {
-                    "HOME": str(base_home),
-                    "PATH": "/usr/bin:/bin",
-                    "PYTHONDONTWRITEBYTECODE": "1",
-                    "BRANESPACE_CORE_ROOT": "/ambient/core",
-                    "BRANESPACE_REPO": "/ambient/repository",
-                }
+                artifacts = fixture.add_artifacts(fixture.root / "artifacts")
                 installed_python = fixture.root / "artifact-python"
                 qualified = Mock(python=Path(sys.executable).absolute())
                 installed = Mock(python=installed_python)
                 materialized = fixture.root / f"materialized-{role}"
                 materialize = Mock(return_value=materialized)
-                repository_current = Mock()
-                checkout_current = Mock()
-                artifact_snapshot = Mock()
                 run = Mock()
 
                 with (
                     _patched_runner(fixture.snapshot, run_process=run),
-                    patch(
-                        "tools.release_gate_runner.gates.sanitized_environment",
-                        return_value=base_environment,
-                    ),
-                    patch(
-                        "tools.release_gate_runner.gates.require_repositories_current",
+                    fixture.patched_checkouts(materialize) as (
                         repository_current,
-                    ),
-                    patch(
-                        "tools.release_gate_runner.source_custody.require_repository_pin",
                         checkout_current,
                     ),
-                    patch(
-                        "tools.release_gate_runner.gates.materialize_pinned_checkout",
-                        materialize,
-                    ),
-                    patch(
-                        "tools.release_gate_runner.gates.inspect_core_artifacts",
-                        return_value=artifact_snapshot,
-                    ),
-                    patch("tools.release_gate_runner.gates.validate_core_artifacts_current"),
+                    patch.object(release_gates, "inspect_core_artifacts", return_value=Mock()),
+                    patch.object(release_gates, "validate_core_artifacts_current"),
                     patch(
                         "tools.release_gate_runner.gates.qualified_dev_environment",
                         return_value=nullcontext(qualified),
@@ -351,13 +323,13 @@ class DirectGateRunnerTests(unittest.TestCase):
                 process_environment = process_call.kwargs["environment"]
                 self.assertNotIn("BRANESPACE_CORE_ROOT", process_environment)
                 self.assertNotIn("BRANESPACE_REPO", process_environment)
-                self.assertEqual(process_environment["HOME"], str(base_home))
+                self.assertEqual(process_environment["HOME"], str(fixture.base_home))
                 materialize.assert_called_once_with(
                     fixture.arguments[repository_argument],
                     expected_commit=expected_pin,
                     role=role,
-                    workspace=base_home,
-                    environment=base_environment,
+                    workspace=fixture.base_home,
+                    environment=fixture.environment,
                 )
                 self.assertGreaterEqual(repository_current.call_count, 2)
                 for current_call in repository_current.call_args_list:
@@ -370,13 +342,13 @@ class DirectGateRunnerTests(unittest.TestCase):
                 for current_call in checkout_current.call_args_list:
                     self.assertEqual(current_call.args, (materialized,))
                     self.assertEqual(current_call.kwargs["expected"], expected_pin)
-                    self.assertEqual(current_call.kwargs["environment"], base_environment)
+                    self.assertEqual(current_call.kwargs["environment"], fixture.environment)
                 dev_environment.assert_called_once_with(fixture.wheelhouse)
                 artifact_environment.assert_called_once_with(
                     runtime_pin=PIN,
                     dependency_wheelhouse=fixture.wheelhouse,
                     artifact_directory=artifacts,
-                    root=base_home,
+                    root=fixture.base_home,
                     qualified=qualified,
                 )
                 installed.require_current.assert_called()
@@ -475,9 +447,7 @@ class DirectGateRunnerTests(unittest.TestCase):
     def test_artifact_consumer_is_lock_bound_through_evidence_publication(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RunnerFixture(Path(temporary), gate_id=ARTIFACT_GATE_ID)
-            artifacts = fixture.root / "artifacts"
-            artifacts.mkdir()
-            fixture.arguments["artifact_directory"] = artifacts
+            artifacts = fixture.add_artifacts(fixture.root / "artifacts")
             artifact_snapshot = Mock()
             current = Mock()
             with (
@@ -509,9 +479,7 @@ class DirectGateRunnerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RunnerFixture(Path(temporary), gate_id=ARTIFACT_GATE_ID)
-            artifacts = fixture.root / "artifacts"
-            artifacts.mkdir()
-            fixture.arguments["artifact_directory"] = artifacts
+            fixture.add_artifacts(fixture.root / "artifacts")
             run = Mock()
             with (
                 _patched_runner(fixture.snapshot, run_process=run),
@@ -526,9 +494,7 @@ class DirectGateRunnerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _RunnerFixture(Path(temporary), gate_id=ARTIFACT_GATE_ID)
-            artifacts = fixture.root / "artifacts"
-            artifacts.mkdir()
-            fixture.arguments["artifact_directory"] = artifacts
+            fixture.add_artifacts(fixture.root / "artifacts")
             pending = fixture.evidence / pending_name_for(ARTIFACT_GATE_ID)
             pending.write_bytes(_evidence_contents(fixture.snapshot, gate_id=ARTIFACT_GATE_ID))
             os.chmod(pending, 0o600)

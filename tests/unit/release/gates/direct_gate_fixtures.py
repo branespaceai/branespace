@@ -3,20 +3,16 @@
 from __future__ import annotations
 
 import sys
-from contextlib import ExitStack
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from tools.compatibility.compatibility_lock import canonical_json_bytes
 from tools.release_gate_runner import gates as release_gates
-from tools.release_gate_runner.coordinates import (
-    InputSnapshot,
-    digest,
-)
-from tools.release_gate_runner.publication import (
-    direct_evidence_bytes,
-)
+from tools.release_gate_runner import source_custody
+from tools.release_gate_runner.coordinates import InputSnapshot, digest
+from tools.release_gate_runner.publication import direct_evidence_bytes
 from tools.release_support.identity import DEV_LOCK_SHA256
 
 PIN = "a" * 40
@@ -49,6 +45,7 @@ class _RunnerFixture:
         *,
         gate_id: str,
         working_role: str = "core_runtime",
+        command_template: str | None = None,
     ) -> None:
         self.root = root.resolve()
         self.evidence = self.root / "evidence"
@@ -73,7 +70,9 @@ class _RunnerFixture:
         ]
         for repository in repositories:
             repository.mkdir()
-        self.snapshot = _snapshot(gate_id, working_role=working_role)
+        self.snapshot = _snapshot(
+            gate_id, working_role=working_role, command_template=command_template
+        )
         self.arguments: dict[str, object] = {
             "gate_id": gate_id,
             "compatibility_lock": self.lock,
@@ -91,6 +90,39 @@ class _RunnerFixture:
             "macos_computer_repository": repositories[5],
             "spatial_local_lexical_repository": repositories[6],
         }
+        self.base_home = self.root / "base-home"
+        self.environment = {
+            "HOME": str(self.base_home),
+            "PATH": "/usr/bin:/bin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "BRANESPACE_CORE_ROOT": "/ambient/core",
+            "BRANESPACE_REPO": "/ambient/repository",
+        }
+
+    def add_artifacts(self, directory: Path, *, mode: int = 0o777) -> Path:
+        directory.mkdir(mode=mode)
+        self.arguments["artifact_directory"] = directory
+        return directory
+
+    @contextmanager
+    def patched_checkouts(self, materialize: Mock):
+        repositories, checkouts = Mock(), Mock()
+        with (
+            patch.object(release_gates, "sanitized_environment", return_value=self.environment),
+            patch.object(release_gates, "require_repositories_current", repositories),
+            patch.object(source_custody, "require_repository_pin", checkouts),
+            patch.object(release_gates, "materialize_pinned_checkout", materialize),
+        ):
+            yield repositories, checkouts
+
+    def checkout_call(self, source: object, role: str, pin: str):
+        return call(
+            source,
+            expected_commit=pin,
+            role=role,
+            workspace=self.base_home,
+            environment=self.environment,
+        )
 
 
 class _FakeProcess:
@@ -101,48 +133,47 @@ class _FakeProcess:
         return 0
 
 
+@contextmanager
 def _patched_runner(
     snapshot: InputSnapshot,
     *,
     run_process: object,
     snapshots: list[InputSnapshot] | None = None,
-) -> ExitStack:
-    stack = ExitStack()
-    stack.enter_context(patch.object(release_gates, "require_isolated_release_interpreter"))
-    stack.enter_context(patch("tools.release_gate_runner.gates.inspect_locked_wheelhouse"))
-    stack.enter_context(patch("tools.release_gate_runner.gates._require_distinct_input_roots"))
-    stack.enter_context(
-        patch(
-            "tools.release_gate_runner.gates.load_input_snapshot",
-            side_effect=snapshots,
-            return_value=snapshot,
-        )
-    )
-    stack.enter_context(
-        patch(
-            "tools.release_gate_runner.gates.authenticate_python",
+):
+    with (
+        patch.object(release_gates, "require_isolated_release_interpreter"),
+        patch.object(release_gates, "inspect_locked_wheelhouse"),
+        patch.object(release_gates, "_require_distinct_input_roots"),
+        patch.object(
+            release_gates, "load_input_snapshot", side_effect=snapshots, return_value=snapshot
+        ),
+        patch.object(
+            release_gates,
+            "authenticate_python",
             side_effect=lambda path, **kwargs: Path(path).absolute(),
-        )
-    )
-    stack.enter_context(patch("tools.release_gate_runner.gates.require_repositories_current"))
-    stack.enter_context(patch("tools.release_gate_runner.source_custody.require_repository_pin"))
-    stack.enter_context(
-        patch(
-            "tools.release_gate_runner.gates.materialize_pinned_checkout",
+        ),
+        patch.object(release_gates, "require_repositories_current"),
+        patch.object(source_custody, "require_repository_pin"),
+        patch.object(
+            release_gates,
+            "materialize_pinned_checkout",
             side_effect=lambda source, **kwargs: source,
-        )
-    )
-    stack.enter_context(patch("tools.release_gate_runner.gates.run_gate_process", run_process))
-    return stack
+        ),
+        patch.object(release_gates, "run_gate_process", run_process),
+    ):
+        yield
 
 
 def _snapshot(
     gate_id: str,
     *,
     working_role: str = "core_runtime",
+    command_template: str | None = None,
 ) -> InputSnapshot:
     lock = _lock_fixture()
     procedures = _procedures_fixture(gate_id, working_role=working_role)
+    if command_template is not None:
+        procedures["procedures"][gate_id]["command_template"] = command_template
     procedure_bytes = canonical_json_bytes(procedures)
     lock["operator_documents"]["acceptance_procedure_registry"]["sha256"] = digest(procedure_bytes)
     lock_bytes = canonical_json_bytes(lock)

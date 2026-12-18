@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from tests.unit.release.gates.direct_gate_fixtures import (
     OTHER_PINS,
@@ -19,7 +19,8 @@ from tests.unit.release.gates.direct_gate_fixtures import (
 )
 from tools.compatibility.compatibility_lock import canonical_json_bytes
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_gate_runner.coordinates import InputSnapshot, digest
+from tools.release_gate_runner import gates, source_custody
+from tools.release_gate_runner.coordinates import InputSnapshot
 from tools.release_gate_runner.gates import run_direct_acceptance_gate
 from tools.release_gate_runner.publication import pending_name_for, target_name_for
 from tools.release_support import external_tests
@@ -156,65 +157,35 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
 
+    def assert_checkout_pins(self, checkouts, expected_pins, environment):
+        self.assertGreaterEqual(checkouts.call_count, 9)
+        for checkout in checkouts.call_args_list:
+            self.assertEqual(checkout.kwargs["expected"], expected_pins[checkout.args[0]])
+            self.assertEqual(checkout.kwargs["environment"], environment)
+
     def test_plugin_boundaries_pin_three_roles_and_use_installed_core_wrapper(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _plugin_boundary_fixture(Path(temporary))
-            base_home = fixture.root / "base-home"
-            base_environment = {
-                "HOME": str(base_home),
-                "PATH": "/usr/bin:/bin",
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "BRANESPACE_CORE_ROOT": "/ambient/core",
-                "BRANESPACE_REPO": "/ambient/repository",
-                "PYTHONHOME": "/ambient/python-home",
-                "PYTHONPATH": "/ambient/python-path",
-            }
+            fixture.environment.update(
+                PYTHONHOME="/ambient/python-home", PYTHONPATH="/ambient/python-path"
+            )
             installed = Mock(python=fixture.root / "artifact-python")
-            materialized = {
-                "core_runtime": fixture.root / "materialized-core",
-                "public_text_link_filter": fixture.root / "materialized-public-text",
-                "spatial_local_lexical": fixture.root / "materialized-spatial",
-            }
-            repository_current = Mock()
-            checkout_current = Mock()
+            materialized = _plugin_checkouts(fixture.root)
+            materialize = _materializer(materialized)
             run = Mock()
 
             @contextmanager
             def installed_context(**_kwargs: object):
                 yield installed
 
-            patches = _installed_runner_patches(
-                fixture,
-                installed_context=installed_context,
-                run_process=run,
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.sanitized_environment",
-                    return_value=base_environment,
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.require_repositories_current",
-                    repository_current,
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.source_custody.require_repository_pin",
-                    checkout_current,
-                )
-            )
-            materialize = patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
-                    side_effect=lambda _source, *, role, **_kwargs: materialized[role],
-                )
-            )
-            with patches:
+            with (
+                _installed_runner_patches(
+                    fixture, installed_context=installed_context, run_process=run
+                ),
+                fixture.patched_checkouts(materialize) as (repository_current, checkout_current),
+            ):
                 run_direct_acceptance_gate(**fixture.arguments)
 
             run.assert_called_once()
@@ -258,26 +229,18 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             self.assertEqual(
                 materialize.call_args_list,
                 [
-                    call(
-                        REPOSITORY_ROOT.resolve(strict=True),
-                        expected_commit=PIN,
-                        role="core_runtime",
-                        workspace=base_home,
-                        environment=base_environment,
+                    fixture.checkout_call(
+                        REPOSITORY_ROOT.resolve(strict=True), "core_runtime", PIN
                     ),
-                    call(
+                    fixture.checkout_call(
                         fixture.arguments["public_text_link_filter_repository"],
-                        expected_commit=OTHER_PINS[2],
-                        role="public_text_link_filter",
-                        workspace=base_home,
-                        environment=base_environment,
+                        "public_text_link_filter",
+                        OTHER_PINS[2],
                     ),
-                    call(
+                    fixture.checkout_call(
                         fixture.arguments["spatial_local_lexical_repository"],
-                        expected_commit=OTHER_PINS[6],
-                        role="spatial_local_lexical",
-                        workspace=base_home,
-                        environment=base_environment,
+                        "spatial_local_lexical",
+                        OTHER_PINS[6],
                     ),
                 ],
             )
@@ -296,14 +259,9 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
                 materialized["public_text_link_filter"]: OTHER_PINS[2],
                 materialized["spatial_local_lexical"]: OTHER_PINS[6],
             }
-            self.assertGreaterEqual(checkout_current.call_count, 9)
-            for current_call in checkout_current.call_args_list:
-                repository = current_call.args[0]
-                self.assertEqual(
-                    current_call.kwargs["expected"],
-                    expected_execution_pins[repository],
-                )
-                self.assertEqual(current_call.kwargs["environment"], base_environment)
+            self.assert_checkout_pins(
+                checkout_current, expected_execution_pins, fixture.environment
+            )
             installed.require_current.assert_called()
 
     def test_plugin_boundaries_reject_invalid_external_pin_and_remove_private_home(
@@ -331,19 +289,13 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
 
             run = Mock()
             installed_context = Mock()
-            patches = _installed_runner_patches(
-                fixture,
-                installed_context=installed_context,
-                run_process=run,
-            )
-            materialize_mock = patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
-                    side_effect=materialize,
-                )
-            )
             with (
-                patches,
+                _installed_runner_patches(
+                    fixture, installed_context=installed_context, run_process=run
+                ),
+                patch.object(
+                    gates, "materialize_pinned_checkout", side_effect=materialize
+                ) as materialize_mock,
                 self.assertRaisesRegex(
                     ReleaseValidationError, "source commit must be lowercase 40-hex"
                 ),
@@ -365,11 +317,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             installed = Mock(python=fixture.root / "artifact-python")
             active = False
             run = Mock()
-            materialized = {
-                "core_runtime": fixture.root / "materialized-core",
-                "public_text_link_filter": fixture.root / "materialized-public-text",
-                "spatial_local_lexical": fixture.root / "materialized-spatial",
-            }
+            materialized = _plugin_checkouts(fixture.root)
 
             @contextmanager
             def installed_context(**_kwargs: object):
@@ -390,25 +338,14 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
                 if run.called and repository == materialized["spatial_local_lexical"]:
                     raise ReleaseValidationError("materialized plugin checkout changed")
 
-            patches = _installed_runner_patches(
-                fixture,
-                installed_context=installed_context,
-                run_process=run,
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
-                    side_effect=lambda _source, *, role, **_kwargs: materialized[role],
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.source_custody.require_repository_pin",
-                    side_effect=require_checkout_current,
-                )
-            )
             with (
-                patches,
+                _installed_runner_patches(
+                    fixture, installed_context=installed_context, run_process=run
+                ),
+                patch.object(gates, "materialize_pinned_checkout", _materializer(materialized)),
+                patch.object(
+                    source_custody, "require_repository_pin", side_effect=require_checkout_current
+                ),
                 self.assertRaisesRegex(ReleaseValidationError, "plugin checkout changed"),
             ):
                 run_direct_acceptance_gate(**fixture.arguments)
@@ -420,63 +357,22 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
     def test_agentic_engine_uses_private_materialized_provider_roots(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             fixture = _agentic_engine_fixture(Path(temporary))
-            base_home = fixture.root / "base-home"
-            base_environment = {
-                "HOME": str(base_home),
-                "PATH": "/usr/bin:/bin",
-                "PYTHONDONTWRITEBYTECODE": "1",
-                "BRANESPACE_CORE_ROOT": "/ambient/core",
-                "BRANESPACE_REPO": "/ambient/repository",
-            }
             materialized = {
                 "agentic_engine": fixture.root / "materialized-agentic",
                 "openai_provider": fixture.root / "materialized-openai",
                 "ollama_provider": fixture.root / "materialized-ollama",
             }
-            repository_current = Mock()
-            checkout_current = Mock()
+            materialize = _materializer(materialized)
             run = Mock()
-            patches = _patched_runner(fixture.snapshot, run_process=run)
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.sanitized_environment",
-                    return_value=base_environment,
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.require_repositories_current",
-                    repository_current,
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.source_custody.require_repository_pin",
-                    checkout_current,
-                )
-            )
-            materialize = patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
-                    side_effect=lambda _source, *, role, **_kwargs: materialized[role],
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.inspect_core_artifacts",
-                    return_value=Mock(),
-                )
-            )
-            patches.enter_context(
-                patch("tools.release_gate_runner.gates.validate_core_artifacts_current")
-            )
-            patches.enter_context(
-                patch(
-                    "tools.release_gate_runner.gates.request_loopback_json",
-                    return_value=Mock(value={"models": []}),
-                )
-            )
-            with patches:
+            with (
+                _patched_runner(fixture.snapshot, run_process=run),
+                fixture.patched_checkouts(materialize) as (repository_current, checkout_current),
+                patch.object(gates, "inspect_core_artifacts", return_value=Mock()),
+                patch.object(gates, "validate_core_artifacts_current"),
+                patch.object(
+                    gates, "request_loopback_json", return_value=Mock(value={"models": []})
+                ),
+            ):
                 run_direct_acceptance_gate(**fixture.arguments)
 
             run.assert_called_once()
@@ -513,26 +409,20 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             self.assertEqual(
                 materialize.call_args_list,
                 [
-                    call(
+                    fixture.checkout_call(
                         fixture.arguments["agentic_engine_repository"],
-                        expected_commit=OTHER_PINS[3],
-                        role="agentic_engine",
-                        workspace=base_home,
-                        environment=base_environment,
+                        "agentic_engine",
+                        OTHER_PINS[3],
                     ),
-                    call(
+                    fixture.checkout_call(
                         fixture.arguments["openai_provider_repository"],
-                        expected_commit=OTHER_PINS[1],
-                        role="openai_provider",
-                        workspace=base_home,
-                        environment=base_environment,
+                        "openai_provider",
+                        OTHER_PINS[1],
                     ),
-                    call(
+                    fixture.checkout_call(
                         fixture.arguments["ollama_provider_repository"],
-                        expected_commit=OTHER_PINS[0],
-                        role="ollama_provider",
-                        workspace=base_home,
-                        environment=base_environment,
+                        "ollama_provider",
+                        OTHER_PINS[0],
                     ),
                 ],
             )
@@ -551,14 +441,9 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
                 materialized["openai_provider"]: OTHER_PINS[1],
                 materialized["ollama_provider"]: OTHER_PINS[0],
             }
-            self.assertGreaterEqual(checkout_current.call_count, 9)
-            for current_call in checkout_current.call_args_list:
-                repository = current_call.args[0]
-                self.assertEqual(
-                    current_call.kwargs["expected"],
-                    expected_execution_pins[repository],
-                )
-                self.assertEqual(current_call.kwargs["environment"], base_environment)
+            self.assert_checkout_pins(
+                checkout_current, expected_execution_pins, fixture.environment
+            )
 
 
 class PluginBoundaryReleaseWrapperTests(unittest.TestCase):
@@ -609,6 +494,7 @@ class PluginBoundaryReleaseWrapperTests(unittest.TestCase):
             )
 
         self.assertEqual(validate.call_count, 8)
+        verifier = (sys.executable, "-I", "-B", "scripts/verify.py", "--installed-core")
         self.assertEqual(
             [item.args[0] for item in run.call_args_list],
             [
@@ -624,20 +510,8 @@ class PluginBoundaryReleaseWrapperTests(unittest.TestCase):
                     ".",
                     "-v",
                 ),
-                (
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
-                    "--installed-core",
-                ),
-                (
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
-                    "--installed-core",
-                ),
+                verifier,
+                verifier,
             ],
         )
         self.assertEqual(
@@ -714,46 +588,25 @@ class PluginBoundaryReleaseWrapperTests(unittest.TestCase):
 
 
 def _installed_fixture(root: Path) -> _RunnerFixture:
-    fixture = _RunnerFixture(root, gate_id=GATE_ID)
-    procedures = copy.deepcopy(fixture.snapshot.procedures)
-    procedure = procedures["procedures"][GATE_ID]
-    procedure["command_template"] = "{installed_python} -B -c pass"
-    procedure_bytes = canonical_json_bytes(procedures)
-    lock = copy.deepcopy(fixture.snapshot.lock)
-    lock["operator_documents"]["acceptance_procedure_registry"]["sha256"] = digest(procedure_bytes)
-    fixture.snapshot = InputSnapshot(
-        lock,
-        canonical_json_bytes(lock),
-        procedures,
-        procedure_bytes,
+    fixture = _RunnerFixture(
+        root, gate_id=GATE_ID, command_template="{installed_python} -B -c pass"
     )
-    artifacts = fixture.root / "artifacts"
-    artifacts.mkdir(mode=0o700)
-    fixture.arguments["artifact_directory"] = artifacts
+    fixture.add_artifacts(fixture.root / "artifacts", mode=0o700)
     return fixture
 
 
 def _plugin_boundary_fixture(root: Path) -> _RunnerFixture:
-    fixture = _RunnerFixture(root, gate_id="plugin_boundaries")
-    procedures = copy.deepcopy(fixture.snapshot.procedures)
-    procedures["procedures"]["plugin_boundaries"]["command_template"] = (
-        "{installed_python} -I -S -B tools/core_release/release.py plugin-boundary-tests "
-        "--runtime-pin {runtime_pin} "
-        "--public-text-link-filter-repository {public_text_link_filter_repository} "
-        "--spatial-local-lexical-repository {spatial_local_lexical_repository}"
+    fixture = _RunnerFixture(
+        root,
+        gate_id="plugin_boundaries",
+        command_template=(
+            "{installed_python} -I -S -B tools/core_release/release.py plugin-boundary-tests "
+            "--runtime-pin {runtime_pin} "
+            "--public-text-link-filter-repository {public_text_link_filter_repository} "
+            "--spatial-local-lexical-repository {spatial_local_lexical_repository}"
+        ),
     )
-    procedure_bytes = canonical_json_bytes(procedures)
-    lock = copy.deepcopy(fixture.snapshot.lock)
-    lock["operator_documents"]["acceptance_procedure_registry"]["sha256"] = digest(procedure_bytes)
-    fixture.snapshot = InputSnapshot(
-        lock,
-        canonical_json_bytes(lock),
-        procedures,
-        procedure_bytes,
-    )
-    artifacts = root / "artifacts"
-    artifacts.mkdir(mode=0o700)
-    fixture.arguments["artifact_directory"] = artifacts
+    fixture.add_artifacts(root / "artifacts", mode=0o700)
     return fixture
 
 
@@ -762,31 +615,32 @@ def _agentic_engine_fixture(root: Path) -> _RunnerFixture:
         root,
         gate_id="agentic_engine_test_suite",
         working_role="agentic_engine",
+        command_template=(
+            "{runtime_python} -I -S -B {release_tool} agentic-engine-tests "
+            "--runtime-pin {runtime_pin} "
+            "--openai-provider-repository {openai_provider_repository} "
+            "--ollama-provider-repository {ollama_provider_repository} "
+            "--dependency-wheelhouse {dependency_wheelhouse} "
+            "--artifact-dir {artifact_directory}"
+        ),
     )
-    procedures = copy.deepcopy(fixture.snapshot.procedures)
-    procedures["procedures"]["agentic_engine_test_suite"]["command_template"] = (
-        "{runtime_python} -I -S -B {release_tool} agentic-engine-tests "
-        "--runtime-pin {runtime_pin} "
-        "--openai-provider-repository {openai_provider_repository} "
-        "--ollama-provider-repository {ollama_provider_repository} "
-        "--dependency-wheelhouse {dependency_wheelhouse} "
-        "--artifact-dir {artifact_directory}"
-    )
-    procedure_bytes = canonical_json_bytes(procedures)
-    lock = copy.deepcopy(fixture.snapshot.lock)
-    lock["operator_documents"]["acceptance_procedure_registry"]["sha256"] = digest(procedure_bytes)
-    fixture.snapshot = InputSnapshot(
-        lock,
-        canonical_json_bytes(lock),
-        procedures,
-        procedure_bytes,
-    )
-    artifacts = fixture.root / "artifacts"
-    artifacts.mkdir(mode=0o700)
-    fixture.arguments["artifact_directory"] = artifacts
+    fixture.add_artifacts(fixture.root / "artifacts", mode=0o700)
     return fixture
 
 
+def _plugin_checkouts(root: Path) -> dict[str, Path]:
+    return {
+        "core_runtime": root / "materialized-core",
+        "public_text_link_filter": root / "materialized-public-text",
+        "spatial_local_lexical": root / "materialized-spatial",
+    }
+
+
+def _materializer(paths: dict[str, Path]) -> MagicMock:
+    return MagicMock(side_effect=lambda _source, *, role, **_kwargs: paths[role])
+
+
+@contextmanager
 def _installed_runner_patches(
     fixture: _RunnerFixture,
     *,
@@ -794,27 +648,14 @@ def _installed_runner_patches(
     run_process: object,
 ):
     authority = Mock(python=Path(sys.executable).absolute())
-    stack = _patched_runner(fixture.snapshot, run_process=run_process)
-    stack.enter_context(
-        patch(
-            "tools.release_gate_runner.gates.inspect_core_artifacts",
-            return_value=Mock(),
-        )
-    )
-    stack.enter_context(patch("tools.release_gate_runner.gates.validate_core_artifacts_current"))
-    stack.enter_context(
-        patch(
-            "tools.release_gate_runner.gates.qualified_dev_environment",
-            return_value=_yield_once(authority),
-        )
-    )
-    stack.enter_context(
-        patch(
-            "tools.release_gate_runner.gates.qualified_artifact_dev_environment",
-            side_effect=installed_context,
-        )
-    )
-    return stack
+    with (
+        _patched_runner(fixture.snapshot, run_process=run_process),
+        patch.object(gates, "inspect_core_artifacts", return_value=Mock()),
+        patch.object(gates, "validate_core_artifacts_current"),
+        patch.object(gates, "qualified_dev_environment", return_value=_yield_once(authority)),
+        patch.object(gates, "qualified_artifact_dev_environment", side_effect=installed_context),
+    ):
+        yield
 
 
 @contextmanager
