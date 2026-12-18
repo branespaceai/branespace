@@ -448,6 +448,27 @@ class ReleaseToolTests(unittest.TestCase):
 
             self.assertEqual(first.read_bytes(), second.read_bytes())
 
+    def test_sdist_rejects_duplicates_before_reporting_mismatches_in_source_order(self) -> None:
+        prefix = f"branespace-{identity.CORE_VERSION}"
+        egg = f"{prefix}/branespace.egg-info"
+        sources = {"z.py": b"first", "a.py": b"second"}
+        names = {f"{prefix}/{name}" for name in (*sources, *identity.SDIST_ROOT_GENERATED_FILES)}
+        names.update(f"{egg}/{name}" for name in identity.SDIST_EGG_INFO_FILES)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / f"{prefix}.tar.gz"
+            for duplicate, error in ((False, "differs at .*/z.py"), (True, "duplicate paths")):
+                with tarfile.open(path, "w:gz") as archive:
+                    for directory in (prefix, egg):
+                        member = tarfile.TarInfo(directory)
+                        member.type = tarfile.DIRTYPE
+                        archive.addfile(member)
+                    for name in sorted(names):
+                        archive.addfile(tarfile.TarInfo(name))
+                    if duplicate:
+                        archive.addfile(tarfile.TarInfo(f"{prefix}/a.py"))
+                with self.assertRaisesRegex(release.ReleaseValidationError, error):
+                    archives.validate_raw_sdist(path, source_payloads=sources)
+
     def test_archive_member_contract_rejects_any_unexpected_payload(self) -> None:
         archives._require_exact_archive_members(
             ("branespace/__init__.py", "dist-info/METADATA"),

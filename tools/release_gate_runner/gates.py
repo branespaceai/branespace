@@ -321,8 +321,14 @@ def _run_with_custody(
         procedures=initial.procedures,
     )
 
-    def require_recovery_current(allowed_final_names: frozenset[str]) -> None:
+    execution_repositories: tuple[tuple[Path, str], ...] = ()
+    installed_environment = None
+    web_shell_outputs = None
+
+    def require_current(allowed_final_names: frozenset[str]) -> None:
         diagnostics.require_current()
+        if installed_environment is not None:
+            installed_environment.require_current()
         _require_inputs_current(
             root,
             directory_descriptor,
@@ -334,6 +340,7 @@ def _run_with_custody(
             pinned_roles=pinned_roles,
             environment=environment,
             final_inventory=final_inventory,
+            execution_repositories=execution_repositories,
             artifact_snapshot=artifact_snapshot,
             web_shell_inputs=web_shell_inputs,
         )
@@ -345,6 +352,8 @@ def _run_with_custody(
             dependency_lock_bytes=dependency_lock_bytes,
             wheelhouse_snapshot=wheelhouse_snapshot,
         )
+        if web_shell_outputs is not None:
+            web_shell_outputs.require_current()
 
     recovered = recover_existing_record(
         root,
@@ -353,32 +362,10 @@ def _run_with_custody(
         lock=initial.lock,
         procedures=initial.procedures,
         final_inventory=final_inventory,
-        require_current=require_recovery_current,
+        require_current=require_current,
     )
     if recovered is not None:
-        diagnostics.require_current()
-        _require_inputs_current(
-            root,
-            directory_descriptor,
-            allowed_final_names=frozenset({target_name_for(gate_id)}),
-            lock_path=lock_path,
-            initial=initial,
-            roles=roles,
-            runtime_pin=runtime_pin,
-            pinned_roles=pinned_roles,
-            environment=environment,
-            final_inventory=final_inventory,
-            artifact_snapshot=artifact_snapshot,
-            web_shell_inputs=web_shell_inputs,
-        )
-        _require_python_current(
-            runtime_executable,
-            lock=initial.lock,
-            environment=environment,
-            dependency_wheelhouse=dependency_wheelhouse,
-            dependency_lock_bytes=dependency_lock_bytes,
-            wheelhouse_snapshot=wheelhouse_snapshot,
-        )
+        require_current(frozenset({target_name_for(gate_id)}))
         return recovered
     if final_inventory is not None:
         final_inventory = load_final_inventory(
@@ -386,7 +373,6 @@ def _run_with_custody(
             lock=initial.lock,
             procedures=initial.procedures,
         )
-    execution_repositories: tuple[tuple[Path, str], ...] = ()
     execution_roles = roles
     if gate_id != FINAL_GATE_ID:
         if tier_fixture is not None:
@@ -451,7 +437,6 @@ def _run_with_custody(
         elif gate_id == WEB_SHELL_GATE_ID:
             execution_roles = web_shell_materialized_roles(roles, materialized)
     with ExitStack() as installed_stack:
-        installed_environment = None
         installed_executable: Path | None = None
         if requires_installed_core:
             if artifact_directory is None:
@@ -520,32 +505,7 @@ def _run_with_custody(
             diagnostics=diagnostics,
         )
         completed_at_utc = _utc_now()
-        diagnostics.require_current()
-        if installed_environment is not None:
-            installed_environment.require_current()
-        _require_inputs_current(
-            root,
-            directory_descriptor,
-            allowed_final_names=frozenset(),
-            lock_path=lock_path,
-            initial=initial,
-            roles=roles,
-            runtime_pin=runtime_pin,
-            pinned_roles=pinned_roles,
-            environment=environment,
-            final_inventory=final_inventory,
-            execution_repositories=execution_repositories,
-            artifact_snapshot=artifact_snapshot,
-            web_shell_inputs=web_shell_inputs,
-        )
-        _require_python_current(
-            runtime_executable,
-            lock=initial.lock,
-            environment=environment,
-            dependency_wheelhouse=dependency_wheelhouse,
-            dependency_lock_bytes=dependency_lock_bytes,
-            wheelhouse_snapshot=wheelhouse_snapshot,
-        )
+        require_current(frozenset())
         web_shell_outputs = (
             web_shell_child.capture_outputs(
                 lock=initial.lock,
@@ -570,36 +530,6 @@ def _run_with_custody(
             procedures=initial.procedures,
             final_inventory=final_inventory,
         )
-
-    def require_current(allowed_final_names: frozenset[str]) -> None:
-        diagnostics.require_current()
-        if installed_environment is not None:
-            installed_environment.require_current()
-        _require_inputs_current(
-            root,
-            directory_descriptor,
-            allowed_final_names=allowed_final_names,
-            lock_path=lock_path,
-            initial=initial,
-            roles=roles,
-            runtime_pin=runtime_pin,
-            pinned_roles=pinned_roles,
-            environment=environment,
-            final_inventory=final_inventory,
-            execution_repositories=execution_repositories,
-            artifact_snapshot=artifact_snapshot,
-            web_shell_inputs=web_shell_inputs,
-        )
-        _require_python_current(
-            runtime_executable,
-            lock=initial.lock,
-            environment=environment,
-            dependency_wheelhouse=dependency_wheelhouse,
-            dependency_lock_bytes=dependency_lock_bytes,
-            wheelhouse_snapshot=wheelhouse_snapshot,
-        )
-        if web_shell_outputs is not None:
-            web_shell_outputs.require_current()
 
     require_current(frozenset())
     return publish_record(

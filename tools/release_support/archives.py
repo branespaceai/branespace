@@ -153,24 +153,19 @@ def _validate_sdist(
         raise ReleaseValidationError(f"unexpected sdist filename: {path.name}")
     prefix = f"branespace-{CORE_VERSION}"
     source_files = release_source_payloads() if source_payloads is None else source_payloads
-    source_members = {f"{prefix}/{name}": source for name, source in source_files.items()}
+    unmatched = {f"{prefix}/{name}": source for name, source in source_files.items()}
     egg_info = f"{prefix}/branespace.egg-info"
-    expected_files = (
-        set(source_members)
-        | {f"{prefix}/{name}" for name in SDIST_ROOT_GENERATED_FILES}
-        | {f"{egg_info}/{name}" for name in SDIST_EGG_INFO_FILES}
-    )
+    generated_names = {f"{prefix}/{name}" for name in SDIST_ROOT_GENERATED_FILES} | {
+        f"{egg_info}/{name}" for name in SDIST_EGG_INFO_FILES
+    }
+    expected_files = unmatched.keys() | generated_names
     expected_directories = _sdist_parent_directories(expected_files, root=prefix)
     expected_members = expected_files | expected_directories
     with tarfile.open(path, mode="r:gz") as archive:
         members = archive.getmembers()
         names = tuple(member.name for member in members)
         _validate_archive_names(names, archive_name=path.name)
-        _require_exact_archive_members(
-            names,
-            expected=expected_members,
-            archive_name=path.name,
-        )
+        _require_exact_archive_members(names, expected=expected_members, archive_name=path.name)
         for member in members:
             if member.name in expected_files and not member.isfile():
                 raise ReleaseValidationError(f"sdist contains an unsafe member: {member.name}")
@@ -188,43 +183,45 @@ def _validate_sdist(
                     member.uname,
                     member.gname,
                 )
-                expected_metadata = (
-                    expected_mode,
-                    SOURCE_DATE_EPOCH,
-                    0,
-                    0,
-                    "",
-                    "",
-                )
-                if metadata != expected_metadata:
+                if metadata != (expected_mode, SOURCE_DATE_EPOCH, 0, 0, "", ""):
                     raise ReleaseValidationError(
                         f"sdist member metadata is not normalized: {member.name}"
                     )
-        _validate_tar_source_payload(
-            archive,
-            expected_sources=source_members,
-            archive_name=path.name,
-        )
+
+        # Read in archive order to avoid repeated gzip seeks. Keep the source
+        # order for diagnostics and only retain generated metadata.
+        generated = {}
+        for member in members:
+            if member.isdir():
+                continue
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise ReleaseValidationError(f"cannot read sdist member: {member.name}")
+            with stream:
+                contents = stream.read()
+            if member.name in generated_names:
+                generated[member.name] = contents
+            if unmatched.get(member.name) == contents:
+                del unmatched[member.name]
+        if unmatched:
+            name = next(iter(unmatched))
+            raise ReleaseValidationError(f"{path.name} source payload differs at {name}")
         _reject_excluded_package_payload(names, prefix=f"{prefix}/", archive_name=path.name)
-        root_metadata = _read_tar_member(archive, f"{prefix}/PKG-INFO")
-        egg_metadata = _read_tar_member(archive, f"{egg_info}/PKG-INFO")
-        if root_metadata != egg_metadata:
+        root_metadata = generated[f"{prefix}/PKG-INFO"]
+        if root_metadata != generated[f"{egg_info}/PKG-INFO"]:
             raise ReleaseValidationError("sdist PKG-INFO copies differ")
         _validate_distribution_metadata(root_metadata, context="sdist")
-        _validate_entry_points(
-            _read_tar_member(archive, f"{egg_info}/entry_points.txt"),
-            context="sdist",
-        )
-        if _read_tar_member(archive, f"{egg_info}/top_level.txt") != b"branespace\n":
+        _validate_entry_points(generated[f"{egg_info}/entry_points.txt"], context="sdist")
+        if generated[f"{egg_info}/top_level.txt"] != b"branespace\n":
             raise ReleaseValidationError("sdist top_level.txt is invalid")
-        if _read_tar_member(archive, f"{egg_info}/dependency_links.txt") != b"\n":
+        if generated[f"{egg_info}/dependency_links.txt"] != b"\n":
             raise ReleaseValidationError("sdist dependency_links.txt is invalid")
-        if _read_tar_member(archive, f"{egg_info}/requires.txt") != EXPECTED_SDIST_REQUIRES:
+        if generated[f"{egg_info}/requires.txt"] != EXPECTED_SDIST_REQUIRES:
             raise ReleaseValidationError("sdist requires.txt is invalid")
-        if _read_tar_member(archive, f"{prefix}/setup.cfg") != EXPECTED_SDIST_SETUP_CFG:
+        if generated[f"{prefix}/setup.cfg"] != EXPECTED_SDIST_SETUP_CFG:
             raise ReleaseValidationError("sdist setup.cfg is invalid")
         _validate_sdist_sources_manifest(
-            _read_tar_member(archive, f"{egg_info}/SOURCES.txt"),
+            generated[f"{egg_info}/SOURCES.txt"],
             expected_sources=set(source_files)
             | {f"branespace.egg-info/{name}" for name in SDIST_EGG_INFO_FILES},
         )
@@ -255,17 +252,6 @@ def _validate_zip_source_payload(
 ) -> None:
     for name, expected in expected_sources.items():
         if archive.read(name) != expected:
-            raise ReleaseValidationError(f"{archive_name} source payload differs at {name}")
-
-
-def _validate_tar_source_payload(
-    archive: tarfile.TarFile,
-    *,
-    expected_sources: Mapping[str, bytes],
-    archive_name: str,
-) -> None:
-    for name, expected in expected_sources.items():
-        if _read_tar_member(archive, name) != expected:
             raise ReleaseValidationError(f"{archive_name} source payload differs at {name}")
 
 
@@ -391,15 +377,6 @@ def _sdist_parent_directories(files: set[str], *, root: str) -> set[str]:
                 break
             parent = parent.parent
     return directories
-
-
-def _read_tar_member(archive: tarfile.TarFile, name: str) -> bytes:
-    member = archive.getmember(name)
-    contents = archive.extractfile(member)
-    if contents is None:
-        raise ReleaseValidationError(f"cannot read sdist member: {name}")
-    with contents:
-        return contents.read()
 
 
 def _validate_sdist_sources_manifest(contents: bytes, *, expected_sources: set[str]) -> None:
