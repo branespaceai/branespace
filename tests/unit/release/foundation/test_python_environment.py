@@ -524,14 +524,7 @@ class DependencyInstallerTests(unittest.TestCase):
         )
 
     def test_smoke_context_preserves_primary_failure(self) -> None:
-        plan = mock.Mock(
-            environment=mock.sentinel.environment,
-            custody=mock.sentinel.custody,
-            dependency_wheels={},
-            expected_packages={},
-            installed_wheels={},
-            core_archive=Path("/private/tmp/core.whl"),
-        )
+        plan = mock.sentinel.install_plan
         with (
             mock.patch.object(
                 dependency_installer,
@@ -557,7 +550,12 @@ class DependencyInstallerTests(unittest.TestCase):
             ),
         ):
             raise RuntimeError("primary smoke failure")
-        self.assertIn("final drift", "\n".join(caught.exception.__notes__))
+        self.assertEqual(
+            caught.exception.__notes__,
+            [
+                "final server smoke environment validation also failed: ReleaseValidationError: final drift"
+            ],
+        )
 
     def test_web_shell_starter_uses_only_its_four_locked_wheels_above_server(self) -> None:
         lock = dependency_installer.DEV_LOCK.read_bytes()
@@ -700,14 +698,7 @@ class DependencyInstallerTests(unittest.TestCase):
         self.assertIsNone(plan.custody.server_lock_bytes)
 
     def test_external_test_context_preserves_primary_and_reports_final_drift(self) -> None:
-        plan = mock.Mock(
-            environment=mock.sentinel.environment,
-            custody=mock.sentinel.custody,
-            dependency_wheels={},
-            expected_packages={},
-            installed_wheels={},
-            core_archive=Path("/private/tmp/core.whl"),
-        )
+        plan = mock.sentinel.install_plan
         with (
             mock.patch.object(
                 dependency_installer,
@@ -733,7 +724,12 @@ class DependencyInstallerTests(unittest.TestCase):
             ),
         ):
             raise RuntimeError("primary external test failure")
-        self.assertIn("final artifact drift", "\n".join(caught.exception.__notes__))
+        self.assertEqual(
+            caught.exception.__notes__,
+            [
+                "final external test environment validation also failed: ReleaseValidationError: final artifact drift"
+            ],
+        )
 
 
 def _validate_demo(site: Path, wheel: LockedWheel) -> None:

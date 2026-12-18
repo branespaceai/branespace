@@ -94,7 +94,7 @@ class _QualifiedEnvironmentPlan:
     dependency_wheels: Mapping[str, LockedWheel]
     expected_packages: Mapping[str, str]
     installed_wheels: Mapping[str, LockedWheel]
-    core_archive: Path
+    core_archive: Path | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +128,7 @@ def install_dependencies(
     environment = inspect_fresh_environment(python)
     _require_separate_paths(REPOSITORY_ROOT.resolve(), wheelhouse.root, environment.prefix)
     selected = {name: wheelhouse[name] for name in (*DEV_LOCKED_VERSIONS, "pip")}
-    installed_wheels = _dependency_install_wheels(selected)
+    installed_wheels = _installed_wheels(selected)
     expected = {**DEV_LOCKED_VERSIONS, "pip": QUALIFIED_PIP_VERSION}
     custody = _InputCustody(
         build_profile=build_profile,
@@ -136,14 +136,15 @@ def install_dependencies(
         dev_lock_bytes=dev_lock_bytes,
         wheelhouse=wheelhouse,
     )
-    return _install(
-        environment,
+    plan = _QualifiedEnvironmentPlan(
+        environment=environment,
         custody=custody,
         dependency_wheels=selected,
         core_archive=None,
         expected_packages=expected,
         installed_wheels=installed_wheels,
     )
+    return _install(plan)
 
 
 def install_server_environment(
@@ -191,14 +192,7 @@ def install_server_environment(
         wheelhouse,
         server_lock_bytes=server_lock_bytes,
     )
-    installed_wheels = _dependency_install_wheels(selected)
-    installed_wheels["branespace"] = LockedWheel(
-        filename=artifacts.wheel.name,
-        version=CORE_VERSION,
-        sha256=hashlib.sha256(artifacts.wheel_bytes).hexdigest(),
-        contents=artifacts.wheel_bytes,
-        source_url=artifacts.wheel.as_uri(),
-    )
+    installed_wheels = _installed_wheels(selected, artifacts)
     expected = {
         **SERVER_LOCKED_VERSIONS,
         "pip": QUALIFIED_PIP_VERSION,
@@ -213,14 +207,15 @@ def install_server_environment(
         server_lock_bytes=server_lock_bytes,
         artifacts=artifacts,
     )
-    return _install(
-        environment,
+    plan = _QualifiedEnvironmentPlan(
+        environment=environment,
         custody=custody,
         dependency_wheels=selected,
         core_archive=artifacts.wheel,
         expected_packages=expected,
         installed_wheels=installed_wheels,
     )
+    return _install(plan)
 
 
 def install_server_smoke_environment(
@@ -238,14 +233,7 @@ def install_server_smoke_environment(
         artifact_directory=artifact_directory,
         python=python,
     )
-    return _install(
-        plan.environment,
-        custody=plan.custody,
-        dependency_wheels=plan.dependency_wheels,
-        core_archive=plan.core_archive,
-        expected_packages=plan.expected_packages,
-        installed_wheels=plan.installed_wheels,
-    )
+    return _install(plan)
 
 
 @contextmanager
@@ -268,14 +256,7 @@ def qualified_server_smoke_environment(
         python=python,
         include_web_shell_starter=include_web_shell_starter,
     )
-    installed = _install(
-        plan.environment,
-        custody=plan.custody,
-        dependency_wheels=plan.dependency_wheels,
-        core_archive=plan.core_archive,
-        expected_packages=plan.expected_packages,
-        installed_wheels=plan.installed_wheels,
-    )
+    installed = _install(plan)
     try:
         yield installed
     except BaseException as primary:
@@ -307,14 +288,7 @@ def qualified_external_test_environment(
         artifact_directory=artifact_directory,
         python=python,
     )
-    installed = _install(
-        plan.environment,
-        custody=plan.custody,
-        dependency_wheels=plan.dependency_wheels,
-        core_archive=plan.core_archive,
-        expected_packages=plan.expected_packages,
-        installed_wheels=plan.installed_wheels,
-    )
+    installed = _install(plan)
     try:
         yield QualifiedExternalTestEnvironment(installed, plan)
     except BaseException as primary:
@@ -390,14 +364,7 @@ def _prepare_server_smoke_environment(
         ("numkong", "numpy", "tqdm", "usearch") if include_web_shell_starter else ()
     )
     selected.update({name: wheelhouse[name] for name in starter_dependencies})
-    installed_wheels = _dependency_install_wheels(selected)
-    installed_wheels["branespace"] = LockedWheel(
-        filename=artifacts.wheel.name,
-        version=CORE_VERSION,
-        sha256=hashlib.sha256(artifacts.wheel_bytes).hexdigest(),
-        contents=artifacts.wheel_bytes,
-        source_url=artifacts.wheel.as_uri(),
-    )
+    installed_wheels = _installed_wheels(selected, artifacts)
     expected = {
         **SERVER_LOCKED_VERSIONS,
         **{name: DEV_LOCKED_VERSIONS[name] for name in starter_dependencies},
@@ -449,14 +416,7 @@ def _prepare_external_test_environment(
         environment.prefix,
     )
     selected = {name: wheelhouse[name] for name in (*DEV_LOCKED_VERSIONS, "pip")}
-    installed_wheels = _dependency_install_wheels(selected)
-    installed_wheels["branespace"] = LockedWheel(
-        filename=artifacts.wheel.name,
-        version=CORE_VERSION,
-        sha256=hashlib.sha256(artifacts.wheel_bytes).hexdigest(),
-        contents=artifacts.wheel_bytes,
-        source_url=artifacts.wheel.as_uri(),
-    )
+    installed_wheels = _installed_wheels(selected, artifacts)
     expected = {
         **DEV_LOCKED_VERSIONS,
         "pip": QUALIFIED_PIP_VERSION,
@@ -477,29 +437,21 @@ def _prepare_external_test_environment(
     )
 
 
-def _install(
-    environment: FreshEnvironment,
-    *,
-    custody: _InputCustody,
-    dependency_wheels: Mapping[str, LockedWheel],
-    core_archive: Path | None,
-    expected_packages: Mapping[str, str],
-    installed_wheels: Mapping[str, LockedWheel],
-) -> Path:
+def _install(plan: _QualifiedEnvironmentPlan) -> Path:
     failure: BaseException | None = None
     result = None
     try:
         result = _run_frozen_pip(
-            environment,
-            dependency_wheels=dependency_wheels,
-            expected_packages=expected_packages,
-            core_archive=core_archive,
-            installed_wheels=installed_wheels,
+            plan.environment,
+            dependency_wheels=plan.dependency_wheels,
+            expected_packages=plan.expected_packages,
+            core_archive=plan.core_archive,
+            installed_wheels=plan.installed_wheels,
         )
     except BaseException as exc:  # preserve interrupts only after proving input currentness
         failure = exc
     try:
-        _validate_input_currentness(custody)
+        _validate_input_currentness(plan.custody)
     except BaseException as currentness_error:
         if failure is not None:
             raise currentness_error from failure
@@ -510,18 +462,8 @@ def _install(
         raise ReleaseValidationError(
             "frozen pip failed; the supplied environment is partial and must be discarded"
         )
-    validate_installed_environment(
-        environment,
-        expected_packages=expected_packages,
-        locked_wheels=installed_wheels,
-    )
-    _validate_input_currentness(custody)
-    validate_installed_environment(
-        environment,
-        expected_packages=expected_packages,
-        locked_wheels=installed_wheels,
-    )
-    return environment.python
+    _validate_install_plan_current(plan)
+    return plan.environment.python
 
 
 def _run_frozen_pip(
@@ -643,8 +585,8 @@ def _validate_input_currentness(custody: _InputCustody) -> None:
         )
 
 
-def _dependency_install_wheels(
-    wheels: Mapping[str, LockedWheel],
+def _installed_wheels(
+    wheels: Mapping[str, LockedWheel], artifacts: CoreArtifactSnapshot | None = None
 ) -> dict[str, LockedWheel]:
     result: dict[str, LockedWheel] = {}
     for name, wheel in wheels.items():
@@ -654,6 +596,14 @@ def _dependency_install_wheels(
             sha256=wheel.sha256,
             contents=wheel.contents,
             source_url=None,
+        )
+    if artifacts is not None:
+        result["branespace"] = LockedWheel(
+            filename=artifacts.wheel.name,
+            version=CORE_VERSION,
+            sha256=hashlib.sha256(artifacts.wheel_bytes).hexdigest(),
+            contents=artifacts.wheel_bytes,
+            source_url=artifacts.wheel.as_uri(),
         )
     return result
 
