@@ -1,25 +1,20 @@
 """Join protected installer reservation, listener receipt and exact process exit."""
 
-import json
 import os
-import queue
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-import branespace
 from branespace.app.runtime.custody import application, handoff
-from branespace.app.runtime.custody.handoff import InstanceUpdateObservation
 from branespace.app.runtime.web_shell import control
 from branespace.app.runtime.web_shell.installed_endpoints import (
     _acquire_installed_runtime_lock,
@@ -28,6 +23,7 @@ from branespace.app.runtime.web_shell.installed_endpoints import (
 from branespace.app.runtime.web_shell.windows_control_security import WindowsControlSecurity
 from branespace.bootstrap.home import installed_runtime
 from branespace.bootstrap.storage import runtime
+from tests.unit.release.web_shell_delivery.windows_tasks import native_process
 from tests.unit.release.web_shell_delivery.windows_tasks import test_listener_transfer as offers
 
 UPDATE_ID = "b9e6149a-8324-4fab-aa59-037e3fe1a955"
@@ -283,15 +279,7 @@ def native_source(home, app, digest, cleanup_seconds=0):
         setup.enter_context(storage)
         lock = _acquire_installed_runtime_lock(home)
         setup.callback(lock.close)
-        core, shell = (setup.enter_context(_reserve_loopback_listener()) for _ in range(2))
-        core.listen(8)
-        shell.listen(8)
-        metadata = installed_runtime.InstalledRuntimeMetadata.create(
-            shell_port=shell.getsockname()[1]
-        ).mark_initial_pairing_issued()
-        installed_runtime.persist_installed_runtime_metadata(home, metadata)
-        listener = control.bind_installed_runtime_control(home)
-        setup.callback(listener.close)
+        core, shell, metadata, listener = offers.bind_source(setup, home)
         session = WebShellSession(
             children=[],
             materialized=SimpleNamespace(close=lambda: time.sleep(cleanup_seconds)),
@@ -324,15 +312,7 @@ def native_source(home, app, digest, cleanup_seconds=0):
     thread = threading.Thread(target=abort_inert_fixture, daemon=True)
     thread.start()
     with session:
-        print(
-            json.dumps(
-                {
-                    "request": offers.payload(request),
-                    "ports": [core.getsockname()[1], shell.getsockname()[1]],
-                }
-            ),
-            flush=True,
-        )
+        offers.announce(request, core, shell)
         assert session.wait() == 0
     thread.join(1)
     print("source-released", flush=True)
@@ -349,62 +329,16 @@ class NativeRetirementFixture(unittest.TestCase):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.directory / "instance"
 
-    @contextmanager
     def source(self, digest=SELECTION_DIGEST, *, cleanup_seconds=0):
-        root = str(Path(branespace.__file__).resolve().parent.parent)
-        code = (
-            "import sys;sys.path.insert(0,sys.argv[1]);"
+        command = native_process.command(
             "from tests.unit.release.web_shell_delivery.windows_tasks.test_update_retirement "
-            "import native_source;native_source(sys.argv[2],sys.argv[3],sys.argv[4],float(sys.argv[5]))"
+            "import native_source;native_source(sys.argv[2],sys.argv[3],sys.argv[4],float(sys.argv[5]))",
+            self.home,
+            self.application,
+            digest,
+            cleanup_seconds,
         )
-        source = subprocess.Popen(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                code,
-                root,
-                str(self.home),
-                str(self.application),
-                digest,
-                str(cleanup_seconds),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        lines = queue.Queue()
-        thread = threading.Thread(target=lambda: lines.put(source.stdout.readline()), daemon=True)
-        thread.start()
-        try:
-            first = lines.get(timeout=15)
-            if not first:
-                _, error = source.communicate(timeout=3)
-                self.fail("Inert supervisor failed to start: " + error)
-            info = json.loads(first)
-            request = info["request"]
-            observation = InstanceUpdateObservation(
-                self.home,
-                request["generation_id"],
-                request["update_id"],
-                request["selection_digest"],
-                "stopped",
-            )
-            yield source, observation, info["ports"]
-        finally:
-            if source.poll() is None:
-                (self.home / "fixture-release").touch()
-                try:
-                    source.communicate(timeout=5)
-                except subprocess.TimeoutExpired:
-                    # Only inert fixture children; no Core, database or effects.
-                    source.kill()
-                    source.communicate(timeout=5)
-            for stream in (source.stdout, source.stderr):
-                stream.close()
-            thread.join(1)
+        return offers.supervisor_source(self, command, release_file=self.home / "fixture-release")
 
 
 @unittest.skipUnless(os.name == "nt", "Native Windows retirement is required")

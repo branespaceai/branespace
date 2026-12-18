@@ -11,7 +11,6 @@ import hashlib
 import http.client
 import json
 import os
-import queue
 import socket
 import subprocess
 import sys
@@ -26,7 +25,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-import branespace
 from branespace.app.runtime.custody import (
     adoption,
     application,
@@ -62,7 +60,10 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage import runtime
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from tests.unit.release.web_shell_delivery.windows_tasks import running_package_support
+from tests.unit.release.web_shell_delivery.windows_tasks import (
+    native_process,
+    running_package_support,
+)
 
 
 class ResumeProtocolTests(unittest.TestCase):
@@ -825,28 +826,16 @@ class WindowsServiceResumeNativeFixture(unittest.TestCase):
             stream.close()
 
     def start(self, mode):
-        source = str(Path(branespace.__file__).resolve().parent.parent)
-        code = (
-            "import sys;sys.path.insert(0,sys.argv[1]);"
+        command = native_process.command(
             "from tests.unit.release.web_shell_delivery.windows_tasks.test_service_resume "
-            "import native_child;native_child(sys.argv[2],sys.argv[3])"
+            "import native_child;native_child(sys.argv[2],sys.argv[3])",
+            self.root,
+            mode,
         )
-        self.process = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-c", code, source, str(self.root), mode],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
+        self.process = native_process.start(command)
 
     def line(self):
-        lines = queue.Queue()
-        reader = threading.Thread(
-            target=lambda: lines.put(self.process.stdout.readline()), daemon=True
-        )
-        reader.start()
-        value = lines.get(timeout=15).strip()
-        reader.join(1)
+        value = native_process.line(self.process)
         if not value:
             self.fail("Native service ended: " + self.process.stderr.read())
         return value

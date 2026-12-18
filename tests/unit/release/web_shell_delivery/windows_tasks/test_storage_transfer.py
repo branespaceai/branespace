@@ -1,7 +1,6 @@
 """Windows update admission across separate ordinary processes, without a DB."""
 
 import os
-import queue
 import subprocess
 import sys
 import tempfile
@@ -10,16 +9,17 @@ import unittest
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
-import branespace
 from branespace.bootstrap.storage import runtime
 from branespace.bootstrap.windows import custody
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.unit.release.web_shell_delivery.windows_tasks import native_process
 
 
 class WindowsStorageTransferLogicTests(unittest.TestCase):
     def setUp(self):
+        from unittest.mock import patch
+
         self.home = Path.cwd() / "synthetic-private-home"
         self.locks, self.files = {}, set()
         self.enterContext(patch.object(runtime, "os", SimpleNamespace(name="nt", getpid=os.getpid)))
@@ -226,13 +226,12 @@ class WindowsStorageTransferNativeTests(unittest.TestCase):
             pass
 
     def command(self, operation):
-        source = str(Path(branespace.__file__).resolve().parent.parent)
-        code = (
-            "import sys;sys.path.insert(0,sys.argv[1]);"
+        return native_process.command(
             "from tests.unit.release.web_shell_delivery.windows_tasks.test_storage_transfer "
-            "import native_child;native_child(sys.argv[2],sys.argv[3])"
+            "import native_child;native_child(sys.argv[2],sys.argv[3])",
+            self.home,
+            operation,
         )
-        return [sys.executable, "-I", "-B", "-c", code, source, str(self.home), operation]
 
     def probe(self, operation, expected):
         completed = subprocess.run(
@@ -243,16 +242,8 @@ class WindowsStorageTransferNativeTests(unittest.TestCase):
 
     @contextmanager
     def old_runtime(self):
-        process = subprocess.Popen(
-            self.command("hold"),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        lines = queue.Queue()
-        thread = threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True)
-        thread.start()
+        process = native_process.start(self.command("hold"))
+        lines, thread = native_process.reader(process)
         try:
             self.assertEqual(lines.get(timeout=15).strip(), "held")
             yield process
@@ -312,21 +303,9 @@ class WindowsStorageTransferNativeTests(unittest.TestCase):
             sender.offer_runtime()
             self.probe("runtime", "busy")
             self.probe("maintenance", "busy")
-            process = subprocess.Popen(
-                self.command("resume"),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
+            process = native_process.start(self.command("resume"))
             try:
-                lines = queue.Queue()
-                thread = threading.Thread(
-                    target=lambda: lines.put(process.stdout.readline()), daemon=True
-                )
-                thread.start()
-                self.assertEqual(lines.get(timeout=15).strip(), "reserved")
-                thread.join(1)
+                self.assertEqual(native_process.line(process), "reserved")
                 sender.yield_runtime()
                 with self.assertRaises(CoreStorageUnavailable):
                     runtime.require_storage_maintenance(proof, self.home)
@@ -334,16 +313,10 @@ class WindowsStorageTransferNativeTests(unittest.TestCase):
                 self.probe("maintenance", "busy")
                 process.stdin.write("resume\n")
                 process.stdin.flush()
-                thread = threading.Thread(
-                    target=lambda: lines.put(process.stdout.readline()), daemon=True
-                )
-                thread.start()
-                self.assertEqual(lines.get(timeout=15).strip(), "resumed")
-                thread.join(1)
+                self.assertEqual(native_process.line(process), "resumed")
                 self.probe("runtime", "held")
                 self.probe("maintenance", "busy")
-                output, error = process.communicate("release\n", timeout=15)
-                self.assertEqual((process.returncode, output.strip(), error), (0, "released", ""))
+                self.release(process)
             finally:
                 if process.poll() is None:
                     # Only the inert test lock holder, never a Core or database.

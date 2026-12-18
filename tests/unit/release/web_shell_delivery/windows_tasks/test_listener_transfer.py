@@ -3,7 +3,6 @@
 import base64
 import json
 import os
-import queue
 import socket
 import subprocess
 import sys
@@ -18,7 +17,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-import branespace
 from branespace.app.runtime.custody import handoff
 from branespace.app.runtime.custody.handoff import InstanceUpdateObservation
 from branespace.app.runtime.web_shell.control import (
@@ -32,6 +30,7 @@ from branespace.app.runtime.web_shell.windows_control import WindowsControlChann
 from branespace.app.runtime.web_shell.windows_control_security import WindowsControlSecurity
 from branespace.bootstrap.storage import runtime
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.unit.release.web_shell_delivery.windows_tasks import native_process
 
 
 def selection():
@@ -241,30 +240,38 @@ class WindowsListenerTransferLogicTests(unittest.TestCase):
 _SHARE_LISTENERS = WindowsControlChannel.share_listeners
 
 
-def native_source(home, state):
-    """Real supervisor control loop with inert settled children; no Core or DB."""
-    from branespace.app.runtime.web_shell.supervisor import WebShellSession
+def bind_source(stack, home):
     from branespace.bootstrap.home.installed_runtime import (
         InstalledRuntimeMetadata,
         persist_installed_runtime_metadata,
     )
+
+    core, shell = (stack.enter_context(_reserve_loopback_listener()) for _ in range(2))
+    core.listen(8)
+    shell.listen(8)
+    metadata = InstalledRuntimeMetadata.create(
+        shell_port=shell.getsockname()[1]
+    ).mark_initial_pairing_issued()
+    persist_installed_runtime_metadata(home, metadata)
+    listener = bind_installed_runtime_control(home)
+    stack.callback(listener.close)
+    return core, shell, metadata, listener
+
+
+def announce(request, core, shell):
+    ports = [core.getsockname()[1], shell.getsockname()[1]]
+    print(json.dumps({"request": payload(request), "ports": ports}), flush=True)
+
+
+def native_source(home, state):
+    """Real supervisor control loop with inert settled children; no Core or DB."""
+    from branespace.app.runtime.web_shell.supervisor import WebShellSession
     from branespace.bootstrap.home.paths import ensure_home
 
     home = ensure_home(Path(home))
     with ExitStack() as stack:
         stack.enter_context(runtime.personal_storage_runtime(home))
-        core = stack.enter_context(_reserve_loopback_listener())
-        shell = stack.enter_context(_reserve_loopback_listener())
-        core.listen(8)
-        shell.listen(8)
-        persist_installed_runtime_metadata(
-            home,
-            InstalledRuntimeMetadata.create(
-                shell_port=shell.getsockname()[1]
-            ).mark_initial_pairing_issued(),
-        )
-        listener = bind_installed_runtime_control(home)
-        stack.callback(listener.close)
+        core, shell, _, listener = bind_source(stack, home)
         request = selection()
         result = WebShellUpdateResult.for_request(
             replace(request, operation="inspect_update"),
@@ -280,15 +287,7 @@ def native_source(home, state):
         session._native_handoff = handoff.WindowsUpdateHandoff((core, shell))
         thread = threading.Thread(target=session._serve_control, daemon=True)
         thread.start()
-        print(
-            json.dumps(
-                {
-                    "request": payload(request),
-                    "ports": [core.getsockname()[1], shell.getsockname()[1]],
-                }
-            ),
-            flush=True,
-        )
+        announce(request, core, shell)
         try:
             if input() != "release":
                 raise AssertionError("Unexpected inert listener fixture instruction")
@@ -301,56 +300,61 @@ def native_source(home, state):
     print("source-released", flush=True)
 
 
+@contextmanager
+def supervisor_source(case, command, *, release_file=None):
+    """Listener probes take a release command. Retiring supervisors watch a file."""
+    stdin = subprocess.PIPE if release_file is None else subprocess.DEVNULL
+    process = native_process.start(command, stdin=stdin)
+    lines, thread = native_process.reader(process)
+    try:
+        first = lines.get(timeout=15)
+        if not first:
+            _, error = process.communicate(timeout=3)
+            if release_file is None:
+                case.fail("Inert source did not start: " + error)
+            case.fail("Inert supervisor failed to start: " + error)
+        info = json.loads(first)
+        request = info["request"]
+        observation = InstanceUpdateObservation(
+            case.home,
+            request["generation_id"],
+            request["update_id"],
+            request["selection_digest"],
+            "stopped",
+        )
+        yield process, observation, info["ports"]
+    finally:
+        if process.poll() is None:
+            try:
+                if release_file is None:
+                    process.communicate("release\n", timeout=5)
+                else:
+                    release_file.touch()
+                    process.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Only inert fixture children, no Core, database or effects.
+                process.kill()
+                process.communicate(timeout=5)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+        thread.join(1)
+
+
 @unittest.skipUnless(os.name == "nt", "Native Windows socket duplication is required")
 class WindowsListenerTransferNativeTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = self.directory / "instance"
 
-    @contextmanager
     def source(self, state="stopped"):
-        root = str(Path(branespace.__file__).resolve().parent.parent)
-        code = (
-            "import sys;sys.path.insert(0,sys.argv[1]);"
+        command = native_process.command(
             "from tests.unit.release.web_shell_delivery.windows_tasks.test_listener_transfer "
-            "import native_source;native_source(sys.argv[2],sys.argv[3])"
+            "import native_source;native_source(sys.argv[2],sys.argv[3])",
+            self.home,
+            state,
         )
-        process = subprocess.Popen(
-            [sys.executable, "-I", "-B", "-c", code, root, str(self.home), state],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        lines = queue.Queue()
-        thread = threading.Thread(target=lambda: lines.put(process.stdout.readline()), daemon=True)
-        thread.start()
-        try:
-            first = lines.get(timeout=15)
-            if not first:
-                _, error = process.communicate(timeout=3)
-                self.fail("Inert source did not start: " + error)
-            info = json.loads(first)
-            request = info["request"]
-            observation = InstanceUpdateObservation(
-                self.home,
-                request["generation_id"],
-                request["update_id"],
-                request["selection_digest"],
-                "stopped",
-            )
-            yield process, observation, info["ports"]
-        finally:
-            if process.poll() is None:
-                try:
-                    process.communicate("release\n", timeout=5)
-                except subprocess.TimeoutExpired:
-                    # This fixture has no Core, database or effect ownership.
-                    process.kill()
-                    process.communicate(timeout=5)
-            for stream in (process.stdin, process.stdout, process.stderr):
-                stream.close()
-            thread.join(1)
+        return supervisor_source(self, command)
 
     def release(self, source):
         out, error = source.communicate("release\n", timeout=5)
