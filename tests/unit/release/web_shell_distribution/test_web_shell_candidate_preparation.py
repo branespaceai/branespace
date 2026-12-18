@@ -14,7 +14,6 @@ from unittest.mock import patch
 from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
 from tests.unit.release.web_shell_browser.test_web_shell_browser import _coordinates
 from tests.unit.release.web_shell_distribution.test_web_shell_acceptance_artifact_workspace import (
-    _extend_source_and_installed_closure,
     _fake_node_distribution,
 )
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
@@ -34,11 +33,9 @@ from tools.web_shell.distribution.web_shell_candidate_preparation import (
 from tools.web_shell.legal.web_shell_legal_support import digest
 
 
-def _candidate(case, name, *, extend=True, profile=None):
-    fixture = WebShellArtifactFixture()
+def _candidate(case, name, *, with_tools=True, profile=None):
+    fixture = WebShellArtifactFixture(with_tools=with_tools)
     case.addCleanup(fixture.close)
-    if extend:
-        _extend_source_and_installed_closure(fixture)
     node, npm = _fake_node_distribution(fixture)
     return fixture, WebShellCandidatePreparationSpec(
         runtime_pin=fixture.source_commit,
@@ -192,7 +189,7 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
         )
 
     def test_existing_output_fails_before_any_offline_install_and_is_unchanged(self) -> None:
-        fixture, spec = _candidate(self, "existing", extend=False)
+        fixture, spec = _candidate(self, "existing", with_tools=False)
         output = spec.output_directory
         output.mkdir()
         marker = output / "owner-material"

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import tempfile
 import unittest
@@ -16,8 +14,8 @@ from tests.unit.release.web_shell_distribution.test_web_shell_compatibility impo
     _browser_runtime_coordinates,
 )
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
+    BUILD_TOOLS,
     WebShellArtifactFixture,
-    _normalized_npm_tarball,
     support_profile,
 )
 from tools.compatibility.compatibility_primitives import canonical_json_bytes as canonical_record
@@ -36,16 +34,6 @@ from tools.web_shell.distribution.web_shell_compatibility import (
 from tools.web_shell.legal.web_shell_legal import LegalBundleSpec, build_legal_bundle
 from tools.web_shell.legal.web_shell_legal_scope import portable_build_target
 from tools.web_shell.legal.web_shell_legal_support import capture_tree, digest
-
-_TOOLS = {
-    "typescript": ("5.9.2", "bin/tsc"),
-    "vite": ("7.1.3", "bin/vite.js"),
-    "vite-plugin-solid": ("2.11.8", None),
-}
-_LICENSE = (
-    b"Permission is hereby granted, free of charge, to use this fixture.\n"
-    b'THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY.\n'
-)
 
 
 class WebShellArtifactWorkspaceTests(unittest.TestCase):
@@ -69,11 +57,10 @@ class WebShellArtifactWorkspaceTests(unittest.TestCase):
     def test_real_offline_ab_build_matches_selected_archive_and_retains_exact_custody(
         self,
     ) -> None:
-        fixture = WebShellArtifactFixture()
+        fixture = WebShellArtifactFixture(with_tools=True)
         try:
-            integrities = _extend_source_and_installed_closure(fixture)
             node, npm = _fake_node_distribution(fixture)
-            _bind_exact_receipt_and_legal_bundle(fixture, node, npm, integrities)
+            _bind_exact_receipt_and_legal_bundle(fixture, node, npm)
             selected = web_shell_artifact.build_artifact(
                 replace(
                     fixture.spec("selected.tar.gz", strict_public=True),
@@ -132,12 +119,11 @@ class WebShellArtifactWorkspaceTests(unittest.TestCase):
             fixture.close()
 
     def test_v2_reconstructs_both_archives_from_observed_tools_and_authenticated_profile(self):
-        fixture = WebShellArtifactFixture()
+        fixture = WebShellArtifactFixture(with_tools=True)
         self.addCleanup(fixture.close)
-        integrities = _extend_source_and_installed_closure(fixture)
         node, npm = _fake_node_distribution(fixture)
         target = portable_build_target(platform="darwin", architecture="arm64", libc=None)
-        _bind_exact_receipt_and_legal_bundle(fixture, node, npm, integrities, build_target=target)
+        _bind_exact_receipt_and_legal_bundle(fixture, node, npm, build_target=target)
         bounds = support_profile()
         bounds["browser"]["versions"]["minimum"] = "26.0"
         lock = _lock_fixture()
@@ -210,81 +196,6 @@ class WebShellArtifactWorkspaceTests(unittest.TestCase):
                 self.assertIn(reason, str(error.exception.__cause__).lower())
 
 
-def _extend_source_and_installed_closure(
-    fixture: WebShellArtifactFixture,
-) -> dict[str, str]:
-    package_path = fixture.source_repository / "shell/web/package.json"
-    lock_path = fixture.source_repository / "shell/web/package-lock.json"
-    package = json.loads(package_path.read_bytes())
-    lock = json.loads(lock_path.read_bytes())
-    dependencies = {name: version for name, (version, _entrypoint) in _TOOLS.items()}
-    package["devDependencies"] = dependencies
-    lock["packages"][""]["devDependencies"] = dependencies
-    integrities: dict[str, str] = {}
-    for name, (version, entrypoint) in _TOOLS.items():
-        package_json = json.dumps(
-            {"license": "MIT", "name": name, "version": version},
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-        payloads = {
-            "package/LICENSE": _LICENSE,
-            "package/package.json": package_json,
-        }
-        if entrypoint is not None:
-            payloads[f"package/{entrypoint}"] = f"// fixture {name}\n".encode()
-        tarball = _normalized_npm_tarball(payloads)
-        raw_integrity = hashlib.sha512(tarball).digest()
-        integrity = "sha512-" + base64.b64encode(raw_integrity).decode("ascii")
-        integrities[name] = integrity
-        cache_file = fixture.npm_cache.joinpath(
-            "_cacache",
-            "content-v2",
-            "sha512",
-            raw_integrity.hex()[:2],
-            raw_integrity.hex()[2:4],
-            raw_integrity.hex()[4:],
-        )
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_bytes(tarball)
-        installed = fixture.node_modules / name
-        for relative, contents in payloads.items():
-            target = installed / Path(relative).relative_to("package")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(contents)
-        lock["packages"][f"node_modules/{name}"] = {
-            "dev": True,
-            "integrity": integrity,
-            "license": "MIT",
-            "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz",
-            "version": version,
-        }
-    package_path.write_text(
-        json.dumps(package, separators=(",", ":"), sort_keys=True),
-        encoding="utf-8",
-    )
-    lock_path.write_text(
-        json.dumps(lock, separators=(",", ":"), sort_keys=True),
-        encoding="utf-8",
-    )
-    fixture.git("add", "--all")
-    fixture.git(
-        "-c",
-        "user.name=Branespace Test",
-        "-c",
-        "user.email=branespace-test@invalid.example",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--quiet",
-        "--amend",
-        "--no-edit",
-    )
-    fixture.source_commit = fixture.git("rev-parse", "--verify", "HEAD^{commit}")
-    fixture._write_qualified_build_receipt()
-    return integrities
-
-
 def _fake_node_distribution(fixture: WebShellArtifactFixture) -> tuple[Path, Path]:
     node_root = fixture.root / "node-distribution"
     npm_root = fixture.root / "npm-package"
@@ -343,7 +254,6 @@ def _bind_exact_receipt_and_legal_bundle(
     fixture: WebShellArtifactFixture,
     node: Path,
     npm: Path,
-    integrities: dict[str, str],
     *,
     build_target: dict[str, object] | None = None,
 ) -> None:
@@ -392,15 +302,15 @@ def _bind_exact_receipt_and_legal_bundle(
         receipt["toolchain"][key] = {
             "entrypoint_path": f"node_modules/{name}/{entrypoint}",
             "entrypoint_sha256": digest((root / entrypoint).read_bytes()),
-            "lock_integrity": integrities[name],
+            "lock_integrity": fixture.tool_integrities[name],
             "package_tree_sha256": capture_tree(root, role=f"fixture {name}").tree_sha256,
-            "version": _TOOLS[name][0],
+            "version": BUILD_TOOLS[name][0],
         }
     solid = fixture.node_modules / "vite-plugin-solid"
     receipt["toolchain"]["vite_plugin_solid"] = {
-        "lock_integrity": integrities["vite-plugin-solid"],
+        "lock_integrity": fixture.tool_integrities["vite-plugin-solid"],
         "package_tree_sha256": capture_tree(solid, role="fixture Vite Solid").tree_sha256,
-        "version": _TOOLS["vite-plugin-solid"][0],
+        "version": BUILD_TOOLS["vite-plugin-solid"][0],
     }
     fixture.qualified_build_receipt.write_bytes(canonical_json_bytes(receipt))
 

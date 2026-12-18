@@ -31,6 +31,12 @@ from tools.web_shell.legal.web_shell_legal import (
 
 _DIGEST = "sha256:" + "1" * 64
 
+BUILD_TOOLS = {
+    "typescript": ("5.9.2", "bin/tsc"),
+    "vite": ("7.1.3", "bin/vite.js"),
+    "vite-plugin-solid": ("2.11.8", None),
+}
+
 
 def support_profile():
     """Synthetic support bounds, never a declaration of qualified platforms."""
@@ -127,7 +133,7 @@ def windows_edge_profile():
 
 
 class WebShellArtifactFixture:
-    def __init__(self, root: Path | None = None) -> None:
+    def __init__(self, root: Path | None = None, *, with_tools: bool = False) -> None:
         self.temporary = tempfile.TemporaryDirectory() if root is None else None
         self.root = (
             Path(self.temporary.name).resolve()
@@ -148,20 +154,6 @@ class WebShellArtifactFixture:
             "exact Web Shell source fixture\n",
             encoding="utf-8",
         )
-        self.git("add", "--all")
-        self.git(
-            "-c",
-            "user.name=Branespace Test",
-            "-c",
-            "user.email=branespace-test@invalid.example",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--message",
-            "exact source fixture",
-        )
-        self.source_commit = self.git("rev-parse", "--verify", "HEAD^{commit}")
         self.dist = self.root / "dist"
         assets = self.dist / "assets"
         assets.mkdir(parents=True)
@@ -188,51 +180,6 @@ class WebShellArtifactFixture:
             )
         (assets / "app-12345678.js").write_text("globalThis.fixture = true;\n", encoding="utf-8")
         (self.dist / "bootstrap.json").write_text('{"fixture":true}', encoding="utf-8")
-        fixture_package_json = json.dumps(
-            {"license": "MIT", "name": "fixture", "version": "1.0.0"},
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-        fixture_license = (
-            b"Permission is hereby granted, free of charge, to use this fixture.\n"
-            b'THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY.\n'
-        )
-        npm_tarball = _normalized_npm_tarball(
-            {
-                "package/LICENSE": fixture_license,
-                "package/package.json": fixture_package_json,
-            }
-        )
-        npm_tarball_sha512 = hashlib.sha512(npm_tarball).digest()
-        self.npm_integrity = "sha512-" + base64.b64encode(npm_tarball_sha512).decode("ascii")
-        package_lock_source = self.root / "package-lock.json"
-        package_lock_source.write_text(
-            json.dumps(
-                {
-                    "lockfileVersion": 3,
-                    "name": "web-shell-fixture",
-                    "packages": {
-                        "": {
-                            "dependencies": {"fixture": "1.0.0"},
-                            "license": "AGPL-3.0-only",
-                            "name": "web-shell-fixture",
-                            "version": "0.0.0",
-                        },
-                        "node_modules/fixture": {
-                            "integrity": self.npm_integrity,
-                            "license": "MIT",
-                            "resolved": "https://registry.npmjs.org/fixture/-/fixture-1.0.0.tgz",
-                            "version": "1.0.0",
-                        },
-                    },
-                    "requires": True,
-                    "version": "0.0.0",
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            ),
-            encoding="utf-8",
-        )
         source_runtime = self.source_repository / "shell/runtime"
         source_runtime.mkdir(parents=True)
         for name in web_shell_artifact.runtime_module().SERVER_SOURCE_PATHS:
@@ -241,23 +188,37 @@ class WebShellArtifactFixture:
             (source_runtime / name).write_bytes(original + b"\n# Selected fixture source.\n")
         source_web = self.source_repository / "shell/web"
         source_web.mkdir(parents=True)
-        (source_web / "package.json").write_text(
-            json.dumps(
-                {
-                    "dependencies": {"fixture": "1.0.0"},
-                    "license": "AGPL-3.0-only",
-                    "name": "web-shell-fixture",
-                    "private": True,
-                    "type": "module",
-                    "version": "0.0.0",
-                },
-                separators=(",", ":"),
-                sort_keys=True,
-            ),
-            encoding="utf-8",
+        self.node_modules = self.root / "node_modules"
+        self.npm_cache = self.root / "npm-cache"
+        entry, self.npm_tarball = self._install_package("fixture", "1.0.0")
+        self.npm_integrity = entry["integrity"]
+        package = {
+            "dependencies": {"fixture": "1.0.0"},
+            "license": "AGPL-3.0-only",
+            "name": "web-shell-fixture",
+            "version": "0.0.0",
+        }
+        packages = {"": package, "node_modules/fixture": entry}
+        lock = {
+            "lockfileVersion": 3,
+            "name": package["name"],
+            "packages": packages,
+            "requires": True,
+            "version": package["version"],
+        }
+        (self.root / "package-lock.json").write_bytes(_npm_json(lock))
+        self.tool_integrities: dict[str, str] = {}
+        if with_tools:
+            package["devDependencies"] = {name: v for name, (v, _) in BUILD_TOOLS.items()}
+            for name, (version, entrypoint) in BUILD_TOOLS.items():
+                entry, _ = self._install_package(name, version, entrypoint)
+                self.tool_integrities[name] = entry["integrity"]
+                packages[f"node_modules/{name}"] = {"dev": True, **entry}
+        (source_web / "package.json").write_bytes(
+            _npm_json({**package, "private": True, "type": "module"})
         )
         self.package_lock = source_web / "package-lock.json"
-        self.package_lock.write_bytes(package_lock_source.read_bytes())
+        self.package_lock.write_bytes(_npm_json(lock))
         self.project_license = (
             b"Apache License\nVersion 2.0, January 2004\nFixture-only project license text.\n"
         )
@@ -285,27 +246,10 @@ class WebShellArtifactFixture:
             "commit.gpgsign=false",
             "commit",
             "--quiet",
-            "--amend",
-            "--no-edit",
+            "--message",
+            "exact source fixture",
         )
         self.source_commit = self.git("rev-parse", "--verify", "HEAD^{commit}")
-        self.node_modules = self.root / "node_modules"
-        package_root = self.node_modules / "fixture"
-        package_root.mkdir(parents=True)
-        (package_root / "package.json").write_bytes(fixture_package_json)
-        (package_root / "LICENSE").write_bytes(fixture_license)
-        self.npm_cache = self.root / "npm-cache"
-        cache_path = self.npm_cache.joinpath(
-            "_cacache",
-            "content-v2",
-            "sha512",
-            npm_tarball_sha512.hex()[:2],
-            npm_tarball_sha512.hex()[2:4],
-            npm_tarball_sha512.hex()[4:],
-        )
-        cache_path.parent.mkdir(parents=True)
-        cache_path.write_bytes(npm_tarball)
-        self.npm_tarball = cache_path
         self.sbom = self.root / "dependencies.spdx.json"
         self.sbom.write_text(
             json.dumps(
@@ -351,6 +295,38 @@ class WebShellArtifactFixture:
             self.source_repository,
         )
         self._source_repository_patch.start()
+
+    def _install_package(
+        self,
+        name: str,
+        version: str,
+        entrypoint: str | None = None,
+    ) -> tuple[dict[str, str], Path]:
+        payloads = {
+            "LICENSE": (
+                b"Permission is hereby granted, free of charge, to use this fixture.\n"
+                b'THE SOFTWARE IS PROVIDED "AS IS" WITHOUT WARRANTY.\n'
+            ),
+            "package.json": _npm_json({"license": "MIT", "name": name, "version": version}),
+        }
+        if entrypoint is not None:
+            payloads[entrypoint] = f"// fixture {name}\n".encode()
+        for relative, contents in payloads.items():
+            target = self.node_modules / name / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(contents)
+        tarball = _normalized_npm_tarball(payloads)
+        digest = hashlib.sha512(tarball).digest()
+        key = digest.hex()
+        cache = self.npm_cache / "_cacache/content-v2/sha512" / key[:2] / key[2:4] / key[4:]
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(tarball)
+        return {
+            "integrity": "sha512-" + base64.b64encode(digest).decode("ascii"),
+            "license": "MIT",
+            "resolved": f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz",
+            "version": version,
+        }, cache
 
     def git(self, *arguments: str) -> str:
         result = subprocess.run(
@@ -579,6 +555,10 @@ def _package_tool_coordinate(
     }
 
 
+def _npm_json(value: dict) -> bytes:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
 def _normalized_npm_tarball(payloads: dict[str, bytes]) -> bytes:
     target = io.BytesIO()
     with (
@@ -586,7 +566,7 @@ def _normalized_npm_tarball(payloads: dict[str, bytes]) -> bytes:
         tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as archive,
     ):
         for name, contents in sorted(payloads.items()):
-            member = tarfile.TarInfo(name)
+            member = tarfile.TarInfo(f"package/{name}")
             member.mode = 0o644
             member.mtime = 0
             member.size = len(contents)
