@@ -856,48 +856,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def _assert_layer_excludes(self, layer: str, *prefixes: str) -> None:
+        offenders = [
+            f"{path.relative_to(PACKAGE_ROOT)} imports {name}"
+            for path in (PACKAGE_ROOT / layer).rglob("*.py")
+            for name in imported_module_names(path)
+            if name.startswith(prefixes)
+        ]
+        self.assertEqual(offenders, [])
+
     def test_kernel_does_not_import_concrete_layers(self) -> None:
-        forbidden_prefixes = (
+        self._assert_layer_excludes(
+            "kernel",
             "branespace.app",
             "branespace.bootstrap",
             "branespace.data_layer",
             "branespace.surfaces",
         )
-        offenders = []
-        for path in (PACKAGE_ROOT / "kernel").rglob("*.py"):
-            for imported_name in imported_module_names(path):
-                if imported_name.startswith(forbidden_prefixes):
-                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
-
-        self.assertEqual(offenders, [])
 
     def test_data_layer_does_not_import_app_bootstrap_or_surfaces(self) -> None:
-        forbidden_prefixes = (
-            "branespace.app",
-            "branespace.bootstrap",
-            "branespace.surfaces",
+        self._assert_layer_excludes(
+            "data_layer", "branespace.app", "branespace.bootstrap", "branespace.surfaces"
         )
-        offenders = []
-        for path in (PACKAGE_ROOT / "data_layer").rglob("*.py"):
-            for imported_name in imported_module_names(path):
-                if imported_name.startswith(forbidden_prefixes):
-                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
-
-        self.assertEqual(offenders, [])
 
     def test_bootstrap_does_not_import_app_data_layer_or_surfaces(self) -> None:
-        forbidden_prefixes = (
-            "branespace.app",
-            "branespace.data_layer",
-            "branespace.surfaces",
+        self._assert_layer_excludes(
+            "bootstrap", "branespace.app", "branespace.data_layer", "branespace.surfaces"
         )
-        offenders = []
-        for path in (PACKAGE_ROOT / "bootstrap").rglob("*.py"):
-            for imported_name in imported_module_names(path):
-                if imported_name.startswith(forbidden_prefixes):
-                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
-
-        self.assertEqual(offenders, [])
 
     def test_top_level_adapters_package_is_not_used_for_bootstrap(self) -> None:
         adapters_path = PACKAGE_ROOT / "adapters"

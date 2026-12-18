@@ -30,19 +30,11 @@ class ImportReference:
 
 
 def imported_module_names(path: Path, package_root: Path = PACKAGE_ROOT) -> tuple[str, ...]:
-    if path_is_relative_to(path, package_root):
+    if path.is_relative_to(package_root):
         references = import_references_with_package_context(path, package_root)
     else:
         references = import_references(path)
     return tuple(reference.module_name for reference in references)
-
-
-def path_is_relative_to(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return True
 
 
 @digest_lru_cache(maxsize=8192)
@@ -60,18 +52,20 @@ def sqlite_boundary_reasons(source: str) -> tuple[str, ...]:
         for node in nodes
     ):
         reasons.append("sqlite3 import")
-    provenance = _WorkerReceiverProvenance(tree, nodes)
-    if any(
-        isinstance(node, ast.Call)
+    calls = [
+        node.func
+        for node in nodes
+        if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in SQLITE_DATABASE_METHODS
-        and not (node.func.attr == "execute" and provenance.proven(node.func.value))
-        for node in nodes
-    ):
-        reasons.append("SQLite execution call")
-    if sqlite_sql_literal_lines(source):
+    ]
+    if calls:
+        provenance = _WorkerReceiverProvenance(tree, nodes)
+        if any(call.attr != "execute" or not provenance.proven(call.value) for call in calls):
+            reasons.append("SQLite execution call")
+    if _has_sql_literal(nodes):
         reasons.append("SQL literal")
-    return tuple(dict.fromkeys(reasons))
+    return tuple(reasons)
 
 
 class _WorkerReceiverProvenance:
@@ -83,9 +77,9 @@ class _WorkerReceiverProvenance:
     bounded architecture heuristic, not a general Python type or flow checker.
     """
 
-    def __init__(self, tree: ast.Module, nodes: tuple[ast.AST, ...] | None = None) -> None:
+    def __init__(self, tree: ast.Module, nodes: tuple[ast.AST, ...]) -> None:
         self.tree = tree
-        self.nodes = nodes if nodes is not None else tuple(ast.walk(tree))
+        self.nodes = nodes
         self.parents = {child: node for node in self.nodes for child in ast.iter_child_nodes(node)}
         self.factories = {
             alias.asname or alias.name
@@ -202,19 +196,17 @@ class _WorkerReceiverProvenance:
         return True
 
 
-def sqlite_sql_literal_lines(source: str) -> tuple[int, ...]:
-    lines = []
-    for node in cached_ast_walk(source):
-        value = None
+def _has_sql_literal(nodes: tuple[ast.AST, ...]) -> bool:
+    for node in nodes:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             value = node.value
         elif isinstance(node, ast.JoinedStr):
             value = "".join(part.value for part in node.values if isinstance(part, ast.Constant))
-        if value is None:
+        else:
             continue
         if SQLITE_SQL_LITERAL_PATTERN.search(value):
-            lines.append(getattr(node, "lineno", 0))
-    return tuple(lines)
+            return True
+    return False
 
 
 def normalized_dependency_name(dependency: str) -> str:
@@ -224,36 +216,15 @@ def normalized_dependency_name(dependency: str) -> str:
     return re.sub(r"[-_.]+", "-", normalized.strip().casefold())
 
 
-@digest_lru_cache(maxsize=8192)
-def _import_references_from_source(source: str) -> tuple[ImportReference, ...]:
-    references = []
-    for node in cached_ast_walk(source):
-        if isinstance(node, ast.Import):
-            references.extend(
-                ImportReference(module_name=alias.name, lineno=node.lineno) for alias in node.names
-            )
-            continue
-        if isinstance(node, ast.ImportFrom) and node.module is not None:
-            references.append(ImportReference(module_name=node.module, lineno=node.lineno))
-            references.extend(
-                ImportReference(
-                    module_name=f"{node.module}.{alias.name}",
-                    lineno=node.lineno,
-                )
-                for alias in node.names
-                if alias.name != "*"
-            )
-    return tuple(references)
-
-
 def import_references(path: Path) -> tuple[ImportReference, ...]:
-    return _import_references_from_source(cached_source_text(path))
+    return _import_references_from_source(cached_source_text(path), None, ())
 
 
-@digest_lru_cache(maxsize=8192)
-def _import_references_with_context_from_source(
+# Keep room for both the plain and package-relative scans of the same files.
+@digest_lru_cache(maxsize=2 * 8192)
+def _import_references_from_source(
     source: str,
-    package_parts: tuple[str, ...],
+    package_parts: tuple[str, ...] | None,
     allowed_from_imports: tuple[str, ...],
 ) -> tuple[ImportReference, ...]:
     references = []
@@ -266,17 +237,13 @@ def _import_references_with_context_from_source(
         if not isinstance(node, ast.ImportFrom):
             continue
 
-        if node.level == 0:
-            module_name = node.module
-        else:
-            keep_count = len(package_parts) - (node.level - 1)
-            if keep_count <= 0:
-                module_name = None
-            else:
-                module_parts = list(package_parts[:keep_count])
-                if node.module is not None:
-                    module_parts.extend(node.module.split("."))
-                module_name = ".".join(module_parts)
+        module_name = node.module
+        if node.level and package_parts is not None:
+            keep = len(package_parts) - node.level + 1
+            if keep <= 0:
+                continue
+            package = ".".join(package_parts[:keep])
+            module_name = f"{package}.{module_name}" if module_name else package
         if module_name is None:
             continue
         if allowed_from_imports and all(
@@ -302,36 +269,11 @@ def import_references_with_package_context(
     allowed_from_imports: tuple[str, ...] = (),
 ) -> tuple[ImportReference, ...]:
     """A reviewed from-import is omitted only when every imported member is named."""
-    return _import_references_with_context_from_source(
+    return _import_references_from_source(
         cached_source_text(path),
-        current_package_name_parts(path, package_root=package_root),
+        (package_root.name, *path.relative_to(package_root).parent.parts),
         allowed_from_imports,
     )
-
-
-def import_from_module_name_with_package_context(
-    node: ast.ImportFrom,
-    *,
-    path: Path,
-    package_root: Path,
-) -> str | None:
-    if node.level == 0:
-        return node.module
-
-    current_package_parts = current_package_name_parts(path, package_root=package_root)
-    keep_count = len(current_package_parts) - (node.level - 1)
-    if keep_count <= 0:
-        return None
-
-    module_parts = list(current_package_parts[:keep_count])
-    if node.module is not None:
-        module_parts.extend(node.module.split("."))
-    return ".".join(module_parts)
-
-
-def current_package_name_parts(path: Path, *, package_root: Path) -> tuple[str, ...]:
-    relative_path = path.relative_to(package_root)
-    return (package_root.name, *relative_path.parent.parts)
 
 
 def data_layer_import_member_references(path: Path) -> tuple[ImportReference, ...]:
