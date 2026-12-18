@@ -13,6 +13,7 @@ import time
 import unittest
 import uuid
 from contextlib import closing, contextmanager
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -151,17 +152,20 @@ sys.stdout.flush()
             self.assertNotIn(packet, bytes(transcript))
             return real_extract(transcript, schema_id=schema_id)
 
-        with (
-            patch.object(live_cli, "PTY_TIMEOUT_SECONDS", 3.0),
-            patch.object(live_cli, "extract_schema_payload", side_effect=content_safe_extract),
-        ):
-            payload = live_cli.run_pty_dialog(
-                command=(sys.executable, "-I", "-S", "-B", "-c", source),
+        def run_hidden(script: str) -> dict[str, object]:
+            return live_cli.run_pty_dialog(
+                command=(sys.executable, "-I", "-S", "-B", "-c", script),
                 cwd=PROJECT_ROOT,
                 goal=None,
                 hidden_packet={"fixture": True},
                 expected_schema_id="fixture.hidden_packet.v1",
             )
+
+        with (
+            patch.object(live_cli, "PTY_TIMEOUT_SECONDS", 3.0),
+            patch.object(live_cli, "extract_schema_payload", side_effect=content_safe_extract),
+        ):
+            payload = run_hidden(source)
         self.assertEqual(payload, {"schema_id": "fixture.hidden_packet.v1", "state": "passed"})
         for output in (b"not-ready\n", (marker + b"\n") * 2):
             with (
@@ -169,20 +173,7 @@ sys.stdout.flush()
                 patch.object(live_cli, "pty_write") as packet_write,
                 self.assertRaises(FourRoleAcceptanceError),
             ):
-                live_cli.run_pty_dialog(
-                    command=(
-                        sys.executable,
-                        "-I",
-                        "-S",
-                        "-B",
-                        "-c",
-                        f"import os;os.write(1,{output!r})",
-                    ),
-                    cwd=PROJECT_ROOT,
-                    goal=None,
-                    hidden_packet={"fixture": True},
-                    expected_schema_id="fixture.hidden_packet.v1",
-                )
+                run_hidden(f"import os;os.write(1,{output!r})")
             packet_write.assert_not_called()
 
     def test_live_memory_seed_is_a_stable_user_fact(self) -> None:
@@ -530,41 +521,27 @@ sys.stdout.flush()
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
-            repository_paths = Path("tools/repository/repository_paths.py")
-            (root / repository_paths.parent).mkdir(parents=True)
-            shutil.copy2(PROJECT_ROOT / repository_paths, root / repository_paths)
-            for package in ("tools/compatibility", "tools/release_foundation"):
+            for relative in (
+                "tools/repository/repository_paths.py",
+                "tools/release_support/__init__.py",
+                "tools/release_support/identity.py",
+                "pyproject.toml",
+                "docs/vision/VISION.md",
+                "branespace/__init__.py",
+                "branespace/release_identity/__init__.py",
+            ):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(PROJECT_ROOT / relative, root / relative)
+            for package in (
+                "tools/compatibility",
+                "tools/release_foundation",
+                "tools/four_role_acceptance_support",
+            ):
                 shutil.copytree(
                     PROJECT_ROOT / package,
                     root / package,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
                 )
-            (root / "tools/release_support").mkdir()
-            for name in ("__init__.py", "identity.py"):
-                shutil.copy2(
-                    PROJECT_ROOT / f"tools/release_support/{name}",
-                    root / f"tools/release_support/{name}",
-                )
-            (root / "branespace/release_identity").mkdir(parents=True)
-            shutil.copy2(PROJECT_ROOT / "pyproject.toml", root / "pyproject.toml")
-            (root / "docs/vision").mkdir(parents=True)
-            shutil.copy2(
-                PROJECT_ROOT / "docs/vision/VISION.md",
-                root / "docs/vision/VISION.md",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "branespace/__init__.py",
-                root / "branespace/__init__.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "branespace/release_identity/__init__.py",
-                root / "branespace/release_identity/__init__.py",
-            )
-            shutil.copytree(
-                PROJECT_ROOT / "tools/four_role_acceptance_support",
-                root / "tools/four_role_acceptance_support",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
 
             completed = subprocess.run(
                 [
@@ -800,49 +777,33 @@ sys.stdout.flush()
                 )
             with self.assertRaisesRegex(FourRoleAcceptanceError, "not empty"):
                 assert_memory_scope_empty(config)
-            assert_private_content_boundary(
+            check_private = partial(
+                assert_private_content_boundary,
                 config,
                 private_values=(secret,),
-                retained_values=(secret,),
                 http_idempotency_key=key,
             )
+            check_private(retained_values=(secret,))
 
             with closing(sqlite3.connect(core)) as connection, connection:
                 connection.execute(
                     "INSERT INTO memory_corpus_revisions VALUES ('other', ?)", (secret,)
                 )
             with self.assertRaisesRegex(FourRoleAcceptanceError, "Private Memory content escaped"):
-                assert_private_content_boundary(
-                    config,
-                    private_values=(secret,),
-                    retained_values=(secret,),
-                    http_idempotency_key=key,
-                )
+                check_private(retained_values=(secret,))
             with closing(sqlite3.connect(core)) as connection, connection:
                 connection.execute("DELETE FROM memory_corpus_revisions WHERE scope_key = 'other'")
             with self.assertRaisesRegex(FourRoleAcceptanceError, "Private Memory content escaped"):
-                assert_private_content_boundary(
-                    config, private_values=(secret,), http_idempotency_key=key
-                )
+                check_private()
             leak = config.home / "digest-leak.bin"
             leak.write_text(hashlib.sha256(secret.encode()).hexdigest(), encoding="ascii")
             with self.assertRaisesRegex(Exception, "Private Memory content escaped"):
-                assert_private_content_boundary(
-                    config,
-                    private_values=(secret,),
-                    retained_values=(secret,),
-                    http_idempotency_key=key,
-                )
+                check_private(retained_values=(secret,))
             leak.unlink()
             with closing(sqlite3.connect(core)) as connection, connection:
                 connection.execute("INSERT INTO event_projection VALUES (?)", (key,))
             with self.assertRaisesRegex(Exception, "bounded registry"):
-                assert_private_content_boundary(
-                    config,
-                    private_values=(secret,),
-                    retained_values=(secret,),
-                    http_idempotency_key=key,
-                )
+                check_private(retained_values=(secret,))
 
 
 def _create_lifecycle_schema(connection: sqlite3.Connection) -> None:

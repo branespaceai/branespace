@@ -141,17 +141,45 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         si_status=0,
     )
 
-    def group_signal(process_group_id: int, signal_number: int) -> None:
-        test.assertEqual(process_group_id, pid)
-        group_signals.append(signal_number)
-        if signal_number == 0:
-            raise ProcessLookupError
-
     group_signals: list[int] = []
+    exact_signals: list[int] = []
+
+    @contextlib.contextmanager
+    def process_group(signal_errors: dict[int, type[OSError]], waits=None):
+        group_signals.clear()
+        exact_signals.clear()
+
+        def group_signal(process_group_id: int, signal_number: int) -> None:
+            test.assertEqual(process_group_id, pid)
+            group_signals.append(signal_number)
+            if signal_number in signal_errors:
+                raise signal_errors[signal_number]
+
+        with (
+            patch.object(live_cli.os, "killpg", side_effect=group_signal),
+            patch.object(live_cli.os, "waitid", side_effect=waits, return_value=terminal) as waitid,
+            patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        ):
+            yield waitid, waitpid
+
+    def exact_signal(process_id: int, signal_number: int) -> None:
+        test.assertEqual(process_id, pid)
+        exact_signals.append(signal_number)
+
+    def failed_exact_signal(process_id: int, signal_number: int) -> None:
+        exact_signal(process_id, signal_number)
+        raise PermissionError
+
+    def assert_custody_failure() -> None:
+        with test.assertRaises(FourRoleAcceptanceError) as caught:
+            live_cli._settle_failed_pty_process(pid=pid, master=99)
+        test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+
+    absent = {0: ProcessLookupError}
+    stopping = (None, None, terminal)
+    delayed = (None, None, None, terminal)
     with (
-        patch.object(live_cli.os, "killpg", side_effect=group_signal),
-        patch.object(live_cli.os, "waitid", return_value=terminal) as waitid,
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        process_group(absent) as (waitid, waitpid),
         patch.object(live_cli.select, "select", return_value=((), (), ())),
     ):
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
@@ -159,15 +187,8 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     test.assertEqual(waitid.call_count, 1)
     waitpid.assert_called_once_with(pid, 0)
 
-    group_signals.clear()
     with (
-        patch.object(live_cli.os, "killpg", side_effect=group_signal),
-        patch.object(
-            live_cli.os,
-            "waitid",
-            side_effect=(None, None, terminal),
-        ) as waitid,
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        process_group(absent, stopping) as (waitid, waitpid),
         patch.object(live_cli.select, "select", return_value=((), (), ())),
         patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
     ):
@@ -176,30 +197,10 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     test.assertEqual(waitid.call_count, 3)
     waitpid.assert_called_once_with(pid, 0)
 
-    for hard_error in (ProcessLookupError(), PermissionError()):
-        group_signals.clear()
-
-        def racing_group_signal(
-            process_group_id: int,
-            signal_number: int,
-            error: BaseException = hard_error,
-        ) -> None:
-            test.assertEqual(process_group_id, pid)
-            group_signals.append(signal_number)
-            if signal_number == signal.SIGKILL:
-                raise error
-            if signal_number == 0:
-                raise ProcessLookupError
-
+    for hard_error in (ProcessLookupError, PermissionError):
         with (
-            test.subTest(hard_error=type(hard_error).__name__),
-            patch.object(live_cli.os, "killpg", side_effect=racing_group_signal),
-            patch.object(
-                live_cli.os,
-                "waitid",
-                side_effect=(None, None, terminal),
-            ) as waitid,
-            patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+            test.subTest(hard_error=hard_error.__name__),
+            process_group({**absent, signal.SIGKILL: hard_error}, stopping) as (waitid, waitpid),
             patch.object(live_cli.select, "select", return_value=((), (), ())),
             patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
             patch.object(live_cli.sys, "platform", "darwin"),
@@ -209,175 +210,66 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         test.assertEqual(waitid.call_count, 3)
         waitpid.assert_called_once_with(pid, 0)
 
-    group_signals.clear()
-    exact_signals: list[int] = []
-
-    def failed_group_interrupt(process_group_id: int, signal_number: int) -> None:
-        test.assertEqual(process_group_id, pid)
-        group_signals.append(signal_number)
-        if signal_number == signal.SIGINT:
-            raise PermissionError
-        if signal_number == 0:
-            raise ProcessLookupError
-
-    def exact_signal(process_id: int, signal_number: int) -> None:
-        test.assertEqual(process_id, pid)
-        exact_signals.append(signal_number)
-
+    interrupt_denied = {**absent, signal.SIGINT: PermissionError}
     with (
-        patch.object(live_cli.os, "killpg", side_effect=failed_group_interrupt),
+        process_group(interrupt_denied, stopping),
         patch.object(live_cli.os, "kill", side_effect=exact_signal),
-        patch.object(
-            live_cli.os,
-            "waitid",
-            side_effect=(None, None, terminal),
-        ),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
         patch.object(live_cli.select, "select", return_value=((), (), ())),
     ):
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
     test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
     test.assertEqual(exact_signals, [signal.SIGINT])
-    group_signals.clear()
-    exact_signals.clear()
-
-    def failed_exact_signal(process_id: int, signal_number: int) -> None:
-        exact_signal(process_id, signal_number)
-        raise PermissionError
 
     with (
-        patch.object(live_cli.os, "killpg", side_effect=failed_group_interrupt),
+        process_group(interrupt_denied, delayed),
         patch.object(live_cli.os, "kill", side_effect=failed_exact_signal),
-        patch.object(
-            live_cli.os,
-            "waitid",
-            side_effect=(None, None, None, terminal),
-        ),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
         patch.object(live_cli.select, "select", return_value=((), (), ())),
         patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
-        test.assertRaises(FourRoleAcceptanceError) as caught,
     ):
-        live_cli._settle_failed_pty_process(pid=pid, master=99)
-    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        assert_custody_failure()
     test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
     test.assertEqual(exact_signals, [signal.SIGINT])
-    group_signals.clear()
-
-    def non_darwin_permission(
-        process_group_id: int,
-        signal_number: int,
-    ) -> None:
-        test.assertEqual(process_group_id, pid)
-        group_signals.append(signal_number)
-        if signal_number == signal.SIGKILL:
-            raise PermissionError
 
     with (
-        patch.object(live_cli.os, "killpg", side_effect=non_darwin_permission),
-        patch.object(live_cli.os, "waitid", side_effect=(terminal, terminal)),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        process_group({signal.SIGKILL: PermissionError}, (terminal, terminal)),
         patch.object(live_cli.sys, "platform", "linux"),
-        test.assertRaises(FourRoleAcceptanceError) as caught,
     ):
-        live_cli._settle_failed_pty_process(pid=pid, master=99)
-    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        assert_custody_failure()
     test.assertEqual(group_signals, [signal.SIGKILL])
-    group_signals.clear()
-
-    def darwin_post_fence_permission(
-        process_group_id: int,
-        signal_number: int,
-    ) -> None:
-        test.assertEqual(process_group_id, pid)
-        group_signals.append(signal_number)
-        if signal_number == 0:
-            raise PermissionError
 
     with (
-        patch.object(
-            live_cli.os,
-            "killpg",
-            side_effect=darwin_post_fence_permission,
-        ),
-        patch.object(live_cli.os, "waitid", return_value=terminal),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        process_group({0: PermissionError}),
         patch.object(live_cli.sys, "platform", "darwin"),
     ):
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
-    group_signals.clear()
-
-    def darwin_strict_absence_permission(
-        process_group_id: int,
-        signal_number: int,
-    ) -> None:
-        test.assertEqual(process_group_id, pid)
-        group_signals.append(signal_number)
-        raise PermissionError
 
     with (
-        patch.object(
-            live_cli.os,
-            "killpg",
-            side_effect=darwin_strict_absence_permission,
-        ),
-        patch.object(live_cli.os, "waitid", side_effect=(terminal, terminal)),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        process_group({signal.SIGKILL: PermissionError, 0: PermissionError}, (terminal, terminal)),
         patch.object(live_cli.sys, "platform", "darwin"),
         patch.object(live_cli, "_PTY_HARD_REAP_SECONDS", -1.0),
-        test.assertRaises(FourRoleAcceptanceError) as caught,
     ):
-        live_cli._settle_failed_pty_process(pid=pid, master=99)
-    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        assert_custody_failure()
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
-    for hard_error in (ProcessLookupError(), PermissionError()):
-        group_signals.clear()
-        exact_signals.clear()
 
-        def nonterminal_hard_failure(
-            process_group_id: int,
-            signal_number: int,
-            error: BaseException = hard_error,
-        ) -> None:
-            test.assertEqual(process_group_id, pid)
-            group_signals.append(signal_number)
-            if signal_number == signal.SIGKILL:
-                raise error
-
+    for hard_error in (ProcessLookupError, PermissionError):
         with (
-            test.subTest(nonterminal_hard_error=type(hard_error).__name__),
-            patch.object(
-                live_cli.os,
-                "killpg",
-                side_effect=nonterminal_hard_failure,
-            ),
+            test.subTest(nonterminal_hard_error=hard_error.__name__),
+            process_group({signal.SIGKILL: hard_error}, delayed),
             patch.object(live_cli.os, "kill", side_effect=exact_signal),
-            patch.object(
-                live_cli.os,
-                "waitid",
-                side_effect=(None, None, None, terminal),
-            ),
-            patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
             patch.object(live_cli.select, "select", return_value=((), (), ())),
             patch.object(live_cli, "_PTY_INTERRUPT_GRACE_SECONDS", 0.0),
             patch.object(live_cli.sys, "platform", "linux"),
-            test.assertRaises(FourRoleAcceptanceError) as caught,
         ):
-            live_cli._settle_failed_pty_process(pid=pid, master=99)
-        test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+            assert_custody_failure()
         test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL])
         test.assertEqual(exact_signals, [signal.SIGKILL])
-    group_signals.clear()
+
     with (
-        patch.object(live_cli.os, "killpg", side_effect=group_signal),
-        patch.object(live_cli.os, "waitid", side_effect=AttributeError),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)) as waitpid,
+        process_group(absent, AttributeError) as (_, waitpid),
         patch.object(live_cli.select, "select", return_value=((), (), ())),
-        test.assertRaises(FourRoleAcceptanceError) as caught,
     ):
-        live_cli._settle_failed_pty_process(pid=pid, master=99)
-    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        assert_custody_failure()
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
     waitpid.assert_called_once_with(pid, os.WNOHANG)
     for ownership_loss in (ChildProcessError(), wrong_terminal):
@@ -399,15 +291,8 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
         killpg.assert_not_called()
         kill.assert_not_called()
         waitpid.assert_not_called()
-    group_signals.clear()
     with (
-        patch.object(live_cli.os, "killpg", side_effect=group_signal),
-        patch.object(
-            live_cli.os,
-            "waitid",
-            side_effect=(None, None, terminal),
-        ),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        process_group(absent, stopping),
         patch.object(live_cli.select, "select", return_value=((99,), (), ())),
         patch.object(
             live_cli.os,
@@ -418,22 +303,14 @@ def _assert_mocked_pty_cleanup_contract(test: unittest.TestCase) -> None:
     ):
         live_cli._settle_failed_pty_process_exact(pid=pid, master=99)
     test.assertEqual(group_signals, [signal.SIGINT, signal.SIGKILL, 0])
-    group_signals.clear()
-
-    def group_never_drains(process_group_id: int, signal_number: int) -> None:
-        test.assertEqual(process_group_id, pid)
-        group_signals.append(signal_number)
 
     with (
-        patch.object(live_cli.os, "killpg", side_effect=group_never_drains),
-        patch.object(live_cli.os, "waitid", return_value=terminal),
-        patch.object(live_cli.os, "waitpid", return_value=(pid, 0)),
+        process_group({}),
         patch.object(live_cli, "_PTY_HARD_REAP_SECONDS", -1.0),
-        test.assertRaises(FourRoleAcceptanceError) as caught,
     ):
-        live_cli._settle_failed_pty_process(pid=pid, master=99)
-    test.assertEqual(str(caught.exception), live_cli._PTY_CUSTODY_ERROR)
+        assert_custody_failure()
     test.assertEqual(group_signals, [signal.SIGKILL, 0])
+
     private_error = PermissionError("private process detail")
     with (
         patch.object(

@@ -82,6 +82,13 @@ from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 FOUR_ROLE_SCRIPT = "tools/four_role_acceptance_support/four_role_acceptance.py"
 
 
+def _read_lock(value: dict[str, object]) -> acceptance_lock.FourRoleLock:
+    with tempfile.TemporaryDirectory() as temporary:
+        path = Path(temporary) / "compatibility-lock.json"
+        path.write_bytes(canonical_json_bytes(value))
+        return load_four_role_lock(path)
+
+
 class FourRoleAcceptanceTests(unittest.TestCase):
     def test_repository_pin_ignores_a_caller_path_git_spoof(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -216,12 +223,8 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         self.assertNotIn("requires Python -I -S -B", isolated.stderr)
 
     def test_four_role_lock_extracts_exact_scope_models_and_source_pins(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "compatibility-lock.json"
-            value = _lock_fixture()
-            path.write_bytes(canonical_json_bytes(value))
-
-            lock = load_four_role_lock(path)
+        value = _lock_fixture()
+        lock = _read_lock(value)
 
         self.assertEqual(lock.memory_scope_id, "memory.scope.default")
         self.assertEqual(lock.core_commit, value["source_pins"]["core"]["commit"])
@@ -258,10 +261,7 @@ class FourRoleAcceptanceTests(unittest.TestCase):
         self.assertEqual(lock.sha256, expected)
 
     def test_catalog_and_plugin_source_evidence_must_match_the_lock(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "compatibility-lock.json"
-            path.write_bytes(canonical_json_bytes(_lock_fixture()))
-            lock = load_four_role_lock(path)
+        lock = _read_lock(_lock_fixture())
         evidence = CatalogEvidence(
             combined_tree_sha256=_digest(b"combined"),
             role_tree_sha256=lock.catalog_tree_sha256,
@@ -531,34 +531,23 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             check_options(body)
 
     def test_public_runtime_projection_must_equal_every_locked_sidecar_and_revision(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "compatibility-lock.json"
-            path.write_bytes(canonical_json_bytes(_lock_fixture()))
-            lock = load_four_role_lock(path)
-        body = _runtime_projection(lock)
-        assert_runtime_matches_lock(
-            body,
+        lock = _read_lock(_lock_fixture())
+        check_runtime = partial(
+            assert_runtime_matches_lock,
             status=200,
             locked_plugins=lock.plugins,
             locked_sidecars=lock.provider_sidecars,
         )
+        check_runtime(_runtime_projection(lock))
         for candidate in _invalid_runtime_sidecar_projections(lock):
             with (
                 self.subTest(candidate=candidate),
                 self.assertRaisesRegex(FourRoleAcceptanceError, "sidecar"),
             ):
-                assert_runtime_matches_lock(
-                    candidate,
-                    status=200,
-                    locked_plugins=lock.plugins,
-                    locked_sidecars=lock.provider_sidecars,
-                )
+                check_runtime(candidate)
 
     def test_activation_and_subprocess_failures_never_echo_private_content(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / "compatibility-lock.json"
-            path.write_bytes(canonical_json_bytes(_lock_fixture()))
-            lock = load_four_role_lock(path)
+        lock = _read_lock(_lock_fixture())
         plugin = lock.plugins[0]
         output = "\n".join(
             (
