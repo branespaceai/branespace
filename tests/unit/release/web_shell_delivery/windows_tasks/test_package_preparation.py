@@ -16,7 +16,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
-from branespace.app.runtime.custody import direct_update, registrations, updates
+from branespace.app.runtime.custody import (
+    direct_update,
+    registration_update,
+    registrations,
+    updates,
+)
 from branespace.app.runtime.custody.registration_update import RegistrationUpdatePlan
 from branespace.app.runtime.desktop import application, windows
 from branespace.app.runtime.desktop.files import (
@@ -37,30 +42,51 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from tests.unit.app.desktop.fixtures import prepared
 
 
+def windows_selection(case):
+    paths, selected = prepared(case, platform=sys.platform)
+    # Exercise Windows manager dispatch over the same private fixture files.
+    native_paths = replace(paths, platform="win32", local_state_home=paths.directory.parents[2])
+    replacement = replace(
+        selected,
+        spec=replace(selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
+    )
+    return paths, native_paths, selected, replacement
+
+
+def private_directory():
+    return patch(
+        "branespace.bootstrap.windows.custody.create_private_directory",
+        side_effect=lambda path: path.mkdir(mode=0o700),
+    )
+
+
+@contextmanager
+def stopped_task(*, reservation_error=None):
+    with (
+        patch(
+            "branespace.app.runtime.custody.application.windows_update_reservation",
+            side_effect=reservation_error,
+        ),
+        patch.object(windows.WindowsUserTask, "require_retirement_ready") as idle,
+    ):
+        yield idle
+
+
 @unittest.skipUnless(
     sys.platform in {"linux", "darwin"}, "Windows uses the native ordinary-account fixture"
 )
 class PackagePreparationTests(unittest.TestCase):
+    ADMISSION_COMMANDS = ("prepare", "stop", "backup", "admit")
+    ADMISSION_REPLIES = ("inspected", "ready", "stopped", "backed_up", "admitted")
+
     def setUp(self):
-        paths, self.selected = prepared(self, platform=sys.platform)
-        # Exercise Windows manager dispatch over the same private fixture files.
-        self.paths = replace(paths, platform="win32", local_state_home=paths.directory.parents[2])
+        paths, self.paths, self.selected, replacement = windows_selection(self)
         self.assertEqual(self.paths.directory, paths.directory)
         initialize_selected_core(self.paths.home)
         self.binding = maintenance.capture_settled_binding(self.paths.home)
         self.update = str(uuid4())
         self.plan = RegistrationUpdatePlan(
-            self.update,
-            self.selected,
-            replace(
-                self.selected,
-                spec=replace(
-                    self.selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
-                ),
-            ),
-            self.binding,
-            self.binding,
-            False,
+            self.update, self.selected, replacement, self.binding, self.binding, False
         )
         self.snapshot = SimpleNamespace(
             consumers=(SimpleNamespace(paths=self.paths, selection=self.selected),),
@@ -76,6 +102,10 @@ class PackagePreparationTests(unittest.TestCase):
             selection_digest="c" * 64,
             custody=self.custody,
         )
+
+    def assert_attempt_released(self, attempt, phase):
+        self.assertEqual(read_json(attempt / "state.json")["phase"], phase)
+        self.assert_released()
 
     def assert_released(self):
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
@@ -220,6 +250,10 @@ class PackagePreparationTests(unittest.TestCase):
         transfer.claim.assert_not_called()
         group.stop.assert_not_called()
 
+    def new_attempt(self):
+        self.update = str(uuid4())
+        self.plan = replace(self.plan, update_id=self.update)
+
     def protocol(self, commands, *, bad_binding=False, running=False, snapshot_exit_error=False):
         raw = (
             "branespace.windows_package_preparation.v1\n"
@@ -278,10 +312,7 @@ class PackagePreparationTests(unittest.TestCase):
             ),
             patch.object(application, "app_spec", return_value=plan.after.spec),
             patch.object(direct_update, "inspect_package_update", side_effect=inspect),
-            patch(
-                "branespace.bootstrap.windows.custody.create_private_directory",
-                side_effect=lambda path: path.mkdir(mode=0o700),
-            ),
+            private_directory(),
         ):
             self.snapshot.sha256 = "a" * 64
             result = updates._windows_preparation_session(
@@ -296,6 +327,9 @@ class PackagePreparationTests(unittest.TestCase):
         attempt = self.paths.directory.parent.parent / "package-updates" / self.update
         return result, responses, observations, attempt
 
+    def assert_unavailable(self, result, replies, *before):
+        self.assertEqual((result, replies), (1, [*before, "unavailable"]))
+
     def test_protocol_terminal_reply_follows_private_custody_and_snapshot_exit(self):
         result, responses, observations, attempt = self.protocol(["prepare", "cancel"])
         self.assertEqual((result, responses), (0, ["inspected", "ready", "cancelled"]))
@@ -303,75 +337,55 @@ class PackagePreparationTests(unittest.TestCase):
             observations,
             [(b"inspected", True, False), (b"ready", True, True), (b"cancelled", False, False)],
         )
-        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
-        self.assert_released()
+        self.assert_attempt_released(attempt, "cancelled")
 
     def test_protocol_completion_reply_follows_private_custody_and_snapshot_exit(self):
         for fail_exit in (False, True):
-            self.update = str(uuid4())
-            self.plan = replace(self.plan, update_id=self.update)
+            self.new_attempt()
             with (
-                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
-                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+                stopped_task(),
                 patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
-                patch(
-                    "branespace.app.runtime.custody.registration_update.publish_registration_update"
-                ),
-                patch(
-                    "branespace.app.runtime.custody.registration_update.publish_windows_package_registration_update"
-                ),
-                patch(
-                    "branespace.app.runtime.custody.registration_update.complete_windows_stopped_registration_update"
-                ),
+                patch.object(registration_update, "publish_registration_update"),
+                patch.object(registration_update, "publish_windows_package_registration_update"),
+                patch.object(registration_update, "complete_windows_stopped_registration_update"),
             ):
                 result, replies, observed, attempt = self.protocol(
-                    ["prepare", "stop", "backup", "admit", "select", "publish", "complete"],
+                    [*self.ADMISSION_COMMANDS, "select", "publish", "complete"],
                     snapshot_exit_error=fail_exit,
                 )
             self.assertEqual(result, int(fail_exit))
             self.assertEqual(replies[-1], "unavailable" if fail_exit else "completed")
             if not fail_exit:
                 self.assertEqual(observed[-1], (b"completed", False, False))
-            self.assertEqual(read_json(attempt / "state.json")["phase"], "completed")
-            self.assert_released()
+            self.assert_attempt_released(attempt, "completed")
 
     def test_protocol_lost_peer_cancels_pre_stop_custody_without_claiming_confirmation(self):
         result, responses, _observations, attempt = self.protocol(["prepare"])
-        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
-        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
-        self.assert_released()
+        self.assert_unavailable(result, responses, "inspected", "ready")
+        self.assert_attempt_released(attempt, "cancelled")
 
     def test_protocol_mismatched_binding_cannot_prepare(self):
         result, responses, _observations, attempt = self.protocol(["prepare"], bad_binding=True)
-        self.assertEqual((result, responses), (1, ["inspected", "unavailable"]))
-        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
-        self.assert_released()
+        self.assert_unavailable(result, responses, "inspected")
+        self.assert_attempt_released(attempt, "cancelled")
 
     def test_protocol_refuses_stop_and_repeated_prepare_without_replaying(self):
         for commands in (["prepare", "prepare"], ["stop"]):
-            self.update = str(uuid4())
-            self.plan = replace(self.plan, update_id=self.update)
+            self.new_attempt()
             result, responses, _observations, attempt = self.protocol(commands)
             self.assertEqual(result, 1)
             self.assertEqual(responses[-1], "unavailable")
             self.assertEqual(responses.count("ready"), int(commands[0] == "prepare"))
-            self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
-            self.assert_released()
+            self.assert_attempt_released(attempt, "cancelled")
 
     def test_stopped_protocol_retains_journal_and_never_cancels_after_dispatch(self):
         for ending in ([], ["stop"], ["cancel"]):
-            self.update = str(uuid4())
-            self.plan = replace(self.plan, update_id=self.update)
-            with (
-                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
-                patch.object(windows.WindowsUserTask, "require_retirement_ready") as idle,
-            ):
+            self.new_attempt()
+            with stopped_task() as idle:
                 result, responses, _observations, attempt = self.protocol(
                     ["prepare", "stop", *ending]
                 )
-            self.assertEqual(
-                (result, responses), (1, ["inspected", "ready", "stopped", "unavailable"])
-            )
+            self.assert_unavailable(result, responses, "inspected", "ready", "stopped")
             self.assertEqual(read_json(attempt / "state.json")["phase"], "stopped")
             idle.assert_called_once_with(self.selected)
             self.assert_released()
@@ -398,12 +412,8 @@ class PackagePreparationTests(unittest.TestCase):
             (["backup", "backup"], "backed_up"),
             (["hold", "backup", "hold", "cancel"], "backed_up"),
         ):
-            self.update = str(uuid4())
-            self.plan = replace(self.plan, update_id=self.update)
-            with (
-                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
-                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
-            ):
+            self.new_attempt()
+            with stopped_task():
                 result, replies, _observations, attempt = self.protocol(
                     ["prepare", "stop", *ending]
                 )
@@ -411,13 +421,11 @@ class PackagePreparationTests(unittest.TestCase):
             self.assertEqual(replies[-1], "unavailable")
             self.assertNotIn("admitted", replies)
             self.assertEqual(replies.count("backed_up"), int("backup" in ending))
-            self.assertEqual(read_json(attempt / "state.json")["phase"], phase)
-            self.assert_released()
+            self.assert_attempt_released(attempt, phase)
 
     def test_failed_capture_retains_backup_phase_without_admission(self):
         with (
-            patch("branespace.app.runtime.custody.application.windows_update_reservation"),
-            patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+            stopped_task(),
             patch(
                 "branespace.app.runtime.custody.personal_backup.capture_update_backups",
                 side_effect=OSError("Uncertain native backup"),
@@ -426,21 +434,14 @@ class PackagePreparationTests(unittest.TestCase):
             result, replies, _observations, attempt = self.protocol(
                 ["prepare", "stop", "backup", "admit"]
             )
-        self.assertEqual((result, replies), (1, ["inspected", "ready", "stopped", "unavailable"]))
+        self.assert_unavailable(result, replies, "inspected", "ready", "stopped")
         capture.assert_called_once()
-        self.assertEqual(read_json(attempt / "state.json")["phase"], "backing_up")
-        self.assert_released()
+        self.assert_attempt_released(attempt, "backing_up")
 
     def test_missing_native_reservation_cannot_stop_or_admit_storage(self):
-        with (
-            patch(
-                "branespace.app.runtime.custody.application.windows_update_reservation",
-                side_effect=OSError("fixture absent hold"),
-            ),
-            patch.object(windows.WindowsUserTask, "require_retirement_ready") as idle,
-        ):
+        with stopped_task(reservation_error=OSError("fixture absent hold")) as idle:
             result, responses, _observations, attempt = self.protocol(["prepare", "stop"])
-        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assert_unavailable(result, responses, "inspected", "ready")
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
         idle.assert_not_called()
         self.assert_released()
@@ -485,66 +486,40 @@ class PackagePreparationTests(unittest.TestCase):
 
     def test_protocol_admission_requires_stop_and_retains_nonterminal_success(self):
         result, responses, _observations, attempt = self.protocol(["admit"])
-        self.assertEqual((result, responses), (1, ["inspected", "unavailable"]))
+        self.assert_unavailable(result, responses, "inspected")
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
         for ending in ([], ["admit"], ["cancel"]):
-            self.update = str(uuid4())
-            self.plan = replace(self.plan, update_id=self.update)
+            self.new_attempt()
             with (
-                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
-                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+                stopped_task(),
                 patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
             ):
                 result, responses, _observations, attempt = self.protocol(
-                    ["prepare", "stop", "backup", "admit", *ending]
+                    [*self.ADMISSION_COMMANDS, *ending]
                 )
-            self.assertEqual(
-                (result, responses),
-                (1, ["inspected", "ready", "stopped", "backed_up", "admitted", "unavailable"]),
-            )
-            self.assertEqual(read_json(attempt / "state.json")["phase"], "storage_admitted")
-            self.assert_released()
+            self.assert_unavailable(result, responses, *self.ADMISSION_REPLIES)
+            self.assert_attempt_released(attempt, "storage_admitted")
 
     def test_protocol_selection_requires_admission_and_never_claims_completion(self):
         for ending in ([], ["select"], ["cancel"]):
-            self.update = str(uuid4())
-            self.plan = replace(self.plan, update_id=self.update)
+            self.new_attempt()
             with (
-                patch("branespace.app.runtime.custody.application.windows_update_reservation"),
-                patch.object(windows.WindowsUserTask, "require_retirement_ready"),
+                stopped_task(),
                 patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release"),
-                patch(
-                    "branespace.app.runtime.custody.registration_update.publish_registration_update"
-                ) as publish,
+                patch.object(registration_update, "publish_registration_update") as publish,
             ):
                 result, responses, _observations, attempt = self.protocol(
-                    ["prepare", "stop", "backup", "admit", "select", *ending]
+                    [*self.ADMISSION_COMMANDS, "select", *ending]
                 )
-            self.assertEqual(
-                (result, responses),
-                (
-                    1,
-                    [
-                        "inspected",
-                        "ready",
-                        "stopped",
-                        "backed_up",
-                        "admitted",
-                        "selected",
-                        "unavailable",
-                    ],
-                ),
-            )
+            self.assert_unavailable(result, responses, *self.ADMISSION_REPLIES, "selected")
             publish.assert_called_once()
-            self.assertEqual(read_json(attempt / "state.json")["phase"], "selected")
-            self.assert_released()
+            self.assert_attempt_released(attempt, "selected")
 
     def test_protocol_prior_request_is_retained_and_never_replayed(self):
         self.protocol(["cancel"])
         result, responses, _observations, attempt = self.protocol(["prepare", "cancel"])
         self.assertEqual((result, responses), (1, ["unavailable"]))
-        self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelled")
-        self.assert_released()
+        self.assert_attempt_released(attempt, "cancelled")
 
     def test_protocol_unknown_cancellation_keeps_journal_and_does_not_retry(self):
         group = MagicMock()
@@ -554,7 +529,7 @@ class PackagePreparationTests(unittest.TestCase):
             result, responses, _observations, attempt = self.protocol(
                 ["prepare", "cancel"], running=True
             )
-        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assert_unavailable(result, responses, "inspected", "ready")
         self.assertEqual(read_json(attempt / "state.json")["phase"], "cancelling")
         group.cancel.assert_called_once_with(timeout_seconds=15)
         group.stop.assert_not_called()
@@ -563,7 +538,7 @@ class PackagePreparationTests(unittest.TestCase):
         result, responses, _observations, _attempt = self.protocol(
             ["prepare", "cancel"], snapshot_exit_error=True
         )
-        self.assertEqual((result, responses), (1, ["inspected", "ready", "unavailable"]))
+        self.assert_unavailable(result, responses, "inspected", "ready")
         self.assert_released()
 
 
@@ -604,12 +579,7 @@ class WindowsPrivateSelectionDefinitionTests(unittest.TestCase):
     def test_windows_selection_uses_task_definition_and_refuses_changed_definition(self):
         from branespace.app.runtime.desktop.selection import load
 
-        paths, selected = prepared(self, platform=sys.platform)
-        replacement = replace(
-            selected,
-            spec=replace(selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
-        )
-        native_paths = replace(paths, platform="win32", local_state_home=paths.directory.parents[2])
+        paths, native_paths, selected, replacement = windows_selection(self)
         consumer = registrations.RegisteredConsumer(
             native_paths, selected, hashlib.sha256(b"native definition").hexdigest()
         )
@@ -733,6 +703,22 @@ class RunningPackageArtifactTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.support.interruption_evidence(paths, identity, update)
 
+    def run_fixture_script(self, powershell, script, *paths):
+        return subprocess.run(
+            [
+                powershell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(script),
+                str(Path(__file__).with_name("running_package_vm.ps1")),
+                *map(str, paths),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+
     def test_explicit_fixture_repair_preserves_original_id_and_refuses_ambiguous_attempts(self):
         powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
         if powershell is None:
@@ -790,20 +776,7 @@ if([Convert]::ToBase64String($original) -cne [Convert]::ToBase64String($retained
 }
 [ordered]@{passed=$true;original_request_preserved=$true;unproven_repairs_refused=$true;no_process_started=$true}|ConvertTo-Json
 """)
-        result = subprocess.run(
-            [
-                powershell,
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(script),
-                str(Path(__file__).with_name("running_package_vm.ps1")),
-                str(self.root),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        result = self.run_fixture_script(powershell, script, self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(result.stdout),
@@ -835,21 +808,7 @@ if($functions.Count -ne 1){throw 'Archive function is not unique.'}
 ArchiveApplication $Content $Archive
 """)
         target = self.root / "application.zip"
-        result = subprocess.run(
-            [
-                powershell,
-                "-NoProfile",
-                "-NonInteractive",
-                "-File",
-                str(script),
-                str(Path(__file__).with_name("running_package_vm.ps1")),
-                str(self.runtime.parent),
-                str(target),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        result = self.run_fixture_script(powershell, script, self.runtime.parent, target)
         if refused:
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("Indirect fixture archive input", result.stderr)

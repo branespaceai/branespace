@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.custody import native_resume, registration_update, storage, updates
-from branespace.app.runtime.desktop import windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     is_locked,
@@ -52,19 +51,13 @@ class PackageAdmissionTests(unittest.TestCase):
         )
         self.plan = replace(self.plan, storage_after=self.after)
         self.snapshot.sha256 = "a" * 64
-        self.enterContext(
-            patch("branespace.app.runtime.custody.application.windows_update_reservation")
-        )
-        self.enterContext(patch.object(windows.WindowsUserTask, "require_retirement_ready"))
+        self.enterContext(fixtures.stopped_task())
         self.release = self.enterContext(
             patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release")
         )
 
     def owner(self, scope=None):
-        with patch(
-            "branespace.bootstrap.windows.custody.create_private_directory",
-            side_effect=lambda path: path.mkdir(mode=0o700),
-        ):
+        with fixtures.private_directory():
             owner = updates._WindowsPackagePreparation(
                 self.paths,
                 self.snapshot,
@@ -83,6 +76,15 @@ class PackageAdmissionTests(unittest.TestCase):
         self.assertEqual(owner.stop(), "stopped")
         self.assertEqual(owner.backup(), "backed_up")
         return owner
+
+    def assert_incomplete(self, *commands):
+        for command in commands:
+            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
+                command()
+
+    def close_and_assert_phase(self, owner, phase):
+        owner.close()
+        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], phase)
 
     def test_keepalive_is_not_fresh_inventory_or_backup_authority(self):
         owner = self.owner()
@@ -111,8 +113,7 @@ class PackageAdmissionTests(unittest.TestCase):
                 expected=self.scope,
                 source_migration_digest=self.scope.storage.applied_migration_digest,
             )
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.admit()
+            self.assert_incomplete(owner.admit)
             self.assertEqual(admit.call_count, 1)
         self.assertEqual(capture_settled_binding(self.paths.home), self.after)
         self.assertEqual(self.after.identity, self.binding.identity)
@@ -124,8 +125,7 @@ class PackageAdmissionTests(unittest.TestCase):
         self.assertEqual(len(intent["storage_intents"]), 1)
         self.assertEqual(intent["storage_intents"][0]["before"]["artifact_digest"], "0" * 64)
         self.release.assert_called_once()
-        with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-            owner.cancel()
+        self.assert_incomplete(owner.cancel)
         owner.close()
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "storage_admitted")
@@ -179,55 +179,44 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
 
     def test_selection_requires_admission_and_retains_private_custody_after_reply(self):
         owner = self.stopped()
-        with patch(
-            "branespace.app.runtime.custody.registration_update.publish_registration_update"
-        ) as publish:
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.select()
+        with patch.object(registration_update, "publish_registration_update") as publish:
+            self.assert_incomplete(owner.select)
             publish.assert_not_called()
             owner.admit()
             self.assertEqual(owner.select(), "selected")
             publish.assert_called_once_with(
                 self.snapshot, self.plan, custody=owner.preparation.storage[self.paths.home]
             )
-            for command in (owner.select, owner.admit, owner.cancel):
-                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                    command()
+            self.assert_incomplete(owner.select, owner.admit, owner.cancel)
             self.assertEqual(publish.call_count, 1)
         self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(capture_settled_binding(self.paths.home), self.after)
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "selected")
+        self.close_and_assert_phase(owner, "selected")
 
     def test_unknown_selection_publication_never_repeats_or_cancels(self):
         owner = self.stopped()
         owner.admit()
-        with patch(
-            "branespace.app.runtime.custody.registration_update.publish_registration_update",
+        with patch.object(
+            registration_update,
+            "publish_registration_update",
             side_effect=OSError("fixture lost selection acknowledgement"),
         ) as publish:
             with self.assertRaisesRegex(OSError, "lost selection acknowledgement"):
                 owner.select()
-            for command in (owner.select, owner.admit, owner.cancel):
-                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                    command()
+            self.assert_incomplete(owner.select, owner.admit, owner.cancel)
             self.assertEqual(publish.call_count, 1)
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "registering")
+        self.close_and_assert_phase(owner, "registering")
         self.assertEqual(capture_settled_binding(self.paths.home), self.after)
 
     def test_publication_requires_selection_and_keeps_private_startup_custody(self):
         owner = self.stopped()
-        with patch(
-            "branespace.app.runtime.custody.registration_update.publish_windows_package_registration_update"
+        with patch.object(
+            registration_update, "publish_windows_package_registration_update"
         ) as publish:
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.publish()
+            self.assert_incomplete(owner.publish)
             publish.assert_not_called()
             owner.admit()
-            with patch(
-                "branespace.app.runtime.custody.registration_update.publish_registration_update"
-            ):
+            with patch.object(registration_update, "publish_registration_update"):
                 owner.select()
             self.assertEqual(owner.publish(), "published")
             publish.assert_called_once_with(
@@ -237,33 +226,26 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
                 request=b"fixture-request",
             )
             self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
-            for command in (owner.publish, owner.select, owner.admit, owner.cancel):
-                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                    command()
+            self.assert_incomplete(owner.publish, owner.select, owner.admit, owner.cancel)
             self.assertEqual(publish.call_count, 1)
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "published")
+        self.close_and_assert_phase(owner, "published")
 
     def test_unknown_public_record_publication_is_not_replayed_or_cancelled(self):
         owner = self.stopped()
         owner.admit()
-        with patch(
-            "branespace.app.runtime.custody.registration_update.publish_registration_update"
-        ):
+        with patch.object(registration_update, "publish_registration_update"):
             owner.select()
-        with patch(
-            "branespace.app.runtime.custody.registration_update.publish_windows_package_registration_update",
+        with patch.object(
+            registration_update,
+            "publish_windows_package_registration_update",
             side_effect=OSError("fixture lost public CAS acknowledgement"),
         ) as publish:
             with self.assertRaisesRegex(OSError, "lost public CAS acknowledgement"):
                 owner.publish()
-            for command in (owner.publish, owner.cancel):
-                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                    command()
+            self.assert_incomplete(owner.publish, owner.cancel)
             self.assertEqual(publish.call_count, 1)
         self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "publishing")
+        self.close_and_assert_phase(owner, "publishing")
         self.assertEqual(capture_settled_binding(self.paths.home), self.after)
 
     def published(self):
@@ -291,9 +273,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
                 request=b"fixture-request",
             )
             self.assertTrue(is_locked(self.paths.directory / "runner.lock"))
-            for command in (owner.complete, owner.publish, owner.cancel):
-                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                    command()
+            self.assert_incomplete(owner.complete, owner.publish, owner.cancel)
         owner.close()
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "completed")
@@ -307,12 +287,9 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
         ) as finish:
             with self.assertRaisesRegex(OSError, "lost private completion"):
                 owner.complete()
-            for command in (owner.complete, owner.cancel):
-                with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                    command()
+            self.assert_incomplete(owner.complete, owner.cancel)
             self.assertEqual(finish.call_count, 1)
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "completing")
+        self.close_and_assert_phase(owner, "completing")
 
     def test_running_plan_cannot_be_finished_as_a_stopped_instance(self):
         owner = self.published()
@@ -320,8 +297,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
         with patch.object(
             registration_update, "complete_windows_stopped_registration_update"
         ) as finish:
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.complete()
+            self.assert_incomplete(owner.complete)
             finish.assert_not_called()
         self.assertEqual(owner.state, "published")
 
@@ -343,8 +319,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
             )
             self.assertGreater(resume.call_args.kwargs["deadline"], 0)
             stopped.assert_not_called()
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.complete()
+            self.assert_incomplete(owner.complete)
             self.assertEqual(resume.call_count, 1)
 
     def test_lost_running_completion_preserves_attempt_and_cannot_restart_again(self):
@@ -356,8 +331,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
         ) as resume:
             with self.assertRaises(OSError):
                 owner.complete()
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.complete()
+            self.assert_incomplete(owner.complete)
             resume.assert_called_once()
         self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "completing")
 
@@ -426,9 +400,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
         owner = self.stopped()
         owner.admit()
         self.snapshot.require_current.side_effect = DesktopServiceError("registration_changed")
-        with patch(
-            "branespace.app.runtime.custody.registration_update.publish_registration_update"
-        ) as publish:
+        with patch.object(registration_update, "publish_registration_update") as publish:
             with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
                 owner.select()
             publish.assert_not_called()
@@ -444,8 +416,7 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
         self.assertEqual(capture_settled_binding(self.paths.home), self.binding)
         self.assertIsNone(read_maintenance(self.paths.home))
         self.assertEqual(owner.state, "backed_up")
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "backed_up")
+        self.close_and_assert_phase(owner, "backed_up")
 
     def test_changed_selected_binding_blocks_admission_before_effect(self):
         owner = self.stopped()
@@ -474,13 +445,9 @@ print(json.dumps(plan.recovery_record(migration_digest=entry["migration_digest"]
             owner.admit()
         self.assertEqual(read_maintenance(self.paths.home), self.scope.intent)
         with patch.object(storage, "admit_selected_core_update") as again:
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.admit()
-            with self.assertRaisesRegex(DesktopServiceError, "update_incomplete"):
-                owner.cancel()
+            self.assert_incomplete(owner.admit, owner.cancel)
             again.assert_not_called()
-        owner.close()
-        self.assertEqual(read_json(owner.attempt / "state.json")["phase"], "admitting_storage")
+        self.close_and_assert_phase(owner, "admitting_storage")
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
 
     def test_released_storage_custody_cannot_admit(self):

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from branespace.app.runtime.custody import registrations
+from branespace.app.runtime.desktop import files
 from branespace.app.runtime.desktop.files import DesktopServiceError
 
 
@@ -34,6 +35,16 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
             patch.object(registrations.windows, "user_paths", return_value=(self.user, self.local))
         )
 
+    def changed_record(self, index, value):
+        fields = self.fields.copy()
+        fields[index] = value
+        return ("\n".join(fields) + "\n").encode()
+
+    def owner_records(self, anchor):
+        return patch.object(
+            registrations, "_package_owner_records", return_value=(anchor, (self.body,))
+        )
+
     def test_native_account_paths_select_the_private_registration(self):
         selected = SimpleNamespace(spec=SimpleNamespace(app_home=Path("/private/instance")))
         with (
@@ -57,11 +68,9 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
             (2, "../selection"),
             (6, "preparing"),
         ):
-            fields = self.fields.copy()
-            fields[index] = value
             with self.subTest(index=index), patch.object(registrations, "read_json") as read:
                 with self.assertRaises(DesktopServiceError):
-                    registrations._package_owner_records(("\n".join(fields) + "\n").encode())
+                    registrations._package_owner_records(self.changed_record(index, value))
                 read.assert_not_called()
 
     def test_invalid_windows_records_never_open_private_inventory(self):
@@ -75,13 +84,9 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
             (4, "G" * 64),
             (6, "retiring"),
         ):
-            fields = self.fields.copy()
-            fields[index] = value
-            invalid.append((("\n".join(fields) + "\n").encode(),))
+            invalid.append((self.changed_record(index, value),))
         invalid.extend(((self.body, self.body), (self.body[:-1],)))
-        changed = self.fields.copy()
-        changed[4] = "c" * 64
-        invalid.append((self.body, ("\n".join(changed) + "\n").encode()))
+        invalid.append((self.body, self.changed_record(4, "c" * 64)))
         with (
             patch(
                 "branespace.app.runtime.desktop.inputs_windows.shared_directory", return_value=True
@@ -110,8 +115,6 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
         scope.__enter__.return_value.consumers = [
             SimpleNamespace(paths=object(), selection=selected)
         ]
-        changed = self.fields.copy()
-        changed[4] = "c" * 64
         with (
             patch(
                 "branespace.app.runtime.desktop.inputs_windows.shared_directory", return_value=True
@@ -127,19 +130,15 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
             registrations.registered_package_consumers(
-                anchor, application, (("\n".join(changed) + "\n").encode(),)
+                anchor, application, (self.changed_record(4, "c" * 64),)
             ),
         ):
             self.fail("Changed selection passed exact private matching")
         private.assert_called_once_with(anchor, application)
 
-    def test_response_is_only_digest_of_public_request_after_exact_current_inventory(self):
-        anchor = object()
-        scope = MagicMock()
+    def inspect_owner(self, anchor, scope):
         with (
-            patch.object(
-                registrations, "_package_owner_records", return_value=(anchor, (self.body,))
-            ),
+            self.owner_records(anchor),
             patch.object(
                 registrations, "registered_package_consumers", return_value=scope
             ) as match,
@@ -147,6 +146,12 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
             result = registrations.inspect_package_owner(
                 Path("/shared/application"), self.header + self.body
             )
+        return result, match
+
+    def test_response_is_only_digest_of_public_request_after_exact_current_inventory(self):
+        anchor = object()
+        scope = MagicMock()
+        result, match = self.inspect_owner(anchor, scope)
         match.assert_called_once_with(anchor, Path("/shared/application"), (self.body,))
         scope.__enter__.return_value.require_current.assert_called_once_with()
         self.assertEqual(result, b"1\n" + hashlib.sha256(self.body).hexdigest().encode() + b"\n")
@@ -156,16 +161,8 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
         scope.__enter__.return_value.require_current.side_effect = DesktopServiceError(
             "registration_changed"
         )
-        with (
-            patch.object(
-                registrations, "_package_owner_records", return_value=(object(), (self.body,))
-            ),
-            patch.object(registrations, "registered_package_consumers", return_value=scope),
-            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
-        ):
-            registrations.inspect_package_owner(
-                Path("/shared/application"), self.header + self.body
-            )
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+            self.inspect_owner(object(), scope)
 
     def test_preflight_binds_installed_path_candidate_and_owner_records(self):
         anchor = SimpleNamespace(home=Path("/private/instance"))
@@ -174,9 +171,7 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
         scope.__enter__.return_value = (MagicMock(), ())
         body = b"/shared/installed\n" + self.body
         with (
-            patch.object(
-                registrations, "_package_owner_records", return_value=(anchor, (self.body,))
-            ) as records,
+            self.owner_records(anchor) as records,
             patch("branespace.app.runtime.desktop.application.app_spec", return_value=spec) as app,
             patch(
                 "branespace.app.runtime.custody.direct_update.inspect_package_update",
@@ -196,11 +191,7 @@ class WindowsOwnerInspectionTests(unittest.TestCase):
 
     def test_preflight_has_no_success_when_private_storage_inspection_fails(self):
         with (
-            patch.object(
-                registrations,
-                "_package_owner_records",
-                return_value=(SimpleNamespace(home=Path("/private")), (self.body,)),
-            ),
+            self.owner_records(SimpleNamespace(home=Path("/private"))),
             patch("branespace.app.runtime.desktop.application.app_spec"),
             patch(
                 "branespace.app.runtime.custody.direct_update.inspect_package_update",
@@ -268,6 +259,7 @@ class NativeObservationTests(unittest.TestCase):
             patch.object(self.fixture.subprocess, "Popen", return_value=self.child)
         )
         self.clock = self.enterContext(patch.object(self.fixture.time, "monotonic"))
+        self.paths = SimpleNamespace(directory=Path("/disposable/account/registration"))
         self.report_original = self.fixture._phase_observation
         self.report = self.enterContext(
             patch.object(self.fixture, "_phase_observation", return_value={"phases": []})
@@ -341,15 +333,7 @@ class NativeObservationTests(unittest.TestCase):
                     child.communicate(timeout=3)
 
     def test_phase_diagnostics_discard_unrecognized_or_private_fields(self):
-        from branespace.app.runtime.desktop import files
-        from tests.unit.release.web_shell_delivery.windows_package.owner_preflight_fixture import (
-            _UPDATE_PHASES,
-        )
-
-        self.assertIn("completing", _UPDATE_PHASES)
-        # Read the implementation from the patch's saved original, without a private fixture file.
-        reporter = self.report_original
-        paths = SimpleNamespace(directory=Path("/disposable/account/registration"))
+        self.assertIn("completing", self.fixture._UPDATE_PHASES)
         valid = {"phase": "completing", "elapsed_ms": 123}
         for value, expected in (
             ({"phases": [valid]}, {"phases": [valid], "recovery_diagnostic_rejected": True}),
@@ -359,11 +343,9 @@ class NativeObservationTests(unittest.TestCase):
             ({"phases": [{**valid, "phase": []}]}, {"phases": []}),
         ):
             with self.subTest(value=value), patch.object(files, "read_json", return_value=value):
-                self.assertEqual(reporter(paths, "fixture"), expected)
+                self.assertEqual(self.report_original(self.paths, "fixture"), expected)
 
     def test_timing_failure_is_observational_and_never_replays_a_write(self):
-        from branespace.app.runtime.desktop import files
-
         attempt = Path("/disposable/attempt")
         phases = [{"phase": "stopping", "elapsed_ms": 1}]
         with patch.object(
@@ -377,8 +359,6 @@ class NativeObservationTests(unittest.TestCase):
             )
 
     def test_unexpected_phase_reports_only_known_owner_source_lines(self):
-        from branespace.app.runtime.desktop import files
-
         with tempfile.TemporaryDirectory() as temporary:
             attempt = Path(temporary)
             (attempt / "failure-example.json").touch()
@@ -406,9 +386,6 @@ class NativeObservationTests(unittest.TestCase):
                 read.assert_called_once_with(attempt / "state.json")
 
     def test_recovery_diagnostics_accept_only_bounded_code_coordinates(self):
-        from branespace.app.runtime.desktop import files
-
-        paths = SimpleNamespace(directory=Path("/disposable/account/registration"))
         valid = {
             "exception": "DesktopServiceError",
             "frames": [{"file": "windows_update.py", "function": "<genexpr>", "line": 300}],
@@ -426,7 +403,7 @@ class NativeObservationTests(unittest.TestCase):
                 patch.object(files, "read_json", side_effect=[{"phases": []}, value]),
             ):
                 self.assertEqual(
-                    self.report_original(paths, "fixture"),
+                    self.report_original(self.paths, "fixture"),
                     {"phases": [], "recovery_failure": valid}
                     if value == valid
                     else {"phases": [], "recovery_diagnostic_rejected": True},
