@@ -559,6 +559,27 @@ class WindowsNativeControlTests(unittest.TestCase):
             bind_installed_runtime_control(self.home)
         self.exchange()
 
+    def test_first_instance_exclusion_with_spare_pipe_capacity(self):
+        api = self.listener.pipe.api
+        address = r"\\.\pipe\branespace-control-test-" + uuid4().hex
+        native_create = api.kernel.CreateNamedPipeW
+        omit_first_instance = False
+
+        def create_two_instances(name, open_mode, pipe_mode, _instances, *rest):
+            if omit_first_instance:
+                open_mode &= ~0x00080000  # FILE_FLAG_FIRST_PIPE_INSTANCE
+            return native_create(name, open_mode, pipe_mode, 2, *rest)
+
+        with patch.object(api.kernel, "CreateNamedPipeW", create_two_instances):
+            self.addCleanup(api.server(address).close)
+            with self.assertRaises(OSError) as refused:
+                self.addCleanup(api.server(address).close)
+            self.assertEqual(refused.exception.errno, 5)  # ERROR_ACCESS_DENIED
+
+            # The same owner can open the spare slot when only the first-instance flag changes.
+            omit_first_instance = True
+            self.addCleanup(api.server(address).close)
+
     def test_idle_cancellation_preserves_handle_count_and_listener(self):
         # Process totals must cover only this fixture, even in a long-lived owner probe.
         probe = """

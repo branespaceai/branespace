@@ -123,53 +123,16 @@ with suffixes `focused-final.log`, `authority-final.log`, `fixtures-final.log`,
 failures; the focused rerun logs record their resolution. These are local R&D
 observations, not canonical release evidence.
 
-The disposable privileged rehearsal is prepared by:
-
-```sh
-.venv/bin/python -B -m tools.web_shell.homebrew.experiments.native_handoff --prepare-only
-.venv/bin/python -B -m tools.web_shell.homebrew.experiments.native_handoff --run --prepared <reported-evidence-directory>
-```
-
-The second command requires ordinary Terminal administrator authentication.
-It creates a unique root-owned `/private/tmp` fixture with zero private consumers;
-it covers first install, upgrade, reinstall, bound rollback refusal/explicit repair
-and unrelated uninstall/install. It preserves failure logs and cleans only its own
-fixture on success. It neither installs Branespace nor changes the owner's Homebrew.
-
-The owner's first privileged run on 2026-10-26 failed before first installation:
-the rehearsal placed its helper in a `0755` directory, while the existing native
-image check requires its immediate holder to be `0700`. Evidence remains in
-`/private/tmp/branespace-homebrew-native-evidence-iw9rw5lr` and its root fixture
-`/private/tmp/branespace-homebrew-native-fixture-cb21c456-202f-4bd0-ae34-a4cbe75569ea`.
-The same mismatch was found in the production recovery helper's placement. Both
-now use a dedicated private `native/` holder, while `Finish update.command` remains
-readable outside that holder. The native security check is unchanged.
-
-`python -B -m unittest tools.web_shell.homebrew.tests.test_native_handoff
-tools.web_shell.homebrew.tests.test_cask` passes five focused tests. The new real
-native image-check regression reproduced the failure before the correction,
-accepts the corrected fixture layout, and still refuses a public helper holder.
-It also verifies that a retry cannot overwrite prior failure evidence. The
-rehearsal now invokes the retained recovery command instead of the bootstrap
-helper for recovery, and reports native diagnostics directly. Ruff, structure
-checks and a fresh full native build pass.
-
-The owner's corrected privileged run passed on 2026-10-26:
-
-```sh
-.venv/bin/python -B -m tools.web_shell.homebrew.experiments.native_handoff \
-  --run --prepared /private/tmp/branespace-homebrew-native-evidence-2jiiiwxr
-```
-
-`result.json` and `commands.jsonl` confirm all five observations: first install,
-same-command upgrade, same-version reinstall, bound rollback refusal followed by
-the retained recovery command, and separate uninstall/fresh install. Successful
-cleanup of `/private/tmp/branespace-homebrew-native-fixture-b81b647a-9615-4cde-a1eb-3617f665a627`
-was independently read back. The failed first attempt remains intact.
-This verifies the privileged native file/handoff protocol with zero private
-consumers and synthetic unsigned application inputs. A composed running/stopped
-multi-user application rehearsal, signed cask lifecycle and release qualification
-remain unrun; this result does not establish those outcomes or a shipped tap.
+The [privileged handoff experiment](https://github.com/branespaceai/branespace/blob/d5cbf8b1f9d803a97097c2434c0c6ffd24fa2962/tools/web_shell/homebrew/experiments/native_handoff.py)
+on 2026-10-26 exposed a public `0755` helper directory. Production recovery
+now keeps `BranespacePackageGuard` at `0500` inside a private `0700` holder,
+with `Finish update.command` outside it. The corrected experiment covered
+first install, upgrade, same-version reinstall, bound rollback refusal and
+repair, and separate uninstall and fresh install. It used unsigned fixtures
+with zero private consumers. Signed cask and multi-user behavior require
+separate qualification. The ordinary-account regression in
+`tools/web_shell/homebrew/tests/test_native_handoff.py` exercises the native
+image validator directly.
 
 ## Homebrew upstream investigation — 2026-10-25 (withdrawn)
 
@@ -4614,9 +4577,10 @@ prose checkpoint; subsequent approval is recorded above.
 
 ### First native pipe experiment after approval
 
-The dedicated CodexBuddy account now passes the bounded synthetic exchange in
-`tools/development/windows_native_rehearsal.py` using its relocated CPython
-3.14.8. The worker creates only randomly named local test pipes and child probe
+The dedicated CodexBuddy account passed the [original pipe experiment](https://github.com/branespaceai/branespace/blob/d5cbf8b1f9d803a97097c2434c0c6ffd24fa2962/tools/development/windows_native_rehearsal.py)
+using relocated CPython 3.14.8. The installed transport regression lives in
+`tests/unit/app/runtime/test_web_shell_control.py`. The experiment used
+only randomly named local test pipes and child probe
 processes. It does not start Core, access an instance, issue pairing, register a
 service or change the server's accounts, IIS or SQL Server configuration.
 

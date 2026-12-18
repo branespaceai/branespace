@@ -1,35 +1,16 @@
-"""Native helper custody at the disposable rehearsal boundary; no sudo required."""
+"""Exercise the native package guard as an ordinary macOS user."""
 
-import hashlib
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
-
-from tools.web_shell.homebrew.experiments.native_handoff import Rehearsal, main
 
 
 @unittest.skipUnless(sys.platform == "darwin" and os.getuid() != 0, "ordinary macOS account")
-class NativeHandoffFixtureTests(unittest.TestCase):
-    def test_rerun_refuses_to_overwrite_retained_failure_evidence(self):
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        result = directory / "result.json"
-        result.write_text('{"status": "failed"}\n')
-        with (
-            patch("sys.argv", ["fixture", "--run", "--prepared", str(directory)]),
-            patch("sys.stderr"),
-            patch("subprocess.run") as command,
-            self.assertRaises(SystemExit) as refused,
-        ):
-            main()
-        self.assertEqual(refused.exception.code, 2)
-        self.assertEqual(result.read_text(), '{"status": "failed"}\n')
-        command.assert_not_called()
-
-    def test_fixture_helper_satisfies_the_existing_native_image_check(self):
+class NativeHandoffTests(unittest.TestCase):
+    def test_package_guard_requires_private_holder_and_read_only_image(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         source = directory / "probe.c"
         source.write_text(
@@ -37,7 +18,9 @@ class NativeHandoffFixtureTests(unittest.TestCase):
             "int main(void) { return branespace_validate_package_guard_image() ? 0 : 75; }\n"
         )
         native = Path(__file__).resolve().parents[2] / "native"
-        executable = directory / "probe"
+        holder = directory / "native"
+        holder.mkdir(mode=0o700)
+        executable = holder / "BranespacePackageGuard"
         subprocess.run(
             [
                 "/usr/bin/clang",
@@ -55,30 +38,13 @@ class NativeHandoffFixtureTests(unittest.TestCase):
             capture_output=True,
             timeout=30,
         )
-        rehearsal = Rehearsal(
-            directory,
-            {
-                "helper": str(executable),
-                "sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
-            },
-        )
-        # Run the real fixture initialization as this account, with the real
-        # native image validator. Only elevation is omitted; no guard is stubbed.
-        rehearsal.root = directory / "fixture"
-        rehearsal.helper = rehearsal.root / rehearsal.helper.relative_to(rehearsal.app.parent)
-
-        def ordinary_command(*arguments):
-            self.assertIn(arguments[0], {"/bin/mkdir", "/usr/bin/install"})
-            return subprocess.run(
-                list(map(str, arguments)), check=True, capture_output=True, timeout=5
-            )
-
-        rehearsal.root_command = ordinary_command
-        rehearsal.initialize()
-        result = subprocess.run([str(rehearsal.helper)], capture_output=True, timeout=5)
-        self.assertEqual(
-            result.returncode, 0, "fixture helper violates native private-image custody"
-        )
-        rehearsal.helper.parent.chmod(0o755)
-        rejected = subprocess.run([str(rehearsal.helper)], capture_output=True, timeout=5)
-        self.assertEqual(rejected.returncode, 75, "public helper holder must remain forbidden")
+        for parent_mode, image_mode, expected in (
+            (0o700, 0o500, 0),
+            (0o755, 0o500, 75),
+            (0o700, 0o700, 75),
+        ):
+            with self.subTest(holder=oct(parent_mode), image=oct(image_mode)):
+                holder.chmod(parent_mode)
+                executable.chmod(image_mode)
+                result = subprocess.run([executable], capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, expected)
