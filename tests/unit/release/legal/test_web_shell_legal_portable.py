@@ -10,11 +10,8 @@ from pathlib import Path
 
 from tests.unit.release.legal.test_web_shell_legal import (
     _MIT,
-    _add_package,
-    _finish_fixture,
-    _fixture_directories,
     _json,
-    _write_source,
+    _NpmProject,
 )
 from tools.web_shell.legal.web_shell_legal import (
     LegalInputError,
@@ -42,60 +39,42 @@ def _portable_fixture(
     binary_cpu: str = "x64",
     binary_libc: str | None = None,
 ):
-    source, cache, modules, dist = _fixture_directories(root)
-    entries = {}
-    caches = {}
+    project = _NpmProject(root)
     alpha_required = {"platform-binary": "2.0.0"} if required else {}
     if shared:
         alpha_required["wasm-helper"] = "3.0.0"
-    for name, version, options in (
-        (
-            "alpha",
-            "1.0.0",
-            {
-                "dependencies": alpha_required,
-                "optional_dependencies": {} if required else {"platform-binary": "2.0.0"},
-            },
-        ),
-        (
-            "platform-binary",
-            "2.0.0",
-            {
-                "dependencies": {"wasm-helper": "3.0.0"},
-                "optional": True,
-                "os_restrictions": [binary_os],
-                "cpu_restrictions": [binary_cpu],
-                "install": installed_binary,
-                "cache": installed_binary,
-            },
-        ),
-        (
-            "wasm-helper",
-            "3.0.0",
-            {
-                "optional": not shared,
-                "install": shared or installed_binary,
-                "cache": shared or installed_binary,
-            },
-        ),
-    ):
-        added = _add_package(
-            cache,
-            modules,
-            name=name,
-            version=version,
-            license_id="MIT",
-            files={"LICENSE": _MIT},
-            **options,
-        )
-        entries[f"node_modules/{name}"] = added["entry"]
-        caches[name] = added["cache_path"]
-    if binary_libc is not None:
-        entries["node_modules/platform-binary"]["libc"] = [binary_libc]
-    package, lock = _write_source(
-        source, entries, dependencies={"alpha": "1.0.0"}, dev_dependencies={}
+    project.add(
+        "alpha",
+        "1.0.0",
+        "MIT",
+        {"LICENSE": _MIT},
+        dependencies=alpha_required,
+        optional_dependencies={} if required else {"platform-binary": "2.0.0"},
     )
-    return _finish_fixture(root, source, cache, modules, dist, package, lock, caches)
+    binary = project.add(
+        "platform-binary",
+        "2.0.0",
+        "MIT",
+        {"LICENSE": _MIT},
+        dependencies={"wasm-helper": "3.0.0"},
+        optional=True,
+        os_restrictions=[binary_os],
+        cpu_restrictions=[binary_cpu],
+        install=installed_binary,
+        cache=installed_binary,
+    )
+    if binary_libc is not None:
+        binary["libc"] = [binary_libc]
+    project.add(
+        "wasm-helper",
+        "3.0.0",
+        "MIT",
+        {"LICENSE": _MIT},
+        optional=not shared,
+        install=shared or installed_binary,
+        cache=shared or installed_binary,
+    )
+    return project.finish(dependencies={"alpha": "1.0.0"}, dev_dependencies={})
 
 
 class PortableLegalMaterializationTests(unittest.TestCase):

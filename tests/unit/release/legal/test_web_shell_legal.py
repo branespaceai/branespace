@@ -259,57 +259,24 @@ def _base_fixture(
     alpha_tar_root: str = "package",
     alpha_second_root: bool = False,
 ) -> _Fixture:
-    source, npm_cache, node_modules, dist = _fixture_directories(root)
-    cache_files: dict[str, Path] = {}
-    alpha_files = {"LICENSE": _MIT} if alpha_license_files is None else dict(alpha_license_files)
-    alpha = _add_package(
-        npm_cache,
-        node_modules,
-        name="alpha",
-        version="1.0.0",
-        license_id=alpha_license,
-        files=alpha_files,
+    project = _NpmProject(root)
+    alpha = project.add(
+        "alpha",
+        "1.0.0",
+        alpha_license,
+        {"LICENSE": _MIT} if alpha_license_files is None else dict(alpha_license_files),
         dependencies={"shared": "2.0.0"},
         symlink_member=alpha_symlink_member,
         tar_root=alpha_tar_root,
         second_root=alpha_second_root,
     )
     if alpha_lock_license is not None:
-        alpha["entry"]["license"] = alpha_lock_license
-    cache_files["alpha"] = alpha["cache_path"]
-    builder = _add_package(
-        npm_cache,
-        node_modules,
-        name="builder",
-        version="3.0.0",
-        license_id="MIT",
-        files={"LICENSE": _MIT},
-        dependencies={"shared": "2.0.0"},
-        dev=True,
+        alpha["license"] = alpha_lock_license
+    project.add(
+        "builder", "3.0.0", "MIT", {"LICENSE": _MIT}, dependencies={"shared": "2.0.0"}, dev=True
     )
-    cache_files["builder"] = builder["cache_path"]
-    shared = _add_package(
-        npm_cache,
-        node_modules,
-        name="shared",
-        version="2.0.0",
-        license_id="ISC",
-        files={"LICENSE": _ISC},
-    )
-    cache_files["shared"] = shared["cache_path"]
-    package_json, package_lock = _write_source(
-        source,
-        {
-            "node_modules/alpha": alpha["entry"],
-            "node_modules/builder": builder["entry"],
-            "node_modules/shared": shared["entry"],
-        },
-        dependencies={"alpha": "1.0.0"},
-        dev_dependencies={"builder": "3.0.0"},
-    )
-    return _finish_fixture(
-        root, source, npm_cache, node_modules, dist, package_json, package_lock, cache_files
-    )
+    project.add("shared", "2.0.0", "ISC", {"LICENSE": _ISC})
+    return project.finish(dependencies={"alpha": "1.0.0"}, dev_dependencies={"builder": "3.0.0"})
 
 
 def _scope_fixture(
@@ -320,32 +287,21 @@ def _scope_fixture(
     optional_direct: bool = True,
     shared_active: bool = False,
 ) -> _Fixture:
-    source, npm_cache, node_modules, dist = _fixture_directories(root)
-    alpha = _add_package(
-        npm_cache,
-        node_modules,
-        name="alpha",
-        version="1.0.0",
-        license_id="MIT",
-        files={"LICENSE": _MIT},
-    )
-    builder = _add_package(
-        npm_cache,
-        node_modules,
-        name="builder",
-        version="2.0.0",
-        license_id="MIT",
-        files={"LICENSE": _MIT},
+    project = _NpmProject(root)
+    project.add("alpha", "1.0.0", "MIT", {"LICENSE": _MIT})
+    project.add(
+        "builder",
+        "2.0.0",
+        "MIT",
+        {"LICENSE": _MIT},
         dependencies={"wasm-helper": "1.0.0"} if shared_active else None,
         dev=True,
     )
-    platform = _add_package(
-        npm_cache,
-        node_modules,
-        name="platform-binary",
-        version="3.0.0",
-        license_id="MIT",
-        files={},
+    project.add(
+        "platform-binary",
+        "3.0.0",
+        "MIT",
+        {},
         dependencies={"wasm-helper": "1.0.0"},
         dev=True,
         optional=optional_direct,
@@ -353,44 +309,12 @@ def _scope_fixture(
         install=install_incompatible,
         cache=install_incompatible,
     )
-    helper = _add_package(
-        npm_cache,
-        node_modules,
-        name="wasm-helper",
-        version="1.0.0",
-        license_id="MIT",
-        files={},
-        dev=True,
-        optional=True,
-        install=False,
-        cache=False,
+    project.add(
+        "wasm-helper", "1.0.0", "MIT", {}, dev=True, optional=True, install=False, cache=False
     )
-    entries = {
-        "node_modules/alpha": alpha["entry"],
-        "node_modules/builder": builder["entry"],
-        "node_modules/platform-binary": platform["entry"],
-        "node_modules/wasm-helper": helper["entry"],
-    }
-    package_json, package_lock = _write_source(
-        source,
-        entries,
+    return project.finish(
         dependencies={"alpha": "1.0.0"},
         dev_dependencies={"builder": "2.0.0", "platform-binary": "3.0.0"},
-    )
-    return _finish_fixture(
-        root,
-        source,
-        npm_cache,
-        node_modules,
-        dist,
-        package_json,
-        package_lock,
-        {
-            "alpha": alpha["cache_path"],
-            "builder": builder["cache_path"],
-            "platform-binary": platform["cache_path"],
-            "wasm-helper": helper["cache_path"],
-        },
     )
 
 
@@ -399,37 +323,20 @@ def _missing_text_fixture(
     *,
     include_stackback_license: bool = False,
 ) -> _Fixture:
-    source, npm_cache, node_modules, dist = _fixture_directories(root)
-    alpha = _add_package(
-        npm_cache,
-        node_modules,
-        name="alpha",
-        version="1.0.0",
-        license_id="MIT",
-        files={"LICENSE": _MIT},
-    )
+    project = _NpmProject(root)
+    project.add("alpha", "1.0.0", "MIT", {"LICENSE": _MIT})
     stack_files = {
         "formatstack.js": _STACKBACK_SOURCE,
         "index.js": b'module.exports = require("./formatstack");\n',
     }
     if include_stackback_license:
         stack_files["LICENSE"] = _MIT
-    stackback = _add_package(
-        npm_cache,
-        node_modules,
-        name="stackback",
-        version="0.0.2",
-        license_id="MIT",
-        files=stack_files,
-        dev=True,
-    )
-    vite_plugin = _add_package(
-        npm_cache,
-        node_modules,
-        name="vite-plugin-solid",
-        version="2.11.12",
-        license_id="MIT",
-        files={
+    project.add("stackback", "0.0.2", "MIT", stack_files, dev=True)
+    project.add(
+        "vite-plugin-solid",
+        "2.11.12",
+        "MIT",
+        {
             "dist/esm/index.mjs": (
                 b'export const fixture = "'
                 + _VITE_LITERAL
@@ -440,30 +347,12 @@ def _missing_text_fixture(
         },
         dev=True,
     )
-    package_json, package_lock = _write_source(
-        source,
-        {
-            "node_modules/alpha": alpha["entry"],
-            "node_modules/stackback": stackback["entry"],
-            "node_modules/vite-plugin-solid": vite_plugin["entry"],
-        },
+    (project.dist / "assets/app.js").write_bytes(
+        b'console.log("' + _SHARED_STANDARD_LITERAL + b'")\n'
+    )
+    return project.finish(
         dependencies={"alpha": "1.0.0"},
         dev_dependencies={"stackback": "0.0.2", "vite-plugin-solid": "2.11.12"},
-    )
-    (dist / "assets/app.js").write_bytes(b'console.log("' + _SHARED_STANDARD_LITERAL + b'")\n')
-    return _finish_fixture(
-        root,
-        source,
-        npm_cache,
-        node_modules,
-        dist,
-        package_json,
-        package_lock,
-        {
-            "alpha": alpha["cache_path"],
-            "stackback": stackback["cache_path"],
-            "vite-plugin-solid": vite_plugin["cache_path"],
-        },
     )
 
 
@@ -473,33 +362,18 @@ def _special_fixture(
     omit_katex: str | None = None,
     omit_es_notice: bool = False,
 ) -> tuple[_Fixture, tuple[bytes, ...]]:
-    source, npm_cache, node_modules, dist = _fixture_directories(root)
-    cache_files: dict[str, Path] = {}
-    entries: dict[str, dict[str, object]] = {}
-
-    def add(name: str, version: str, license_id: str | None, files: dict[str, bytes]) -> None:
-        captured = _add_package(
-            npm_cache,
-            node_modules,
-            name=name,
-            version=version,
-            license_id=license_id,
-            files=files,
-        )
-        entries[f"node_modules/{name}"] = captured["entry"]
-        cache_files[name] = captured["cache_path"]
-
-    add(
+    project = _NpmProject(root)
+    project.add(
         "dompurify",
         "3.4.14",
         "(MPL-2.0 OR Apache-2.0)",
         {"LICENSE": _APACHE, "LICENSE-MPL": _MPL},
     )
-    add("khroma", "2.1.0", None, {"license": _KHROMA_MIT})
+    project.add("khroma", "2.1.0", None, {"license": _KHROMA_MIT})
     es_files = {"LICENSE": _MIT}
     if not omit_es_notice:
         es_files["NOTICE"] = _ES_NOTICE
-    add("es-toolkit", "1.51.0", "MIT", es_files)
+    project.add("es-toolkit", "1.51.0", "MIT", es_files)
     katex_evidence = {
         "src/fonts/lib/Space.ttx": (
             b"Copyright (c) 2009-2010, Design Science\n"
@@ -521,37 +395,79 @@ def _special_fixture(
     }
     if omit_katex is not None:
         katex_files.pop(omit_katex)
-    add("katex", "0.18.4", "MIT", katex_files)
+    project.add("katex", "0.18.4", "MIT", katex_files)
     for extension in ("ttf", "woff", "woff2"):
-        (dist / f"assets/KaTeX_Main-Regular-fixture.{extension}").write_bytes(
+        (project.dist / f"assets/KaTeX_Main-Regular-fixture.{extension}").write_bytes(
             katex_files[f"dist/fonts/KaTeX_Main-Regular.{extension}"]
         )
     direct = {
-        path.removeprefix("node_modules/"): entry["version"] for path, entry in entries.items()
+        path.removeprefix("node_modules/"): entry["version"]
+        for path, entry in project.entries.items()
     }
-    package_json, package_lock = _write_source(
-        source, entries, dependencies=direct, dev_dependencies={}
-    )
-    fixture = _finish_fixture(
-        root, source, npm_cache, node_modules, dist, package_json, package_lock, cache_files
-    )
+    fixture = project.finish(dependencies=direct, dev_dependencies={})
     attributions = tuple(
         contents for path, contents in katex_evidence.items() if path != omit_katex
     )
     return fixture, attributions
 
 
-def _fixture_directories(root: Path) -> tuple[Path, Path, Path, Path]:
-    source = root / "source"
-    npm_cache = root / "npm-cache"
-    node_modules = root / "node_modules"
-    dist = root / "dist"
-    for path in (source, npm_cache, node_modules):
-        path.mkdir()
-    (dist / "assets").mkdir(parents=True)
-    (dist / "index.html").write_bytes(b"<!doctype html>\n")
-    (dist / "assets/app.js").write_bytes(b"console.log('fixture')\n")
-    return source, npm_cache, node_modules, dist
+class _NpmProject:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.source = root / "source"
+        self.npm_cache = root / "npm-cache"
+        self.node_modules = root / "node_modules"
+        self.dist = root / "dist"
+        self.entries: dict[str, dict[str, object]] = {}
+        self.cache_files: dict[str, Path] = {}
+        for path in (self.source, self.npm_cache, self.node_modules):
+            path.mkdir()
+        (self.dist / "assets").mkdir(parents=True)
+        (self.dist / "index.html").write_bytes(b"<!doctype html>\n")
+        (self.dist / "assets/app.js").write_bytes(b"console.log('fixture')\n")
+
+    def add(
+        self, name: str, version: str, license_id: str | None, files: dict[str, bytes], **options
+    ) -> dict[str, object]:
+        package = _add_package(
+            self.npm_cache,
+            self.node_modules,
+            name=name,
+            version=version,
+            license_id=license_id,
+            files=files,
+            **options,
+        )
+        self.entries[f"node_modules/{name}"] = package["entry"]
+        self.cache_files[name] = package["cache_path"]
+        return package["entry"]
+
+    def finish(self, *, dependencies: dict[str, str], dev_dependencies: dict[str, str]) -> _Fixture:
+        package_json, package_lock = _write_source(
+            self.source, self.entries, dependencies=dependencies, dev_dependencies=dev_dependencies
+        )
+        return _Fixture(
+            root=self.root,
+            source_root=self.source.resolve(strict=True),
+            npm_cache=self.npm_cache.resolve(strict=True),
+            node_modules=self.node_modules.resolve(strict=True),
+            dist=self.dist.resolve(strict=True),
+            output=self.root / "legal-bundle",
+            package_json=package_json,
+            package_lock=package_lock,
+            project_license=_PROJECT_LICENSE,
+            project_copyright=_PROJECT_COPYRIGHT,
+            project_licensing=_PROJECT_LICENSING,
+            project_notice=_PROJECT_NOTICE,
+            source_commit=_git(self.source, "rev-parse", "--verify", "HEAD^{commit}"),
+            project_policy=_fixture_project_legal_policy(
+                license_bytes=_PROJECT_LICENSE,
+                copyright_bytes=_PROJECT_COPYRIGHT,
+                licensing_bytes=_PROJECT_LICENSING,
+                notice_bytes=_PROJECT_NOTICE,
+            ),
+            cache_files=self.cache_files,
+        )
 
 
 def _add_package(
@@ -714,40 +630,6 @@ def _write_source(
         "exact legal source fixture",
     )
     return package_json, package_lock
-
-
-def _finish_fixture(
-    root: Path,
-    source: Path,
-    npm_cache: Path,
-    node_modules: Path,
-    dist: Path,
-    package_json: bytes,
-    package_lock: bytes,
-    cache_files: dict[str, Path],
-) -> _Fixture:
-    return _Fixture(
-        root=root,
-        source_root=source.resolve(strict=True),
-        npm_cache=npm_cache.resolve(strict=True),
-        node_modules=node_modules.resolve(strict=True),
-        dist=dist.resolve(strict=True),
-        output=root / "legal-bundle",
-        package_json=package_json,
-        package_lock=package_lock,
-        project_license=_PROJECT_LICENSE,
-        project_copyright=_PROJECT_COPYRIGHT,
-        project_licensing=_PROJECT_LICENSING,
-        project_notice=_PROJECT_NOTICE,
-        source_commit=_git(source, "rev-parse", "--verify", "HEAD^{commit}"),
-        project_policy=_fixture_project_legal_policy(
-            license_bytes=_PROJECT_LICENSE,
-            copyright_bytes=_PROJECT_COPYRIGHT,
-            licensing_bytes=_PROJECT_LICENSING,
-            notice_bytes=_PROJECT_NOTICE,
-        ),
-        cache_files=cache_files,
-    )
 
 
 def _git(root: Path, *arguments: str) -> str:

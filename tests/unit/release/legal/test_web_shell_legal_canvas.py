@@ -12,11 +12,8 @@ from unittest.mock import patch
 
 from tests.unit.release.legal.test_web_shell_legal import (
     _MIT,
-    _add_package,
-    _finish_fixture,
-    _fixture_directories,
     _json,
-    _write_source,
+    _NpmProject,
 )
 from tools.web_shell.legal import web_shell_legal_canvas as canvas
 from tools.web_shell.legal.web_shell_legal import (
@@ -41,48 +38,31 @@ def _canvas_fixture(
     license_bytes=_MIT,
     native_version="1.0.8",
 ):
-    source, cache, modules, dist = _fixture_directories(root)
-    parent = _add_package(
-        cache,
-        modules,
-        name="@napi-rs/canvas",
-        version="1.0.8",
-        license_id="MIT",
-        files={"LICENSE": license_bytes},
+    project = _NpmProject(root)
+    parent = project.add(
+        "@napi-rs/canvas",
+        "1.0.8",
+        "MIT",
+        {"LICENSE": license_bytes},
         optional_dependencies={_NATIVE: native_version},
         package_metadata={"repository": _REPOSITORY, **(parent_metadata or {})},
     )
-    native = _add_package(
-        cache,
-        modules,
-        name=_NATIVE,
-        version=native_version,
-        license_id="MIT",
+    native = project.add(
+        _NATIVE,
+        native_version,
+        "MIT",
+        {"skia.darwin-arm64.node": b"inert native test fixture"},
         optional=True,
-        files={"skia.darwin-arm64.node": b"inert native test fixture"},
         package_metadata={"repository": _REPOSITORY, **(native_metadata or {})},
     )
-    entries = {canvas.PARENT_PATH: parent["entry"], "node_modules/" + _NATIVE: native["entry"]}
-    package, lock = _write_source(
-        source, entries, dependencies={"@napi-rs/canvas": "1.0.8"}, dev_dependencies={}
-    )
-    fixture = _finish_fixture(
-        root,
-        source,
-        cache,
-        modules,
-        dist,
-        package,
-        lock,
-        {"parent": parent["cache_path"], "native": native["cache_path"]},
-    )
+    fixture = project.finish(dependencies={"@napi-rs/canvas": "1.0.8"}, dev_dependencies={})
     # Only fixture anchors change; normal tarball authentication and exact replay run.
     with (
-        patch.object(canvas, "PARENT_INTEGRITY", parent["entry"]["integrity"]),
-        patch.object(canvas, "NATIVE_INTEGRITIES", {_NATIVE: native["entry"]["integrity"]}),
+        patch.object(canvas, "PARENT_INTEGRITY", parent["integrity"]),
+        patch.object(canvas, "NATIVE_INTEGRITIES", {_NATIVE: native["integrity"]}),
         patch.object(canvas, "LICENSE_SHA256", digest(_MIT)),
     ):
-        yield fixture, entries
+        yield fixture, project.entries
 
 
 class CanvasLicenseProvenanceTests(unittest.TestCase):
@@ -182,7 +162,9 @@ class CanvasLicenseProvenanceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as temporary,
             _canvas_fixture(Path(temporary).resolve()) as (fixture, _),
         ):
-            fixture.cache_files["parent"].write_bytes(b"not the authenticated parent package")
+            fixture.cache_files["@napi-rs/canvas"].write_bytes(
+                b"not the authenticated parent package"
+            )
             with self.assertRaises(LegalInputError):
                 self._build(fixture)
 

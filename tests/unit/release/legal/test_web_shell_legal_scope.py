@@ -14,18 +14,15 @@ from tests.unit.release.legal.test_web_shell_legal import (
     _PROJECT_NOTICE,
     _V8_BSD3_HEADER,
     _VITE_LITERAL,
-    _add_package,
     _base_fixture,
     _bundle_bytes,
-    _finish_fixture,
-    _fixture_directories,
     _json,
     _missing_text_fixture,
+    _NpmProject,
     _scope_fixture,
     _special_digest_policy,
     _special_fixture,
     _stackback_digest_policy,
-    _write_source,
 )
 from tools.web_shell.legal import web_shell_legal_manifest as legal_manifest
 from tools.web_shell.legal.web_shell_legal import (
@@ -350,15 +347,12 @@ class WebShellLegalScopeTests(unittest.TestCase):
         near_name = b"must not be classified from a backup-like suffix\n"
         nested_notice = b"must not escape the root legal-file policy\n"
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            source, npm_cache, node_modules, dist = _fixture_directories(root)
-            typescript = _add_package(
-                npm_cache,
-                node_modules,
-                name="typescript",
-                version="6.0.3",
-                license_id="Apache-2.0",
-                files={
+            project = _NpmProject(Path(temporary).resolve())
+            project.add(
+                "typescript",
+                "6.0.3",
+                "Apache-2.0",
+                {
                     "LICENSE.txt": _APACHE,
                     "ThirdPartyNoticeText.txt": third_party_notice,
                     "ThirdPartyNoticeText.txt.bak": near_name,
@@ -366,23 +360,8 @@ class WebShellLegalScopeTests(unittest.TestCase):
                 },
                 dev=True,
             )
-            package_json, package_lock = _write_source(
-                source,
-                {"node_modules/typescript": typescript["entry"]},
-                dependencies={},
-                dev_dependencies={"typescript": "6.0.3"},
-            )
-            (dist / "assets/app.js").write_bytes(b"window.compiler = 'typescript';\n")
-            fixture = _finish_fixture(
-                root,
-                source,
-                npm_cache,
-                node_modules,
-                dist,
-                package_json,
-                package_lock,
-                {"typescript": typescript["cache_path"]},
-            )
+            (project.dist / "assets/app.js").write_bytes(b"window.compiler = 'typescript';\n")
+            fixture = project.finish(dependencies={}, dev_dependencies={"typescript": "6.0.3"})
 
             identity = build_legal_bundle(
                 fixture.spec(), _project_legal_policy=fixture.project_policy
