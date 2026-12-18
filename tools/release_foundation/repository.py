@@ -38,12 +38,6 @@ class _TreeFile:
 
 
 @dataclass(frozen=True, slots=True)
-class _IndexSnapshot:
-    flags: bytes
-    stage: bytes
-
-
-@dataclass(frozen=True, slots=True)
 class GitObjectAuthoritySnapshot:
     """Stable local Git metadata custody surrounding one object read."""
 
@@ -83,9 +77,12 @@ def verify_and_capture_worktree(
     if type(expected_commit) is not str or _COMMIT_PATTERN.fullmatch(expected_commit) is None:
         raise ReleaseValidationError(f"{label} commit is invalid")
     root, named_before_git = _canonical_repository_root(repository, label=label)
-    if _git_text(root, "rev-parse", "--verify", "HEAD^{commit}") != expected_commit:
+    object_format, _, head = _git_text(
+        root, "rev-parse", "--show-object-format", "--verify", "HEAD^{commit}"
+    ).partition("\n")
+    if head != expected_commit:
         raise ReleaseValidationError(f"{label} checkout is not at its exact pin")
-    if _git_text(root, "rev-parse", "--show-object-format") != "sha1":
+    if object_format != "sha1":
         raise ReleaseValidationError(f"{label} Git object format is unsupported")
     expected, files = _commit_tree(
         root,
@@ -94,7 +91,7 @@ def verify_and_capture_worktree(
         include=include,
         listing_limit=listing_limit if include is not None else MAX_GIT_METADATA_BYTES,
     )
-    index_before = _validate_index(root, expected=expected, label=label)
+    _validate_index(root, expected=expected, label=label)
     root_descriptor = _open_directory(root, label=label)
     try:
         initial_root = os.fstat(root_descriptor)
@@ -138,8 +135,7 @@ def verify_and_capture_worktree(
     }
     if state.files != set(expected) or state.directories != expected_directories:
         raise ReleaseValidationError(f"{label} worktree inventory differs from its pin")
-    if _validate_index(root, expected=expected, label=label) != index_before:
-        raise ReleaseValidationError(f"{label} Git index changed during verification")
+    _validate_index(root, expected=expected, label=label)
     if _git_text(root, "rev-parse", "--verify", "HEAD^{commit}") != expected_commit:
         raise ReleaseValidationError(f"{label} HEAD changed during verification")
     if _stable_identity(root.lstat()) != _stable_identity(named_before_git):
@@ -315,45 +311,21 @@ def _validate_index(
     *,
     expected: dict[str, _TreeFile],
     label: str,
-) -> _IndexSnapshot:
-    flags = _git_bytes(root, "ls-files", "-v", "-z")
-    flagged_paths: set[str] = set()
-    for record in (item for item in flags.split(b"\0") if item):
-        if not record.startswith(b"H "):
-            raise ReleaseValidationError(f"{label} Git index flags are not canonical")
-        try:
-            path = record[2:].decode("utf-8")
-        except UnicodeError as exc:
-            raise ReleaseValidationError(f"{label} Git index path is invalid") from exc
-        safe = _safe_relative(path, label=label)
-        if safe in flagged_paths:
-            raise ReleaseValidationError(f"{label} Git index contains duplicate paths")
-        flagged_paths.add(safe)
-    stage = _git_bytes(root, "ls-files", "--stage", "-z")
-    staged: dict[str, tuple[str, str]] = {}
-    for record in (item for item in stage.split(b"\0") if item):
-        try:
-            metadata, encoded_path = record.split(b"\t", 1)
-            mode, object_id, stage_number = metadata.decode("ascii").split(" ")
-            path = encoded_path.decode("utf-8")
-        except (UnicodeError, ValueError) as exc:
-            raise ReleaseValidationError(f"{label} Git index metadata is invalid") from exc
-        safe = _safe_relative(path, label=label)
-        if (
-            stage_number != "0"
-            or mode not in {"100644", "100755"}
-            or _COMMIT_PATTERN.fullmatch(object_id) is None
-            or safe in staged
-        ):
-            raise ReleaseValidationError(f"{label} Git index metadata is non-canonical")
-        staged[safe] = (mode, object_id)
-    wanted = {
-        path: ("100755" if record.executable else "100644", record.object_id)
-        for path, record in expected.items()
-    }
-    if flagged_paths != set(expected) or staged != wanted:
+) -> None:
+    # The validated commit tree defines every byte of a clean stage-zero index.
+    # Git sorts UTF-8 paths by byte order and -z preserves their spelling.
+    index = _git_bytes(root, "ls-files", "-v", "--stage", "-z")
+    offset = 0
+    for path, entry in sorted(expected.items()):
+        mode = "100755" if entry.executable else "100644"
+        row = f"H {mode} {entry.object_id} 0\t{path}\0".encode()
+        if not index.startswith(row, offset):
+            if offset < len(index) and not index.startswith(b"H ", offset):
+                raise ReleaseValidationError(f"{label} Git index flags are not canonical")
+            raise ReleaseValidationError(f"{label} Git index differs from its exact pin")
+        offset += len(row)
+    if offset != len(index):
         raise ReleaseValidationError(f"{label} Git index differs from its exact pin")
-    return _IndexSnapshot(flags=flags, stage=stage)
 
 
 def _scan_directory(

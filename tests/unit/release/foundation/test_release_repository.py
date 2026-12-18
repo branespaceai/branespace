@@ -153,45 +153,56 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
         runtime_pin = "a" * 40
         procedure_path = identity.REPOSITORY_ROOT / release_audit.ACCEPTANCE_PROCEDURES_SOURCE_PATH
         procedure_bytes = procedure_path.read_bytes()
-        lock = {
-            "source_pins": {"core": {"commit": runtime_pin}},
-            "operator_documents": {
-                "acceptance_procedure_registry": {
-                    "bundle_path": release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
-                    "sha256": release_audit._digest(procedure_bytes),
-                }
-            },
-        }
         self.assertEqual(stat.S_IMODE(procedure_path.stat().st_mode), 0o644)
-        with (
-            patch.object(release_audit, "validate_release_inputs"),
-            patch.object(
-                release_audit,
-                "_read_private_file",
-                return_value=release_audit.canonical_json_bytes(lock),
-            ),
-            patch.object(release_audit, "_load_exact_lock", return_value=lock),
-            patch.object(
-                release_audit,
-                "validate_acceptance_procedures_bytes",
-                side_effect=ReleaseValidationError("stop after registry validation"),
-            ) as validate,
-            self.assertRaisesRegex(ReleaseValidationError, "stop after registry validation"),
-        ):
-            release_audit.create_acceptance_audit(
-                Path("/tmp/acceptance-audit.json"),
-                compatibility_lock=Path("/tmp/compatibility-lock.json"),
-                evidence_directory=Path("/tmp/evidence"),
-                runtime_pin=runtime_pin,
-                ollama_provider_repository=Path("/tmp/ollama"),
-                openai_provider_repository=Path("/tmp/openai"),
-                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
-                agentic_engine_repository=Path("/tmp/engine"),
-                memory_repository=Path("/tmp/memory"),
-                macos_computer_repository=Path("/tmp/computer"),
-                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
-            )
-        validate.assert_called_once_with(procedure_bytes)
+
+        def check_registry(digest: str, expected_error: str):
+            lock = {
+                "source_pins": {"core": {"commit": runtime_pin}},
+                "operator_documents": {
+                    "acceptance_procedure_registry": {
+                        "bundle_path": release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+                        "sha256": digest,
+                    }
+                },
+            }
+            with (
+                patch.object(release_audit, "validate_release_inputs"),
+                patch.object(
+                    release_audit,
+                    "_read_private_file",
+                    return_value=release_audit.canonical_json_bytes(lock),
+                ),
+                patch.object(release_audit, "_load_exact_lock", return_value=lock),
+                patch.object(
+                    release_audit,
+                    "validate_acceptance_procedures_bytes",
+                    side_effect=ReleaseValidationError("stop after registry validation"),
+                ) as validate,
+                patch.object(release_audit, "publish_durable_record") as publish,
+                self.assertRaisesRegex(ReleaseValidationError, expected_error),
+            ):
+                release_audit.create_acceptance_audit(
+                    Path("/tmp/acceptance-audit.json"),
+                    compatibility_lock=Path("/tmp/compatibility-lock.json"),
+                    evidence_directory=Path("/tmp/evidence"),
+                    runtime_pin=runtime_pin,
+                    ollama_provider_repository=Path("/tmp/ollama"),
+                    openai_provider_repository=Path("/tmp/openai"),
+                    public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
+                    agentic_engine_repository=Path("/tmp/engine"),
+                    memory_repository=Path("/tmp/memory"),
+                    macos_computer_repository=Path("/tmp/computer"),
+                    spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
+                )
+            publish.assert_not_called()
+            return validate
+
+        check_registry(
+            release_audit._digest(procedure_bytes), "stop after registry validation"
+        ).assert_called_once_with(procedure_bytes)
+        check_registry(
+            "sha256:" + "0" * 64, "runtime procedure registry differs from the final lock"
+        ).assert_not_called()
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -259,46 +270,6 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                     private_lock,
                     label="compatibility lock",
                 )
-
-        mismatched_lock = {
-            **lock,
-            "operator_documents": {
-                "acceptance_procedure_registry": {
-                    "bundle_path": release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
-                    "sha256": "sha256:" + "0" * 64,
-                }
-            },
-        }
-        with (
-            patch.object(release_audit, "validate_release_inputs"),
-            patch.object(
-                release_audit,
-                "_read_private_file",
-                return_value=release_audit.canonical_json_bytes(mismatched_lock),
-            ),
-            patch.object(release_audit, "_load_exact_lock", return_value=mismatched_lock),
-            patch.object(release_audit, "validate_acceptance_procedures_bytes") as validate,
-            patch.object(release_audit, "publish_durable_record") as publish,
-            self.assertRaisesRegex(
-                ReleaseValidationError,
-                "runtime procedure registry differs from the final lock",
-            ),
-        ):
-            release_audit.create_acceptance_audit(
-                Path("/tmp/acceptance-audit.json"),
-                compatibility_lock=Path("/tmp/compatibility-lock.json"),
-                evidence_directory=Path("/tmp/evidence"),
-                runtime_pin=runtime_pin,
-                ollama_provider_repository=Path("/tmp/ollama"),
-                openai_provider_repository=Path("/tmp/openai"),
-                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
-                agentic_engine_repository=Path("/tmp/engine"),
-                memory_repository=Path("/tmp/memory"),
-                macos_computer_repository=Path("/tmp/computer"),
-                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
-            )
-        validate.assert_not_called()
-        publish.assert_not_called()
 
     def test_qualified_core_gate_delegates_to_the_exact_scanner(self) -> None:
         runtime_pin = "a" * 40
@@ -403,6 +374,24 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             _git(root, "add", "tracked.txt")
 
             with self.assertRaisesRegex(ReleaseValidationError, "index differs"):
+                verify_exact_pinned_worktree(root, commit, "probe")
+
+    def test_index_flags_changed_during_the_worktree_scan_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _repository(Path(temporary).resolve() / "source")
+            name = "test\t日本語\nfile"
+            (root / "tracked.txt").rename(root / name)
+            commit = _commit(root)
+            scan = repository_support._scan_directory
+
+            def change_after_scan(*args, **kwargs):
+                scan(*args, **kwargs)
+                _git(root, "update-index", "--skip-worktree", name)
+
+            with (
+                patch.object(repository_support, "_scan_directory", change_after_scan),
+                self.assertRaisesRegex(ReleaseValidationError, "index flags"),
+            ):
                 verify_exact_pinned_worktree(root, commit, "probe")
 
     def test_rejects_ignored_or_untracked_material(self) -> None:
