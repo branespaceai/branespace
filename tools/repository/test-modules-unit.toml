@@ -392,7 +392,6 @@
 "tests.unit.release.web_shell_delivery.windows_signing.test_application" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_delivery.windows_signing.test_batch" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_delivery.windows_signing.test_bootstrap" = { category = "unit", parallel = true }
-"tests.unit.release.web_shell_delivery.windows_signing.test_credential_access" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_delivery.windows_signing.test_payload" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_delivery.windows_signing.test_probe" = { category = "unit", parallel = true }
 "tests.unit.release.web_shell_delivery.windows_signing.test_production_recipe" = { category = "unit", parallel = true }
