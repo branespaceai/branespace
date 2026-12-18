@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.runtime.web_shell.runtime_support import RuntimeHost
 from tests.unit.release.web_shell_distribution.test_web_shell_compatibility import (
@@ -117,31 +118,21 @@ class MacOSInstallerTests(unittest.TestCase):
         self.state_path = self.root / "state.json"
         self.script = self.root / "install.sh"
         body = self.render()
+        # Only this disposable script substitutes OS commands. The shipped
+        # installer uses absolute tools and exposes no verification override.
         fixture_bin = self.root / "os commands"
         fixture_bin.mkdir()
-        # Only this test copy substitutes OS commands. The shipped script has
-        # absolute OS tool paths and no environment/flag to bypass verification.
-        commands = {
-            "/usr/bin/": (
-                "uname",
-                "id",
-                "sw_vers",
-                "stat",
-                "mktemp",
-                "curl",
-                "codesign",
-                "hdiutil",
-                "plutil",
-                "open",
-            ),
-            "/usr/sbin/": ("sysctl", "spctl"),
-        }
-        for prefix, names in commands.items():
-            for name in names:
+        # The disposable commands need only the standard library.
+        source = f"#!{sys.executable} -ISB\n" + COMMAND_FIXTURE
+        for directory, names in (
+            ("/usr/bin", "uname id sw_vers stat mktemp curl codesign hdiutil plutil open"),
+            ("/usr/sbin", "sysctl spctl"),
+        ):
+            for name in names.split():
                 command = fixture_bin / name
-                command.write_text("#!" + sys.executable + "\n" + COMMAND_FIXTURE)
+                command.write_text(source)
                 command.chmod(0o700)
-                body = body.replace(prefix + name, shlex.quote(str(command)))
+                body = body.replace(f"{directory}/{name}", shlex.quote(str(command)))
         self.script.write_text(body)
 
     def render(self, **overrides):
@@ -178,11 +169,9 @@ class MacOSInstallerTests(unittest.TestCase):
             ("BranespaceOSMaximumExclusive", "99.0"),
             ("LSMinimumSystemVersion", "26.0"),
         ):
-            with self.subTest(key=key):
-                old = self.state["plist"][key]
-                self.state["plist"][key] = replacement
+            self.assertIn(key, self.state["plist"])
+            with self.subTest(key=key), patch.dict(self.state["plist"], {key: replacement}):
                 self.assert_no_candidate(self.run_script())
-                self.state["plist"][key] = old
 
     def run_script(self, *arguments):
         self.state_path.write_text(json.dumps(self.state))
@@ -260,21 +249,15 @@ class MacOSInstallerTests(unittest.TestCase):
             {"missing_app": True},
             {"attach_error": True},
         ):
-            with self.subTest(change=change):
-                self.state.update(change)
+            with self.subTest(change=change), patch.dict(self.state, change):
                 self.assert_no_candidate(self.run_script())
-                for key in change:
-                    self.state.pop(key)
 
     def test_every_signed_release_coordinate_must_match_the_requested_one(self):
         for key in tuple(self.state["plist"]):
             if key in {"CFBundleShortVersionString", "LSMinimumSystemVersion"}:
                 continue  # Presentation labels are not independent release authority.
-            with self.subTest(key=key):
-                original = self.state["plist"][key]
-                self.state["plist"][key] = "different"
+            with self.subTest(key=key), patch.dict(self.state["plist"], {key: "different"}):
                 self.assert_no_candidate(self.run_script())
-                self.state["plist"][key] = original
 
     def test_wrong_host_disabled_gatekeeper_or_root_fail_before_download(self):
         for change in (
@@ -283,23 +266,17 @@ class MacOSInstallerTests(unittest.TestCase):
             {"policy": "assessments disabled"},
             {"uid": 0},
         ):
-            with self.subTest(change=change):
-                self.state.update(change)
+            with self.subTest(change=change), patch.dict(self.state, change):
                 Path(self.state["journal"]).unlink(missing_ok=True)
                 self.assert_no_candidate(self.run_script())
                 self.assertNotIn("curl", [event[0] for event in self.journal()])
-                for key in change:
-                    self.state.pop(key)
 
     def test_partial_download_or_redirect_fails_before_signature_inspection(self):
         for change in ({"download_error": True}, {"http_status": "302"}):
-            with self.subTest(change=change):
-                self.state.update(change)
+            with self.subTest(change=change), patch.dict(self.state, change):
                 Path(self.state["journal"]).unlink(missing_ok=True)
                 self.assert_no_candidate(self.run_script())
                 self.assertNotIn("codesign", [event[0] for event in self.journal()])
-                for key in change:
-                    self.state.pop(key)
 
     def test_uncertain_detachment_retains_work_and_fails(self):
         self.state["detach_error"] = True

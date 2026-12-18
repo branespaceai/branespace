@@ -163,22 +163,29 @@ def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1", *
 
 
 COMMAND_FIXTURE = r"""
-import json, os, pathlib, shutil, sys, tempfile
-name = pathlib.Path(sys.argv[0]).name
-args = sys.argv[1:]
-state = json.loads(pathlib.Path(os.environ['DELIVERY_FIXTURE']).read_text())
+import json, os, sys
+
+def read_json(path):
+    with open(path) as stream:
+        return json.load(stream)
+
+name, *args = sys.argv
+name = os.path.basename(name)
+state = read_json(os.environ['DELIVERY_FIXTURE'])
 with open(state['journal'], 'a') as log:
     log.write(json.dumps([name, *args]) + '\n')
 if name == 'uname': print('Darwin' if args == ['-s'] else state.get('machine', 'arm64'))
 elif name == 'id': print(state.get('uid', 501))
 elif name == 'sysctl': print(state.get('arm64', 1))
 elif name == 'sw_vers': print(state.get('os_version', '27.0.1'))
-elif name == 'stat': print(pathlib.Path(args[-1]).stat().st_size)
+elif name == 'stat': print(os.stat(args[-1]).st_size)
 elif name == 'mktemp':
-    print(tempfile.mkdtemp(prefix='installer-', dir=state['root']))
+    from tempfile import mkdtemp
+    print(mkdtemp(prefix='installer-', dir=state['root']))
 elif name == 'curl':
     if state.get('download_error'): sys.exit(18)
-    shutil.copyfile(state['image'], args[args.index('--output') + 1])
+    from shutil import copyfile
+    copyfile(state['image'], args[args.index('--output') + 1])
     print(state.get('http_status', '200'), end='')
 elif name == 'codesign':
     stage = 'app_signature' if args[-1].endswith('.app') else 'image_signature'
@@ -194,7 +201,8 @@ elif name == 'hdiutil':
     if args[0] == 'detach':
         sys.exit(1 if state.get('detach_error') else 0)
     if state.get('attach_error'): sys.exit(1)
-    mount = pathlib.Path(args[args.index('-mountpoint') + 1])
+    from pathlib import Path
+    mount = Path(args[args.index('-mountpoint') + 1])
     if state.get('missing_app'): sys.exit(0)
     app = mount / 'Branespace.app'
     resources = app / 'Contents/Resources/release'
@@ -202,12 +210,12 @@ elif name == 'hdiutil':
     (app / 'Contents/Info.plist').write_text(json.dumps(state['plist']))
     (resources / 'shell-compatibility.json').write_text(state['record'] + (' ' if state.get('changed_record') else ''))
 elif name == 'plutil':
-    value = json.loads(pathlib.Path(args[-1]).read_text())
+    value = read_json(args[-1])
     for part in args[args.index('-extract') + 1].split('.'): value = value[part]
     if '-expect' in args and not isinstance(value, str): sys.exit(1)
     print(str(value).lower() if isinstance(value, bool) else value)
 elif name == 'open':
-    pathlib.Path(state['opened']).write_text('opened')
+    with open(state['opened'], 'w') as marker: marker.write('opened')
     if state.get('open_error'): sys.exit(1)
 else: raise AssertionError(name)
 """
