@@ -5,11 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from operator import itemgetter
+from typing import cast
 from urllib.parse import urlsplit
 
 from tools.release_legal.model import (
+    CargoComponent,
     CargoInventory,
     CargoLegalCorpus,
     CoreArtifact,
@@ -81,7 +85,6 @@ def render_evidence(
         build_only=build_only,
         cargo=cargo,
         cargo_legal=cargo_legal,
-        redistribute_wheelhouse=redistribute_wheelhouse,
     )
     provenance_path = "provenance/pydantic-core.cyclonedx.json"
     payloads: dict[str, bytes] = {
@@ -174,12 +177,11 @@ def render_evidence(
             "tree_sha256": wheelhouse_tree_sha256,
         },
     }
-    manifest_bytes = canonical_json_bytes(manifest)
-    payloads["manifest.json"] = manifest_bytes
+    payloads["manifest.json"] = canonical_json_bytes(manifest)
     return RenderedEvidence(
         payloads=payloads,
-        spdx_sha256=hashlib.sha256(spdx_bytes).hexdigest(),
-        notices_sha256=hashlib.sha256(notices_bytes).hexdigest(),
+        spdx_sha256=cast(str, output_records["core.spdx.json"]["sha256"]),
+        notices_sha256=cast(str, output_records["THIRD_PARTY_NOTICES"]["sha256"]),
         legal_tree_sha256=legal_tree_digest,
     )
 
@@ -226,7 +228,8 @@ def _legal_tree(
     cargo_legal: CargoLegalCorpus | None,
 ) -> tuple[dict[str, bytes], list[dict[str, object]], str]:
     payloads: dict[str, bytes] = {}
-    records: dict[str, dict[str, object]] = {}
+    kinds: defaultdict[str, set[str]] = defaultdict(set)
+    origins: defaultdict[str, set[tuple[str, str, str]]] = defaultdict(set)
 
     def add(text: LegalText, *, component: str, scope: str) -> None:
         path = f"licenses/{text.sha256}.txt"
@@ -234,22 +237,8 @@ def _legal_tree(
         if prior is not None and prior != text.contents:
             raise ReleaseLegalError("legal-text SHA-256 collision detected")
         payloads[path] = text.contents
-        record = records.setdefault(
-            text.sha256,
-            {
-                "kinds": [],
-                "origins": [],
-                "path": path,
-                "sha256": text.sha256,
-                "size": len(text.contents),
-            },
-        )
-        for kind in text.kinds:
-            if kind not in record["kinds"]:
-                record["kinds"].append(kind)
-        origin = {"component": component, "scope": scope, "source_path": text.source_path}
-        if origin not in record["origins"]:
-            record["origins"].append(origin)
+        kinds[text.sha256].update(text.kinds)
+        origins[text.sha256].add((scope, component, text.source_path))
 
     for artifact in core:
         for text in artifact.legal_texts:
@@ -261,28 +250,31 @@ def _legal_tree(
     if cargo_legal is not None:
         by_digest = {text.sha256: text for text in cargo_legal.texts}
         for record in cargo_legal.records:
-            for digest in record.text_sha256s:
+            for text_sha256 in record.text_sha256s:
                 add(
-                    by_digest[digest],
+                    by_digest[text_sha256],
                     component=f"cargo-sha256:{record.package_sha256}",
                     scope="pydantic-core-static",
                 )
     output_records: list[dict[str, object]] = []
     digest = hashlib.sha256()
-    for sha256 in sorted(records):
-        record = records[sha256]
-        record["kinds"] = sorted(record["kinds"])
-        record["origins"] = sorted(
-            record["origins"],
-            key=lambda item: (item["scope"], item["component"], item["source_path"]),
+    for sha256 in sorted(origins):
+        path = f"licenses/{sha256}.txt"
+        size = len(payloads[path])
+        output_records.append(
+            {
+                "kinds": sorted(kinds[sha256]),
+                "origins": [
+                    {"component": identity, "scope": scope, "source_path": source_path}
+                    for scope, identity, source_path in sorted(origins[sha256])
+                ],
+                "path": path,
+                "sha256": sha256,
+                "size": size,
+            }
         )
-        output_records.append(record)
-        digest.update(record["path"].encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(str(record["size"]).encode("ascii"))
-        digest.update(b"\0")
-        digest.update(sha256.encode("ascii"))
-        digest.update(b"\n")
+        digest.update(path.encode("utf-8"))
+        digest.update(f"\0{size}\0{sha256}\n".encode("ascii"))
     if not output_records:
         raise ReleaseLegalError("release-legal exact text tree is empty")
     return payloads, output_records, digest.hexdigest()
@@ -301,8 +293,9 @@ def _spdx_document(
 ) -> dict[str, object]:
     packages: list[dict[str, object]] = []
     relationships: list[dict[str, str]] = []
-    wheel_id = _core_spdx_package(core_wheel, packages)
-    sdist_id = _core_spdx_package(core_sdist, packages)
+
+    wheel_id = _add_spdx_package(packages, core_wheel)
+    sdist_id = _add_spdx_package(packages, core_sdist)
     for core_id in (wheel_id, sdist_id):
         relationships.append(
             {
@@ -313,11 +306,7 @@ def _spdx_document(
         )
     dependency_ids: dict[str, str] = {}
     for component in (*runtime, *build_only):
-        package_id = _python_spdx_package(
-            component,
-            packages,
-            redistributed=redistribute_wheelhouse,
-        )
+        package_id = _add_spdx_package(packages, component, redistributed=redistribute_wheelhouse)
         dependency_ids[component.coordinate.name] = package_id
         relationship = (
             "RUNTIME_DEPENDENCY_OF" if component.scope == "runtime" else "BUILD_DEPENDENCY_OF"
@@ -332,8 +321,8 @@ def _spdx_document(
             }
         )
     pydantic_id = dependency_ids["pydantic-core"]
-    for component in cargo.required:
-        package_id = _cargo_spdx_package(component, packages)
+    for crate in cargo.required:
+        package_id = _add_spdx_package(packages, crate)
         relationships.append(
             {
                 "comment": "Declared required by pydantic-core's embedded all-target CycloneDX SBOM.",
@@ -351,104 +340,76 @@ def _spdx_document(
         "dataLicense": "CC0-1.0",
         "documentNamespace": namespace,
         "name": f"branespace-core-{core_wheel.version}-release-compliance",
-        "packages": sorted(packages, key=lambda item: item["SPDXID"]),
+        "packages": sorted(packages, key=itemgetter("SPDXID")),
         "relationships": sorted(
-            relationships,
-            key=lambda item: (
-                item["spdxElementId"],
-                item["relationshipType"],
-                item["relatedSpdxElement"],
-            ),
+            relationships, key=itemgetter("spdxElementId", "relationshipType", "relatedSpdxElement")
         ),
         "spdxVersion": "SPDX-2.3",
     }
 
 
-def _core_spdx_package(artifact: CoreArtifact, packages: list[dict[str, object]]) -> str:
-    package_id = _spdx_id(f"Core-{artifact.kind}-{artifact.sha256}")
-    packages.append(
-        {
-            "SPDXID": package_id,
-            "checksums": [{"algorithm": "SHA256", "checksumValue": artifact.sha256}],
-            "copyrightText": "NOASSERTION",
-            "downloadLocation": "NOASSERTION",
-            "filesAnalyzed": False,
-            "licenseConcluded": artifact.selected_license,
-            "licenseDeclared": artifact.declared_license,
-            "name": artifact.name,
-            "packageFileName": artifact.filename,
-            "primaryPackagePurpose": "SOURCE" if artifact.kind == "sdist" else "APPLICATION",
-            "supplier": "NOASSERTION",
-            "versionInfo": artifact.version,
-        }
-    )
-    return package_id
-
-
-def _python_spdx_package(
-    component: WheelComponent,
+def _add_spdx_package(
     packages: list[dict[str, object]],
+    item: CoreArtifact | WheelComponent | CargoComponent,
     *,
-    redistributed: bool,
+    redistributed: bool = False,
 ) -> str:
-    coordinate = component.coordinate
-    package_id = _spdx_id(f"Python-{coordinate.name}-{coordinate.sha256}")
-    packages.append(
-        {
-            "SPDXID": package_id,
-            "checksums": [{"algorithm": "SHA256", "checksumValue": coordinate.sha256}],
+    fields: dict[str, object]
+    purpose = "LIBRARY"
+    location = "NOASSERTION"
+    if isinstance(item, CoreArtifact):
+        prefix = f"Core-{item.kind}"
+        name, version, digest = item.name, item.version, item.sha256
+        purpose = "SOURCE" if item.kind == "sdist" else "APPLICATION"
+        fields = {"packageFileName": item.filename}
+    elif isinstance(item, WheelComponent):
+        coordinate = item.coordinate
+        prefix = f"Python-{coordinate.name}"
+        name, version, digest = coordinate.name, coordinate.version, coordinate.sha256
+        location = coordinate.url or "NOASSERTION"
+        fields = {
             "comment": (
-                f"Branespace scope={component.scope}; "
+                f"Branespace scope={item.scope}; "
                 f"wheelhouse_redistributed={str(redistributed).lower()}."
             ),
-            "copyrightText": "NOASSERTION",
-            "downloadLocation": coordinate.url or "NOASSERTION",
-            "externalRefs": [
-                {
-                    "referenceCategory": "PACKAGE-MANAGER",
-                    "referenceLocator": f"pkg:pypi/{coordinate.name}@{coordinate.version}",
-                    "referenceType": "purl",
-                }
-            ],
-            "filesAnalyzed": False,
-            "licenseConcluded": component.selected_license,
-            "licenseDeclared": component.declared_license,
-            "name": coordinate.name,
+            "externalRefs": _package_reference(f"pkg:pypi/{name}@{version}"),
             "packageFileName": coordinate.filename,
-            "primaryPackagePurpose": "LIBRARY",
-            "supplier": "NOASSERTION",
-            "versionInfo": coordinate.version,
         }
-    )
-    return package_id
-
-
-def _cargo_spdx_package(component, packages: list[dict[str, object]]) -> str:
-    package_id = _spdx_id(f"Cargo-{component.name}-{component.package_sha256}")
+    else:
+        prefix = f"Cargo-{item.name}"
+        name, version, digest = item.name, item.version, item.package_sha256
+        fields = {
+            "comment": "Imported from the exact pydantic-core embedded CycloneDX SBOM.",
+            "externalRefs": _package_reference(item.purl),
+        }
+    package_id = _spdx_id(f"{prefix}-{digest}")
     packages.append(
         {
             "SPDXID": package_id,
-            "checksums": [{"algorithm": "SHA256", "checksumValue": component.package_sha256}],
-            "comment": "Imported from the exact pydantic-core embedded CycloneDX SBOM.",
+            "checksums": [{"algorithm": "SHA256", "checksumValue": digest}],
             "copyrightText": "NOASSERTION",
-            "downloadLocation": "NOASSERTION",
-            "externalRefs": [
-                {
-                    "referenceCategory": "PACKAGE-MANAGER",
-                    "referenceLocator": component.purl,
-                    "referenceType": "purl",
-                }
-            ],
+            "downloadLocation": location,
             "filesAnalyzed": False,
-            "licenseConcluded": component.selected_license,
-            "licenseDeclared": component.declared_license,
-            "name": component.name,
-            "primaryPackagePurpose": "LIBRARY",
+            "licenseConcluded": item.selected_license,
+            "licenseDeclared": item.declared_license,
+            "name": name,
+            "primaryPackagePurpose": purpose,
             "supplier": "NOASSERTION",
-            "versionInfo": component.version,
+            "versionInfo": version,
+            **fields,
         }
     )
     return package_id
+
+
+def _package_reference(purl: str) -> list[dict[str, str]]:
+    return [
+        {
+            "referenceCategory": "PACKAGE-MANAGER",
+            "referenceLocator": purl,
+            "referenceType": "purl",
+        }
+    ]
 
 
 def _third_party_notices(
@@ -457,39 +418,30 @@ def _third_party_notices(
     build_only: tuple[WheelComponent, ...],
     cargo: CargoInventory,
     cargo_legal: CargoLegalCorpus | None,
-    redistribute_wheelhouse: bool,
 ) -> bytes:
     lines = [
         "BRANESPACE CORE THIRD-PARTY NOTICES",
         "",
         "Scope: Core's locked Python coordinates and pydantic-core's exact embedded Cargo SBOM.",
-        "The Python wheelhouse is "
-        + (
-            "redistributed."
-            if redistribute_wheelhouse
-            else "recorded as external provenance, not redistributed."
-        ),
+        "The Python wheelhouse is recorded as external provenance, not redistributed.",
         "This document does not cover CPython, Node, browsers, Web Shell, Ollama, models, or plugins.",
         "",
         "RUNTIME PYTHON DEPENDENCIES",
         "",
+        *(_notice_line(item) for item in runtime),
+        "",
+        "BUILD-ONLY PYTHON DEPENDENCIES",
+        "",
+        *(_notice_line(item) for item in build_only),
+        "",
+        "PYDANTIC-CORE STATIC CARGO INVENTORY",
+        "",
+        f"Embedded CycloneDX SHA-256: {cargo.exact_sbom_sha256}",
+        f"Required/all-target components: {len(cargo.required)}",
+        f"Excluded build components: {cargo.excluded_count}",
+        "Exact crate legal corpus: " + ("complete" if cargo_legal is not None else "not supplied"),
+        "",
     ]
-    lines.extend(_notice_line(item) for item in runtime)
-    lines.extend(["", "BUILD-ONLY PYTHON DEPENDENCIES", ""])
-    lines.extend(_notice_line(item) for item in build_only)
-    lines.extend(
-        [
-            "",
-            "PYDANTIC-CORE STATIC CARGO INVENTORY",
-            "",
-            f"Embedded CycloneDX SHA-256: {cargo.exact_sbom_sha256}",
-            f"Required/all-target components: {len(cargo.required)}",
-            f"Excluded build components: {cargo.excluded_count}",
-            "Exact crate legal corpus: "
-            + ("complete" if cargo_legal is not None else "not supplied"),
-            "",
-        ]
-    )
     lines.extend(
         f"- {item.name} {item.version}; package_sha256={item.package_sha256}; "
         f"declared={item.declared_license}; selected={item.selected_license}"
