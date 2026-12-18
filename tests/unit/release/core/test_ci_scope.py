@@ -4,49 +4,54 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
 from tools.repository import ci_scope
 
 
+def _git(root, *arguments):
+    return subprocess.check_output(
+        ["git", *arguments], cwd=root, stderr=subprocess.PIPE, text=True, timeout=10
+    ).strip()
+
+
+def _write(root, name, content):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _commit(root):
+    _git(root, "add", "--all")
+    _git(root, "commit", "--quiet", "-m", "Disposable change")
+    return _git(root, "rev-parse", "HEAD")
+
+
 class CIScopeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.template = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
+        _git(cls.template, "init", "--initial-branch=main")
+        _git(cls.template, "config", "user.name", "Disposable CI test")
+        _git(cls.template, "config", "user.email", "ci@example.invalid")
+        _write(cls.template, "README.md", "Initial documentation")
+        _write(cls.template, "docs/design/example.md", "Initial design")
+        _write(cls.template, "src/example.py", "SOURCE = 1")
+        cls.base = _commit(cls.template)
+
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.git("init", "--initial-branch=main")
-        self.git("config", "user.name", "Disposable CI test")
-        self.git("config", "user.email", "ci@example.invalid")
-        self.write("README.md", "Initial documentation")
-        self.write("docs/design/example.md", "Initial design")
-        self.write("src/example.py", "SOURCE = 1")
-        self.base = self.commit()
-
-    def git(self, *arguments):
-        return (
-            subprocess.run(
-                ["git", *arguments],
-                cwd=self.root,
-                check=True,
-                capture_output=True,
-                timeout=10,
-            )
-            .stdout.decode()
-            .strip()
-        )
-
-    def write(self, name, content):
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-
-    def commit(self):
-        self.git("add", "--all")
-        self.git("commit", "--quiet", "-m", "Disposable change")
-        return self.git("rev-parse", "HEAD")
+        temporary = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.root = shutil.copytree(self.template, temporary / "repo")
+        self.git = partial(_git, self.root)
+        self.write = partial(_write, self.root)
+        self.commit = partial(_commit, self.root)
 
     def push_scope(self, head=None, base=None):
         head = head or self.git("rev-parse", "HEAD")
@@ -219,19 +224,12 @@ class CIScopeTests(unittest.TestCase):
                     "GITHUB_STEP_SUMMARY": str(summary),
                 },
             ),
+            contextlib.chdir(self.root),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
         ):
-            old_cwd = Path.cwd()
-            try:
-                os.chdir(self.root)
-                with (
-                    contextlib.redirect_stdout(io.StringIO()),
-                    contextlib.redirect_stderr(io.StringIO()),
-                ):
-                    self.assertEqual(ci_scope.main([]), 0)
-                    # Shadow-summary mode must contain internal renderer exceptions and return 0.
-                    self.assertEqual(ci_scope.main(["--shadow-summary"]), 0)
-            finally:
-                os.chdir(old_cwd)
+            self.assertEqual(ci_scope.main([]), 0)
+            self.assertEqual(ci_scope.main(["--shadow-summary"]), 0)
         self.assertEqual(output.read_text(), "existing=value\nruntime_checks=true\n")
         self.assertFalse(summary.exists())
 

@@ -14,6 +14,8 @@ from pathlib import Path
 
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _DOCUMENTS = frozenset({"README.md", "AGENTS.md", ".github/SECURITY.md"})
+_SHELL_PATHS = ("shell/web/", "tests/fixtures/workspace_apps/", "tests/fixtures/governance/")
+_RELEASE_IDENTITY = "branespace/release_identity/__init__.py"
 _SHADOW_JOBS = (
     "core-fast",
     "core-golden-smoke",
@@ -155,66 +157,18 @@ def determine_scope(repository: Path, event_name: str, event: object, head: str)
 
 
 def _jobs_for_path(path: str) -> frozenset[str]:
-    always = frozenset({"core-fast", "core-golden-smoke"})
-    all_runtime = frozenset(_SHADOW_JOBS)
-    if _documentation(path):
-        return always
-    if (
-        path in {"LICENSE", "LICENSING.md", "pyproject.toml", ".python-version"}
-        or path.startswith(("docs/legal/", "docs/release/", ".github/workflows/"))
-        or path == "tools/repository/ci_scope.py"
-    ):
-        return all_runtime
-    selected = set(always)
-    known = False
-    if (
-        path.startswith("shell/web/")
-        or path == "branespace/release_identity/__init__.py"
-        or path.startswith(("tests/fixtures/workspace_apps/", "tests/fixtures/governance/"))
-    ):
-        selected.add("shell-web")
-        known = True
-    if path.startswith("shell/web/"):
-        selected.update({"windows-native", "macos-packages", "linux-packages"})
-    if path.startswith(("branespace/", "plugins/", "tests/support/")):
-        selected.update(
-            {"windows-native", "macos-packages", "linux-packages", "application-updates"}
-        )
-        known = True
-    if path.startswith("tests/system/package_managers/") or path.startswith(
-        (
-            "tools/development/linux",
-            "tools/development/rehearse_dnf4.py",
-            "tools/web_shell/package_apt/",
-        )
-    ):
-        selected.add("linux-packages")
-        known = True
-    if path.startswith("tests/system/package_lifecycle/") or path.startswith(
-        "tools/web_shell/homebrew/"
-    ):
-        selected.update({"macos-packages", "application-updates"})
-        known = True
+    core = frozenset({"core-fast", "core-golden-smoke"})
+    native = {"windows-native", "macos-packages", "linux-packages"}
+    if path in {_RELEASE_IDENTITY, "tools/repository/ci_scope.py"}:
+        return frozenset(_SHADOW_JOBS)
+    if path.startswith(_SHELL_PATHS):
+        shell = core | {"shell-web"}
+        return shell | native if path.startswith("shell/web/") else shell
     if path.startswith(
         (
-            "tools/web_shell/linux/",
-            "tools/web_shell/package_linux/",
-            "tools/web_shell/package_retirement/",
-        )
-    ):
-        selected.update({"linux-packages", "macos-packages", "application-updates"})
-        known = True
-    if path.startswith("tools/web_shell/windows/") or path.startswith(
-        (
-            "tests/unit/release/web_shell_delivery/windows",
-            "tests/unit/substrate/storage/",
-            "tests/integration/substrate/restore/",
-        )
-    ):
-        selected.update({"windows-native", "application-updates"})
-        known = True
-    if path.startswith(
-        (
+            "branespace/",
+            "plugins/",
+            "tests/support/",
             "tools/web_shell/delivery/",
             "tools/web_shell/distribution/",
             "tools/web_shell/legal/",
@@ -224,10 +178,35 @@ def _jobs_for_path(path: str) -> frozenset[str]:
             "tools/release_",
         )
     ):
-        selected.update(
-            {"windows-native", "macos-packages", "linux-packages", "application-updates"}
+        return core | native | {"application-updates"}
+    if path.startswith(
+        (
+            "tests/system/package_managers/",
+            "tools/development/linux",
+            "tools/development/rehearse_dnf4.py",
+            "tools/web_shell/package_apt/",
         )
-        known = True
+    ):
+        return core | {"linux-packages"}
+    if path.startswith(("tests/system/package_lifecycle/", "tools/web_shell/homebrew/")):
+        return core | {"macos-packages", "application-updates"}
+    if path.startswith(
+        (
+            "tools/web_shell/linux/",
+            "tools/web_shell/package_linux/",
+            "tools/web_shell/package_retirement/",
+        )
+    ):
+        return core | {"linux-packages", "macos-packages", "application-updates"}
+    if path.startswith(
+        (
+            "tools/web_shell/windows/",
+            "tests/unit/release/web_shell_delivery/windows",
+            "tests/unit/substrate/storage/",
+            "tests/integration/substrate/restore/",
+        )
+    ):
+        return core | {"windows-native", "application-updates"}
     if path.startswith(
         (
             "tests/unit/app/desktop/",
@@ -239,9 +218,8 @@ def _jobs_for_path(path: str) -> frozenset[str]:
             "tests/unit/release/linux_runtime/",
         )
     ):
-        selected.update({"windows-native", "macos-packages", "application-updates"})
-        known = True
-    if not known and path.startswith(
+        return core | {"windows-native", "macos-packages", "application-updates"}
+    if _documentation(path) or path.startswith(
         (
             "tests/unit/",
             "tests/contract/",
@@ -253,15 +231,15 @@ def _jobs_for_path(path: str) -> frozenset[str]:
             "tools/development/",
         )
     ):
-        known = True
-    return frozenset(selected) if known else all_runtime
+        return core
+    return frozenset(_SHADOW_JOBS)
 
 
 def predict_shadow_jobs(changed_paths: tuple[str, ...] | None) -> dict[str, bool]:
     """Predict informational Step 2E-B candidate job selections across a full diff range."""
-    if changed_paths is None or not changed_paths:
+    if not changed_paths:
         return {job: True for job in _SHADOW_JOBS}
-    union: set[str] = {"core-fast", "core-golden-smoke"}
+    union: set[str] = set()
     for path in changed_paths:
         union.update(_jobs_for_path(path))
     return {job: (job in union) for job in _SHADOW_JOBS}
@@ -281,14 +259,7 @@ def render_shadow_scope_summary(
             "core_python",
             lambda p: p.startswith("branespace/") or p in {"pyproject.toml", ".python-version"},
         ),
-        (
-            "shell_web_and_fixtures",
-            lambda p: (
-                p.startswith("shell/web/")
-                or p == "branespace/release_identity/__init__.py"
-                or p.startswith(("tests/fixtures/workspace_apps/", "tests/fixtures/governance/"))
-            ),
-        ),
+        ("shell_web_and_fixtures", lambda p: p.startswith(_SHELL_PATHS) or p == _RELEASE_IDENTITY),
         (
             "legal_and_locks",
             lambda p: (
