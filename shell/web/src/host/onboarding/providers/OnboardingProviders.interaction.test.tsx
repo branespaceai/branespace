@@ -1,7 +1,4 @@
-import { render } from "solid-js/web";
 import {
-  afterEach,
-  beforeEach,
   describe,
   expect,
   test,
@@ -9,7 +6,6 @@ import {
 } from "vitest";
 
 import type {
-  AgenticHostOperations,
   AgenticViewOperations,
   ModelProviderAccountCatalog,
 } from "../../../contracts/agents/agentic";
@@ -19,68 +15,33 @@ import type {
   OnboardingProviderPreparationResult,
   OnboardingSnapshot,
 } from "../../../contracts/onboarding/onboarding";
-import { OnboardingWizard } from "../wizard/OnboardingWizard";
 import {
-  activeDisposers,
   advanceWizard,
   agenticHost,
   buttonByLabel,
   deferred,
-  jsonResponse,
   labeledControl,
   labeledValue,
+  mountWizard,
   onboardingOperations,
   onboardingSnapshot,
-  pluginProjection,
   selectInferenceOnly,
-  registryOperations,
   setLabeledInput,
+  useOnboardingWizardTestSetup,
   waitFor,
 } from "../wizard/onboarding.test.fixture";
 
 describe("OnboardingWizard mixed-provider composition", () => {
-  beforeEach(() => {
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-    document.body.replaceChildren();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof fetch>(async (input) =>
-        jsonResponse(pluginProjection(String(input))),
-      ),
-    );
-  });
-
-  afterEach(() => {
-    for (const dispose of activeDisposers.splice(0)) dispose();
-    vi.unstubAllGlobals();
-    document.body.replaceChildren();
-  });
+  useOnboardingWizardTestSetup();
 
   test("shows progress only in the fetching provider's button and clears it after success or failure", async () => {
     const discovery = deferred<ModelProviderAccountCatalog>();
     const accountModels = vi
       .fn<AgenticViewOperations["listProviderAccountModels"]>()
       .mockReturnValue(discovery.promise);
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
-          })}
-          agenticHost={agenticHost({
-            listProviderAccountModels: accountModels,
-          })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations(),
+      agenticHost: agenticHost({ listProviderAccountModels: accountModels }),
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -212,35 +173,22 @@ describe("OnboardingWizard mixed-provider composition", () => {
     );
     const snapshot = onboardingSnapshot();
     const chat = snapshot.providers[0]!, vectors = snapshot.providers[1]!;
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          openRequest={1}
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue({
-              ...snapshot, state: "configured", hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
-              suggestedInferenceProviderKey: null, suggestedEmbeddingProviderKey: null,
-              defaultInference: { presetId: "chat", providerKey: chat.providerKey, providerId: chat.modelProviderId!,
-                providerPluginId: chat.pluginId, modelId: chat.suggestedModelIds[0]! },
-              defaultEmbedding: { presetId: "vectors", providerKey: vectors.providerKey, providerId: vectors.embeddingProviderId!,
-                providerPluginId: vectors.pluginId, modelId: vectors.suggestedEmbeddingModelIds[0]! },
-            }),
-          })}
-          agenticHost={agenticHost({
-            listProviderAccountModels: accountModels,
-            listEmbeddingModelOptions: embeddingModels,
-          })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      openRequest: 1,
+      operations: onboardingOperations({
+        inspectOnboarding: vi.fn().mockResolvedValue({
+          ...snapshot, state: "configured", hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
+          suggestedInferenceProviderKey: null, suggestedEmbeddingProviderKey: null,
+          defaultInference: { presetId: "chat", providerKey: chat.providerKey, providerId: chat.modelProviderId!,
+            providerPluginId: chat.pluginId, modelId: chat.suggestedModelIds[0]! },
+          defaultEmbedding: { presetId: "vectors", providerKey: vectors.providerKey, providerId: vectors.embeddingProviderId!,
+            providerPluginId: vectors.pluginId, modelId: vectors.suggestedEmbeddingModelIds[0]! },
+        }),
+      }),
+      agenticHost: agenticHost({
+        listProviderAccountModels: accountModels,
+        listEmbeddingModelOptions: embeddingModels,
+      }),
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -307,27 +255,12 @@ describe("OnboardingWizard mixed-provider composition", () => {
       .mockRejectedValue(
         new Error("The local branespace node returned HTTP 422."),
       );
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
-          })}
-          agenticHost={agenticHost({
-            listProviderAccountModels: accountModels,
-            listEmbeddingModelOptions: embeddingModels,
-          })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations(),
+      agenticHost: agenticHost({
+        listProviderAccountModels: accountModels,
+        listEmbeddingModelOptions: embeddingModels,
+      }),
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -373,31 +306,18 @@ describe("OnboardingWizard mixed-provider composition", () => {
         options: scenario === "suggestions" ? [{ modelId: "gpt-5.6", availability: "available" }] : [],
       }),
     );
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
     const snapshot = onboardingSnapshot();
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue({
-              ...snapshot,
-              providers: snapshot.providers.map((provider) => ({ ...provider, suggestedModelIds: [] })),
-            }),
-          })}
-          agenticHost={agenticHost({
-            listProviderAccountModels: accountModels,
-            listModelOptions: staticModels,
-          })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations({
+        inspectOnboarding: vi.fn().mockResolvedValue({
+          ...snapshot,
+          providers: snapshot.providers.map((provider) => ({ ...provider, suggestedModelIds: [] })),
+        }),
+      }),
+      agenticHost: agenticHost({
+        listProviderAccountModels: accountModels,
+        listModelOptions: staticModels,
+      }),
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -459,27 +379,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         ],
       }),
     );
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding,
-            prepareProvider,
-          })}
-          agenticHost={agenticHost({
-            listProviderAccountModels: accountModels,
-          })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations({ inspectOnboarding, prepareProvider }),
+      agenticHost: agenticHost({ listProviderAccountModels: accountModels }),
     });
 
     await waitFor(() => host.querySelector(".onboarding")?.contains(document.activeElement));
@@ -546,25 +448,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         completedSteps: [],
         restartRequired: false,
       });
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding,
-            prepareProvider,
-          })}
-          agenticHost={agenticHost({})}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations({ inspectOnboarding, prepareProvider }),
+      agenticHost: agenticHost({}),
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
@@ -652,25 +538,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
         options: [{ modelId: "llama3.2", availability: "available" }],
       }),
     );
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding,
-            prepareProvider,
-          })}
-          agenticHost={agenticHost({ listModelOptions })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations({ inspectOnboarding, prepareProvider }),
+      agenticHost: agenticHost({ listModelOptions }),
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
@@ -733,24 +603,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
             : [{ modelId: "gpt-5.6", availability: "available" }],
       }),
     );
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
-          })}
-          agenticHost={agenticHost({ listModelOptions })}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations(),
+      agenticHost: agenticHost({ listModelOptions }),
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -766,25 +621,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
   });
 
   test("does not replace an existing Ollama connection with the suggestion", async () => {
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
-    });
+    const host = mountWizard({ operations: onboardingOperations() });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
     selectInferenceOnly(host, "ollama");
@@ -826,27 +663,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
     const applyOnboarding = vi
       .fn<OnboardingOperations["applyOnboarding"]>()
       .mockResolvedValue(applyResult);
-    const container = document.createElement("div");
     const onConfigured = vi.fn();
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding,
-            applyOnboarding,
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-          onConfigured={onConfigured}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
+    const host = mountWizard({
+      operations: onboardingOperations({ inspectOnboarding, applyOnboarding }),
+      onConfigured,
     });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
@@ -872,23 +692,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
         ),
       applyOnboarding,
     });
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={operations}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
-    });
+    const host = mountWizard({ operations });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
     setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");
@@ -914,23 +718,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
       inspectOnboarding,
       applyOnboarding,
     });
-    const container = document.createElement("div");
-    document.body.append(container);
-    const host = document.body;
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={operations}
-          agenticHost={undefined as AgenticHostOperations | undefined}
-          registryOperations={registryOperations()}
-        />
-      ),
-      container,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      container.remove();
-    });
+    const host = mountWizard({ operations });
 
     await waitFor(() => host.textContent?.includes("Embedding provider"));
     setLabeledInput(host, "Embedding model ID", "pplx-embed-context-v1-4B");

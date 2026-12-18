@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from inspect import Parameter, signature
 from pathlib import Path
+from textwrap import dedent, indent
 
 from fastapi.testclient import TestClient
 
@@ -34,6 +35,53 @@ from tests.support.extensions.http_plugins import (
     write_runtime_module,
 )
 from tests.support.plugins.lifecycle import install_lifecycle_record
+
+
+def _activated_server(
+    root: Path, plugin_id: str, name: str, source: str, *, provides: tuple[str, ...] = ()
+):
+    app_home = ensure_home(root / ".branespace")
+    initialize_selected_core(app_home)
+    source_root = root / "plugin-sources"
+    plugin_dir = source_root / plugin_id.removeprefix("ai.branespace.")
+    manifest_path = plugin_dir / "plugin.json"
+    write_runtime_module(plugin_dir, "activated_runtime", dedent(source))
+    write_manifest(
+        manifest_path,
+        plugin_id=plugin_id,
+        name=name,
+        entrypoints={"python": "activated_runtime:register"},
+        provides=provides,
+    )
+    install_lifecycle_record(
+        app_home,
+        plugin_id=plugin_id,
+        name=name,
+        state=PluginLifecycleState.ENABLED,
+        source_root=str(source_root),
+        manifest_path=str(manifest_path),
+    )
+    activation = activate_plugin(
+        home=app_home,
+        plugin_id=plugin_id,
+        plugin_source_roots=(source_root,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    app = create_server_app(app_home=app_home, plugin_source_roots=(source_root,))
+    return app, app_home, activation
+
+
+def _ready_hook(body: str) -> str:
+    return f"""async def on_ready(context):
+{indent(body, "    ")}
+
+def register(context):
+    context.register_app_lifecycle_hook(
+        hook_id='startup',
+        signal_name='app.lifecycle.ready',
+        handler=on_ready,
+    )
+"""
 
 
 class HttpPluginSurfaceTests(unittest.TestCase):
@@ -206,58 +254,28 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_plugins_endpoint_reports_runtime_loaded_from_server_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.loaded"
-            manifest_path = plugin_dir / "plugin.json"
+            manifest_path = plugin_source_root / "fixture.loaded" / "plugin.json"
             plugin_id = "ai.branespace.fixture.loaded"
             runtime_marker = root / "runtime-register-count.txt"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"MARKER = Path({str(runtime_marker)!r})",
-                        "",
-                        "def register(context):",
-                        "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
-                        "    MARKER.write_text(str(count + 1), encoding='utf-8')",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.chat.default',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-                provides=("model.chat.infer",),
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            app, _, _ = _activated_server(
+                root,
+                plugin_id,
+                "Loaded Plugin",
+                f"""\
+                from pathlib import Path
+                MARKER = Path({str(runtime_marker)!r})
 
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+                def register(context):
+                    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0
+                    MARKER.write_text(str(count + 1), encoding='utf-8')
+                    context.provide_capability(
+                        provider_id='fixture.chat.default',
+                        capability_name='model.chat.infer',
+                        risk_class='low',
+                    )
+                """,
+                provides=("model.chat.infer",),
             )
             with TestClient(app) as client:
                 first_response = client.get("/api/v1/plugins")
@@ -298,66 +316,35 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_plugin_runtime_endpoint_reports_server_snapshot(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.loaded"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.loaded"
             runtime_marker = root / "runtime-register-count.txt"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"MARKER = Path({str(runtime_marker)!r})",
-                        "",
-                        "def handle(*args, **kwargs):",
-                        "    raise AssertionError('provider handler must not be invoked')",
-                        "",
-                        "def register(context):",
-                        "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
-                        "    MARKER.write_text(str(count + 1), encoding='utf-8')",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "    )",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.chat.default',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "        handler=handle,",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-                provides=("model.chat.infer",),
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activation_result = activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            app, app_home, activation_result = _activated_server(
+                root,
+                plugin_id,
+                "Loaded Plugin",
+                f"""\
+                from pathlib import Path
+                MARKER = Path({str(runtime_marker)!r})
 
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+                def handle(*args, **kwargs):
+                    raise AssertionError('provider handler must not be invoked')
+
+                def register(context):
+                    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0
+                    MARKER.write_text(str(count + 1), encoding='utf-8')
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name='app.lifecycle.ready',
+                    )
+                    context.provide_capability(
+                        provider_id='fixture.chat.default',
+                        capability_name='model.chat.infer',
+                        risk_class='low',
+                        handler=handle,
+                    )
+                """,
+                provides=("model.chat.infer",),
             )
             client = TestClient(app)
             first_response = client.get("/api/v1/plugins/runtime")
@@ -434,70 +421,37 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_create_server_app_mounts_plugin_runtime_without_starting_lifecycle_hooks(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
         from branespace.app.services.extensions.runtime import MountedPluginRuntime
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.loaded"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.loaded"
             register_marker = root / "runtime-register-count.txt"
             ready_marker = root / "ready-delivered.txt"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"REGISTER_MARKER = Path({str(register_marker)!r})",
-                        f"READY_MARKER = Path({str(ready_marker)!r})",
-                        "",
-                        "async def on_ready(context):",
-                        "    READY_MARKER.write_text(context.hook_id, encoding='utf-8')",
-                        "",
-                        "def register(context):",
-                        "    if REGISTER_MARKER.exists():",
-                        "        count = int(REGISTER_MARKER.read_text(encoding='utf-8'))",
-                        "    else:",
-                        "        count = 0",
-                        "    REGISTER_MARKER.write_text(str(count + 1), encoding='utf-8')",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            app, _, _ = _activated_server(
+                root,
+                plugin_id,
+                "Loaded Plugin",
+                f"""\
+                from pathlib import Path
+                REGISTER_MARKER = Path({str(register_marker)!r})
+                READY_MARKER = Path({str(ready_marker)!r})
 
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+                async def on_ready(context):
+                    READY_MARKER.write_text(context.hook_id, encoding='utf-8')
+
+                def register(context):
+                    if REGISTER_MARKER.exists():
+                        count = int(REGISTER_MARKER.read_text(encoding='utf-8'))
+                    else:
+                        count = 0
+                    REGISTER_MARKER.write_text(str(count + 1), encoding='utf-8')
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name='app.lifecycle.ready',
+                        handler=on_ready,
+                    )
+                """,
             )
 
             self.assertEqual(runtime_register_count(register_marker), 1)
@@ -521,62 +475,30 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_server_lifespan_starts_mounted_plugin_runtime_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.loaded"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.loaded"
             ready_marker = root / "ready-delivered-count.txt"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"READY_MARKER = Path({str(ready_marker)!r})",
-                        "",
-                        "async def on_ready(context):",
-                        "    if READY_MARKER.exists():",
-                        "        count = int(READY_MARKER.read_text(encoding='utf-8'))",
-                        "    else:",
-                        "        count = 0",
-                        "    READY_MARKER.write_text(str(count + 1), encoding='utf-8')",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Loaded Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            app, _, _ = _activated_server(
+                root,
+                plugin_id,
+                "Loaded Plugin",
+                f"""\
+                from pathlib import Path
+                READY_MARKER = Path({str(ready_marker)!r})
 
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+                async def on_ready(context):
+                    if READY_MARKER.exists():
+                        count = int(READY_MARKER.read_text(encoding='utf-8'))
+                    else:
+                        count = 0
+                    READY_MARKER.write_text(str(count + 1), encoding='utf-8')
+
+                def register(context):
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name='app.lifecycle.ready',
+                        handler=on_ready,
+                    )
+                """,
             )
 
             self.assertFalse(ready_marker.exists())
@@ -619,7 +541,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertEqual(second_response.json(), first_response.json())
 
     def test_server_lifespan_records_plugin_runtime_observation_event(self) -> None:
-        from branespace.app.server.application.main import create_server_app
         from branespace.app.services.extensions.runtime import (
             PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
             PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
@@ -627,57 +548,17 @@ class HttpPluginSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.observer"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.observer"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "async def on_ready(context):",
-                        "    context.record_observation(",
-                        "        kind='ready',",
-                        "        data={'detail': 'prepared'},",
-                        "    )",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
+            app, app_home, _ = _activated_server(
+                root,
+                plugin_id,
+                "Observer Plugin",
+                _ready_hook(
+                    "context.record_observation(\n"
+                    "    kind='ready',\n"
+                    "    data={'detail': 'prepared'},\n"
+                    ")"
                 ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Observer Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Observer Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
             )
 
             self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
@@ -713,54 +594,12 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_read_only_plugin_runtime_http_request_does_not_record_observation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.observer"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.observer"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "async def on_ready(context):",
-                        "    context.record_observation(kind='ready')",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Observer Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Observer Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+            app, app_home, _ = _activated_server(
+                root,
+                plugin_id,
+                "Observer Plugin",
+                _ready_hook("context.record_observation(kind='ready')"),
             )
             response = TestClient(app).get("/api/v1/plugins/runtime")
 
@@ -772,59 +611,16 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 pass
 
     def test_malformed_plugin_runtime_observation_fails_hook_without_event(self) -> None:
-        from branespace.app.server.application.main import create_server_app
         from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.observer"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.observer"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "async def on_ready(context):",
-                        "    context.record_observation(kind='ready', data=[])",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Observer Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Observer Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+            app, app_home, _ = _activated_server(
+                root,
+                plugin_id,
+                "Observer Plugin",
+                _ready_hook("context.record_observation(kind='ready', data=[])"),
             )
 
             with TestClient(app) as client:
@@ -850,59 +646,16 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_server_lifespan_records_lifecycle_hook_failure_without_failing_startup(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
         from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_dir = plugin_source_root / "fixture.failed"
-            manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.failed"
-            write_runtime_module(
-                plugin_dir,
-                "activated_runtime",
-                "\n".join(
-                    [
-                        "async def on_ready(context):",
-                        "    raise RuntimeError('fixture ready failure')",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
-            )
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                name="Failed Plugin",
-                entrypoints={"python": "activated_runtime:register"},
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Failed Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root),
-                manifest_path=str(manifest_path),
-            )
-            activate_plugin(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
+            app, _, _ = _activated_server(
+                root,
+                plugin_id,
+                "Failed Plugin",
+                _ready_hook("raise RuntimeError('fixture ready failure')"),
             )
 
             with TestClient(app) as client:

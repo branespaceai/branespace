@@ -1,5 +1,4 @@
 import { createRoot, createSignal } from "solid-js";
-import { render } from "solid-js/web";
 import {
   describe,
   expect,
@@ -18,6 +17,7 @@ import {
   DIGEST,
   selectInferenceOnly,
   labeledValue,
+  mountWizard,
   onboardingOperations,
   onboardingSnapshot,
   registryOperations,
@@ -25,7 +25,7 @@ import {
   waitFor,
 } from "./onboarding.test.fixture";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
-import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
+import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
@@ -35,7 +35,6 @@ import type {
   PluginRegistryList,
   PluginRegistryOperations,
 } from "../../../contracts/plugins/pluginRegistry";
-import { OnboardingWizard } from "./OnboardingWizard";
 import { createProviderSelection } from "../providers/providerSelection";
 import type { ManagedContextOperations } from "../../../contracts/onboarding/managedContexts";
 
@@ -45,10 +44,12 @@ describe("OnboardingWizard mixed-provider composition", () => {
   test("keeps personal mode independent of engine and explicitly opens managed join", async () => {
     const list = vi.fn(async () => []);
     const managed = { list } as unknown as ManagedContextOperations;
-    const host = document.createElement("div"); document.body.append(host);
-    activeDisposers.push(render(() => <OnboardingWizard openRequest={1}
-      operations={onboardingOperations({ inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()) })}
-      agenticHost={agenticHost({})} registryOperations={registryOperations()} managedContexts={managed} />, host));
+    mountWizard({
+      openRequest: 1,
+      operations: onboardingOperations(),
+      agenticHost: agenticHost({}),
+      managedContexts: managed,
+    });
     await waitFor(() => document.body.textContent?.includes("Choose your workspace"));
     expect(document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Personal"]')?.checked).toBe(true);
     expect(document.body.textContent).toContain("No braneID account is needed.");
@@ -75,15 +76,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
       const inspectOnboarding = vi.fn<OnboardingOperations["inspectOnboarding"]>()
         .mockReturnValueOnce(inspection.promise)
         .mockResolvedValue(configured);
-      const host = document.createElement("div");
-      document.body.append(host);
-      activeDisposers.push(render(() => (
-        <OnboardingWizard
-          operations={onboardingOperations({ inspectOnboarding })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-        />
-      ), host));
+      mountWizard({ operations: onboardingOperations({ inspectOnboarding }) });
 
       await waitFor(() => inspectOnboarding.mock.calls.length === 1);
       expect(document.querySelector(".onboarding")).toBeNull();
@@ -112,24 +105,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
   test.each(["configured", "needs_setup"] as const)("an explicit setup request stays open after loading %s", async (state) => {
     const inspection = deferred<OnboardingSnapshot>();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn(() => inspection.promise),
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-          openRequest={1}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
+    mountWizard({
+      operations: onboardingOperations({ inspectOnboarding: vi.fn(() => inspection.promise) }),
+      openRequest: 1,
     });
 
     await waitFor(
@@ -160,9 +138,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
   });
 
   test("gates provider setup, then permits an explicit session-only local-source path", async () => {
-    const operations = onboardingOperations({
-      inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
-    });
+    const operations = onboardingOperations();
     let resolveRegistryList: ((value: PluginRegistryList) => void) | undefined;
     const pendingRegistryList = new Promise<PluginRegistryList>((resolve) => {
       resolveRegistryList = resolve;
@@ -183,22 +159,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
         acquisitionUnavailableReason: "Browsing only.",
         sources: [],
       };
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={operations}
-          agenticHost={undefined}
-          registryOperations={registries}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    mountWizard({ operations, registryOperations: registries });
 
     await waitFor(() => document.body.textContent?.includes("Choose a plugin registry"));
     await waitFor(() => registries.listPluginRegistries.mock.calls.length === 1);
@@ -247,23 +208,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
       applyOnboarding,
     });
     const onConfigured = vi.fn();
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={operations}
-          agenticHost={undefined as AgenticHostOperations | undefined}
-          registryOperations={registryOperations()}
-          onConfigured={onConfigured}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    mountWizard({ operations, onConfigured });
 
     await waitFor(() => document.body.textContent?.includes("Embedding provider"));
     setLabeledInput(document.body, "Embedding model ID", "pplx-embed-context-v1-4B");
@@ -332,25 +277,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     const applyOnboarding = vi
       .fn<OnboardingOperations["applyOnboarding"]>()
       .mockReturnValue(application.promise);
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding,
-            applyOnboarding,
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    mountWizard({ operations: onboardingOperations({ inspectOnboarding, applyOnboarding }) });
 
     await waitFor(() => document.body.textContent?.includes("Embedding provider"));
     const onboardingDialog = document.body.querySelector<HTMLDivElement>(
@@ -400,26 +327,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
           }
         : foundation,
     );
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue({
-              ...snapshot,
-              foundations,
-            }),
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
+    mountWizard({
+      operations: onboardingOperations({
+        inspectOnboarding: vi.fn().mockResolvedValue({ ...snapshot, foundations }),
+      }),
     });
 
     await waitFor(() => document.body.textContent?.includes("Embedding provider"));
@@ -456,26 +367,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
           }
         : foundation,
     );
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue({
-              ...snapshot,
-              foundations,
-            }),
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
+    mountWizard({
+      operations: onboardingOperations({
+        inspectOnboarding: vi.fn().mockResolvedValue({ ...snapshot, foundations }),
+      }),
     });
 
     await waitFor(() => document.body.textContent?.includes("Embedding provider"));
@@ -524,25 +419,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
   test("restores both durable default model selections after a fresh mount", async () => {
     const configured = savedSnapshot();
-    const host = document.createElement("div");
-    document.body.append(host);
     const [openRequest, setOpenRequest] = createSignal<number>();
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: vi.fn().mockResolvedValue(configured),
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-          openRequest={openRequest()}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
+    mountWizard({
+      operations: onboardingOperations({ inspectOnboarding: vi.fn().mockResolvedValue(configured) }),
+      get openRequest() { return openRequest(); },
     });
 
     await waitFor(() => document.body.querySelector(".onboarding") === null);
@@ -573,29 +453,14 @@ describe("OnboardingWizard mixed-provider composition", () => {
       ],
       restartRequired: false,
     };
-    const host = document.createElement("div");
-    document.body.append(host);
     const repair = vi.fn();
     const inspect = vi.fn().mockResolvedValueOnce(configured).mockResolvedValue({
       ...configured, readinessState: "ready", readinessBlockers: [],
     });
-    const disposeSolid = render(
-      () => (
-        <OnboardingWizard
-          operations={onboardingOperations({
-            inspectOnboarding: inspect,
-          })}
-          agenticHost={undefined}
-          registryOperations={registryOperations()}
-          openRequest={1}
-          onOpenPluginRepair={repair}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
+    mountWizard({
+      operations: onboardingOperations({ inspectOnboarding: inspect }),
+      openRequest: 1,
+      onOpenPluginRepair: repair,
     });
 
     await waitFor(() => document.body.textContent?.includes("new plugin release"));
@@ -620,10 +485,10 @@ describe("OnboardingWizard mixed-provider composition", () => {
     };
     const inspect = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(current);
     const [open, setOpen] = createSignal<number>();
-    const host = document.createElement("div"); document.body.append(host);
-    activeDisposers.push(render(() => <OnboardingWizard
-      operations={onboardingOperations({ inspectOnboarding: inspect })}
-      agenticHost={undefined} registryOperations={registryOperations()} openRequest={open()} />, host));
+    mountWizard({
+      operations: onboardingOperations({ inspectOnboarding: inspect }),
+      get openRequest() { return open(); },
+    });
     await waitFor(() => inspect.mock.calls.length === 1);
     setOpen(1);
     await waitFor(() => inspect.mock.calls.length === 2 && document.body.textContent?.includes("Inference model ID"));
@@ -651,12 +516,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
       models: [{ modelId, classification: "recommended", ownedBy: null, createdAt: null }],
     });
     const [request, setRequest] = createSignal(1);
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => <OnboardingWizard openRequest={request()}
-      operations={onboardingOperations({ inspectOnboarding: inspect })}
-      agenticHost={agenticHost({ listProviderAccountModels: lookup })}
-      registryOperations={registryOperations()} />, host));
+    mountWizard({
+      operations: onboardingOperations({ inspectOnboarding: inspect }),
+      agenticHost: agenticHost({ listProviderAccountModels: lookup }),
+      get openRequest() { return request(); },
+    });
 
     const body = document.body;
     async function reopenAfterLookup(visit: number) {

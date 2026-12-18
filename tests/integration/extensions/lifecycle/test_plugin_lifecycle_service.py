@@ -24,16 +24,17 @@ class FakeEventAppender(RecordingEventAppender):
     created_at = "2026-06-13T00:00:00.000Z"
 
 
+def lifecycle_fixture():
+    store = FakePluginLifecycleStore()
+    events = FakeEventAppender()
+    transactions = FakeTransactionManager()
+    service = PluginLifecycleService(lifecycle=store, events=events, transactions=transactions)
+    return service, store, events, transactions
+
+
 class PluginLifecycleServiceTests(unittest.TestCase):
     def test_install_from_source_catalog_persists_and_appends_event_once(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         catalog = source_catalog_with(
             plugin_id="ai.branespace.fixture.provider",
             name="Fixture Provider",
@@ -73,14 +74,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         )
 
     def test_exact_release_reinstall_reports_idempotency_without_mutation(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
 
         first = service.install_from_source_catalog_with_outcome(
@@ -103,14 +97,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(len(events.appended), 1)
 
     def test_changed_release_replaces_enabled_record_and_appends_bounded_event(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         plugin_id = "ai.branespace.fixture.provider"
         initial = service.install_from_source_catalog(
             plugin_id=plugin_id,
@@ -187,12 +174,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
             PluginLifecycleState.DISABLED,
         ):
             with self.subTest(initial_state=initial_state.value):
-                store = FakePluginLifecycleStore()
-                service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=FakeEventAppender(),
-                    transactions=FakeTransactionManager(),
-                )
+                service, _, _, _ = lifecycle_fixture()
                 service.install_from_source_catalog(
                     plugin_id=plugin_id,
                     source_catalog=source_catalog_with(plugin_id=plugin_id),
@@ -228,12 +210,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         }
         for field_name, changed_catalog in changed_catalogs.items():
             with self.subTest(field_name=field_name):
-                store = FakePluginLifecycleStore()
-                service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=FakeEventAppender(),
-                    transactions=FakeTransactionManager(),
-                )
+                service, store, _, _ = lifecycle_fixture()
                 service.install_from_source_catalog(
                     plugin_id=plugin_id,
                     source_catalog=source_catalog_with(plugin_id=plugin_id),
@@ -250,14 +227,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
                 self.assertEqual(store.release_replacement_count, 1)
 
     def test_enable_and_disable_installed_plugin_append_state_events(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
         service.install_from_source_catalog(
             plugin_id="ai.branespace.fixture.provider",
@@ -316,14 +286,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         )
 
     def test_enable_and_disable_are_idempotent_when_state_already_matches(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
         service.install_from_source_catalog(
             plugin_id="ai.branespace.fixture.provider",
@@ -350,14 +313,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         )
 
     def test_install_rejects_unclean_source_catalog_before_transaction(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         catalog = SourcePluginDiscovery(
             errors=(
                 SourceManifestError(
@@ -380,14 +336,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(store.records, {})
 
     def test_install_rejects_conflicted_source_catalog_before_transaction(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
         catalog = SourcePluginDiscovery(
             conflicts=(
                 SourceManifestConflict(
@@ -411,14 +360,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(events.appended, [])
 
     def test_enable_missing_plugin_rolls_back_without_event(self) -> None:
-        store = FakePluginLifecycleStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PluginLifecycleService(
-            lifecycle=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = lifecycle_fixture()
 
         with self.assertRaisesRegex(PluginLifecycleValidationError, "plugin is not installed"):
             service.enable_plugin(plugin_id="ai.branespace.fixture.missing", actor_id="user")

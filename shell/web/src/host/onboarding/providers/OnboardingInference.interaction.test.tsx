@@ -1,24 +1,15 @@
-import { render } from "solid-js/web";
-import { waitForDialogCleanup } from "../../../../test-support/dialogCleanup";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { OnboardingOperations, OnboardingSnapshot, CompositionPreset } from "../../../contracts/onboarding/onboarding";
 import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
-import { OnboardingWizard } from "../wizard/OnboardingWizard";
 import {
-  advanceWizard, buttonByLabel, labeledControl, onboardingOperations, onboardingSnapshot,
-  agenticHost, deferred, registryOperations, selectEmbeddingOnly, setLabeledInput, waitFor,
+  advanceWizard, agenticHost, buttonByLabel, deferred, labeledControl, mountWizard,
+  onboardingOperations, onboardingSnapshot, selectEmbeddingOnly, setLabeledInput,
+  useOnboardingWizardTestSetup, waitFor,
 } from "../wizard/onboarding.test.fixture";
 
-const disposers: Array<() => void> = [];
-beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
-afterEach(async () => {
-  disposers.splice(0).forEach((dispose) => dispose());
-  await waitForDialogCleanup();
-  document.body.replaceChildren();
-  vi.unstubAllGlobals();
-});
+useOnboardingWizardTestSetup();
 
 function state(options: Parameters<typeof onboardingSnapshot>[0] = {}): OnboardingSnapshot {
   const snapshot = onboardingSnapshot(options);
@@ -33,14 +24,14 @@ const result = {
 
 async function mount(snapshot = state(), overrides: Partial<OnboardingOperations> = {}, hostOperations?: AgenticHostOperations) {
   const operations = onboardingOperations({ inspectOnboarding: vi.fn().mockResolvedValue(snapshot), ...overrides });
-  const host = document.createElement("div"); document.body.append(host);
   const configured = vi.fn();
-  disposers.push(render(() => <OnboardingWizard operations={operations} agenticHost={hostOperations}
-    registryOperations={registryOperations()} onConfigured={configured}
-    openRequest={snapshot.state === "configured" ? 1 : undefined} />, host));
-  await waitFor(() => document.body.textContent?.includes("Next: Inference"));
-  advanceWizard(document.body, 1);
-  return { host: document.body, operations, configured };
+  const host = mountWizard({
+    operations, agenticHost: hostOperations, onConfigured: configured,
+    openRequest: snapshot.state === "configured" ? 1 : undefined,
+  });
+  await waitFor(() => host.textContent?.includes("Next: Inference"));
+  advanceWizard(host, 1);
+  return { host, operations, configured };
 }
 
 function choice(host: ParentNode, key: string) {
@@ -51,9 +42,10 @@ function choice(host: ParentNode, key: string) {
 function row(host: ParentNode, label: string) {
   return host.querySelector<HTMLElement>(`[role="group"][aria-label="${label} inference options"]`)!;
 }
-function nextToReview(_host: ParentNode) {
-  buttonByLabel(document.body, "Next: Embeddings").click();
-  buttonByLabel(document.body, "Next: Review").click();
+function reviewAndSave(host: ParentNode) {
+  buttonByLabel(host, "Next: Embeddings").click();
+  buttonByLabel(host, "Next: Review").click();
+  buttonByLabel(host, "Save and review permissions").click();
 }
 const savedExtra: CompositionPreset = {
   presetId: "existing-openai", displayName: "OpenAI", agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
@@ -296,7 +288,7 @@ describe("inference provider table", () => {
   });
 
   test("selects an exact model through the UIKit popup mounted inside the dialog", async () => {
-    const { host: _host } = await mount();
+    await mount();
     buttonByLabel(document.body, "Show inference models").click();
     await waitFor(() => Boolean(document.body.querySelector('[role="option"]')));
     const option = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]'))
@@ -365,7 +357,7 @@ describe("inference provider table", () => {
       ] }),
     });
     choice(host, "ollama").click();
-    nextToReview(host); buttonByLabel(host, "Save and review permissions").click();
+    reviewAndSave(host);
     await waitFor(() => configured.mock.calls.length === 1);
     expect(createCompositionPreset).toHaveBeenCalledExactlyOnceWith({
       displayName: "Ollama — gemma4:latest",
@@ -389,7 +381,7 @@ describe("inference provider table", () => {
       listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets }),
     });
     choice(host, "ollama").click();
-    nextToReview(host); buttonByLabel(host, "Save and review permissions").click();
+    reviewAndSave(host);
     await waitFor(() => host.textContent?.includes("Initial defaults were saved"));
     expect(host.textContent).toContain("The saved primary profile's context compaction configuration could not be confirmed.");
     expect(createCompositionPreset).not.toHaveBeenCalled();
@@ -406,7 +398,7 @@ describe("inference provider table", () => {
     });
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
-    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
+    reviewAndSave(host);
     await waitFor(() => configured.mock.calls.length === 1);
     expect(createCompositionPreset).not.toHaveBeenCalled();
     expect(operations.replaceCompositionPreset).not.toHaveBeenCalled();
@@ -419,7 +411,7 @@ describe("inference provider table", () => {
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
-    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
+    reviewAndSave(host);
     await waitFor(() => document.body.textContent?.includes("Branespace could not confirm the setup changes."));
     expect(document.body.textContent).not.toContain("test-only-secret");
     expect(prepareProvider).toHaveBeenCalledOnce();
@@ -436,7 +428,7 @@ describe("inference provider table", () => {
       listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets: [savedPrimary] }),
     });
     choice(host, "ollama").click();
-    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
+    reviewAndSave(host);
     await waitFor(() => document.body.textContent?.includes("Initial defaults were saved"));
     expect(document.body.textContent).toContain("outcome is unknown");
     expect(document.body.querySelector('[role="dialog"]')?.hasAttribute("data-expanded") ?? false).toBe(true);
@@ -507,7 +499,7 @@ describe("inference provider table", () => {
     choice(host, "ollama").click();
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
-    nextToReview(host); buttonByLabel(document.body, "Save and review permissions").click();
+    reviewAndSave(host);
     await waitFor(() => document.body.textContent?.includes("Restart Branespace"));
     expect(document.body.textContent).not.toContain("test-only-secret");
     expect(operations.applyOnboarding).not.toHaveBeenCalled();
@@ -572,7 +564,7 @@ describe("embedding provider table", () => {
   });
 
   test.each(["Inference", "Embedding"])("outside clicks leave the %s model picker closed without changing the model or closing onboarding", async (role) => {
-    const { host: _host } = await mount();
+    await mount();
     await waitFor(() => document.activeElement?.id === "onboarding-title");
     if (role === "Embedding") buttonByLabel(document.body, "Next: Embeddings").click();
     const input = labeledControl(document.body, `${role} model ID`);
@@ -598,7 +590,7 @@ describe("embedding provider table", () => {
   });
 
   test.each(["Inference", "Embedding"])("moving focus out of the %s model picker keeps focus on the new control", async (role) => {
-    const { host: _host } = await mount();
+    await mount();
     await waitFor(() => document.activeElement?.id === "onboarding-title");
     if (role === "Embedding") buttonByLabel(document.body, "Next: Embeddings").click();
     buttonByLabel(document.body, `Show ${role.toLowerCase()} models`).click();
@@ -611,7 +603,7 @@ describe("embedding provider table", () => {
   });
 
   test.each(["Inference", "Embedding"])("Escape closes the %s model picker before requesting wizard closure", async (role) => {
-    const { host: _host } = await mount();
+    await mount();
     if (role === "Embedding") buttonByLabel(document.body, "Next: Embeddings").click();
     buttonByLabel(document.body, `Show ${role.toLowerCase()} models`).click();
     const input = labeledControl(document.body, `${role} model ID`);

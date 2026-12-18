@@ -8,7 +8,15 @@ import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboa
 import { OnboardingWizard } from "./OnboardingWizard";
 import { ProviderSetupTable } from "../providers/ProviderSetupTable";
 import { createProviderSelection } from "../providers/providerSelection";
-import { agenticHost, labeledControl, setLabeledInput } from "./onboarding.test.fixture";
+import {
+  agenticHost,
+  labeledControl,
+  onboardingOperations,
+  onboardingPlugin,
+  onboardingSnapshot,
+  registryOperations,
+  setLabeledInput,
+} from "./onboarding.test.fixture";
 
 const SECRET = "qualification-secret-canary";
 
@@ -520,110 +528,29 @@ function operations(
   overrides: Partial<OnboardingOperations> = {},
   defaultConnectionAvailable = true,
 ): OnboardingOperations {
-  const unexpected = vi.fn(() => Promise.reject(new Error("unexpected operation")));
   return {
+    ...onboardingOperations({
+      ...overrides,
+      inspectOnboarding: overrides.inspectOnboarding ??
+        vi.fn().mockResolvedValue(snapshot(defaultConnectionAvailable)),
+      onboardConnection: vi.fn(() => Promise.reject(new Error("unexpected operation"))),
+    }),
     runtimeSetup: overrides.runtimeSetup,
-    inspectOnboarding:
-      overrides.inspectOnboarding ??
-      vi.fn().mockResolvedValue(snapshot(defaultConnectionAvailable)),
-    prepareProvider: overrides.prepareProvider ?? unexpected,
-    applyOnboarding: overrides.applyOnboarding ?? unexpected,
-    applyChatOnlyOnboarding: overrides.applyChatOnlyOnboarding ?? unexpected,
-    onboardConnection: unexpected,
-    listCompositionPresets: vi.fn().mockResolvedValue({
-      defaultPresetId: null,
-      presets: [],
-    }),
-    createCompositionPreset: unexpected,
-    setDefaultCompositionPreset: unexpected,
-    replaceCompositionPreset: unexpected,
-    deleteCompositionPreset: unexpected,
-    clearDefaultCompositionPreset: unexpected,
-    listSequentialCompositionPresets: vi.fn().mockResolvedValue({
-      defaultPresetId: null,
-      presets: [],
-    }),
-    createSequentialCompositionPreset: unexpected,
-    setDefaultSequentialCompositionPreset: unexpected,
-    replaceSequentialCompositionPreset: unexpected,
-    deleteSequentialCompositionPreset: unexpected,
-    clearDefaultSequentialCompositionPreset: unexpected,
-    listSequentialCompositionOptions: unexpected,
-    listEmbeddingTargetPresets: vi.fn().mockResolvedValue({
-      defaultPresetId: null,
-      presets: [],
-    }),
-    createEmbeddingTargetPreset: unexpected,
-    setDefaultEmbeddingTargetPreset: unexpected,
-    replaceEmbeddingTargetPreset: unexpected,
-    deleteEmbeddingTargetPreset: unexpected,
-    clearDefaultEmbeddingTargetPreset: unexpected,
   };
 }
 
 function registries(): PluginRegistryOperations {
-  const unexpected = vi.fn(() => Promise.reject(new Error("unexpected registry operation")));
-  return {
-    listPluginRegistries: vi.fn().mockResolvedValue({
-      recommended: {
-        kind: "official",
-        displayName: "Official branespace Registry",
-        baseUrl: "https://registry.branespace.ai",
-        allowInsecureHttp: false,
-      },
-      acquisitionAvailable: false,
-      acquisitionUnavailableReason: "Metadata browsing only.",
-      sources: [
-        {
-          sourceId: "registry_source_00000000000000000000000000000001",
-          kind: "official",
-          registryId: "ai.branespace.registry.official",
-          displayName: "Official branespace Registry",
-          baseUrl: "https://registry.branespace.ai",
-          apiBaseUrl: "https://registry.branespace.ai/api/registry/v1",
-          protocolVersion: "1.0",
-          anonymousAccess: true,
-          enabled: true,
-          priority: 0,
-          allowInsecureHttp: false,
-          identityDigest: `sha256:${"a".repeat(64)}`,
-          revision: "rev_00000000000000000000000000000001",
-          status: "active",
-          createdAt: "2026-08-25T00:00:00.000Z",
-          updatedAt: "2026-08-25T00:00:00.000Z",
-          deletedAt: null,
-          acquisitionReady: false,
-          acquisitionAvailable: false,
-          acquisitionUnavailableReason: "Metadata browsing only.",
-          trustedKeys: [],
-        },
-      ],
-    }),
-    inspectPluginRegistry: unexpected,
-    probePluginRegistry: unexpected,
-    addPluginRegistry: unexpected,
-    updatePluginRegistry: unexpected,
-    deletePluginRegistry: unexpected,
-    listPluginRegistryCatalog: unexpected,
-  };
+  return registryOperations({
+    displayName: "Official branespace Registry",
+    acquisitionUnavailableReason: "Metadata browsing only.",
+    timestamp: "2026-08-25T00:00:00.000Z",
+  });
 }
 
 function snapshot(defaultConnectionAvailable: boolean): OnboardingSnapshot {
-  const plugin = (
-    pluginId: string,
-    label: string,
-    readinessRequirement: "source" | "runtime" = "runtime",
-  ) => ({
-    pluginId,
-    label,
-    required: true,
-    readinessRequirement,
-    sourceDiscovered: true,
-    installed: true,
-    enabled: true,
-    activated: true,
-    runtimeLoaded: true,
-  });
+  const [openai, ollama] = onboardingSnapshot({
+    openAiDefaultConnectionAvailable: defaultConnectionAvailable,
+  }).providers;
   return {
     state: "needs_setup",
     chatOnlyState: "unavailable",
@@ -639,49 +566,21 @@ function snapshot(defaultConnectionAvailable: boolean): OnboardingSnapshot {
     ollamaCliAvailable: true,
     ollamaDownloadUrl: "https://ollama.com/download",
     foundations: [
-      plugin("ai.branespace.core.models", "Models", "source"),
-      plugin("ai.branespace.core.agent_runtime", "Agent runtime", "source"),
-      plugin("ai.branespace.core.spatial_semantics", "Spatial", "source"),
-      plugin("ai.branespace.core.agentic_engine", "Agentic engine"),
-      plugin("ai.branespace.spatial.local_lexical", "Local spatial"),
+      onboardingPlugin("ai.branespace.core.models", "Models", "source"),
+      onboardingPlugin("ai.branespace.core.agent_runtime", "Agent runtime", "source"),
+      onboardingPlugin("ai.branespace.core.spatial_semantics", "Spatial", "source"),
+      onboardingPlugin("ai.branespace.core.agentic_engine", "Agentic engine"),
+      onboardingPlugin("ai.branespace.spatial.local_lexical", "Local spatial"),
     ],
     providers: [
+      { ...openai, suggestedModelIds: ["gpt-5.6"] },
       {
-        ...plugin("ai.branespace.provider.openai", "OpenAI"),
-        providerKey: "openai",
-        kind: "cloud",
-        supportState: "supported",
-        modelProviderId: "ai.branespace.provider.openai.default",
-        embeddingProviderId: "ai.branespace.provider.openai.embedding",
-        connectionTypeId: "ai.branespace.provider.openai.connection.account",
-        requiredSecretNames: ["api_key"],
-        connectionSettingsSchema: { type: "object", properties: { organization_id: { type: "string", title: "Organization ID" } } },
-        connectionSecretRequirements: { api_key: { displayName: "API key", required: true } },
-        suggestedModelIds: ["gpt-5.6"],
-        suggestedEmbeddingModelIds: ["text-embedding-3-small"],
-        suggestedBaseUrl: null,
-        connectionConfigured: defaultConnectionAvailable,
-        defaultConnectionAvailable,
-      },
-      {
-        ...plugin("ai.branespace.provider.ollama", "Ollama"),
-        providerKey: "ollama",
-        kind: "local",
-        supportState: "supported",
-        modelProviderId: "ai.branespace.provider.ollama.local",
-        embeddingProviderId: "ai.branespace.provider.ollama.embedding",
-        connectionTypeId: "ai.branespace.provider.ollama.connection.runtime",
-        requiredSecretNames: [],
-        connectionSettingsSchema: { type: "object", properties: { base_url: { type: "string", title: "Ollama base URL", default: "http://127.0.0.1:11434" } } },
-        connectionSecretRequirements: {},
+        ...ollama,
         suggestedModelIds: ["local-inference"],
         suggestedEmbeddingModelIds: ["local-embedding"],
-        suggestedBaseUrl: "http://127.0.0.1:11434",
-        connectionConfigured: true,
-        defaultConnectionAvailable: true,
       },
       {
-        ...plugin("ai.branespace.provider.anthropic", "Anthropic"),
+        ...onboardingPlugin("ai.branespace.provider.anthropic", "Anthropic"),
         providerKey: "anthropic",
         kind: "cloud",
         supportState: "contract_only",

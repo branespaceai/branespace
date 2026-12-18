@@ -93,6 +93,12 @@ _PUBLICATION = RuntimePublicationMetadata(
 )
 
 
+def _mount(directory: str, current: PluginRuntimeLoadingResult):
+    home = Path(directory) / "home"
+    roots = (Path(directory) / "plugins",)
+    return home, roots, mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+
+
 def _expand(home, roots, mounted, plugin_id) -> OnboardingRuntimeExpansionResult:
     return expand_mounted_onboarding_runtime(
         home=home,
@@ -148,12 +154,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             ),
         ):
             with self.subTest(field=field), TemporaryDirectory() as directory:
-                home = Path(directory) / "home"
-                roots = (Path(directory) / "plugins",)
-                current = runtime_with_loaded_plugins((), digest_character="a")
-                mounted = mount_plugin_runtime(
-                    home=home, loading_result=current, source_roots=roots
-                )
+                current = runtime_with_loaded_plugins(())
+                home, roots, mounted = _mount(directory, current)
                 candidate = replace(
                     runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID),
                     _publication_metadata=replace(_PUBLICATION, **{field: value}),
@@ -183,10 +185,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_noop_rejects_changed_release_without_loading_replacement(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
             current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
-            mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+            home, roots, mounted = _mount(directory, current)
             self.currentness.side_effect = _MountedRuntimeParticipantChanged
             with patch(f"{EXPANSION}.load_plugin_runtime_providers") as load:
                 with self.assertRaises(OnboardingRuntimeRestartRequired):
@@ -204,10 +204,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_unreadable_currentness_is_unavailable_not_restart_or_ready(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
             current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
-            mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+            home, roots, mounted = _mount(directory, current)
             self.currentness.side_effect = ValueError("canonical read unavailable")
             with self.assertRaises(OnboardingRuntimeExpansionError) as raised:
                 _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
@@ -222,14 +220,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_publishes_validated_candidate_once_and_then_is_idempotent(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugins((), digest_character="a")
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            current = runtime_with_loaded_plugins(())
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
 
             with patch(
@@ -257,17 +249,10 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_noop_does_not_fail_for_an_unrelated_broken_onboarding_plugin(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=SCHEDULER_PLUGIN_ID,
-                failed_plugin_id=AGENT_PLUGIN_ID,
+            current = runtime_with_loaded_plugins(
+                (SCHEDULER_PLUGIN_ID,), failed_plugin_id=AGENT_PLUGIN_ID
             )
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            home, roots, mounted = _mount(directory, current)
 
             with patch(f"{EXPANSION}.load_plugin_runtime_providers") as load:
                 result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
@@ -282,9 +267,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            candidate = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=SCHEDULER_PLUGIN_ID,
-                failed_plugin_id=AGENT_PLUGIN_ID,
+            candidate = runtime_with_loaded_plugins(
+                (SCHEDULER_PLUGIN_ID,), failed_plugin_id=AGENT_PLUGIN_ID
             )
 
             with patch(
@@ -313,9 +297,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            candidate = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=AGENT_PLUGIN_ID,
-                failed_plugin_id=SCHEDULER_PLUGIN_ID,
+            candidate = runtime_with_loaded_plugins(
+                (AGENT_PLUGIN_ID,), failed_plugin_id=SCHEDULER_PLUGIN_ID
             )
 
             with (
@@ -334,13 +317,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_concurrent_identical_expansions_publish_once_and_both_succeed(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=runtime_with_loaded_plugins((), digest_character="a"),
-                source_roots=roots,
-            )
+            home, roots, mounted = _mount(directory, runtime_with_loaded_plugins(()))
             candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
             results = _expand_concurrently(home, roots, mounted, candidate)
 
@@ -352,31 +329,13 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_concurrent_expansion_tolerates_same_unrelated_failure(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
-                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
+            current = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID,), failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID
             )
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
-            loaded_candidate = runtime_with_loaded_plugins(
+            home, roots, mounted = _mount(directory, current)
+            candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
-                digest_character="a",
-            )
-            candidate = replace(
-                loaded_candidate,
-                plugin_results=(
-                    *loaded_candidate.plugin_results,
-                    PluginRuntimeLoadResult(
-                        plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
-                        state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                        detail="unrelated provider validation failed",
-                    ),
-                ),
+                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
             )
             results = _expand_concurrently(home, roots, mounted, candidate)
 
@@ -392,14 +351,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_rejects_candidate_that_requires_startup_and_preserves_generation(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugins((), digest_character="a")
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            current = runtime_with_loaded_plugins(())
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugin(
                 SCHEDULER_PLUGIN_ID,
                 app_lifecycle_hooks=(
@@ -425,14 +378,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_rejects_replacement_of_already_loaded_artifact(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
             current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID, digest_character="a")
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugins(
                 (SCHEDULER_PLUGIN_ID, AGENT_PLUGIN_ID),
                 digest_character="b",
@@ -451,14 +398,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_retains_exact_unrelated_runtime_while_adding_requested_runtime(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
             current = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
@@ -492,31 +433,13 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_unrelated_failed_plugin_does_not_block_requested_runtime_addition(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_and_failed_plugin(
-                loaded_plugin_id=INDEPENDENT_TOOL_PLUGIN_ID,
-                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
+            current = runtime_with_loaded_plugins(
+                (INDEPENDENT_TOOL_PLUGIN_ID,), failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID
             )
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
-            loaded_candidate = runtime_with_loaded_plugins(
+            home, roots, mounted = _mount(directory, current)
+            candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
-                digest_character="a",
-            )
-            candidate = replace(
-                loaded_candidate,
-                plugin_results=(
-                    *loaded_candidate.plugin_results,
-                    PluginRuntimeLoadResult(
-                        plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
-                        state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                        detail="unrelated provider validation failed",
-                    ),
-                ),
+                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
             )
 
             with patch(
@@ -531,14 +454,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_rejects_unrequested_runtime_addition(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugins((), digest_character="a")
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            current = runtime_with_loaded_plugins(())
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugins(
                 (SCHEDULER_PLUGIN_ID, INDEPENDENT_TOOL_PLUGIN_ID),
                 digest_character="a",
@@ -557,17 +474,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_rejects_replacement_of_retained_unrelated_runtime(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
             current = runtime_with_loaded_plugin(
                 INDEPENDENT_TOOL_PLUGIN_ID,
                 digest_character="a",
             )
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="b",
@@ -586,8 +497,6 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_rejects_contribution_drift_from_retained_unrelated_runtime(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
             baseline = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
             current = replace(
                 baseline,
@@ -598,11 +507,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     ),
                 ),
             )
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
@@ -666,14 +571,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
 
     def test_shutdown_wins_over_candidate_publication(self) -> None:
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            current = runtime_with_loaded_plugins((), digest_character="a")
-            mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=current,
-                source_roots=roots,
-            )
+            current = runtime_with_loaded_plugins(())
+            home, roots, mounted = _mount(directory, current)
             candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
 
             def stop_before_returning_candidate(**_kwargs: object):
@@ -704,13 +603,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             ),
         )
         with TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            roots = (Path(directory) / "plugins",)
-            empty_mounted = mount_plugin_runtime(
-                home=home,
-                loading_result=runtime_with_loaded_plugins((), digest_character="a"),
-                source_roots=roots,
-            )
+            home, roots, empty_mounted = _mount(directory, runtime_with_loaded_plugins(()))
             with (
                 patch(f"{EXPANSION}.load_plugin_runtime_providers", return_value=invalid),
                 self.assertRaises(OnboardingRuntimeExpansionError),
@@ -838,31 +731,11 @@ def runtime_with_agent_tool_route(
     )
 
 
-def runtime_with_loaded_and_failed_plugin(
-    *,
-    loaded_plugin_id: str,
-    failed_plugin_id: str,
-) -> PluginRuntimeLoadingResult:
-    loaded = runtime_with_loaded_plugin(loaded_plugin_id)
-    return PluginRuntimeLoadingResult(
-        _publication_metadata=_PUBLICATION,
-        plugin_results=(
-            *loaded.plugin_results,
-            PluginRuntimeLoadResult(
-                plugin_id=failed_plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail="unrelated provider validation failed",
-            ),
-        ),
-        active_capabilities=loaded.active_capabilities,
-        activated_manifest_digests=loaded.activated_manifest_digests,
-    )
-
-
 def runtime_with_loaded_plugins(
     plugin_ids: tuple[str, ...],
     *,
-    digest_character: str,
+    digest_character: str = "a",
+    failed_plugin_id: str | None = None,
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = (),
 ) -> PluginRuntimeLoadingResult:
     registry = ActiveCapabilityRegistry.from_descriptors(
@@ -870,16 +743,23 @@ def runtime_with_loaded_plugins(
         providers=(),
     )
     registry.seal()
+    results = [
+        PluginRuntimeLoadResult(
+            plugin_id=plugin_id, state=PluginRuntimeLoadState.LOADED, detail="loaded"
+        )
+        for plugin_id in plugin_ids
+    ]
+    if failed_plugin_id is not None:
+        results.append(
+            PluginRuntimeLoadResult(
+                plugin_id=failed_plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail="unrelated provider validation failed",
+            )
+        )
     return PluginRuntimeLoadingResult(
         _publication_metadata=_PUBLICATION,
-        plugin_results=tuple(
-            PluginRuntimeLoadResult(
-                plugin_id=plugin_id,
-                state=PluginRuntimeLoadState.LOADED,
-                detail="loaded",
-            )
-            for plugin_id in plugin_ids
-        ),
+        plugin_results=tuple(results),
         active_capabilities=registry,
         activated_manifest_digests=tuple(
             ActivatedPluginManifestDigest(

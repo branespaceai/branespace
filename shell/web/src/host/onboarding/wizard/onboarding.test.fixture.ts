@@ -1,3 +1,5 @@
+import { createComponent, mergeProps, type ComponentProps } from "solid-js";
+import { render } from "solid-js/web";
 import { afterEach, beforeEach, vi } from "vitest";
 import { waitForDialogCleanup } from "../../../../test-support/dialogCleanup";
 
@@ -6,6 +8,7 @@ import type {
   OnboardingOperations,
   OnboardingSnapshot,
 } from "../../../contracts/onboarding/onboarding";
+import { OnboardingWizard } from "./OnboardingWizard";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
 
 export const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -20,8 +23,24 @@ export const PLUGIN_IDS = [
 
 export const activeDisposers: Array<() => void> = [];
 
+type WizardProps = ComponentProps<typeof OnboardingWizard>;
+
+export function mountWizard(props: Pick<WizardProps, "operations"> & Partial<WizardProps>) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const defaults = { agenticHost: undefined, registryOperations: registryOperations() };
+  const dispose = render(() => createComponent(OnboardingWizard, mergeProps(defaults, props)), container);
+  activeDisposers.push(() => {
+    dispose();
+    container.remove();
+  });
+  return document.body;
+}
+
 export function onboardingOperations(
-  overrides: Partial<OnboardingOperations>,
+  overrides: Partial<OnboardingOperations> = {
+    inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()),
+  },
 ): OnboardingOperations {
   const unexpected = vi.fn(() => Promise.reject(new Error("unexpected operation")));
   return {
@@ -64,7 +83,11 @@ export function onboardingOperations(
   };
 }
 
-export function registryOperations(): PluginRegistryOperations {
+export function registryOperations({
+  displayName = "Official Branespace Registry",
+  acquisitionUnavailableReason = "Browsing only.",
+  timestamp = "2026-08-20T00:00:00.000Z",
+} = {}): PluginRegistryOperations {
   const unexpected = vi.fn(() =>
     Promise.reject(new Error("unexpected registry operation")),
   );
@@ -72,18 +95,18 @@ export function registryOperations(): PluginRegistryOperations {
     listPluginRegistries: vi.fn().mockResolvedValue({
       recommended: {
         kind: "official",
-        displayName: "Official Branespace Registry",
+        displayName,
         baseUrl: "https://registry.branespace.ai",
         allowInsecureHttp: false,
       },
       acquisitionAvailable: false,
-      acquisitionUnavailableReason: "Browsing only.",
+      acquisitionUnavailableReason,
       sources: [
         {
           sourceId: "registry_source_00000000000000000000000000000001",
           kind: "official",
           registryId: "ai.branespace.registry.official",
-          displayName: "Official Branespace Registry",
+          displayName,
           baseUrl: "https://registry.branespace.ai",
           apiBaseUrl: "https://registry.branespace.ai/api/registry/v1",
           protocolVersion: "1.0",
@@ -94,12 +117,12 @@ export function registryOperations(): PluginRegistryOperations {
           identityDigest: DIGEST,
           revision: "rev_00000000000000000000000000000001",
           status: "active",
-          createdAt: "2026-08-20T00:00:00.000Z",
-          updatedAt: "2026-08-20T00:00:00.000Z",
+          createdAt: timestamp,
+          updatedAt: timestamp,
           deletedAt: null,
           acquisitionReady: false,
           acquisitionAvailable: false,
-          acquisitionUnavailableReason: "Browsing only.",
+          acquisitionUnavailableReason,
           trustedKeys: [],
         },
       ],
@@ -113,27 +136,28 @@ export function registryOperations(): PluginRegistryOperations {
   };
 }
 
+export const onboardingPlugin = (
+  pluginId: string,
+  label: string,
+  readinessRequirement: "source" | "runtime" = "runtime",
+) => ({
+  pluginId,
+  label,
+  required: true,
+  readinessRequirement,
+  sourceDiscovered: true,
+  installed: true,
+  enabled: true,
+  activated: true,
+  runtimeLoaded: true,
+});
+
 export function onboardingSnapshot(
   options: {
     openAiDefaultConnectionAvailable?: boolean;
     ollamaDefaultConnectionAvailable?: boolean;
   } = {},
 ): OnboardingSnapshot {
-  const status = (
-    pluginId: string,
-    label: string,
-    readinessRequirement: "source" | "runtime" = "runtime",
-  ) => ({
-    pluginId,
-    label,
-    required: true,
-    readinessRequirement,
-    sourceDiscovered: true,
-    installed: true,
-    enabled: true,
-    activated: true,
-    runtimeLoaded: true,
-  });
   return {
     state: "needs_setup",
     chatOnlyState: "unavailable",
@@ -151,17 +175,17 @@ export function onboardingSnapshot(
     ollamaCliAvailable: true,
     ollamaDownloadUrl: "https://ollama.com/download",
     foundations: [
-      status("ai.branespace.core.models", "Core model contracts", "source"),
-      status(
+      onboardingPlugin("ai.branespace.core.models", "Core model contracts", "source"),
+      onboardingPlugin(
         "ai.branespace.core.agent_runtime",
         "Core agent runtime contracts",
         "source",
       ),
-      status("ai.branespace.core.agentic_engine", "Agentic engine"),
+      onboardingPlugin("ai.branespace.core.agentic_engine", "Agentic engine"),
     ],
     providers: [
       {
-        ...status("ai.branespace.provider.openai", "OpenAI"),
+        ...onboardingPlugin("ai.branespace.provider.openai", "OpenAI"),
         providerKey: "openai",
         kind: "cloud",
         supportState: "supported",
@@ -180,7 +204,7 @@ export function onboardingSnapshot(
           options.openAiDefaultConnectionAvailable !== false,
       },
       {
-        ...status("ai.branespace.provider.ollama", "Ollama"),
+        ...onboardingPlugin("ai.branespace.provider.ollama", "Ollama"),
         providerKey: "ollama",
         kind: "local",
         supportState: "supported",
