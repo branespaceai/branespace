@@ -391,127 +391,75 @@ class SourceConformanceCustodyTests(unittest.TestCase):
             with self.assertRaisesRegex(WebShellAcceptanceError, "unsafe"):
                 source_conformance._copy_regular_tree(source, root / "destination")
 
+    def _retained_closure(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        web = root / "web"
+        web.mkdir()
+        selected = root / "retained-a" / "node_modules"
+        selected.mkdir(parents=True)
+        identity = SimpleNamespace(artifact_sha256=_DIGEST, manifest_sha256="sha256:" + "b" * 64)
+        validate = Mock(return_value=identity)
+        context = SimpleNamespace(
+            artifact_workspace=SimpleNamespace(
+                selected_node_modules=selected, validate_selected_artifact=validate
+            ),
+            captures={"shell_archive": SimpleNamespace(contents=b"selected archive")},
+        )
+        return context, web, validate
+
     def test_qualified_closure_binding_uses_and_revalidates_retained_a(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            web = root / "web"
-            web.mkdir()
-            selected = root / "retained-a" / "node_modules"
-            selected.mkdir(parents=True)
-            identity = SimpleNamespace(
-                artifact_sha256=_DIGEST,
-                manifest_sha256="sha256:" + "b" * 64,
-            )
-            workspace = SimpleNamespace(
-                selected_node_modules=selected,
-                validate_selected_artifact=Mock(return_value=identity),
-            )
-            context = SimpleNamespace(
-                artifact_workspace=workspace,
-                captures={"shell_archive": SimpleNamespace(contents=b"selected archive")},
-            )
+        context, web, validate = self._retained_closure()
+        selected = context.artifact_workspace.selected_node_modules
 
-            with source_conformance._qualified_node_modules(context, web) as bound:
-                self.assertEqual(bound, selected)
-                self.assertTrue((web / "node_modules").is_symlink())
-                self.assertEqual((web / "node_modules").resolve(strict=True), selected)
+        with source_conformance._qualified_node_modules(context, web) as bound:
+            self.assertEqual(bound, selected)
+            self.assertTrue((web / "node_modules").is_symlink())
+            self.assertEqual((web / "node_modules").resolve(strict=True), selected)
 
-            self.assertFalse(os.path.lexists(web / "node_modules"))
-            self.assertEqual(workspace.validate_selected_artifact.call_count, 2)
-            workspace.validate_selected_artifact.assert_called_with(b"selected archive")
+        self.assertFalse(os.path.lexists(web / "node_modules"))
+        self.assertEqual(validate.call_count, 2)
+        validate.assert_called_with(b"selected archive")
 
     def test_qualified_closure_binding_rejects_a_retargeted_link(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            web = root / "web"
-            web.mkdir()
-            selected = root / "retained-a" / "node_modules"
-            selected.mkdir(parents=True)
-            other = root / "mismatched" / "node_modules"
-            other.mkdir(parents=True)
-            identity = SimpleNamespace(
-                artifact_sha256=_DIGEST,
-                manifest_sha256="sha256:" + "b" * 64,
-            )
-            workspace = SimpleNamespace(
-                selected_node_modules=selected,
-                validate_selected_artifact=Mock(return_value=identity),
-            )
-            context = SimpleNamespace(
-                artifact_workspace=workspace,
-                captures={"shell_archive": SimpleNamespace(contents=b"selected archive")},
-            )
+        context, web, validate = self._retained_closure()
+        other = web.parent / "mismatched" / "node_modules"
+        other.mkdir(parents=True)
 
-            with (
-                self.assertRaisesRegex(WebShellAcceptanceError, "closure changed"),
-                source_conformance._qualified_node_modules(context, web),
-            ):
-                binding = web / "node_modules"
-                binding.unlink()
-                binding.symlink_to(other, target_is_directory=True)
+        with (
+            self.assertRaisesRegex(WebShellAcceptanceError, "closure changed"),
+            source_conformance._qualified_node_modules(context, web),
+        ):
+            binding = web / "node_modules"
+            binding.unlink()
+            binding.symlink_to(other, target_is_directory=True)
 
-            self.assertFalse(os.path.lexists(web / "node_modules"))
-            self.assertEqual(workspace.validate_selected_artifact.call_count, 2)
+        self.assertFalse(os.path.lexists(web / "node_modules"))
+        self.assertEqual(validate.call_count, 2)
 
     def test_qualified_closure_binding_rejects_post_test_drift(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            web = root / "web"
-            web.mkdir()
-            selected = root / "retained-a" / "node_modules"
-            selected.mkdir(parents=True)
-            identity = SimpleNamespace(
-                artifact_sha256=_DIGEST,
-                manifest_sha256="sha256:" + "b" * 64,
-            )
-            workspace = SimpleNamespace(
-                selected_node_modules=selected,
-                validate_selected_artifact=Mock(
-                    side_effect=(identity, WebShellAcceptanceError("synthetic drift"))
-                ),
-            )
-            context = SimpleNamespace(
-                artifact_workspace=workspace,
-                captures={"shell_archive": SimpleNamespace(contents=b"selected archive")},
-            )
+        context, web, validate = self._retained_closure()
+        validate.side_effect = (validate.return_value, WebShellAcceptanceError("synthetic drift"))
 
-            with (
-                self.assertRaisesRegex(WebShellAcceptanceError, "closure changed"),
-                source_conformance._qualified_node_modules(context, web),
-            ):
-                pass
+        with (
+            self.assertRaisesRegex(WebShellAcceptanceError, "closure changed"),
+            source_conformance._qualified_node_modules(context, web),
+        ):
+            pass
 
-            self.assertFalse(os.path.lexists(web / "node_modules"))
-            self.assertEqual(workspace.validate_selected_artifact.call_count, 2)
+        self.assertFalse(os.path.lexists(web / "node_modules"))
+        self.assertEqual(validate.call_count, 2)
 
     def test_qualified_closure_is_revalidated_when_the_test_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            web = root / "web"
-            web.mkdir()
-            selected = root / "retained-a" / "node_modules"
-            selected.mkdir(parents=True)
-            identity = SimpleNamespace(
-                artifact_sha256=_DIGEST,
-                manifest_sha256="sha256:" + "b" * 64,
-            )
-            workspace = SimpleNamespace(
-                selected_node_modules=selected,
-                validate_selected_artifact=Mock(return_value=identity),
-            )
-            context = SimpleNamespace(
-                artifact_workspace=workspace,
-                captures={"shell_archive": SimpleNamespace(contents=b"selected archive")},
-            )
+        context, web, validate = self._retained_closure()
 
-            with (
-                self.assertRaisesRegex(RuntimeError, "synthetic test failure"),
-                source_conformance._qualified_node_modules(context, web),
-            ):
-                raise RuntimeError("synthetic test failure")
+        with (
+            self.assertRaisesRegex(RuntimeError, "synthetic test failure"),
+            source_conformance._qualified_node_modules(context, web),
+        ):
+            raise RuntimeError("synthetic test failure")
 
-            self.assertFalse(os.path.lexists(web / "node_modules"))
-            self.assertEqual(workspace.validate_selected_artifact.call_count, 2)
+        self.assertFalse(os.path.lexists(web / "node_modules"))
+        self.assertEqual(validate.call_count, 2)
 
     def test_failed_unit_command_cannot_produce_a_conformance_digest(self) -> None:
         with (

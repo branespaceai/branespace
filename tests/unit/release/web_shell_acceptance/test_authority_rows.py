@@ -146,20 +146,19 @@ class InitialAuthorityRowTests(unittest.TestCase):
         sleep.assert_not_called()
 
 
+def _source_unit_digests(webcrypto, same_origin):
+    return patch.multiple(
+        reattachment,
+        require_webcrypto_unavailable_conformance=Mock(return_value=webcrypto),
+        require_same_origin_generation_conformance=Mock(return_value=same_origin),
+    )
+
+
 class ReattachmentRowTests(unittest.TestCase):
     def test_row_separates_live_browser_and_source_unit_evidence(self) -> None:
         browser = _FakeBrowser()
         with (
-            patch.object(
-                reattachment,
-                "require_webcrypto_unavailable_conformance",
-                return_value=_DIGEST,
-            ),
-            patch.object(
-                reattachment,
-                "require_same_origin_generation_conformance",
-                return_value="sha256:" + "b" * 64,
-            ),
+            _source_unit_digests(_DIGEST, "sha256:" + "b" * 64),
             patch.object(reattachment, "safari_phase", return_value=nullcontext(browser)),
             patch.object(reattachment, "_ordinary_reload_and_key_loss"),
             patch.object(reattachment, "_proof_negatives"),
@@ -201,14 +200,7 @@ class ReattachmentRowTests(unittest.TestCase):
             "installed_preconsumed_http_status": 409,
         }
         with (
-            patch.object(
-                reattachment, "require_webcrypto_unavailable_conformance", return_value=_DIGEST
-            ),
-            patch.object(
-                reattachment,
-                "require_same_origin_generation_conformance",
-                return_value="sha256:" + "b" * 64,
-            ),
+            _source_unit_digests(_DIGEST, "sha256:" + "b" * 64),
             patch.object(
                 reattachment, "require_installed_binding_denials", return_value=receipt
             ) as endpoint,
@@ -252,32 +244,14 @@ class ReattachmentRowTests(unittest.TestCase):
 
     def test_caller_asserted_webcrypto_unit_pass_cannot_replace_digest(self) -> None:
         with (
-            patch.object(
-                reattachment,
-                "require_webcrypto_unavailable_conformance",
-                return_value=True,
-            ),
-            patch.object(
-                reattachment,
-                "require_same_origin_generation_conformance",
-                return_value=_DIGEST,
-            ),
+            _source_unit_digests(True, _DIGEST),
             self.assertRaisesRegex(WebShellAcceptanceError, "digest"),
         ):
             reattachment.run(SimpleNamespace())
 
     def test_two_source_unit_cases_require_distinct_digests(self) -> None:
         with (
-            patch.object(
-                reattachment,
-                "require_webcrypto_unavailable_conformance",
-                return_value=_DIGEST,
-            ),
-            patch.object(
-                reattachment,
-                "require_same_origin_generation_conformance",
-                return_value=_DIGEST,
-            ),
+            _source_unit_digests(_DIGEST, _DIGEST),
             self.assertRaisesRegex(WebShellAcceptanceError, "digest"),
         ):
             reattachment.run(SimpleNamespace())
