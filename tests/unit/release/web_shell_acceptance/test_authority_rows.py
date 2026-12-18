@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
@@ -49,9 +49,7 @@ class InitialAuthorityRowTests(unittest.TestCase):
         with (
             patch.object(initial_authority, "safari_phase", return_value=nullcontext(browser)),
             patch.object(
-                initial_authority,
-                "installed_web_shell",
-                return_value=nullcontext(product),
+                initial_authority, "installed_web_shell", return_value=nullcontext(product)
             ),
             patch.object(initial_authority, "_browser_fragment_cases", return_value=4),
             patch.object(initial_authority, "_direct_redemption_cases", return_value=4),
@@ -105,11 +103,7 @@ class InitialAuthorityRowTests(unittest.TestCase):
                 initial_authority._require_bootstrap_order(browser)
 
     def test_rejection_body_must_not_reflect_handoff_or_bearer(self) -> None:
-        response = HttpObservation(
-            status=401,
-            headers=(("Cache-Control", "no-store"),),
-            body=b'{"detail":"AAAAAAAAAAAAAAAA"}',
-        )
+        response = _rejected(b'{"detail":"AAAAAAAAAAAAAAAA"}')
         with self.assertRaisesRegex(WebShellAcceptanceError, "disclosed"):
             initial_authority._require_rejection(
                 response,
@@ -122,11 +116,7 @@ class InitialAuthorityRowTests(unittest.TestCase):
             ("presenter-response-secret",),
             label="test presenter response",
         )
-        response = HttpObservation(
-            status=401,
-            headers=(("Cache-Control", "no-store"),),
-            body=b'{"detail":"presenter-response-secret"}',
-        )
+        response = _rejected(b'{"detail":"presenter-response-secret"}')
         with self.assertRaisesRegex(WebShellAcceptanceError, "disclosed"):
             initial_authority._require_rejection(
                 response,
@@ -146,6 +136,10 @@ class InitialAuthorityRowTests(unittest.TestCase):
         sleep.assert_not_called()
 
 
+def _rejected(body: bytes) -> HttpObservation:
+    return HttpObservation(status=401, headers=(("Cache-Control", "no-store"),), body=body)
+
+
 def _source_unit_digests(webcrypto, same_origin):
     return patch.multiple(
         reattachment,
@@ -154,17 +148,23 @@ def _source_unit_digests(webcrypto, same_origin):
     )
 
 
+@contextmanager
+def _reattachment_cases(browser):
+    with (
+        _source_unit_digests(_DIGEST, "sha256:" + "b" * 64),
+        patch.object(reattachment, "safari_phase", return_value=nullcontext(browser)),
+        patch.object(reattachment, "_ordinary_reload_and_key_loss") as ordinary,
+        patch.object(reattachment, "_proof_negatives") as origin,
+        patch.object(reattachment, "_genuine_storage_unavailability") as storage,
+        patch.object(reattachment, "_same_home_restart") as restart,
+    ):
+        yield ordinary, origin, storage, restart
+
+
 class ReattachmentRowTests(unittest.TestCase):
     def test_row_separates_live_browser_and_source_unit_evidence(self) -> None:
         browser = _FakeBrowser()
-        with (
-            _source_unit_digests(_DIGEST, "sha256:" + "b" * 64),
-            patch.object(reattachment, "safari_phase", return_value=nullcontext(browser)),
-            patch.object(reattachment, "_ordinary_reload_and_key_loss"),
-            patch.object(reattachment, "_proof_negatives"),
-            patch.object(reattachment, "_genuine_storage_unavailability"),
-            patch.object(reattachment, "_same_home_restart"),
-        ):
+        with _reattachment_cases(browser):
             evidence = reattachment.run(
                 SimpleNamespace(
                     lock={}, captures={"integration_contract": SimpleNamespace(sha256=_DIGEST)}
@@ -200,15 +200,10 @@ class ReattachmentRowTests(unittest.TestCase):
             "installed_preconsumed_http_status": 409,
         }
         with (
-            _source_unit_digests(_DIGEST, "sha256:" + "b" * 64),
+            _reattachment_cases(browser) as (ordinary, origin, storage, restart),
             patch.object(
                 reattachment, "require_installed_binding_denials", return_value=receipt
             ) as endpoint,
-            patch.object(reattachment, "safari_phase", return_value=nullcontext(browser)),
-            patch.object(reattachment, "_ordinary_reload_and_key_loss") as ordinary,
-            patch.object(reattachment, "_proof_negatives") as origin,
-            patch.object(reattachment, "_genuine_storage_unavailability") as storage,
-            patch.object(reattachment, "_same_home_restart") as restart,
         ):
             result = reattachment.run(context)
             endpoint.assert_called_once_with(context)
@@ -370,11 +365,7 @@ class StaticServerAndProxyRowTests(unittest.TestCase):
         product = _FakeProductContext()
         with (
             patch.object(static_server_and_proxy, "_artifact_asset", return_value="asset.js"),
-            patch.object(
-                static_server_and_proxy,
-                "installed_web_shell",
-                return_value=product,
-            ),
+            patch.object(static_server_and_proxy, "installed_web_shell", return_value=product),
             patch.object(static_server_and_proxy, "_require_static_semantics", return_value=3),
             patch.object(static_server_and_proxy, "_require_request_rejections", return_value=9),
             patch.object(
@@ -393,11 +384,7 @@ class StaticServerAndProxyRowTests(unittest.TestCase):
         product = _FakeProductContext()
         with (
             patch.object(static_server_and_proxy, "_artifact_asset", return_value="asset.js"),
-            patch.object(
-                static_server_and_proxy,
-                "installed_web_shell",
-                return_value=product,
-            ),
+            patch.object(static_server_and_proxy, "installed_web_shell", return_value=product),
             patch.object(
                 static_server_and_proxy,
                 "_require_static_semantics",
@@ -409,17 +396,7 @@ class StaticServerAndProxyRowTests(unittest.TestCase):
         self.assertTrue(product.closed)
 
     def test_artifact_asset_uses_qualified_strict_workspace_custody(self) -> None:
-        context = _artifact_context()
-        identity = SimpleNamespace(manifest_bytes=b"manifest")
-        context.artifact_workspace.validate_selected_artifact.return_value = identity
-        manifest = {"assets": {"files": [{"path": "assets/app-ABCDEFGH.js"}]}}
-        with (
-            patch.object(
-                static_server_and_proxy,
-                "validate_manifest_bytes",
-                return_value=manifest,
-            ),
-        ):
+        with _artifact_context("assets/app-ABCDEFGH.js") as context:
             self.assertEqual(
                 static_server_and_proxy._artifact_asset(context),
                 "assets/app-ABCDEFGH.js",
@@ -429,16 +406,8 @@ class StaticServerAndProxyRowTests(unittest.TestCase):
         )
 
     def test_artifact_asset_rejects_unknown_mime_despite_hashed_name(self) -> None:
-        context = _artifact_context()
-        identity = SimpleNamespace(manifest_bytes=b"manifest")
-        context.artifact_workspace.validate_selected_artifact.return_value = identity
-        manifest = {"assets": {"files": [{"path": "assets/app-ABCDEFGH.unknown"}]}}
         with (
-            patch.object(
-                static_server_and_proxy,
-                "validate_manifest_bytes",
-                return_value=manifest,
-            ),
+            _artifact_context("assets/app-ABCDEFGH.unknown") as context,
             self.assertRaisesRegex(WebShellAcceptanceError, "hashed asset"),
         ):
             static_server_and_proxy._artifact_asset(context)
@@ -476,12 +445,8 @@ class _FakeBrowser:
 class _FakeProduct:
     def __init__(self) -> None:
         self.launch = TrustedLaunch.parse(
-            "".join(
-                (
-                    f"{_ORIGIN}/#branespace_handoff={_base64url_key(0)}",
-                    f"&branespace_presenter_handoff={_base64url_key(1)}",
-                )
-            )
+            f"{_ORIGIN}/#branespace_handoff={_base64url_key(0)}"
+            f"&branespace_presenter_handoff={_base64url_key(1)}"
         )
         self.require_running = Mock()
 
@@ -503,13 +468,16 @@ def _base64url_key(fill: int) -> str:
     return base64.urlsafe_b64encode(bytes([fill]) * 32).rstrip(b"=").decode("ascii")
 
 
-def _artifact_context() -> SimpleNamespace:
-    return SimpleNamespace(
-        artifact_workspace=Mock(),
-        captures={
-            "shell_archive": SimpleNamespace(contents=b"captured-archive"),
-        },
-    )
+@contextmanager
+def _artifact_context(asset: str):
+    workspace = Mock()
+    workspace.validate_selected_artifact.return_value = SimpleNamespace(manifest_bytes=b"manifest")
+    manifest = {"assets": {"files": [{"path": asset}]}}
+    with patch.object(static_server_and_proxy, "validate_manifest_bytes", return_value=manifest):
+        yield SimpleNamespace(
+            artifact_workspace=workspace,
+            captures={"shell_archive": SimpleNamespace(contents=b"captured-archive")},
+        )
 
 
 if __name__ == "__main__":

@@ -21,22 +21,7 @@ _SEQUENTIAL_PRESET = "preset_bc63c9a571695554b7ee94ac7015d8dc"
 
 class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
     def test_setup_runs_only_init_and_exact_lock_derived_onboarding_apply(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            with patch.object(
-                runtime_setup,
-                "_run_cli",
-                side_effect=(b"private init output", _onboarding_output()),
-            ) as runner:
-                profile = runtime_setup.prepare_ollama_agentic_profile(
-                    python=Path("/installed/python"),
-                    home=root / "home",
-                    catalog_root=root / "catalog",
-                    private_root=root,
-                    environment={"HOME": str(root)},
-                    lock=_lock(),
-                )
-
+        profile, runner = _prepare_profile()
         self.assertEqual(runner.call_count, 2)
         self.assertEqual(runner.call_args_list[0].args[1][:2], ("init", "--home"))
         arguments = runner.call_args_list[1].args[1]
@@ -52,22 +37,9 @@ class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
         self.assertNotIn("qwen3.6:27b", repr(profile))
 
     def test_scripted_endpoint_is_high_numeric_loopback_only(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            with patch.object(
-                runtime_setup,
-                "_run_cli",
-                side_effect=(b"private init output", _onboarding_output()),
-            ) as runner:
-                profile = runtime_setup.prepare_ollama_agentic_profile(
-                    python=Path("/installed/python"),
-                    home=root / "home",
-                    catalog_root=root / "catalog",
-                    private_root=root,
-                    environment={},
-                    lock=_lock(),
-                    scripted_ollama_base_url="http://127.0.0.1:55000",
-                )
+        profile, runner = _prepare_profile(
+            environment={}, scripted_ollama_base_url="http://127.0.0.1:55000"
+        )
         arguments = runner.call_args_list[1].args[1]
         self.assertEqual(arguments.count("base_url=http://127.0.0.1:55000"), 2)
         self.assertEqual(profile.endpoint_kind, "scripted_loopback")
@@ -172,6 +144,26 @@ class InstalledWebShellRuntimeSetupTests(unittest.TestCase):
         for invalid in ("", "llama3..2:3b", "llama3.2.:3b", "model:cloud", "../escape:latest"):
             with self.subTest(invalid=invalid), self.assertRaises(RuntimeSetupUnavailable):
                 model_id(invalid)
+
+
+def _prepare_profile(*, environment=None, **options):
+    with (
+        tempfile.TemporaryDirectory() as raw,
+        patch.object(
+            runtime_setup, "_run_cli", side_effect=(b"private init output", _onboarding_output())
+        ) as runner,
+    ):
+        root = Path(raw).resolve()
+        profile = runtime_setup.prepare_ollama_agentic_profile(
+            python=Path("/installed/python"),
+            home=root / "home",
+            catalog_root=root / "catalog",
+            private_root=root,
+            environment={"HOME": str(root)} if environment is None else environment,
+            lock=_lock(),
+            **options,
+        )
+        return profile, runner
 
 
 def _lock() -> dict[str, object]:

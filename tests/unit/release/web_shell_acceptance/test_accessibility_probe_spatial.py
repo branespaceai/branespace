@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -29,17 +30,20 @@ def _inventory(count: int = 7) -> SpatialTargetInventory:
     )
 
 
+def _menu_probe(labels):
+    driver = Mock()
+    probe = FixedAccessibilityProbe(SimpleNamespace(driver=driver), motion_mode="ordinary_motion")
+    driver.execute_script.return_value = True
+    driver.find_css_all.return_value = [WebDriverElement(str(i), 0) for i in range(len(labels))]
+    driver.element_text.side_effect = labels
+    return probe
+
+
 class AccessibilityMenuProbeTests(unittest.TestCase):
     def test_arrow_keys_focus_the_exact_action_in_the_open_menu(self) -> None:
-        driver = Mock()
-        probe = FixedAccessibilityProbe(
-            SimpleNamespace(driver=driver), motion_mode="ordinary_motion"
-        )
-        items = [WebDriverElement(str(index), 0) for index in range(3)]
-        driver.find_css_all.return_value = items
-        driver.element_text.side_effect = ("Notification Center", "Modules", "Settings")
-        driver.active_element.side_effect = items
-        driver.execute_script.return_value = True
+        probe = _menu_probe(("Notification Center", "Modules", "Settings"))
+        driver = probe.driver
+        driver.active_element.side_effect = driver.find_css_all.return_value
 
         probe._focus_menu_item_by_keyboard(menu_name="System options", item_name="Settings")
 
@@ -52,13 +56,8 @@ class AccessibilityMenuProbeTests(unittest.TestCase):
     def test_missing_or_duplicate_submenu_action_cannot_select_another_item(self) -> None:
         for labels in (("Profiles", "Plugins"), ("All settings", "All settings")):
             with self.subTest(labels=labels):
-                driver = Mock()
-                probe = FixedAccessibilityProbe(
-                    SimpleNamespace(driver=driver), motion_mode="ordinary_motion"
-                )
-                driver.execute_script.return_value = True
-                driver.find_css_all.return_value = [WebDriverElement(str(i), 0) for i in range(2)]
-                driver.element_text.side_effect = labels
+                probe = _menu_probe(labels)
+                driver = probe.driver
                 with self.assertRaisesRegex(WebShellAcceptanceError, "menu action is unavailable"):
                     probe._focus_menu_item_by_keyboard(
                         menu_name="Settings", item_name="All settings"
@@ -68,14 +67,27 @@ class AccessibilityMenuProbeTests(unittest.TestCase):
                 driver.click.assert_not_called()
 
 
+def _reduced_probe() -> FixedAccessibilityProbe:
+    return FixedAccessibilityProbe(
+        SimpleNamespace(driver=Mock(), reduced_motion=True), motion_mode="reduced_motion"
+    )
+
+
+@contextmanager
+def _related_probe(inventory, related, reader):
+    probe = _reduced_probe()
+    probe.driver.execute_script.return_value = {
+        "related": [list(identity) for identity in related],
+        "reader": [list(inventory.identities[i]) for i in reader],
+    }
+    with patch.object(probe, "_open_related_by_keyboard"):
+        yield probe
+
+
 class AccessibilitySpatialProbeTests(unittest.TestCase):
     def test_run_captures_real_response_after_navigation_before_parity(self) -> None:
         events: list[str] = []
-        driver = Mock()
-        probe = FixedAccessibilityProbe(
-            SimpleNamespace(driver=driver, reduced_motion=True),
-            motion_mode="reduced_motion",
-        )
+        probe = _reduced_probe()
         inventory = _inventory()
         observer = Mock()
         observer.install.side_effect = lambda: events.append("install")
@@ -135,10 +147,7 @@ class AccessibilitySpatialProbeTests(unittest.TestCase):
         )
 
     def test_empty_post_navigation_projection_fails_before_claiming_parity(self) -> None:
-        probe = FixedAccessibilityProbe(
-            SimpleNamespace(driver=Mock(), reduced_motion=True),
-            motion_mode="reduced_motion",
-        )
+        probe = _reduced_probe()
         observer = Mock()
         observer.wait_projection.return_value = None
         with (
@@ -157,16 +166,7 @@ class AccessibilitySpatialProbeTests(unittest.TestCase):
 
     def test_related_parity_uses_complete_response_and_allows_capped_decorations(self) -> None:
         inventory = _inventory()
-        driver = Mock()
-        driver.execute_script.return_value = {
-            "related": [list(identity) for identity in inventory.identities],
-            "reader": [list(inventory.identities[index]) for index in (0, 2, 5)],
-        }
-        probe = FixedAccessibilityProbe(
-            SimpleNamespace(driver=driver, reduced_motion=True),
-            motion_mode="reduced_motion",
-        )
-        with patch.object(probe, "_open_related_by_keyboard"):
+        with _related_probe(inventory, inventory.identities, (0, 2, 5)) as probe:
             digest = probe._related_identity_order(inventory)
 
         self.assertRegex(digest, r"\Asha256:[0-9a-f]{64}\Z")
@@ -174,47 +174,20 @@ class AccessibilitySpatialProbeTests(unittest.TestCase):
 
     def test_related_parity_rejects_bounded_and_identity_order_false_passes(self) -> None:
         complete = _inventory()
+        capped = _inventory(6)
         cases = {
-            "fixture below decoration cap": (
-                _inventory(6),
-                [list(identity) for identity in _inventory(6).identities],
-                [],
-            ),
-            "missing Related target": (
-                complete,
-                [list(identity) for identity in complete.identities[:-1]],
-                [],
-            ),
-            "reordered Related target": (
-                complete,
-                [list(identity) for identity in reversed(complete.identities)],
-                [],
-            ),
-            "reordered decoration": (
-                complete,
-                [list(identity) for identity in complete.identities],
-                [list(complete.identities[index]) for index in (2, 0)],
-            ),
+            "fixture below decoration cap": (capped, capped.identities, ()),
+            "missing Related target": (complete, complete.identities[:-1], ()),
+            "reordered Related target": (complete, reversed(complete.identities), ()),
+            "reordered decoration": (complete, complete.identities, (2, 0)),
         }
         for label, (inventory, related, reader) in cases.items():
-            with self.subTest(label=label):
-                driver = Mock()
-                driver.execute_script.return_value = {
-                    "related": related,
-                    "reader": reader,
-                }
-                probe = FixedAccessibilityProbe(
-                    SimpleNamespace(driver=driver, reduced_motion=True),
-                    motion_mode="reduced_motion",
-                )
-                with (
-                    patch.object(probe, "_open_related_by_keyboard"),
-                    self.assertRaisesRegex(
-                        WebShellAcceptanceError,
-                        "complete validated inventory",
-                    ),
-                ):
-                    probe._related_identity_order(inventory)
+            with (
+                self.subTest(label=label),
+                _related_probe(inventory, related, reader) as probe,
+                self.assertRaisesRegex(WebShellAcceptanceError, "complete validated inventory"),
+            ):
+                probe._related_identity_order(inventory)
 
 
 class AccessibilityPhaseCompositionTests(unittest.TestCase):

@@ -7,6 +7,7 @@ import stat
 import tempfile
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -49,16 +50,12 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             context = _context(root)
-            capture = Mock()
-            with patch.object(runtime, "capture_repositories", capture):
+            original = context.spec.repositories
+            with patch.object(runtime, "capture_repositories", new_callable=Mock) as capture:
                 for repositories in (
-                    {
-                        key: value
-                        for key, value in context.spec.repositories.items()
-                        if key != "memory"
-                    },
-                    {**context.spec.repositories, "foreign": root / "foreign"},
-                    {**context.spec.repositories, "memory": runtime._CORE_REPOSITORY_ROOT},
+                    {key: value for key, value in original.items() if key != "memory"},
+                    {**original, "foreign": root / "foreign"},
+                    {**original, "memory": runtime._CORE_REPOSITORY_ROOT},
                 ):
                     context.spec.repositories = repositories
                     with (
@@ -97,76 +94,30 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             self.assertTrue(all(file.relative.endswith("/plugin.json") for file in snapshot.files))
 
     def test_stable_capture_rejects_mismatched_lock_sections_and_pins(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            context = _context(Path(raw).resolve())
-            context.spec.runtime_pin = _COMMIT
-            context.source_pins["core"] = {"repository_id": "branespace", "commit": _COMMIT}
-            context.lock = {
-                "source_pins": dict(context.source_pins),
-                "release": {"version": "0.1.0"},
-                "catalogs": {},
-                "plugins": {},
-                "provider_sidecars": {},
-            }
-            repos = {
-                role: runtime.git_capture.ExactRepository(
-                    role, coord["repository_id"], Path(raw), _COMMIT
-                )
-                for role, coord in context.source_pins.items()
-            }
-            with (
-                patch.object(runtime.git_capture, "exact_clean_repositories", return_value=repos),
-                patch.object(
-                    runtime.git_capture,
-                    "capture_catalogs",
-                    return_value=runtime.git_capture.CatalogCapture({}, {}, {}),
-                ) as capture,
-                patch.object(runtime.git_capture, "_capture_plugin") as supplemental,
-            ):
-                for section in ("catalogs", "plugins", "provider_sidecars", "source_pins"):
-                    with (
-                        self.subTest(section=section),
-                        patch.dict(context.lock, {section: {"shifted": True}}),
-                        self.assertRaises(WebShellAcceptanceError),
-                    ):
-                        runtime._capture_runtime_catalog(context)
-                self.assertEqual(capture.call_count, 3)
-                supplemental.assert_not_called()
+        with _stable_capture() as (context, capture, supplemental):
+            for section in ("catalogs", "plugins", "provider_sidecars", "source_pins"):
+                with (
+                    self.subTest(section=section),
+                    patch.dict(context.lock, {section: {"shifted": True}}),
+                    self.assertRaises(WebShellAcceptanceError),
+                ):
+                    runtime._capture_runtime_catalog(context)
+            self.assertEqual(capture.call_count, 3)
+            supplemental.assert_not_called()
 
     def test_stable_capture_refuses_changed_staged_bytes(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            context = _context(Path(raw).resolve())
-            context.spec.runtime_pin = _COMMIT
-            context.source_pins["core"] = {"repository_id": "branespace", "commit": _COMMIT}
-            context.lock = {
-                "source_pins": dict(context.source_pins),
-                "release": {"version": "0.1.0"},
-                "catalogs": {},
-                "plugins": {},
-                "provider_sidecars": {},
-            }
-            repos = {
-                role: runtime.git_capture.ExactRepository(
-                    role, coord["repository_id"], Path(raw), _COMMIT
-                )
-                for role, coord in context.source_pins.items()
-            }
+        def shifted(_repos, *, workspace, retained_files):
+            file = workspace / "core" / "core.models" / "plugin.json"
+            file.parent.mkdir(mode=0o700, parents=True)
+            file.parent.parent.chmod(0o700)
+            file.write_bytes(b"changed")
+            file.chmod(0o600)
+            retained_files[file] = runtime.git_capture.PinnedFile(b"from git", False)
+            return runtime.git_capture.CatalogCapture({}, {}, {})
 
-            def shifted(_repos, *, workspace, retained_files):
-                file = workspace / "core" / "core.models" / "plugin.json"
-                file.parent.mkdir(mode=0o700, parents=True)
-                file.parent.parent.chmod(0o700)
-                file.write_bytes(b"changed")
-                file.chmod(0o600)
-                retained_files[file] = runtime.git_capture.PinnedFile(b"from git", False)
-                return runtime.git_capture.CatalogCapture({}, {}, {})
-
-            with (
-                patch.object(runtime.git_capture, "exact_clean_repositories", return_value=repos),
-                patch.object(runtime.git_capture, "capture_catalogs", side_effect=shifted),
-                patch.object(runtime.git_capture, "_capture_plugin"),
-                self.assertRaises(WebShellAcceptanceError) as failure,
-            ):
+        with _stable_capture() as (context, capture, _):
+            capture.side_effect = shifted
+            with self.assertRaises(WebShellAcceptanceError) as failure:
                 runtime._capture_runtime_catalog(context)
             self.assertIn("staged catalog differs from Git", str(failure.exception.__cause__))
 
@@ -195,17 +146,8 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
 
     def test_changed_catalog_blocks_relaunch_and_failure_removes_private_home(self) -> None:
         first = _snapshot()
-        changed = runtime._RuntimeCatalogSnapshot(
-            coordinates=first.coordinates,
-            plugin_ids=first.plugin_ids,
-            tree_digests=(*first.tree_digests[:-1], "sha256:" + "f" * 64),
-            files=first.files,
-        )
-        with patch.object(
-            runtime,
-            "_capture_runtime_catalog",
-            side_effect=(first, first, changed),
-        ):
+        changed = replace(first, tree_digests=(*first.tree_digests[:-1], "sha256:" + "f" * 64))
+        with patch.object(runtime, "_capture_runtime_catalog", side_effect=(first, first, changed)):
             workspace = runtime.InstalledWebShellWorkspace.create(SimpleNamespace())
             root = workspace.root
             with self.assertRaisesRegex(WebShellAcceptanceError, "catalog changed"):
@@ -220,16 +162,13 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 too_long.mkdir(mode=0o700)
                 with patch.object(tempfile, "tempdir", str(too_long)):
                     directory = runtime.installed_workspace_directory()
-                try:
-                    root = Path(directory.name)
+                with directory as name:
+                    root = Path(name)
                     self.assertEqual(root.parent, Path("/tmp").resolve())
                     self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
                     self.assertEqual(root.stat().st_uid, os.getuid())
                     self.assertTrue(installed_runtime_control_path(root / "home").is_absolute())
                     self.assertEqual(list(too_long.iterdir()), [])
-                finally:
-                    directory.cleanup()
-        retained: dict[str, Path] = {}
         with (
             patch.object(runtime, "_capture_runtime_catalog", return_value=_snapshot()),
             patch.object(
@@ -240,11 +179,11 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
             self.assertRaisesRegex(WebShellAcceptanceError, "sanitized launch failure"),
             runtime.installed_web_shell_workspace(SimpleNamespace()) as workspace,
         ):
-            retained["root"] = workspace.root
+            workspace_root = workspace.root
             self.assertNotIn(str(workspace.root), repr(workspace))
             self.assertNotIn(str(workspace.home), repr(workspace))
             workspace.launch()
-        self.assertFalse(retained["root"].exists())
+        self.assertFalse(workspace_root.exists())
 
     def test_registry_override_is_exact_loopback_and_representations_are_redacted(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -259,11 +198,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                     root,
                     development_registry_url="https://example.com",
                 )
-        launch = runtime.TrustedLaunch.parse(
-            "http://127.0.0.1:8766/#"
-            f"branespace_handoff={_token('A')}&"
-            f"branespace_presenter_handoff={_token('B')}"
-        )
+        launch = _launch()
         self.assertEqual(repr(launch), "TrustedLaunch(url=<redacted>)")
         self.assertNotIn(_token("A"), repr(launch))
 
@@ -487,10 +422,7 @@ class InstalledWebShellWorkspaceTests(unittest.TestCase):
                 "force_core_process_loss",
                 side_effect=runtime.CoreLossOutcomeUnknown("Core loss outcome is unknown"),
             ) as force,
-            patch.object(runtime, "settle_supervised_processes") as settle,
-            patch.object(runtime, "_stop_process", return_value=_leader(1)) as stop,
-            patch.object(runtime, "_require_listener_closed"),
-            patch.object(runtime, "_finish_process", side_effect=_finish),
+            _stopped_processes(returncode=1) as (stop, settle, _, _),
             self.assertRaisesRegex(WebShellAcceptanceError, "outcome is unknown") as raised,
         ):
             product.force_core_loss()
@@ -726,9 +658,9 @@ def _product(*, workspace=None, parent_unknown: bool = False):
 
 
 @contextmanager
-def _stopped_processes():
+def _stopped_processes(*, returncode=0):
     with (
-        patch.object(runtime, "_stop_process", return_value=_leader()) as stop,
+        patch.object(runtime, "_stop_process", return_value=_leader(returncode)) as stop,
         patch.object(runtime, "settle_supervised_processes") as settle,
         patch.object(runtime, "_require_listener_closed") as listener,
         patch.object(runtime, "_finish_process", side_effect=_finish) as finish,
@@ -756,6 +688,37 @@ def _startup_workspace(*, profile) -> SimpleNamespace:
         _prepared_profile=profile,
         home=Path("/private/home"),
     )
+
+
+@contextmanager
+def _stable_capture():
+    with tempfile.TemporaryDirectory() as raw:
+        context = _context(Path(raw).resolve())
+        context.spec.runtime_pin = _COMMIT
+        context.source_pins["core"] = {"repository_id": "branespace", "commit": _COMMIT}
+        context.lock = {
+            "source_pins": dict(context.source_pins),
+            "release": {"version": "0.1.0"},
+            "catalogs": {},
+            "plugins": {},
+            "provider_sidecars": {},
+        }
+        repos = {
+            role: runtime.git_capture.ExactRepository(
+                role, coord["repository_id"], Path(raw), _COMMIT
+            )
+            for role, coord in context.source_pins.items()
+        }
+        with (
+            patch.object(runtime.git_capture, "exact_clean_repositories", return_value=repos),
+            patch.object(
+                runtime.git_capture,
+                "capture_catalogs",
+                return_value=runtime.git_capture.CatalogCapture({}, {}, {}),
+            ) as capture,
+            patch.object(runtime.git_capture, "_capture_plugin") as supplemental,
+        ):
+            yield context, capture, supplemental
 
 
 def _context(root: Path) -> SimpleNamespace:
