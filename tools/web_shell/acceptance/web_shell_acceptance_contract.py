@@ -6,6 +6,7 @@ import os
 import stat
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeGuard
 
 from tools.compatibility.compatibility_primitives import (
     SHA256_PATTERN,
@@ -78,8 +79,20 @@ class WebShellAcceptanceError(ReleaseValidationError):
     """One Web Shell acceptance input, phase, or result failed closed."""
 
 
+def sha256_digest(raw: bytes) -> str:
+    return f"sha256:{sha256_bytes(raw)}"
+
+
+def valid_digest(value: object, *, nonzero: bool = False) -> TypeGuard[str]:
+    return (
+        type(value) is str
+        and (not nonzero or value != "sha256:" + "0" * 64)
+        and SHA256_PATTERN.fullmatch(value) is not None
+    )
+
+
 def require_digest(value: object, *, label: str) -> str:
-    if type(value) is not str or SHA256_PATTERN.fullmatch(value) is None:
+    if not valid_digest(value):
         raise WebShellAcceptanceError(f"Web Shell {label} digest is invalid")
     return value
 
@@ -166,7 +179,7 @@ def result_sha256(raw: bytes) -> str:
     """Return the canonical prefixed digest for an already validated result."""
 
     validate_web_shell_acceptance_result_bytes(raw)
-    return f"sha256:{sha256_bytes(raw)}"
+    return sha256_digest(raw)
 
 
 def web_shell_details(
@@ -185,10 +198,10 @@ def web_shell_details(
     assert type(builds) is dict
     return {
         "schema_id": DETAILS_SCHEMA_ID,
-        "result_sha256": f"sha256:{sha256_bytes(raw)}",
+        "result_sha256": sha256_digest(raw),
         **inputs,
-        "build_a_record_sha256": f"sha256:{sha256_bytes(canonical_json_bytes(builds['a']))}",
-        "build_b_record_sha256": f"sha256:{sha256_bytes(canonical_json_bytes(builds['b']))}",
+        "build_a_record_sha256": sha256_digest(canonical_json_bytes(builds["a"])),
+        "build_b_record_sha256": sha256_digest(canonical_json_bytes(builds["b"])),
         "builds_equal": True,
         "source_pins": validated["source_pins"],
         "host": validated["host"],
@@ -355,7 +368,9 @@ __all__ = (
     "publish_web_shell_acceptance_result",
     "require_digest",
     "result_sha256",
+    "sha256_digest",
     "source_pins_from_lock",
+    "valid_digest",
     "validate_web_shell_acceptance_result_bytes",
     "web_shell_details",
 )

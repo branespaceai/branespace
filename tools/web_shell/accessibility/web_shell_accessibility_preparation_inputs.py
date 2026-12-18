@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import sys
@@ -29,12 +28,15 @@ from tools.web_shell.acceptance.accessibility_fixture import (  # noqa: E402
 from tools.web_shell.acceptance.agentic_ui import AgenticUi  # noqa: E402
 from tools.web_shell.acceptance.live_activity_ollama import (  # noqa: E402
     ScriptedOllama,
+    locked_inference_coordinate,
     scripted_ollama,
 )
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi  # noqa: E402
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext  # noqa: E402
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: E402
     WebShellAcceptanceError,
+    sha256_digest,
+    valid_digest,
 )
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (  # noqa: E402
     accessibility_review_coordinates,
@@ -130,9 +132,9 @@ def prepare_accessibility_review_inputs(
     if ordinary_session == reduced_session:
         raise WebShellAcceptanceError("Web Shell accessibility probe session was reused")
     identity = AccessibilityPreparationIdentity(
-        coordinates_sha256=_digest(coordinate_bytes),
-        ordinary_probe_evidence_sha256=_digest(ordinary_raw),
-        reduced_probe_evidence_sha256=_digest(reduced_raw),
+        coordinates_sha256=sha256_digest(coordinate_bytes),
+        ordinary_probe_evidence_sha256=sha256_digest(ordinary_raw),
+        reduced_probe_evidence_sha256=sha256_digest(reduced_raw),
         ordinary_session_sha256=ordinary_session,
         reduced_session_sha256=reduced_session,
     )
@@ -334,22 +336,7 @@ def _confirm_genuine_motion_setting(motion_mode: str) -> None:
 
 
 def _locked_inference_coordinate(context: AcceptanceContext) -> tuple[str, str]:
-    models = context.lock.get("models")
-    inference = models.get("inference") if type(models) is dict else None
-    if type(inference) is not dict:
-        raise WebShellAcceptanceError("accessibility locked inference model is unavailable")
-    model_id = inference.get("model_id")
-    model_digest = inference.get("manifest_sha256")
-    if (
-        type(model_id) is not str
-        or not model_id
-        or model_id != model_id.strip()
-        or len(model_id.encode("utf-8")) > 255
-        or type(model_digest) is not str
-        or not re.fullmatch(r"sha256:[0-9a-f]{64}", model_digest)
-    ):
-        raise WebShellAcceptanceError("accessibility locked inference model is invalid")
-    return model_id, model_digest[7:]
+    return locked_inference_coordinate(context.lock, "accessibility")
 
 
 def _private_output_directory(path: Path) -> Path:
@@ -499,9 +486,9 @@ def _require_published_review_identity(
     except OSError as exc:
         raise WebShellAcceptanceError("Web Shell accessibility review inventory is unsafe") from exc
     if (
-        _digest(coordinates) != expected.coordinates_sha256
-        or _digest(ordinary) != expected.ordinary_probe_evidence_sha256
-        or _digest(reduced) != expected.reduced_probe_evidence_sha256
+        sha256_digest(coordinates) != expected.coordinates_sha256
+        or sha256_digest(ordinary) != expected.ordinary_probe_evidence_sha256
+        or sha256_digest(reduced) != expected.reduced_probe_evidence_sha256
         or _probe_session_digest(validate_probe_evidence_bytes(ordinary))
         != expected.ordinary_session_sha256
         or _probe_session_digest(validate_probe_evidence_bytes(reduced))
@@ -527,7 +514,7 @@ def _directory_state(status: os.stat_result) -> tuple[int, ...]:
 def _probe_session_digest(value: Mapping[str, object]) -> str:
     session = value.get("session")
     digest = session.get("session_id_sha256") if type(session) is dict else None
-    if type(digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None:
+    if not valid_digest(digest):
         raise WebShellAcceptanceError("Web Shell accessibility session identity is invalid")
     return digest
 
@@ -543,10 +530,6 @@ def _closed_probe_environment(private_root: Path) -> dict[str, str]:
         "PYTHONNOUSERSITE": "1",
         "TMPDIR": str(private_root),
     }
-
-
-def _digest(raw: bytes) -> str:
-    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
 
 
 __all__ = (

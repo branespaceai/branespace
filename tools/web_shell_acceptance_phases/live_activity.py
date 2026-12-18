@@ -13,6 +13,7 @@ from tools.web_shell.acceptance.live_activity_ollama import (
     eviction_scenario,
     happy_scenario,
     held_terminal_scenario,
+    locked_inference_coordinate,
     malformed_scenario,
     scripted_ollama,
     truncated_scenario,
@@ -426,24 +427,7 @@ def _require_scrubbed_agentic_url(
 
 
 def _locked_inference_coordinate(context: AcceptanceContext) -> tuple[str, str]:
-    models = context.lock.get("models")
-    inference = models.get("inference") if type(models) is dict else None
-    if type(inference) is not dict:
-        raise WebShellAcceptanceError("live-activity locked inference model is unavailable")
-    model_id = inference.get("model_id")
-    digest = inference.get("manifest_sha256")
-    if (
-        type(model_id) is not str
-        or not model_id
-        or model_id != model_id.strip()
-        or len(model_id.encode("utf-8")) > 255
-        or type(digest) is not str
-        or len(digest) != 71
-        or not digest.startswith("sha256:")
-        or any(character not in "0123456789abcdef" for character in digest[7:])
-    ):
-        raise WebShellAcceptanceError("live-activity locked inference model is invalid")
-    return model_id, digest[7:]
+    return locked_inference_coordinate(context.lock, "live-activity")
 
 
 __all__ = ("run",)

@@ -9,12 +9,16 @@ from tools.web_shell.acceptance.accessibility_fixture import complete_semantic_t
 from tools.web_shell.acceptance.agentic_ui import AgenticUi
 from tools.web_shell.acceptance.live_activity_ollama import (
     ScriptedOllama,
+    locked_inference_coordinate,
     scripted_ollama,
 )
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi, close_system, open_system
 from tools.web_shell.acceptance.phase_contracts import AcceptanceContext, phase_evidence
 from tools.web_shell.acceptance.semantic_ollama import SemanticScenario
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+    WebShellAcceptanceError,
+    valid_digest,
+)
 from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST, deferred_review
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
@@ -371,7 +375,8 @@ def _reduced_review_observations(
         session_digest != review.signed_review_sessions[1].get("session_id_sha256")
         or probe_digest != review.probe_evidence_sha256[1]
         or not all(
-            _valid_digest(item) for item in (session_digest, transcript_digest, probe_digest)
+            valid_digest(item, nonzero=True)
+            for item in (session_digest, transcript_digest, probe_digest)
         )
     ):
         raise WebShellAcceptanceError("Spatial signed reduced-motion binding changed")
@@ -384,38 +389,14 @@ def _reduced_review_observations(
     }
     for name in required:
         digest = transcript[name].get("observation_sha256")
-        if not _valid_digest(digest):
+        if not valid_digest(digest, nonzero=True):
             raise WebShellAcceptanceError("Spatial signed reduced-motion check changed")
         observations[f"signed_reduced_{name}_sha256"] = digest
     return observations
 
 
 def _locked_inference_coordinate(context: AcceptanceContext) -> tuple[str, str]:
-    models = context.lock.get("models")
-    inference = models.get("inference") if type(models) is dict else None
-    if type(inference) is not dict:
-        raise WebShellAcceptanceError("Spatial locked inference model is unavailable")
-    model_id = inference.get("model_id")
-    digest = inference.get("manifest_sha256")
-    if (
-        type(model_id) is not str
-        or not model_id
-        or model_id != model_id.strip()
-        or len(model_id.encode("utf-8")) > 255
-        or not _valid_digest(digest)
-    ):
-        raise WebShellAcceptanceError("Spatial locked inference model is invalid")
-    return model_id, digest[7:]
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        type(value) is str
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(character in "0123456789abcdef" for character in value[7:])
-        and any(character != "0" for character in value[7:])
-    )
+    return locked_inference_coordinate(context.lock, "Spatial", nonzero=True)
 
 
 __all__ = ("run",)

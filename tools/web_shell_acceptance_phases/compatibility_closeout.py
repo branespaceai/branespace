@@ -11,13 +11,16 @@ from tools.compatibility.compatibility_primitives import (
     CompatibilityLockError,
     canonical_json_bytes,
     parse_json_object,
-    sha256_bytes,
 )
 from tools.web_shell.acceptance.phase_contracts import (
     AcceptanceContext,
     phase_evidence,
 )
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+    WebShellAcceptanceError,
+    sha256_digest,
+    valid_digest,
+)
 from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST, deferred_review
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
@@ -93,7 +96,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
         raise WebShellAcceptanceError("Web Shell rollback selection failed closed") from exc
 
     runtime = _coordinate(record, "runtime")
-    tuple_digest = _digest(
+    tuple_digest = sha256_digest(
         canonical_json_bytes(
             {
                 **review_digests,
@@ -118,8 +121,8 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
             "recovery_runbook_sha256": recovery_runbook_sha256(),
             "rollback_record_sha256": captures["rollback_record"].sha256,
             "same_release_restore_required": True,
-            "server_runtime_sha256": _digest(canonical_json_bytes(runtime)),
-            "source_pin_set_sha256": _digest(canonical_json_bytes(dict(context.source_pins))),
+            "server_runtime_sha256": sha256_digest(canonical_json_bytes(runtime)),
+            "source_pin_set_sha256": sha256_digest(canonical_json_bytes(dict(context.source_pins))),
             "tuple_revalidated_with_installed_core": True,
         },
     )
@@ -188,7 +191,7 @@ def _manifest_digest(record: Mapping[str, object]) -> str:
     shell = record.get("shell")
     artifact = shell.get("artifact") if type(shell) is dict else None
     value = artifact.get("manifest_sha256") if type(artifact) is dict else None
-    if not _valid_digest(value):
+    if not valid_digest(value):
         raise WebShellAcceptanceError("Web Shell manifest coordinate is invalid")
     return value
 
@@ -210,19 +213,6 @@ def _require_browser_coordinate(
     }
     if _coordinate(record, "browser") != expected:
         raise WebShellAcceptanceError("Web Shell browser coordinate changed")
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        type(value) is str
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(character in "0123456789abcdef" for character in value[7:])
-    )
-
-
-def _digest(contents: bytes) -> str:
-    return f"sha256:{sha256_bytes(contents)}"
 
 
 __all__ = ("run",)

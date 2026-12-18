@@ -11,6 +11,7 @@ from tools.web_shell.acceptance.accessibility_fixture import (
 )
 from tools.web_shell.acceptance.agentic_ui import AgenticUi
 from tools.web_shell.acceptance.live_activity_ollama import (
+    locked_inference_coordinate,
     scripted_ollama,
 )
 from tools.web_shell.acceptance.onboarding_system_ui import ProductUi
@@ -130,24 +131,7 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
 
 
 def _locked_inference_coordinate(context: AcceptanceContext) -> tuple[str, str]:
-    models = context.lock.get("models")
-    inference = models.get("inference") if type(models) is dict else None
-    if type(inference) is not dict:
-        raise WebShellAcceptanceError("accessibility locked inference model is unavailable")
-    model_id = inference.get("model_id")
-    digest = inference.get("manifest_sha256")
-    if (
-        type(model_id) is not str
-        or not model_id
-        or model_id != model_id.strip()
-        or len(model_id.encode("utf-8")) > 255
-        or type(digest) is not str
-        or len(digest) != 71
-        or not digest.startswith("sha256:")
-        or any(character not in "0123456789abcdef" for character in digest[7:])
-    ):
-        raise WebShellAcceptanceError("accessibility locked inference model is invalid")
-    return model_id, digest[7:]
+    return locked_inference_coordinate(context.lock, "accessibility")
 
 
 __all__ = ("run",)

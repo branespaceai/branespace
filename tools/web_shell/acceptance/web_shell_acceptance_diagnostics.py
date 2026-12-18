@@ -20,6 +20,8 @@ from tools.release_foundation.publication import publish_file_no_replace
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     ROW_IDS,
     WebShellAcceptanceError,
+    sha256_digest,
+    valid_digest,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import (
     BROWSER_PHASE_IDS,
@@ -32,7 +34,6 @@ from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import (
 DIAGNOSTIC_SCHEMA_ID = "branespace.web_shell_acceptance_diagnostic.v1"
 MAX_RECORD_BYTES = 64 * 1024
 MAX_DIAGNOSTIC_FILES = 1 + (len(ROW_IDS) * 3) + 1
-_DIGEST_PREFIX = "sha256:"
 
 
 @dataclass(slots=True)
@@ -54,7 +55,7 @@ class WebShellDiagnosticSession:
         session = cls(
             root=root,
             descriptor=descriptor,
-            run_id=f"sha256:{hashlib.sha256(secrets.token_bytes(32)).hexdigest()}",
+            run_id=sha256_digest(secrets.token_bytes(32)),
         )
         try:
             session._publish(
@@ -128,7 +129,7 @@ class WebShellDiagnosticSession:
             raise WebShellAcceptanceError("Web Shell phase evidence is invalid")
         _reject_diagnostic_disclosure(evidence_value)
         evidence_raw = canonical_json_bytes(evidence_value)
-        evidence_digest = _digest(evidence_raw)
+        evidence_digest = sha256_digest(evidence_raw)
         self._publish(
             f"{sequence + 1:02d}-{phase_id}-evidence.json",
             evidence_value,
@@ -335,7 +336,7 @@ def diagnostic_phase_evidence_digests(path: Path) -> dict[str, str]:
     root, descriptor = _open_private_directory(path, require_empty=False)
     try:
         return {
-            phase_id: _digest(raw)
+            phase_id: sha256_digest(raw)
             for phase_id, (_value, raw) in _phase_evidence_records(root).items()
         }
     except (CompatibilityLockError, OSError, ValueError) as exc:
@@ -525,7 +526,7 @@ def _validate_progress_record(value: Mapping[str, object]) -> None:
             raise WebShellAcceptanceError("Web Shell diagnostic failure phase is invalid")
     else:
         raise WebShellAcceptanceError("Web Shell diagnostic record kind is invalid")
-    if set(value) != expected or not _valid_digest(value.get("run_id")):
+    if set(value) != expected or not valid_digest(value.get("run_id")):
         raise WebShellAcceptanceError("Web Shell diagnostic record fields are invalid")
     phase_id = value.get("phase_id")
     sequence = value.get("sequence")
@@ -536,7 +537,7 @@ def _validate_progress_record(value: Mapping[str, object]) -> None:
         or ROW_IDS[sequence] != phase_id
     ):
         raise WebShellAcceptanceError("Web Shell diagnostic phase coordinate is invalid")
-    if "evidence_sha256" in value and not _valid_digest(value.get("evidence_sha256")):
+    if "evidence_sha256" in value and not valid_digest(value.get("evidence_sha256")):
         raise WebShellAcceptanceError("Web Shell diagnostic evidence digest is invalid")
     if "classification" in value and value.get("classification") not in {
         "timeout",
@@ -601,19 +602,6 @@ def _safe_record_name(name: str) -> bool:
         and "\\" not in name
         and not name.startswith(".")
     )
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        type(value) is str
-        and len(value) == 71
-        and value.startswith(_DIGEST_PREFIX)
-        and all(character in "0123456789abcdef" for character in value[7:])
-    )
-
-
-def _digest(raw: bytes) -> str:
-    return f"{_DIGEST_PREFIX}{hashlib.sha256(raw).hexdigest()}"
 
 
 def _utc_now() -> str:

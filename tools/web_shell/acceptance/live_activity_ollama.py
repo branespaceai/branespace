@@ -24,7 +24,11 @@ from tools.web_shell.acceptance.semantic_ollama import (
     semantic_model_response,
     semantic_request_role,
 )
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+    WebShellAcceptanceError,
+    sha256_digest,
+    valid_digest,
+)
 
 SCRIPTED_CONTEXT_LENGTH = 8192
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -479,7 +483,7 @@ class ScriptedOllama:
                 show_request_count=self._server.show_request_count,
                 completed_scenario_count=len(record),
                 client_disconnect_count=self._server.client_disconnect_count,
-                scenario_record_sha256=_digest(canonical_json_bytes(list(record))),
+                scenario_record_sha256=sha256_digest(canonical_json_bytes(list(record))),
             )
 
     def close(self) -> None:
@@ -676,6 +680,26 @@ def _reject_number(_value: str) -> object:
     raise ValueError("invalid JSON number")
 
 
+def locked_inference_coordinate(
+    lock: Mapping[str, object], label: str, *, nonzero: bool = False
+) -> tuple[str, str]:
+    models = lock.get("models")
+    inference = models.get("inference") if type(models) is dict else None
+    if type(inference) is not dict:
+        raise WebShellAcceptanceError(f"{label} locked inference model is unavailable")
+    model_id = inference.get("model_id")
+    digest = inference.get("manifest_sha256")
+    if (
+        type(model_id) is not str
+        or not model_id
+        or model_id != model_id.strip()
+        or len(model_id.encode("utf-8")) > 255
+        or not valid_digest(digest, nonzero=nonzero)
+    ):
+        raise WebShellAcceptanceError(f"{label} locked inference model is invalid")
+    return model_id, digest[7:]
+
+
 def _model_id(value: object) -> str:
     if (
         type(value) is not str
@@ -698,10 +722,6 @@ def _model_digest(value: object) -> str:
     return value
 
 
-def _digest(value: bytes) -> str:
-    return f"sha256:{hashlib.sha256(value).hexdigest()}"
-
-
 __all__ = (
     "OllamaObservation",
     "ScriptedOllama",
@@ -709,6 +729,7 @@ __all__ = (
     "eviction_scenario",
     "happy_scenario",
     "held_terminal_scenario",
+    "locked_inference_coordinate",
     "malformed_scenario",
     "scripted_ollama",
     "truncated_scenario",

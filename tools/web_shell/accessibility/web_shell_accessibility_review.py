@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import os
 import re
 import stat
@@ -23,7 +22,11 @@ from tools.compatibility.compatibility_primitives import (
     validate_schema_value,
 )
 from tools.release_support.identity import QUALIFIED_MACOS_BUILD, QUALIFIED_MACOS_VERSION
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+    WebShellAcceptanceError,
+    sha256_digest,
+    valid_digest,
+)
 from tools.web_shell.distribution.web_shell_release_target import (
     EXPECTED_SAFARI_BUILD,
     EXPECTED_SAFARI_VERSION,
@@ -104,7 +107,6 @@ _ATTESTATION = (
 _PASS_NOTE = "Independently reviewed and passed."
 _PRINCIPAL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{2,127}")
 _IDENTITY_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._@+-]{2,127}")
-_DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 _SESSION_FIELDS = {
     "session_id_sha256",
     "fresh_w3c_session",
@@ -114,7 +116,6 @@ _SESSION_FIELDS = {
     "origin_cache_storage_postcondition_empty",
     "reduced_motion",
 }
-_ZERO_DIGEST = "sha256:" + ("0" * 64)
 _COORDINATE_DIGEST_FIELDS = {
     name for name in ACCESSIBILITY_COORDINATE_FIELDS if name.endswith("_sha256")
 }
@@ -172,7 +173,7 @@ def accessibility_reviewer_trust_anchor(
     return AccessibilityReviewerTrustAnchor(
         principal=principal,
         public_key=normalized,
-        fingerprint=_digest(key_bytes),
+        fingerprint=sha256_digest(key_bytes),
     )
 
 
@@ -229,7 +230,7 @@ def validate_signed_accessibility_owner_review_bytes(
         value=value,
         signed_review_sessions=sessions,
         probe_evidence_sha256=evidence_digests,
-        signature_sha256=_digest(signature_raw),
+        signature_sha256=sha256_digest(signature_raw),
         reviewer_key_fingerprint=anchor.fingerprint,
     )
 
@@ -261,9 +262,9 @@ def probe_evidence_bytes(
         "coordinates": dict(coordinates),
         "session": dict(session),
         "transcript": transcript,
-        "transcript_sha256": _digest(canonical_json_bytes(transcript)),
+        "transcript_sha256": sha256_digest(canonical_json_bytes(transcript)),
     }
-    value = {**body, "evidence_sha256": _digest(canonical_json_bytes(body))}
+    value = {**body, "evidence_sha256": sha256_digest(canonical_json_bytes(body))}
     _validate_probe_evidence(
         value,
         motion_mode=motion_mode,
@@ -334,7 +335,7 @@ def require_accessibility_review_coordinates(
             or "\n" in item
         ):
             raise WebShellAcceptanceError("Web Shell accessibility release coordinates are invalid")
-        if name in _COORDINATE_DIGEST_FIELDS and not _valid_nonzero_digest(item):
+        if name in _COORDINATE_DIGEST_FIELDS and not valid_digest(item, nonzero=True):
             raise WebShellAcceptanceError("Web Shell accessibility release coordinates are invalid")
     if any(value.get(name) != item for name, item in expected_constants.items()):
         raise WebShellAcceptanceError("Web Shell accessibility release coordinates are invalid")
@@ -469,14 +470,14 @@ def _validate_probe_evidence(
             type(check) is not dict
             or set(check) != {"outcome", "observation_sha256"}
             or check.get("outcome") != "pass"
-            or not _valid_nonzero_digest(check.get("observation_sha256"))
+            or not valid_digest(check.get("observation_sha256"), nonzero=True)
         ):
             raise WebShellAcceptanceError("Web Shell accessibility probe transcript did not pass")
-    expected_transcript_digest = _digest(canonical_json_bytes(transcript))
+    expected_transcript_digest = sha256_digest(canonical_json_bytes(transcript))
     if value.get("transcript_sha256") != expected_transcript_digest:
         raise WebShellAcceptanceError("Web Shell accessibility probe transcript digest changed")
     body = {name: item for name, item in value.items() if name != "evidence_sha256"}
-    expected_evidence_digest = _digest(canonical_json_bytes(body))
+    expected_evidence_digest = sha256_digest(canonical_json_bytes(body))
     if value.get("evidence_sha256") != expected_evidence_digest:
         raise WebShellAcceptanceError("Web Shell accessibility probe evidence digest changed")
 
@@ -485,7 +486,7 @@ def _validate_probe_session(value: object, *, expected_reduced: bool) -> None:
     if type(value) is not dict or set(value) != _SESSION_FIELDS:
         raise WebShellAcceptanceError("Web Shell accessibility probe session is invalid")
     if (
-        not _valid_nonzero_digest(value.get("session_id_sha256"))
+        not valid_digest(value.get("session_id_sha256"), nonzero=True)
         or value.get("reduced_motion") is not expected_reduced
         or any(
             value.get(name) is not True
@@ -624,18 +625,6 @@ def _ssh_string(value: bytes, offset: int) -> tuple[bytes, int]:
     if length > 1024 or end > len(value):
         raise WebShellAcceptanceError("Web Shell accessibility reviewer public key is invalid")
     return value[start:end], end
-
-
-def _valid_nonzero_digest(value: object) -> bool:
-    return (
-        type(value) is str
-        and value != _ZERO_DIGEST
-        and _DIGEST_PATTERN.fullmatch(value) is not None
-    )
-
-
-def _digest(raw: bytes) -> str:
-    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
 
 
 __all__ = (

@@ -10,7 +10,10 @@ from tools.web_shell.acceptance.phase_contracts import (
     AcceptanceContext,
     phase_evidence,
 )
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+    WebShellAcceptanceError,
+    valid_digest,
+)
 from tools.web_shell.accessibility.first_stable_review import matches_release_contract
 from tools.web_shell.runtime_harness.binding_requests import (
     PAIRING_REQUESTS,
@@ -45,8 +48,8 @@ def run(context: AcceptanceContext) -> Mapping[str, object]:
     webcrypto_unit_digest = require_webcrypto_unavailable_conformance(context)
     generation_unit_digest = require_same_origin_generation_conformance(context)
     if (
-        not _valid_digest(webcrypto_unit_digest)
-        or not _valid_digest(generation_unit_digest)
+        not valid_digest(webcrypto_unit_digest)
+        or not valid_digest(generation_unit_digest)
         or webcrypto_unit_digest == generation_unit_digest
     ):
         raise WebShellAcceptanceError("reattachment source-unit conformance digest was invalid")
@@ -194,7 +197,7 @@ def _require_renewed(browser: BrowserPhase, launch: TrustedLaunch, before: str |
     require_scrubbed_url(browser, origin=launch.origin)
     require_requests(browser, RENEWAL_REQUESTS)
     after = browser.require_storage_postcondition(record_required=True)
-    if not _valid_digest(before) or after.binding_digest != before:
+    if not valid_digest(before) or after.binding_digest != before:
         raise WebShellAcceptanceError("installed browser binding changed during renewal")
 
 
@@ -208,15 +211,6 @@ def _visited_origin(
         yield product.launch
     finally:
         browser.clear_origin_storage()
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        type(value) is str
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(character in "0123456789abcdef" for character in value[7:])
-    )
 
 
 __all__ = ("run",)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Mapping, Sequence
 
@@ -11,6 +10,8 @@ from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     CHROME_HISTORY_CONTROL,
     ROW_IDS,
     WebShellAcceptanceError,
+    sha256_digest,
+    valid_digest,
 )
 from tools.web_shell.accessibility.first_stable_review import SCOPE_DIGEST
 
@@ -92,7 +93,7 @@ def phase_evidence(
             kind = "boolean"
         elif type(value) is int and 0 <= value <= (2**63) - 1:
             kind = "count"
-        elif _valid_digest(value):
+        elif valid_digest(value):
             kind = "digest"
         else:
             raise WebShellAcceptanceError("Web Shell phase observation value is invalid")
@@ -237,7 +238,7 @@ def _validate_chrome_history(session: object, observations: list[object]) -> Non
         or not re.fullmatch(r"[a-f0-9]{40}", session["core_source_commit"])
         or session["reduced_motion"] is not False
         or any(session[key] is not True for key in _CHROME_TRUE)
-        or not all(_valid_digest(session[key]) for key in _CHROME_DIGESTS)
+        or not all(valid_digest(session[key]) for key in _CHROME_DIGESTS)
         or session["browser_context_id_sha256"] == session["target_id_sha256"]
     ):
         raise WebShellAcceptanceError("Google Chrome control or custody is invalid")
@@ -303,7 +304,7 @@ def browser_session_summary_from_records(
         raise WebShellAcceptanceError("Web Shell motion session coverage is incomplete")
     return {
         **({"chrome": dict(chrome)} if chrome is not None else {}),
-        "webdriver_session_set_sha256": _digest(canonical_json_bytes(identifiers)),
+        "webdriver_session_set_sha256": sha256_digest(canonical_json_bytes(identifiers)),
         "session_count": len(sessions),
         "all_sessions_fresh": all(session["fresh_w3c_session"] is True for session in sessions),
         "all_origin_storage_preflight_empty": all(
@@ -347,7 +348,7 @@ def _validate_observations(phase_id: object, observations: list[object]) -> None
         valid = (
             (kind == "boolean" and type(observed) is bool)
             or (kind == "count" and type(observed) is int and 0 <= observed <= (2**63) - 1)
-            or (kind == "digest" and _valid_digest(observed))
+            or (kind == "digest" and valid_digest(observed))
         )
         if not valid:
             raise WebShellAcceptanceError("Web Shell phase observation value is invalid")
@@ -359,7 +360,7 @@ def _validate_sessions(phase_id: object, sessions: list[object]) -> None:
         if type(session) is not dict or set(session) != _SESSION_FIELDS:
             raise WebShellAcceptanceError("Web Shell WebDriver session evidence is invalid")
         identifier = session.get("session_id_sha256")
-        if not _valid_digest(identifier) or any(
+        if not valid_digest(identifier) or any(
             session.get(name) is not True
             for name in _SESSION_FIELDS - {"session_id_sha256", "reduced_motion"}
         ):
@@ -391,7 +392,7 @@ def _validate_signed_review_sessions(phase_id: object, sessions: list[object]) -
             raise WebShellAcceptanceError("Web Shell signed review session is invalid")
         identifier = session.get("session_id_sha256")
         if (
-            not _valid_digest(identifier)
+            not valid_digest(identifier)
             or session.get("evidence_tier") != _SIGNED_REVIEW_EVIDENCE_TIER
             or any(
                 session.get(name) is not True
@@ -404,19 +405,6 @@ def _validate_signed_review_sessions(phase_id: object, sessions: list[object]) -
         modes.append(session["reduced_motion"])
     if len(set(identifiers)) != 2 or modes != [False, True]:
         raise WebShellAcceptanceError("Web Shell signed review motion coverage is invalid")
-
-
-def _valid_digest(value: object) -> bool:
-    return (
-        type(value) is str
-        and len(value) == 71
-        and value.startswith("sha256:")
-        and all(character in "0123456789abcdef" for character in value[7:])
-    )
-
-
-def _digest(raw: bytes) -> str:
-    return f"sha256:{hashlib.sha256(raw).hexdigest()}"
 
 
 __all__ = (
