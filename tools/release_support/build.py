@@ -172,7 +172,7 @@ def _build_artifacts(
 def _validate_artifact_output(
     artifacts: ReleaseArtifacts,
     *,
-    source_payloads: Mapping[str, bytes],
+    source_payloads: Mapping[str, bytes] | None,
 ) -> None:
     validate_wheel(artifacts.wheel, source_payloads=source_payloads)
     validate_sdist(artifacts.sdist, source_payloads=source_payloads)

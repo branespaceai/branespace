@@ -11,6 +11,7 @@ import tempfile
 import time
 import venv
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from urllib import error as urllib_error
 from urllib import request as urllib_request
@@ -20,14 +21,10 @@ from tools.release_dependency_install import (
     qualified_server_smoke_environment,
 )
 from tools.release_foundation.trusted_tools import sanitized_release_environment
-from tools.release_support.archives import (
-    release_source_payloads_from_git,
-    validate_checksums,
-    validate_sdist,
-    validate_wheel,
-)
+from tools.release_support.archives import release_source_payloads_from_git
 from tools.release_support.build import (
     _qualified_output_directory,
+    _validate_artifact_output,
     build_regression_artifacts,
     run_command,
 )
@@ -64,7 +61,7 @@ def smoke_fresh_install(
     if not dependency_wheelhouse.is_absolute():
         raise ReleaseValidationError("dependency wheelhouse must be absolute")
     source_payloads = release_source_payloads_from_git(runtime_pin)
-    _validate_smoke_artifacts(artifacts, source_payloads=source_payloads)
+    _validate_artifact_output(artifacts, source_payloads=source_payloads)
     with qualified_dev_environment(dependency_wheelhouse) as qualified:
         qualified.require_current()
         with tempfile.TemporaryDirectory(prefix="branespace-qualified-release-smoke-") as temporary:
@@ -86,13 +83,10 @@ def smoke_fresh_install(
                 if python != expected_python:
                     raise ReleaseValidationError("offline installer returned a foreign Python")
                 qualified.require_current()
-                _exercise_qualified_install(
-                    python=python,
-                    root=smoke_root,
-                    environment=qualified.environment,
-                )
+                _check_installed_core(python, smoke_root, qualified.environment)
+                _check_installed_server(python, smoke_root, qualified.environment)
                 qualified.require_current()
-        _validate_smoke_artifacts(artifacts, source_payloads=source_payloads)
+        _validate_artifact_output(artifacts, source_payloads=source_payloads)
     validate_release_inputs(runtime_pin=runtime_pin, build_profile=build_profile)
 
 
@@ -129,26 +123,14 @@ def _create_without_pip_environment(
         raise ReleaseValidationError("qualified base Python changed during venv creation")
 
 
-def _exercise_qualified_install(
-    *,
-    python: Path,
-    root: Path,
-    environment: Mapping[str, str],
-) -> None:
-    branespace = python.parent / "branespace"
-    run_command(
-        (str(python), "-B", "-m", "pip", "check"),
-        cwd=root,
-        environment=environment,
-    )
-    version_output = run_command(
-        (str(branespace), "--version"),
-        cwd=root,
-        environment=environment,
-    ).strip()
+def _check_installed_core(python: Path, root: Path, environment: Mapping[str, str]) -> None:
+    run = partial(run_command, cwd=root, environment=environment)
+    branespace = str(python.parent / "branespace")
+    run((str(python), "-B", "-m", "pip", "check"))
+    version_output = run((branespace, "--version")).strip()
     if version_output != f"branespace {CORE_VERSION}":
         raise ReleaseValidationError(f"unexpected CLI version output: {version_output!r}")
-    import_output = run_command(
+    import_output = run(
         (
             str(python),
             "-B",
@@ -156,46 +138,25 @@ def _exercise_qualified_install(
             "import importlib.metadata, pathlib, branespace; "
             "print(importlib.metadata.version('branespace')); "
             "print(pathlib.Path(branespace.__file__).resolve())",
-        ),
-        cwd=root,
-        environment=environment,
+        )
     ).splitlines()
     if len(import_output) != 2 or import_output[0] != CORE_VERSION:
         raise ReleaseValidationError(f"unexpected installed metadata: {import_output}")
     if python.parent.parent.resolve() not in Path(import_output[1]).parents:
         raise ReleaseValidationError("fresh smoke imported Branespace outside its venv")
-    home = root / "node-home"
-    run_command(
-        (str(branespace), "init", "--home", str(home)),
-        cwd=root,
-        environment=environment,
-    )
-    run_command(
-        (str(branespace), "doctor", "--home", str(home)),
-        cwd=root,
-        environment=environment,
-    )
-    run_command(
-        (str(branespace), "serve", "--help"),
-        cwd=root,
-        environment=environment,
-    )
+    for action in ("init", "doctor"):
+        run((branespace, action, "--home", str(root / "node-home")))
+
+
+def _check_installed_server(python: Path, root: Path, environment: Mapping[str, str]) -> None:
+    branespace = python.parent / "branespace"
+    run_command((str(branespace), "serve", "--help"), cwd=root, environment=environment)
     _smoke_installed_server(
         branespace=branespace,
-        home=home,
+        home=root / "node-home",
         cwd=root,
         environment=environment,
     )
-
-
-def _validate_smoke_artifacts(
-    artifacts: ReleaseArtifacts,
-    *,
-    source_payloads: Mapping[str, bytes],
-) -> None:
-    validate_wheel(artifacts.wheel, source_payloads=source_payloads)
-    validate_sdist(artifacts.sdist, source_payloads=source_payloads)
-    validate_checksums(artifacts)
 
 
 def smoke_regression_install(
@@ -203,104 +164,24 @@ def smoke_regression_install(
     *,
     source_payloads: Mapping[str, bytes] | None = None,
 ) -> None:
-    validate_wheel(artifacts.wheel, source_payloads=source_payloads)
-    validate_sdist(artifacts.sdist, source_payloads=source_payloads)
-    validate_checksums(artifacts)
+    _validate_artifact_output(artifacts, source_payloads=source_payloads)
     with tempfile.TemporaryDirectory(prefix="branespace-release-smoke-") as temporary:
-        smoke_root = Path(temporary)
-        environment = smoke_root / "venv"
-        venv.EnvBuilder(with_pip=True, clear=False).create(environment)
-        python = environment / "bin/python"
-        branespace = environment / "bin/branespace"
-        clean_environment = sanitized_release_environment()
-        run_command(
-            (
-                str(python),
-                "-B",
-                "-m",
-                "pip",
-                "install",
-                "--disable-pip-version-check",
-                "--no-deps",
-                str(artifacts.wheel),
-            ),
-            cwd=smoke_root,
-            environment=clean_environment,
+        root = Path(temporary)
+        venv_root = root / "venv"
+        venv.EnvBuilder(with_pip=True, clear=False).create(venv_root)
+        python = venv_root / "bin/python"
+        environment = sanitized_release_environment()
+        run = partial(run_command, cwd=root, environment=environment)
+        pip = (str(python), "-B", "-m", "pip")
+        install = (*pip, "install", "--disable-pip-version-check")
+        run((*install, "--no-deps", str(artifacts.wheel)))
+        # Check dependency-free Core before adding the optional server stack.
+        _check_installed_core(python, root, environment)
+        run(
+            (*install, "--no-cache-dir", "--no-deps", "--only-binary=:all:", "-r", str(SERVER_LOCK))
         )
-        # Exercise the dependency-free Core installation before adding the
-        # optional HTTP server stack.
-        run_command(
-            (str(python), "-B", "-m", "pip", "check"),
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
-        version_output = run_command(
-            (str(branespace), "--version"),
-            cwd=smoke_root,
-            environment=clean_environment,
-        ).strip()
-        if version_output != f"branespace {CORE_VERSION}":
-            raise ReleaseValidationError(f"unexpected CLI version output: {version_output!r}")
-        import_output = run_command(
-            (
-                str(python),
-                "-B",
-                "-c",
-                "import importlib.metadata, pathlib, branespace; "
-                "print(importlib.metadata.version('branespace')); "
-                "print(pathlib.Path(branespace.__file__).resolve())",
-            ),
-            cwd=smoke_root,
-            environment=clean_environment,
-        ).splitlines()
-        if len(import_output) != 2 or import_output[0] != CORE_VERSION:
-            raise ReleaseValidationError(f"unexpected installed metadata: {import_output}")
-        if environment.resolve() not in Path(import_output[1]).parents:
-            raise ReleaseValidationError("fresh smoke imported Branespace outside its venv")
-        home = smoke_root / "node-home"
-        run_command(
-            (str(branespace), "init", "--home", str(home)),
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
-        run_command(
-            (str(branespace), "doctor", "--home", str(home)),
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
-        run_command(
-            (
-                str(python),
-                "-B",
-                "-m",
-                "pip",
-                "install",
-                "--disable-pip-version-check",
-                "--no-cache-dir",
-                "--no-deps",
-                "--only-binary=:all:",
-                "-r",
-                str(SERVER_LOCK),
-            ),
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
-        run_command(
-            (str(python), "-B", "-m", "pip", "check"),
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
-        run_command(
-            (str(branespace), "serve", "--help"),
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
-        _smoke_installed_server(
-            branespace=branespace,
-            home=home,
-            cwd=smoke_root,
-            environment=clean_environment,
-        )
+        run((*pip, "check"))
+        _check_installed_server(python, root, environment)
 
 
 def _smoke_installed_server(

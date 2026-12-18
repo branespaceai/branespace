@@ -760,11 +760,12 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
                 "release_source_payloads_from_git",
                 return_value={"branespace/__init__.py": b"exact"},
             ),
-            patch.object(smoke, "_validate_smoke_artifacts") as validate_artifacts,
+            patch.object(smoke, "_validate_artifact_output") as validate_artifacts,
             patch.object(smoke, "qualified_dev_environment") as release_environment,
             patch.object(smoke, "_create_without_pip_environment") as create_environment,
             patch.object(smoke, "qualified_server_smoke_environment") as install,
-            patch.object(smoke, "_exercise_qualified_install") as exercise,
+            patch.object(smoke, "_check_installed_core") as core,
+            patch.object(smoke, "_check_installed_server") as server,
         ):
             release_environment.return_value.__enter__.return_value = qualified
             install.return_value.__enter__.side_effect = lambda: install.call_args.kwargs["python"]
@@ -785,7 +786,10 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
             artifact_directory=artifacts.directory,
             python=created / "bin/python",
         )
-        self.assertEqual(exercise.call_args.kwargs["python"], created / "bin/python")
+        for check in (core, server):
+            check.assert_called_once_with(
+                created / "bin/python", created.parent, qualified.environment
+            )
 
     def test_qualified_smoke_creates_a_without_pip_private_environment(self) -> None:
         qualified = Mock(
