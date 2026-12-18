@@ -19,6 +19,11 @@ from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tests.unit.release.web_shell_browser.webdriver_http_fixture import (
+    json_response,
+    patch_http_exchange,
+    scripted_http_exchanges,
+)
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell_browser_support import protocol, runtime
 from tools.web_shell_browser_support import web_shell_browser as browser
@@ -56,14 +61,6 @@ def _coordinates(**changes: object) -> browser.SafariRuntimeCoordinates:
     }
     values.update(changes)
     return browser.SafariRuntimeCoordinates(**values)
-
-
-def _exchange(value: object, *, status: int = 200) -> protocol._HttpExchange:
-    return protocol._HttpExchange(
-        status=status,
-        content_type="application/json",
-        body=json.dumps({"value": value}, separators=(",", ":")).encode(),
-    )
 
 
 class _FakeProcess:
@@ -236,57 +233,56 @@ class SafariRuntimeCoordinateTests(unittest.TestCase):
         version.assert_not_called()
 
 
+def _session_client(version: str = "26.0") -> browser.WebDriverClient:
+    client = browser.WebDriverClient(port=4444, expected_safari_version=version)
+    client._session_id = "session-1"
+    return client
+
+
 class WebDriverProtocolTests(unittest.TestCase):
     def test_window_size_uses_the_session_rectangle_and_validates_geometry(self) -> None:
-        client = browser.WebDriverClient(port=4444, expected_safari_version="27.0.1")
-        client._session_id = "session-1"
-        with patch.object(protocol, "_run_http_exchange") as exchange:
+        client = _session_client("27.0.1")
+        with patch_http_exchange() as exchange:
             for value in (True, -1, 0, 2**31):
                 with self.subTest(value=value), self.assertRaises(browser.WebShellBrowserError):
                     client.set_window_size(width=value, height=900)
             exchange.assert_not_called()
-            exchange.return_value = _exchange({"x": -2, "y": 0, "width": 1200, "height": 800})
+            exchange.return_value = json_response({"x": -2, "y": 0, "width": 1200, "height": 800})
             client.set_window_size(width=1440, height=900)
             self.assertEqual(exchange.call_args.kwargs["method"], "POST")
             self.assertEqual(exchange.call_args.kwargs["path"], "/session/session-1/window/rect")
             self.assertEqual(
                 json.loads(exchange.call_args.kwargs["body"]), {"width": 1440, "height": 900}
             )
-            exchange.return_value = _exchange({"x": 0, "y": 0, "width": True, "height": 900})
+            exchange.return_value = json_response({"x": 0, "y": 0, "width": True, "height": 900})
             with self.assertRaisesRegex(browser.WebShellBrowserError, "rectangle"):
                 client.set_window_size(width=1440, height=900)
 
     def test_session_navigation_query_click_script_and_delete_are_exact(self) -> None:
-        responses = iter(
+        exchanges = (
+            ("GET", "/status", {"ready": True}),
             (
-                _exchange({"ready": True}),
-                _exchange(
-                    {
-                        "sessionId": "session-1",
-                        "capabilities": {
-                            "browserName": "Safari",
-                            "browserVersion": "27.0.1",
-                            "platformName": "macOS",
-                            "safari:platformBuildVersion": "26A434",
-                            "safari:platformVersion": "27.0.1",
-                        },
-                    }
-                ),
-                _exchange(None),
-                _exchange(None),
-                _exchange({protocol.ELEMENT_KEY: "element-1"}),
-                _exchange(None),
-                _exchange({"observed": True}),
-                _exchange(None),
-            )
+                "POST",
+                "/session",
+                {
+                    "sessionId": "session-1",
+                    "capabilities": {
+                        "browserName": "Safari",
+                        "browserVersion": "27.0.1",
+                        "platformName": "macOS",
+                        "safari:platformBuildVersion": "26A434",
+                        "safari:platformVersion": "27.0.1",
+                    },
+                },
+            ),
+            ("POST", "/session/session-1/timeouts", None),
+            ("POST", "/session/session-1/url", None),
+            ("POST", "/session/session-1/element", {protocol.ELEMENT_KEY: "element-1"}),
+            ("POST", "/session/session-1/element/element-1/click", None),
+            ("POST", "/session/session-1/execute/sync", {"observed": True}),
+            ("DELETE", "/session/session-1", None),
         )
-        requests: list[dict[str, object]] = []
-
-        def exchange(**kwargs: object) -> protocol._HttpExchange:
-            requests.append(kwargs)
-            return next(responses)
-
-        with patch.object(protocol, "_run_http_exchange", side_effect=exchange):
+        with scripted_http_exchanges(exchanges) as exchange:
             client = browser.WebDriverClient(
                 port=4444,
                 expected_safari_version="27.0.1",
@@ -315,18 +311,10 @@ class WebDriverProtocolTests(unittest.TestCase):
             client.close_session()
             self.assertEqual(session.session_id_sha256, expected_identity)
 
+        requests = [item.kwargs for item in exchange.call_args_list]
         self.assertEqual(
             [(value["method"], value["path"]) for value in requests],
-            [
-                ("GET", "/status"),
-                ("POST", "/session"),
-                ("POST", "/session/session-1/timeouts"),
-                ("POST", "/session/session-1/url"),
-                ("POST", "/session/session-1/element"),
-                ("POST", "/session/session-1/element/element-1/click"),
-                ("POST", "/session/session-1/execute/sync"),
-                ("DELETE", "/session/session-1"),
-            ],
+            [(method, path) for method, path, _response in exchanges],
         )
         timeout_payload = json.loads(requests[2]["body"])
         self.assertEqual(timeout_payload, {"implicit": 0, "pageLoad": 2000, "script": 2000})
@@ -336,11 +324,7 @@ class WebDriverProtocolTests(unittest.TestCase):
         )
 
     def test_navigation_is_numeric_loopback_only_and_never_echoes_input(self) -> None:
-        client = browser.WebDriverClient(
-            port=4444,
-            expected_safari_version="26.0",
-        )
-        client._session_id = "session-1"
+        client = _session_client()
         for url in (
             "https://127.0.0.1:4444/",
             "http://localhost:4444/",
@@ -355,7 +339,7 @@ class WebDriverProtocolTests(unittest.TestCase):
             self.assertNotIn("private", str(failure.exception))
 
     def test_http_error_body_yields_only_allowlisted_w3c_code(self) -> None:
-        response = _exchange(
+        response = json_response(
             {
                 "error": "no such element",
                 "message": "private response body",
@@ -363,12 +347,8 @@ class WebDriverProtocolTests(unittest.TestCase):
             },
             status=404,
         )
-        with patch.object(protocol, "_run_http_exchange", return_value=response):
-            client = browser.WebDriverClient(
-                port=4444,
-                expected_safari_version="26.0",
-            )
-            client._session_id = "session-1"
+        with patch_http_exchange(return_value=response):
+            client = _session_client()
             with self.assertRaises(browser.WebDriverProtocolError) as failure:
                 client.find_css("#private-selector")
         self.assertEqual(failure.exception.error_code, "no such element")
@@ -379,16 +359,10 @@ class WebDriverProtocolTests(unittest.TestCase):
         self.assertNotIn("private", str(failure.exception))
 
     def test_ambiguous_effect_timeout_poison_session_without_retry(self) -> None:
-        client = browser.WebDriverClient(
-            port=4444,
-            expected_safari_version="26.0",
-        )
-        client._session_id = "session-1"
+        client = _session_client()
         with (
-            patch.object(
-                protocol,
-                "_run_http_exchange",
-                side_effect=browser.WebShellBrowserError("private transport detail"),
+            patch_http_exchange(
+                side_effect=browser.WebShellBrowserError("private transport detail")
             ) as exchange,
             self.assertRaises(browser.WebShellBrowserError) as failure,
         ):
@@ -403,10 +377,8 @@ class WebDriverProtocolTests(unittest.TestCase):
             port=4444,
             expected_safari_version="26.0",
         )
-        with patch.object(
-            protocol,
-            "_run_http_exchange",
-            return_value=_exchange({"sessionId": "private/invalid", "capabilities": {}}),
+        with patch_http_exchange(
+            return_value=json_response({"sessionId": "private/invalid", "capabilities": {}})
         ) as exchange:
             with self.assertRaises(browser.WebShellBrowserError) as failure:
                 client.create_session()
@@ -429,12 +401,10 @@ class WebDriverProtocolTests(unittest.TestCase):
         ):
             with self.subTest(mismatch=mismatch):
                 client = browser.WebDriverClient(port=4444, expected_safari_version="27.0.1")
-                response = _exchange(
+                response = json_response(
                     {"sessionId": "session-1", "capabilities": selected | mismatch}
                 )
-                with patch.object(
-                    protocol, "_run_http_exchange", return_value=response
-                ) as exchange:
+                with patch_http_exchange(return_value=response) as exchange:
                     with self.assertRaisesRegex(browser.WebShellBrowserError, "do not match"):
                         client.create_session()
                     with self.assertRaisesRegex(browser.WebShellBrowserError, "unusable"):
@@ -451,11 +421,7 @@ class WebDriverProtocolTests(unittest.TestCase):
             )
 
     def test_element_handle_is_session_bound(self) -> None:
-        client = browser.WebDriverClient(
-            port=4444,
-            expected_safari_version="26.0",
-        )
-        client._session_id = "session-1"
+        client = _session_client()
         client._session_generation = 2
         stale = browser.WebDriverElement("element-private", 1)
         with self.assertRaisesRegex(browser.WebShellBrowserError, "active session") as failure:
@@ -536,14 +502,9 @@ class WebDriverProtocolTests(unittest.TestCase):
                 maximum_response_bytes=1024,
             )
 
-        client = browser.WebDriverClient(port=4444, expected_safari_version="26.0")
-        client._session_id = "session-1"
+        client = _session_client()
         with (
-            patch.object(
-                protocol,
-                "_run_http_exchange",
-                side_effect=browser.WebShellBrowserError(unknown),
-            ) as exchange,
+            patch_http_exchange(side_effect=browser.WebShellBrowserError(unknown)) as exchange,
             self.assertRaisesRegex(browser.WebShellBrowserError, "outcome is unknown"),
         ):
             client.navigate("http://127.0.0.1:8766/")
@@ -635,31 +596,25 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
             observed["home_mode"] = stat.S_IMODE((workspace / "home").stat().st_mode)
             return process
 
-        responses = iter(
-            (
-                _exchange({"ready": True}),
-                _exchange(
-                    {
-                        "sessionId": "session-1",
-                        "capabilities": {
-                            "browserName": "safari",
-                            "browserVersion": "26.0",
-                            "platformName": "mac",
-                        },
-                    }
-                ),
-                _exchange(None),
-                _exchange(None),
-            )
+        responses = (
+            {"ready": True},
+            {
+                "sessionId": "session-1",
+                "capabilities": {
+                    "browserName": "safari",
+                    "browserVersion": "26.0",
+                    "platformName": "mac",
+                },
+            },
+            None,
+            None,
         )
         with (
             patch.object(
                 browser, "capture_safari_runtime_coordinates", return_value=coordinates
             ) as capture,
             patch.object(browser, "start_detached_process", side_effect=start),
-            patch.object(
-                protocol, "_run_http_exchange", side_effect=lambda **_kwargs: next(responses)
-            ),
+            patch_http_exchange(side_effect=map(json_response, responses)),
             patch.object(browser, "process_has_exited", return_value=False),
             group.patched(),
             patch.dict(os.environ, {"OPENAI_API_KEY": "private-ambient-secret"}),
@@ -694,7 +649,7 @@ class SafariWebDriverLifecycleTests(unittest.TestCase):
                 browser, "capture_safari_runtime_coordinates", side_effect=(before, after)
             ),
             patch.object(browser, "start_detached_process", return_value=process),
-            patch.object(protocol, "_run_http_exchange", return_value=_exchange({"ready": True})),
+            patch_http_exchange(return_value=json_response({"ready": True})),
             patch.object(browser, "process_has_exited", return_value=False),
             group.patched(),
         ):

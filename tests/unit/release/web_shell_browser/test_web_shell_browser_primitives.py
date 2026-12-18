@@ -3,18 +3,14 @@ from __future__ import annotations
 import base64
 import json
 import unittest
-from unittest.mock import patch
 
+from tests.unit.release.web_shell_browser.webdriver_http_fixture import (
+    json_response,
+    patch_http_exchange,
+    scripted_http_exchanges,
+)
 from tools.web_shell_browser_support import protocol, runtime
 from tools.web_shell_browser_support import web_shell_browser as browser
-
-
-def _exchange(value: object, *, status: int = 200) -> protocol._HttpExchange:
-    return protocol._HttpExchange(
-        status=status,
-        content_type="application/json",
-        body=json.dumps({"value": value}, separators=(",", ":")).encode(),
-    )
 
 
 def _client() -> browser.WebDriverClient:
@@ -34,37 +30,35 @@ def _element(identifier: str = "element-1") -> browser.WebDriverElement:
 
 class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
     def test_primitives_use_only_their_exact_w3c_routes_and_payloads(self) -> None:
-        responses = iter(
+        exchanges = (
+            ("GET", "/session/session-1/url", "http://127.0.0.1:8766/#private-fragment"),
+            ("POST", "/session/session-1/refresh", None),
             (
-                _exchange("http://127.0.0.1:8766/#private-fragment"),
-                _exchange(None),
-                _exchange(
-                    [
-                        {protocol.ELEMENT_KEY: "element-1"},
-                        {protocol.ELEMENT_KEY: "element-2"},
-                    ]
-                ),
-                _exchange("Visible\ntext"),
-                _exchange("dialog"),
-                _exchange(None),
-                _exchange({"checked": True}),
-                _exchange({protocol.ELEMENT_KEY: "element-2"}),
-                _exchange(None),
-                _exchange(None),
-                _exchange({"done": True}),
-                _exchange("Prompt text"),
-                _exchange(None),
-                _exchange(None),
-                _exchange(None),
-            )
+                "POST",
+                "/session/session-1/elements",
+                [
+                    {protocol.ELEMENT_KEY: "element-1"},
+                    {protocol.ELEMENT_KEY: "element-2"},
+                ],
+            ),
+            ("GET", "/session/session-1/element/element-1/text", "Visible\ntext"),
+            ("GET", "/session/session-1/element/element-1/attribute/aria-label", "dialog"),
+            ("GET", "/session/session-1/element/element-1/attribute/data-missing", None),
+            (
+                "GET",
+                "/session/session-1/element/element-1/property/privateState",
+                {"checked": True},
+            ),
+            ("GET", "/session/session-1/element/active", {protocol.ELEMENT_KEY: "element-2"}),
+            ("POST", "/session/session-1/element/element-1/value", None),
+            ("POST", "/session/session-1/actions", None),
+            ("POST", "/session/session-1/execute/async", {"done": True}),
+            ("GET", "/session/session-1/alert/text", "Prompt text"),
+            ("POST", "/session/session-1/alert/text", None),
+            ("POST", "/session/session-1/alert/accept", None),
+            ("POST", "/session/session-1/alert/dismiss", None),
         )
-        requests: list[dict[str, object]] = []
-
-        def exchange(**kwargs: object) -> protocol._HttpExchange:
-            requests.append(kwargs)
-            return next(responses)
-
-        with patch.object(protocol, "_run_http_exchange", side_effect=exchange):
+        with scripted_http_exchanges(exchanges) as exchange:
             client = _client()
             self.assertEqual(
                 client.current_url(),
@@ -101,25 +95,10 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
             client.accept_alert()
             client.dismiss_alert()
 
+        requests = [item.kwargs for item in exchange.call_args_list]
         self.assertEqual(
             [(request["method"], request["path"]) for request in requests],
-            [
-                ("GET", "/session/session-1/url"),
-                ("POST", "/session/session-1/refresh"),
-                ("POST", "/session/session-1/elements"),
-                ("GET", "/session/session-1/element/element-1/text"),
-                ("GET", "/session/session-1/element/element-1/attribute/aria-label"),
-                ("GET", "/session/session-1/element/element-1/attribute/data-missing"),
-                ("GET", "/session/session-1/element/element-1/property/privateState"),
-                ("GET", "/session/session-1/element/active"),
-                ("POST", "/session/session-1/element/element-1/value"),
-                ("POST", "/session/session-1/actions"),
-                ("POST", "/session/session-1/execute/async"),
-                ("GET", "/session/session-1/alert/text"),
-                ("POST", "/session/session-1/alert/text"),
-                ("POST", "/session/session-1/alert/accept"),
-                ("POST", "/session/session-1/alert/dismiss"),
-            ],
+            [(method, path) for method, path, _response in exchanges],
         )
         self.assertEqual(json.loads(requests[1]["body"]), {})
         self.assertEqual(
@@ -163,11 +142,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
 
     def test_read_responses_are_bounded_well_formed_and_secret_safe(self) -> None:
         client = _client()
-        with patch.object(
-            protocol,
-            "_run_http_exchange",
-            return_value=_exchange("about:blank"),
-        ):
+        with patch_http_exchange(return_value=json_response("about:blank")):
             self.assertEqual(client.current_url(), "about:blank")
 
         cases = (
@@ -206,7 +181,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
             with self.subTest(label=label):
                 client = _client()
                 with (
-                    patch.object(protocol, "_run_http_exchange", return_value=_exchange(response)),
+                    patch_http_exchange(return_value=json_response(response)),
                     self.assertRaises(browser.WebShellBrowserError) as failure,
                 ):
                     invoke(client)
@@ -216,7 +191,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
         client = _client()
         oversized = [{protocol.ELEMENT_KEY: "element-1"}] * 4097
         with (
-            patch.object(protocol, "_run_http_exchange", return_value=_exchange(oversized)),
+            patch_http_exchange(return_value=json_response(oversized)),
             self.assertRaisesRegex(browser.WebShellBrowserError, "malformed"),
         ):
             client.find_css_all(".item")
@@ -224,11 +199,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
 
         client = _client()
         with (
-            patch.object(
-                protocol,
-                "_run_http_exchange",
-                return_value=_exchange("x" * (512 * 1024 + 1)),
-            ),
+            patch_http_exchange(return_value=json_response("x" * (512 * 1024 + 1))),
             self.assertRaisesRegex(browser.WebShellBrowserError, "malformed"),
         ):
             client.element_text(_element())
@@ -239,18 +210,14 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
         response = {
             "nested": [{protocol.ELEMENT_KEY: "private-element-identifier"}],
         }
-        with patch.object(
-            protocol,
-            "_run_http_exchange",
-            return_value=_exchange(response),
-        ):
+        with patch_http_exchange(return_value=json_response(response)):
             value = client.execute_script("return document.activeElement")
         self.assertIsInstance(value, dict)
         remote_element = value["nested"][0]  # type: ignore[index]
         self.assertIsInstance(remote_element, browser.WebDriverElement)
         self.assertNotIn("private-element-identifier", repr(remote_element))
 
-        with patch.object(protocol, "_run_http_exchange", return_value=_exchange(None)):
+        with patch_http_exchange(return_value=json_response(None)):
             client.click(remote_element)
 
     def test_invalid_names_keys_and_payloads_never_reach_transport(self) -> None:
@@ -270,7 +237,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
                 modifiers=(browser.WebDriverKey.SHIFT, browser.WebDriverKey.SHIFT),
             ),
         )
-        with patch.object(protocol, "_run_http_exchange") as exchange:
+        with patch_http_exchange() as exchange:
             for invoke in invalid_calls:
                 with (
                     self.subTest(invoke=invoke),
@@ -297,10 +264,8 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
         for label, invoke in invocations:
             with self.subTest(label=label):
                 client = _client()
-                with patch.object(
-                    protocol,
-                    "_run_http_exchange",
-                    side_effect=browser.WebShellBrowserError("private transport detail"),
+                with patch_http_exchange(
+                    side_effect=browser.WebShellBrowserError("private transport detail")
                 ) as exchange:
                     with self.assertRaises(browser.WebShellBrowserError) as failure:
                         invoke(client)
@@ -310,13 +275,13 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
                 self.assertEqual(exchange.call_count, 1)
 
     def test_effect_protocol_and_malformed_success_outcomes_poison(self) -> None:
-        protocol_failure = _exchange(
+        protocol_failure = json_response(
             {"error": "no such alert", "message": "private body"},
             status=404,
         )
         client = _client()
         with (
-            patch.object(protocol, "_run_http_exchange", return_value=protocol_failure),
+            patch_http_exchange(return_value=protocol_failure),
             self.assertRaises(browser.WebDriverProtocolError) as failure,
         ):
             client.accept_alert()
@@ -326,10 +291,8 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
 
         client = _client()
         with (
-            patch.object(
-                protocol,
-                "_run_http_exchange",
-                return_value=_exchange({protocol.ELEMENT_KEY: "private/invalid"}),
+            patch_http_exchange(
+                return_value=json_response({protocol.ELEMENT_KEY: "private/invalid"})
             ),
             self.assertRaises(browser.WebShellBrowserError) as failure,
         ):
@@ -339,11 +302,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
 
         client = _client()
         with (
-            patch.object(
-                protocol,
-                "_run_http_exchange",
-                return_value=_exchange({"private": "non-null"}),
-            ),
+            patch_http_exchange(return_value=json_response({"private": "non-null"})),
             self.assertRaises(browser.WebShellBrowserError) as failure,
         ):
             client.refresh()
@@ -352,7 +311,7 @@ class WebDriverFixedMatrixPrimitiveTests(unittest.TestCase):
 
     def test_async_script_deadline_and_payload_validation_happen_before_effect(self) -> None:
         client = _client()
-        with patch.object(protocol, "_run_http_exchange") as exchange:
+        with patch_http_exchange() as exchange:
             with self.assertRaises(browser.WebShellBrowserError):
                 client.execute_async_script(
                     "return arguments[arguments.length - 1]()",
