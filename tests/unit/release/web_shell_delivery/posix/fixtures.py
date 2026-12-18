@@ -15,8 +15,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.desktop import bundles
-from tests.unit.release.web_shell_distribution.web_shell_fixtures import support_profile
-from tools.web_shell.distribution import desktop_app
 
 _ALLOWLISTED_STDERR_MARKERS = (
     "RuntimeError",
@@ -146,6 +144,8 @@ def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1", *
         },
     }
     if bounded:
+        from tests.unit.release.web_shell_distribution.web_shell_fixtures import support_profile
+
         profile = support_profile()
         profile["architecture"] = architecture
         profile["operating_system"]["versions"] = {"minimum": "27.0", "maximum_exclusive": "28.0"}
@@ -245,17 +245,6 @@ def native_resume_fixture(root_path, real_python):
     Core/Shell readiness remain real. No OS-manager activation is claimed here.
     It is never included in an application or called by an installer.
     """
-    import base64
-    import sys
-    from pathlib import Path
-    from unittest.mock import Mock, patch
-
-    from branespace.app.runtime.custody import native_resume
-    from branespace.app.runtime.desktop import runner, systemd
-    from branespace.app.runtime.desktop.selection import ServicePaths
-    from branespace.app.runtime.web_shell import processes, supervisor
-    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
-
     args = sys.argv[1:]
     source = Path(__file__).resolve().parents[5]
     prefix = ["-I", "-B", "-m", "branespace.app.runtime.custody.native_resume"]
@@ -268,6 +257,16 @@ def native_resume_fixture(root_path, real_python):
             )
             os.execv(real_python, [real_python, "-I", "-B", "-c", driver, *args[4:]])
         os.execv(real_python, [real_python, *args])  # The packaged Shell bootstrap.
+
+    import base64
+    from unittest.mock import Mock, patch
+
+    from branespace.app.runtime.custody import native_resume
+    from branespace.app.runtime.desktop import runner, systemd
+    from branespace.app.runtime.desktop.selection import ServicePaths
+    from branespace.app.runtime.web_shell import processes, supervisor
+    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
+
     root = Path(root_path)
     settings = json.loads((root / "fixture-release.json").read_text())
     release = VerifiedWebShellRelease(
@@ -388,6 +387,8 @@ def _cleanup_cached_guard_build() -> None:
 
 
 def _ensure_cached_macos_guard_build() -> tuple[Path, tuple[Path, ...], tuple[Path, ...]]:
+    from tools.web_shell.distribution import desktop_app
+
     global _CACHED_GUARD_ALL_OBJECTS
     global _CACHED_GUARD_BINARY
     global _CACHED_GUARD_BUILD_DIR

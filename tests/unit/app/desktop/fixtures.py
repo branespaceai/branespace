@@ -178,13 +178,6 @@ class AppReplacementFixture:
 class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
     def setUp(self):
         from branespace.app.runtime.custody import direct_update, registration_update
-        from branespace.app.runtime.desktop import systemd
-        from branespace.app.runtime.desktop.selection import DesktopSelection, save
-        from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
-        from branespace.bootstrap.home.installed_runtime import (
-            InstalledRuntimeMetadata,
-            persist_installed_runtime_metadata,
-        )
 
         with patch("tempfile.tempdir", "/tmp" if sys.platform == "linux" else "/private/tmp"):
             super().setUp()
@@ -301,7 +294,6 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
         import base64
         import shlex
         import socket
-        from pathlib import Path
 
         from branespace.bootstrap.home.installed_runtime import replace_installed_runtime_metadata
         from tests.unit.release.web_shell_delivery.posix.test_native_custody_restart import (
@@ -388,26 +380,22 @@ class NormalDirectUpdateFixture(NativeApplicationGuardFixture):
 
     def add_consumer(self, *, previous_core=False):
         import subprocess
-        from pathlib import Path
 
-        from branespace.app.runtime.desktop.selection import save
         from branespace.app.runtime.storage.selection import initialize_selected_core
-        from branespace.bootstrap.home.installed_runtime import (
-            InstalledRuntimeMetadata,
-            persist_installed_runtime_metadata,
-        )
 
         home = self.root / "second-home"
         if previous_core:
-            source = self.root / "previous-core"
-            shutil.copytree(
-                Path(__file__).resolve().parents[4] / "branespace",
-                source / "branespace",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
-            (source / "branespace/disposable_previous_revision.py").write_text(
-                "# Prior fixture revision.\n"
-            )
+            # Share only code with the class's disposable guard. Each prior home
+            # still gets a cold interpreter, real migrations and its own identity.
+            source = Path(self.build.name) / "previous-core"
+            marker = source / "branespace/disposable_previous_revision.py"
+            if not marker.exists():
+                shutil.copytree(
+                    Path(__file__).resolve().parents[4] / "branespace",
+                    marker.parent,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
+                marker.write_text("# Prior fixture revision.\n")
             result = subprocess.run(
                 [sys.executable, "-B", "-m", "branespace", "init", "--home", str(home)],
                 cwd=source,

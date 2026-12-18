@@ -48,17 +48,25 @@ _PERSISTENT_FIXTURE_DIRECTORIES: list[tempfile.TemporaryDirectory[str]] = []
 
 
 @dataclass(frozen=True, slots=True)
-class _DependencyEvidence:
-    npm_cache: Path
-    node_modules: Path
-    project_legal_policy: object
+class _CompatibilityFixture:
+    lock: bytes
+    archive: bytes
+    contract: bytes
+    record: dict[str, object]
+    dependencies: dict[str, object]
 
-    def as_kwargs(self) -> dict[str, object]:
+    def inputs(self, **overrides: object) -> dict[str, object]:
         return {
-            "dependency_npm_cache": self.npm_cache,
-            "dependency_node_modules": self.node_modules,
-            "_project_legal_policy": self.project_legal_policy,
+            "compatibility_lock_bytes": self.lock,
+            "shell_archive_bytes": self.archive,
+            "integration_contract_bytes": self.contract,
+            "browser_runtime_coordinates": _browser_runtime_coordinates(),
+            **self.dependencies,
+            **overrides,
         }
+
+    def validate(self, raw: bytes, **overrides: object):
+        return validate_web_shell_compatibility_record_bytes(raw, **self.inputs(**overrides))
 
 
 def tearDownModule() -> None:
@@ -260,22 +268,11 @@ class WebShellCompatibilityTests(unittest.TestCase):
                 compatibility._stable_browser_identity({"identity": identity})
 
     def test_constructor_derives_canonical_record_and_requires_public_artifact(self) -> None:
-        lock, archive, contract, expected, dependency_node_modules = _fixture_values()
+        fixture = _compatibility_fixture()
+        expected = fixture.record
 
-        first = create_web_shell_compatibility_record_bytes(
-            compatibility_lock_bytes=lock,
-            shell_archive_bytes=archive,
-            integration_contract_bytes=contract,
-            browser_runtime_coordinates=_browser_runtime_coordinates(),
-            **dependency_node_modules.as_kwargs(),
-        )
-        second = create_web_shell_compatibility_record_bytes(
-            compatibility_lock_bytes=lock,
-            shell_archive_bytes=archive,
-            integration_contract_bytes=contract,
-            browser_runtime_coordinates=_browser_runtime_coordinates(),
-            **dependency_node_modules.as_kwargs(),
-        )
+        first = create_web_shell_compatibility_record_bytes(**fixture.inputs())
+        second = create_web_shell_compatibility_record_bytes(**fixture.inputs())
 
         self.assertEqual(first, canonical_json_bytes(expected))
         self.assertEqual(second, first)
@@ -288,19 +285,11 @@ class WebShellCompatibilityTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(WebShellCompatibilityError, "inputs are invalid"):
             create_web_shell_compatibility_record_bytes(
-                compatibility_lock_bytes=lock,
-                shell_archive_bytes=nonpublic_archive,
-                integration_contract_bytes=contract,
-                browser_runtime_coordinates=_browser_runtime_coordinates(),
-                **dependency_node_modules.as_kwargs(),
+                **fixture.inputs(shell_archive_bytes=nonpublic_archive)
             )
         with self.assertRaisesRegex(WebShellCompatibilityError, "canonical v2 bundle"):
             create_web_shell_compatibility_record_bytes(
-                compatibility_lock_bytes=lock,
-                shell_archive_bytes=archive,
-                integration_contract_bytes=b"",
-                browser_runtime_coordinates=_browser_runtime_coordinates(),
-                **dependency_node_modules.as_kwargs(),
+                **fixture.inputs(integration_contract_bytes=b"")
             )
 
     def test_publication_is_private_recoverable_no_replace_and_revalidated(self) -> None:
@@ -309,58 +298,9 @@ class WebShellCompatibilityTests(unittest.TestCase):
             files = _write_fixture(root)
             output = root / "published-web-shell-compatibility.json"
 
-            result = publish_web_shell_compatibility_record(
-                output,
-                compatibility_lock_path=_fixture_path(files, "compatibility_lock_path"),
-                shell_archive_path=_fixture_path(files, "shell_archive_path"),
-                integration_contract_path=_fixture_path(files, "integration_contract_path"),
-                browser_runtime_coordinates=_browser_runtime_coordinates(),
-                dependency_npm_cache=_fixture_path(files, "dependency_npm_cache"),
-                dependency_node_modules=_fixture_path(files, "dependency_node_modules"),
-                _project_legal_policy=files["_project_legal_policy"],
-            )
-
-            self.assertEqual(output.read_bytes(), result.canonical_bytes)
-            self.assertEqual(result.sha256, _digest(output.read_bytes()))
-            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
-            self.assertFalse((root / f".{output.name}.pending").exists())
-
-            recovered = publish_web_shell_compatibility_record(
-                output,
-                compatibility_lock_path=_fixture_path(files, "compatibility_lock_path"),
-                shell_archive_path=_fixture_path(files, "shell_archive_path"),
-                integration_contract_path=_fixture_path(files, "integration_contract_path"),
-                browser_runtime_coordinates=_browser_runtime_coordinates(),
-                dependency_npm_cache=_fixture_path(files, "dependency_npm_cache"),
-                dependency_node_modules=_fixture_path(files, "dependency_node_modules"),
-                _project_legal_policy=files["_project_legal_policy"],
-            )
-            self.assertEqual(recovered, result)
-
-            interrupted_output = root / "interrupted-web-shell-compatibility.json"
-            interrupted_pending = root / f".{interrupted_output.name}.pending"
-            interrupted_pending.write_bytes(result.canonical_bytes)
-            interrupted_pending.chmod(0o600)
-            resumed = publish_web_shell_compatibility_record(
-                interrupted_output,
-                compatibility_lock_path=_fixture_path(files, "compatibility_lock_path"),
-                shell_archive_path=_fixture_path(files, "shell_archive_path"),
-                integration_contract_path=_fixture_path(files, "integration_contract_path"),
-                browser_runtime_coordinates=_browser_runtime_coordinates(),
-                dependency_npm_cache=_fixture_path(files, "dependency_npm_cache"),
-                dependency_node_modules=_fixture_path(files, "dependency_node_modules"),
-                _project_legal_policy=files["_project_legal_policy"],
-            )
-            self.assertEqual(resumed, result)
-            self.assertEqual(interrupted_output.read_bytes(), result.canonical_bytes)
-            self.assertFalse(interrupted_pending.exists())
-
-            occupied = root / "occupied-web-shell-compatibility.json"
-            occupied.write_bytes(b"not a compatibility record")
-            occupied.chmod(0o600)
-            with self.assertRaisesRegex(WebShellCompatibilityError, "strict JSON"):
-                publish_web_shell_compatibility_record(
-                    occupied,
+            def publish(target: Path):
+                return publish_web_shell_compatibility_record(
+                    target,
                     compatibility_lock_path=_fixture_path(files, "compatibility_lock_path"),
                     shell_archive_path=_fixture_path(files, "shell_archive_path"),
                     integration_contract_path=_fixture_path(files, "integration_contract_path"),
@@ -369,6 +309,31 @@ class WebShellCompatibilityTests(unittest.TestCase):
                     dependency_node_modules=_fixture_path(files, "dependency_node_modules"),
                     _project_legal_policy=files["_project_legal_policy"],
                 )
+
+            result = publish(output)
+
+            self.assertEqual(output.read_bytes(), result.canonical_bytes)
+            self.assertEqual(result.sha256, _digest(output.read_bytes()))
+            self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            self.assertFalse((root / f".{output.name}.pending").exists())
+
+            recovered = publish(output)
+            self.assertEqual(recovered, result)
+
+            interrupted_output = root / "interrupted-web-shell-compatibility.json"
+            interrupted_pending = root / f".{interrupted_output.name}.pending"
+            interrupted_pending.write_bytes(result.canonical_bytes)
+            interrupted_pending.chmod(0o600)
+            resumed = publish(interrupted_output)
+            self.assertEqual(resumed, result)
+            self.assertEqual(interrupted_output.read_bytes(), result.canonical_bytes)
+            self.assertFalse(interrupted_pending.exists())
+
+            occupied = root / "occupied-web-shell-compatibility.json"
+            occupied.write_bytes(b"not a compatibility record")
+            occupied.chmod(0o600)
+            with self.assertRaisesRegex(WebShellCompatibilityError, "strict JSON"):
+                publish(occupied)
             self.assertEqual(occupied.read_bytes(), b"not a compatibility record")
 
     def test_validates_exact_files_and_returns_external_record_digest(self) -> None:
@@ -411,30 +376,19 @@ class WebShellCompatibilityTests(unittest.TestCase):
         self.assertFalse(any("timestamp" in key or key.endswith("_at") for key in all_keys))
 
     def test_noncanonical_unknown_duplicate_and_expected_digest_tampering_fail(self) -> None:
-        lock, archive, contract, record, dependency_node_modules = _fixture_values()
+        fixture = _compatibility_fixture()
+        record = fixture.record
         with (
             self.subTest("noncanonical"),
             self.assertRaisesRegex(WebShellCompatibilityError, "not canonical JSON"),
         ):
-            _validate(
-                json.dumps(record, indent=2).encode(),
-                lock,
-                archive,
-                contract,
-                dependency_node_modules,
-            )
+            fixture.validate(json.dumps(record, indent=2).encode())
 
         with self.subTest("unknown"):
             unknown = copy.deepcopy(record)
             unknown["created_at"] = "2026-08-25T00:00:00Z"
             with self.assertRaisesRegex(WebShellCompatibilityError, "unknown release fields"):
-                _validate(
-                    canonical_json_bytes(unknown),
-                    lock,
-                    archive,
-                    contract,
-                    dependency_node_modules,
-                )
+                fixture.validate(canonical_json_bytes(unknown))
 
         with self.subTest("duplicate"):
             raw = canonical_json_bytes(record).replace(
@@ -443,65 +397,48 @@ class WebShellCompatibilityTests(unittest.TestCase):
                 1,
             )
             with self.assertRaisesRegex(WebShellCompatibilityError, "strict JSON"):
-                _validate(raw, lock, archive, contract, dependency_node_modules)
+                fixture.validate(raw)
 
         with (
             self.subTest("external record digest"),
             self.assertRaisesRegex(WebShellCompatibilityError, "record digest differs"),
         ):
-            _validate(
+            fixture.validate(
                 canonical_json_bytes(record),
-                lock,
-                archive,
-                contract,
-                dependency_node_modules,
                 expected_record_sha256="sha256:" + "0" * 64,
             )
 
     def test_each_bound_file_archive_manifest_and_asset_digest_is_tamper_evident(self) -> None:
-        lock, archive, contract, record, dependency_node_modules = _fixture_values()
+        fixture = _compatibility_fixture()
+        record = fixture.record
         cases = {
-            "lock": (lock + b"\n", archive, contract, "compatibility-lock"),
-            "archive": (lock, archive + b"tampered", contract, "archive"),
-            "contract": (lock, archive, contract + b"tampered", "canonical v2 bundle"),
+            "lock": (copy.replace(fixture, lock=fixture.lock + b"\n"), "compatibility-lock"),
+            "archive": (copy.replace(fixture, archive=fixture.archive + b"tampered"), "archive"),
+            "contract": (
+                copy.replace(fixture, contract=fixture.contract + b"tampered"),
+                "canonical v2 bundle",
+            ),
         }
-        for name, (case_lock, case_archive, case_contract, message) in cases.items():
+        for name, (changed, message) in cases.items():
             with (
                 self.subTest(name=name),
                 self.assertRaisesRegex(WebShellCompatibilityError, message),
             ):
-                _validate(
-                    canonical_json_bytes(record),
-                    case_lock,
-                    case_archive,
-                    case_contract,
-                    dependency_node_modules,
-                )
+                changed.validate(canonical_json_bytes(record))
 
         payload = copy.deepcopy(record)
         payload["shell"]["artifact"]["asset_tree_sha256"] = "sha256:" + "0" * 64
         with self.assertRaisesRegex(WebShellCompatibilityError, "asset-tree digest"):
-            _validate(
-                canonical_json_bytes(payload),
-                lock,
-                archive,
-                contract,
-                dependency_node_modules,
-            )
+            fixture.validate(canonical_json_bytes(payload))
 
         manifest_digest = copy.deepcopy(record)
         manifest_digest["shell"]["artifact"]["manifest_sha256"] = "sha256:" + "0" * 64
         with self.assertRaisesRegex(WebShellCompatibilityError, "manifest digest"):
-            _validate(
-                canonical_json_bytes(manifest_digest),
-                lock,
-                archive,
-                contract,
-                dependency_node_modules,
-            )
+            fixture.validate(canonical_json_bytes(manifest_digest))
 
     def test_core_shell_and_manifest_coordinate_mismatches_fail_closed(self) -> None:
-        lock, archive, contract, record, dependency_node_modules = _fixture_values()
+        fixture = _compatibility_fixture()
+        record = fixture.record
         mutations = {
             "Core source": (
                 lambda value: value["core"].__setitem__("source_commit", "0" * 40),
@@ -553,23 +490,13 @@ class WebShellCompatibilityTests(unittest.TestCase):
                 changed = copy.deepcopy(record)
                 mutate(changed)
                 with self.assertRaisesRegex(WebShellCompatibilityError, message):
-                    _validate(
-                        canonical_json_bytes(changed),
-                        lock,
-                        archive,
-                        contract,
-                        dependency_node_modules,
-                    )
+                    fixture.validate(canonical_json_bytes(changed))
 
         browser_evidence = _browser_runtime_coordinates()
         browser_evidence["safari_build"] = "21622.1.18.11.8"
         with self.assertRaisesRegex(WebShellCompatibilityError, "browser evidence"):
-            _validate(
+            fixture.validate(
                 canonical_json_bytes(record),
-                lock,
-                archive,
-                contract,
-                dependency_node_modules,
                 browser_runtime_coordinates=browser_evidence,
             )
 
@@ -616,20 +543,20 @@ class WebShellCompatibilityTests(unittest.TestCase):
 
 
 def _write_fixture(root: Path) -> dict[str, object]:
-    lock, archive, contract, record, dependency_evidence = _fixture_values()
+    fixture = _compatibility_fixture()
     paths = {
         "record_path": root / "record.json",
         "compatibility_lock_path": root / "compatibility-lock.json",
         "shell_archive_path": root / "web-shell.tar.gz",
         "integration_contract_path": root / "integration-v2.md",
         "browser_runtime_coordinates": _browser_runtime_coordinates(),
-        **dependency_evidence.as_kwargs(),
+        **fixture.dependencies,
     }
     for name, contents in (
-        ("record_path", canonical_json_bytes(record)),
-        ("compatibility_lock_path", lock),
-        ("shell_archive_path", archive),
-        ("integration_contract_path", contract),
+        ("record_path", canonical_json_bytes(fixture.record)),
+        ("compatibility_lock_path", fixture.lock),
+        ("shell_archive_path", fixture.archive),
+        ("integration_contract_path", fixture.contract),
     ):
         path = paths[name]
         if not isinstance(path, Path):
@@ -638,13 +565,7 @@ def _write_fixture(root: Path) -> dict[str, object]:
     return paths
 
 
-def _fixture_values() -> tuple[
-    bytes,
-    bytes,
-    bytes,
-    dict[str, object],
-    _DependencyEvidence,
-]:
+def _compatibility_fixture() -> _CompatibilityFixture:
     fixture_root = _persistent_fixture_root()
     (
         archive,
@@ -696,7 +617,7 @@ def _fixture_values() -> tuple[
             "operating_system": copy.deepcopy(manifest_value["support"]["operating_systems"][0]),
         },
     }
-    return lock, archive, contract, record, dependency_evidence
+    return _CompatibilityFixture(lock, archive, contract, record, dependency_evidence)
 
 
 def _persistent_fixture_root() -> Path:
@@ -710,7 +631,7 @@ def _artifact_fixture(
     *,
     root: Path,
     public: bool = True,
-) -> tuple[bytes, dict[str, object], str, str, str, _DependencyEvidence]:
+) -> tuple[bytes, dict[str, object], str, str, str, dict[str, object]]:
     fixture = WebShellArtifactFixture(root)
     try:
         if public:
@@ -736,11 +657,11 @@ def _artifact_fixture(
             identity.manifest_sha256,
             identity.asset_tree_sha256,
             fixture.source_commit,
-            _DependencyEvidence(
-                npm_cache=fixture.npm_cache,
-                node_modules=fixture.node_modules,
-                project_legal_policy=fixture.project_legal_policy,
-            ),
+            {
+                "dependency_npm_cache": fixture.npm_cache,
+                "dependency_node_modules": fixture.node_modules,
+                "_project_legal_policy": fixture.project_legal_policy,
+            },
         )
     finally:
         fixture.close()
@@ -751,31 +672,6 @@ def _fixture_path(files: dict[str, object], name: str) -> Path:
     if not isinstance(value, Path):
         raise AssertionError(f"{name} is not a fixture path")
     return value
-
-
-def _validate(
-    raw: bytes,
-    lock: bytes,
-    archive: bytes,
-    contract: bytes,
-    dependency_evidence: _DependencyEvidence,
-    *,
-    browser_runtime_coordinates: dict[str, object] | None = None,
-    expected_record_sha256: str | None = None,
-):
-    return validate_web_shell_compatibility_record_bytes(
-        raw,
-        compatibility_lock_bytes=lock,
-        shell_archive_bytes=archive,
-        integration_contract_bytes=contract,
-        **dependency_evidence.as_kwargs(),
-        browser_runtime_coordinates=(
-            _browser_runtime_coordinates()
-            if browser_runtime_coordinates is None
-            else browser_runtime_coordinates
-        ),
-        expected_record_sha256=expected_record_sha256,
-    )
 
 
 def _browser_manifest_identity() -> dict[str, object]:

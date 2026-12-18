@@ -11,6 +11,7 @@ import unittest
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -38,11 +39,7 @@ class PythonEnvironmentTests(unittest.TestCase):
     def test_accepts_exact_record_and_locked_wheel_closure(self) -> None:
         site, wheel = self._installed_demo()
 
-        validate_site_packages_inventory(
-            site,
-            expected_packages={"demo": "1.0"},
-            locked_wheels={"demo": wheel},
-        )
+        _validate_demo(site, wheel)
 
     def test_accepts_normal_wheel_metadata_headers(self) -> None:
         self.assertEqual(
@@ -60,11 +57,7 @@ class PythonEnvironmentTests(unittest.TestCase):
             }
         )
 
-        validate_site_packages_inventory(
-            site,
-            expected_packages={"demo": "1.0"},
-            locked_wheels={"demo": wheel},
-        )
+        _validate_demo(site, wheel)
 
     def test_rejects_duplicate_wheel_metadata_identity(self) -> None:
         with self.assertRaisesRegex(ReleaseValidationError, "metadata is invalid"):
@@ -82,11 +75,7 @@ class PythonEnvironmentTests(unittest.TestCase):
             ReleaseValidationError,
             "does not match the locked wheel",
         ):
-            validate_site_packages_inventory(
-                site,
-                expected_packages={"demo": "1.0"},
-                locked_wheels={"demo": wheel},
-            )
+            _validate_demo(site, wheel)
 
     def test_rejects_casefolded_startup_customization(self) -> None:
         site, wheel = self._installed_demo(
@@ -94,11 +83,7 @@ class PythonEnvironmentTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ReleaseValidationError, "startup customization"):
-            validate_site_packages_inventory(
-                site,
-                expected_packages={"demo": "1.0"},
-                locked_wheels={"demo": wheel},
-            )
+            _validate_demo(site, wheel)
 
     def test_rejects_even_passive_locked_pth_under_the_default_policy(self) -> None:
         site, wheel = self._installed_demo(
@@ -106,11 +91,7 @@ class PythonEnvironmentTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ReleaseValidationError, "unapproved .pth"):
-            validate_site_packages_inventory(
-                site,
-                expected_packages={"demo": "1.0"},
-                locked_wheels={"demo": wheel},
-            )
+            _validate_demo(site, wheel)
 
     def test_rejects_an_unexpected_dependency_direct_url(self) -> None:
         site, wheel = self._installed_demo()
@@ -122,31 +103,19 @@ class PythonEnvironmentTests(unittest.TestCase):
         _rewrite_installed_record(site)
 
         with self.assertRaisesRegex(ReleaseValidationError, "unexpected direct URL"):
-            validate_site_packages_inventory(
-                site,
-                expected_packages={"demo": "1.0"},
-                locked_wheels={"demo": wheel},
-            )
+            _validate_demo(site, wheel)
 
     def test_rejects_wheel_authenticated_unexpected_pyc(self) -> None:
         site, wheel = self._installed_demo(extra_payloads={"demo/rogue.pyc": b"not bytecode"})
 
         with self.assertRaisesRegex(ReleaseValidationError, "unexpected pyc"):
-            validate_site_packages_inventory(
-                site,
-                expected_packages={"demo": "1.0"},
-                locked_wheels={"demo": wheel},
-            )
+            _validate_demo(site, wheel)
 
     def test_exposes_record_authenticated_direct_wheel_script(self) -> None:
         script = b"\xcf\xfa\xed\xfequalified native script"
         site, wheel = self._installed_demo(script_payloads={"demo": script})
 
-        validate_site_packages_inventory(
-            site,
-            expected_packages={"demo": "1.0"},
-            locked_wheels={"demo": wheel},
-        )
+        _validate_demo(site, wheel)
         self.assertEqual(dict(locked_wheel_scripts(wheel)), {"demo": script})
 
     def test_rejects_tampered_locked_wheel_script_record(self) -> None:
@@ -198,34 +167,14 @@ class PythonEnvironmentTests(unittest.TestCase):
 
     def test_rejects_persistent_late_site_file_at_final_enumeration(self) -> None:
         site, wheel = self._installed_demo()
-        site_identity = _directory_identity(site)
         late_file = site / "late.py"
-        real_scandir = os.scandir
-        root_enumerations = 0
-
-        def scanning(path: int | str | os.PathLike[str]):
-            nonlocal root_enumerations
-            trigger = False
-            try:
-                if _directory_identity(path) == site_identity:
-                    root_enumerations += 1
-                    trigger = root_enumerations == 4
-            except OSError:
-                pass
-            return _LateEntryIterator(
-                real_scandir(path),
-                trigger=lambda: late_file.write_bytes(b"attacker\n") if trigger else None,
-            )
+        scanning = _insert_after_scan(late_file, after=4, contents=b"attacker\n")
 
         with (
             mock.patch.object(python_environment.os, "scandir", side_effect=scanning),
             self.assertRaisesRegex(ReleaseValidationError, "changed during enumeration"),
         ):
-            validate_site_packages_inventory(
-                site,
-                expected_packages={"demo": "1.0"},
-                locked_wheels={"demo": wheel},
-            )
+            _validate_demo(site, wheel)
         self.assertTrue(late_file.is_file())
 
     def test_wheelhouse_snapshot_is_immutable_and_current(self) -> None:
@@ -248,24 +197,8 @@ class PythonEnvironmentTests(unittest.TestCase):
     def test_rejects_persistent_late_wheel_at_final_enumeration(self) -> None:
         wheel_bytes = _demo_wheel_bytes()
         wheelhouse, lock_bytes = self._wheelhouse(wheel_bytes)
-        wheelhouse_identity = _directory_identity(wheelhouse)
         late_wheel = wheelhouse / "late.whl"
-        real_scandir = os.scandir
-        enumerations = 0
-
-        def scanning(path: int | str | os.PathLike[str]):
-            nonlocal enumerations
-            trigger = False
-            try:
-                if _directory_identity(path) == wheelhouse_identity:
-                    enumerations += 1
-                    trigger = enumerations == 2
-            except OSError:
-                pass
-            return _LateEntryIterator(
-                real_scandir(path),
-                trigger=lambda: late_wheel.write_bytes(b"attacker") if trigger else None,
-            )
+        scanning = _insert_after_scan(late_wheel, after=2, contents=b"attacker")
 
         with (
             mock.patch.object(python_wheel.os, "scandir", side_effect=scanning),
@@ -441,11 +374,13 @@ class DependencyInstallerTests(unittest.TestCase):
         (dist_info / "direct_url.json").write_bytes(staged_receipt)
         (dist_info / "RECORD").write_bytes(staged_record)
 
-        install_workspace.canonicalize_core_receipt(
+        canonicalize = partial(
+            install_workspace.canonicalize_core_receipt,
             environment,
             core=core,
             staged_archive=staged,
         )
+        canonicalize()
 
         receipt = (dist_info / "direct_url.json").read_text()
         self.assertIn(artifact.as_uri(), receipt)
@@ -467,11 +402,7 @@ class DependencyInstallerTests(unittest.TestCase):
         (dist_info / "direct_url.json").write_bytes(staged_receipt)
         (dist_info / "RECORD").write_bytes(b"attacker-controlled old record\n")
         with self.assertRaisesRegex(ReleaseValidationError, "staged Core RECORD"):
-            install_workspace.canonicalize_core_receipt(
-                environment,
-                core=core,
-                staged_archive=staged,
-            )
+            canonicalize()
         (dist_info / "RECORD").write_bytes(staged_record)
         (dist_info / "direct_url.json").write_bytes(
             install_workspace._direct_url_bytes(
@@ -480,11 +411,7 @@ class DependencyInstallerTests(unittest.TestCase):
             )
         )
         with self.assertRaisesRegex(ReleaseValidationError, "staged Core receipt"):
-            install_workspace.canonicalize_core_receipt(
-                environment,
-                core=core,
-                staged_archive=staged,
-            )
+            canonicalize()
 
         real_receipt_validation = install_workspace._validate_staged_direct_url
 
@@ -502,11 +429,7 @@ class DependencyInstallerTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ReleaseValidationError, "changed before publication"),
         ):
-            install_workspace.canonicalize_core_receipt(
-                environment,
-                core=core,
-                staged_archive=staged,
-            )
+            canonicalize()
 
         real_record_construction = install_workspace._canonical_core_record
         constructions = 0
@@ -529,11 +452,7 @@ class DependencyInstallerTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(ReleaseValidationError, "changed before publication"),
         ):
-            install_workspace.canonicalize_core_receipt(
-                environment,
-                core=core,
-                staged_archive=staged,
-            )
+            canonicalize()
 
     def test_fresh_scanner_rejects_different_second_full_snapshot(self) -> None:
         root = self.root / "venv"
@@ -815,6 +734,36 @@ class DependencyInstallerTests(unittest.TestCase):
         ):
             raise RuntimeError("primary external test failure")
         self.assertIn("final artifact drift", "\n".join(caught.exception.__notes__))
+
+
+def _validate_demo(site: Path, wheel: LockedWheel) -> None:
+    validate_site_packages_inventory(
+        site,
+        expected_packages={"demo": "1.0"},
+        locked_wheels={"demo": wheel},
+    )
+
+
+def _insert_after_scan(late_file: Path, *, after: int, contents: bytes):
+    target = _directory_identity(late_file.parent)
+    real_scandir = os.scandir
+    scans = 0
+
+    def scanning(path: int | str | os.PathLike[str]):
+        nonlocal scans
+        trigger = False
+        try:
+            if _directory_identity(path) == target:
+                scans += 1
+                trigger = scans == after
+        except OSError:
+            pass
+        return _LateEntryIterator(
+            real_scandir(path),
+            trigger=lambda: late_file.write_bytes(contents) if trigger else None,
+        )
+
+    return scanning
 
 
 class _LateEntryIterator:
