@@ -1,7 +1,7 @@
 """Adversarial pure-prefix reuse through real canonical journals and graph reads."""
 
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -270,12 +270,75 @@ class AuthorizationFoldTests(unittest.TestCase):
                 self.assertGreater(replay.call_count, 0)
 
 
-class AuthorizationRefreshFoldTests(
-    refresh_fixture.fixture.OAuthDiscoveryScenario, unittest.TestCase
-):
+class CurrentCeremonyFixture(refresh_fixture.fixture.OAuthDiscoveryScenario):
     initial = refresh_fixture.OAuthRefreshTests.initial
     refresh = refresh_fixture.OAuthRefreshTests.refresh
 
+    def _state(self):
+        with closing(connect_existing_database(database_path(self.home))) as db:
+            store = SQLiteAuthorizationCeremonyStore(
+                db,
+                transactions=SQLiteUnitOfWork(db),
+                require_parents_current=refresh_fixture.fixture.forbidden,
+                require_presenter_decision=refresh_fixture.fixture.forbidden,
+                require_coordinator_start=refresh_fixture.fixture.forbidden,
+            )
+            with store._snapshot():
+                snapshot = store.get_for_connection(
+                    self.connection.connection_id,
+                    "connection.authorization.oauth.authorization_code_pkce.v1",
+                )
+                reducer = CeremonyReducer(
+                    snapshot.authorization_id, rules=store, dependencies=store
+                )
+                facts = store._facts(snapshot.authorization_id)
+                for event in facts:
+                    reducer.apply(event)
+                self.assertEqual(reducer.finish(), snapshot)
+                return reducer.state(), {event.id: event for event in facts}
+
+    def _refresh_ready(self):
+        previous, vault = self.initial()
+        with self.network(
+            (
+                {
+                    "access_token": "current.projection.fixture",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                },
+            )
+        ):
+            self.refresh(previous, vault)
+        return self._state()
+
+    def _database(self):
+        import sqlite3
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        with closing(connect_existing_database(database_path(self.home))) as source:
+            source.backup(db)
+        db.row_factory = sqlite3.Row
+        return db
+
+    def _load(self, db, **selectors):
+        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
+            load,
+        )
+        from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+
+        calls = []
+
+        def read(statement, parameters, maximum):
+            calls.append(statement)
+            return tuple(dict(row) for row in db.execute(statement, parameters).fetchmany(maximum))
+
+        result = load(**selectors, read=read, event=event_from_row, bind=lambda name: ":" + name)
+        self.assertEqual(len(calls), 1)
+        return result
+
+
+class AuthorizationRefreshFoldTests(CurrentCeremonyFixture, unittest.TestCase):
     def test_reducer_keeps_publication_prefixes_private_and_exact_evidence(self):
         from branespace.data_layer.common.authorization_journal.ceremony.projection.publications import (
             BINDING_PUBLISHED,
@@ -434,48 +497,8 @@ class AuthorizationRefreshFoldTests(
                     self.assertEqual(read(), expected)
 
 
-class CeremonyCurrentCodecTests(refresh_fixture.fixture.OAuthDiscoveryScenario, unittest.TestCase):
+class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
     """Normalized rows remain exact projections of bounded canonical witnesses."""
-
-    initial = refresh_fixture.OAuthRefreshTests.initial
-    refresh = refresh_fixture.OAuthRefreshTests.refresh
-
-    def _state(self):
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            store = SQLiteAuthorizationCeremonyStore(
-                db,
-                transactions=SQLiteUnitOfWork(db),
-                require_parents_current=refresh_fixture.fixture.forbidden,
-                require_presenter_decision=refresh_fixture.fixture.forbidden,
-                require_coordinator_start=refresh_fixture.fixture.forbidden,
-            )
-            with store._snapshot():
-                snapshot = store.get_for_connection(
-                    self.connection.connection_id,
-                    "connection.authorization.oauth.authorization_code_pkce.v1",
-                )
-                reducer = CeremonyReducer(
-                    snapshot.authorization_id, rules=store, dependencies=store
-                )
-                facts = store._facts(snapshot.authorization_id)
-                for event in facts:
-                    reducer.apply(event)
-                self.assertEqual(reducer.finish(), snapshot)
-                return reducer.state(), {event.id: event for event in facts}
-
-    def _refresh_ready(self):
-        previous, vault = self.initial()
-        with self.network(
-            (
-                {
-                    "access_token": "current.projection.fixture",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-            )
-        ):
-            self.refresh(previous, vault)
-        return self._state()
 
     def _assert_decode_rejected(self, rows, events, authorization_id):
         with self.assertRaises(AuthorizationCeremonyUnavailable):
@@ -733,45 +756,26 @@ class CeremonyCurrentCodecTests(refresh_fixture.fixture.OAuthDiscoveryScenario, 
         self.assertEqual(encode_state(decoded), rows)
 
 
-class CeremonyCurrentAcquisitionTests(
-    refresh_fixture.fixture.OAuthDiscoveryScenario, unittest.TestCase
-):
+class CeremonyCurrentAcquisitionTests(CurrentCeremonyFixture, unittest.TestCase):
     """Bounded actual SQL over disposable canonical and projected rows."""
 
-    initial = CeremonyCurrentCodecTests.initial
-    refresh = CeremonyCurrentCodecTests.refresh
-    _state = CeremonyCurrentCodecTests._state
-    _refresh_ready = CeremonyCurrentCodecTests._refresh_ready
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Prepare one real journal. Only the private in-memory copies are mutated.
+        with ExitStack() as cleanup:
+            seed = cls()
+            seed.addCleanup = cleanup.callback
+            CurrentCeremonyFixture.setUp(seed)
+            seed._refresh_ready()
+            cls.connection = seed.connection
 
-    def _database(self):
-        import sqlite3
-
-        db = sqlite3.connect(":memory:")
-        self.addCleanup(db.close)
-        with closing(connect_existing_database(database_path(self.home))) as source:
-            source.backup(db)
-        db.row_factory = sqlite3.Row
-        return db
-
-    def _load(self, db, **selectors):
-        from branespace.data_layer.common.authorization_journal.ceremony.acquisition.current import (
-            load,
-        )
-        from branespace.data_layer.sqlite.substrate.events.store import event_from_row
-
-        calls = []
-
-        def read(statement, parameters, maximum):
-            calls.append(statement)
-            return tuple(dict(row) for row in db.execute(statement, parameters).fetchmany(maximum))
-
-        result = load(**selectors, read=read, event=event_from_row, bind=lambda name: ":" + name)
-        self.assertEqual(len(calls), 1)
-        return result
+    def setUp(self):
+        self.state, self.events = self._state()
+        self.db = self._database()
 
     def test_one_query_loads_current_witnesses_and_all_exact_root_selectors(self):
-        state, events = self._refresh_ready()
-        db = self._database()
+        state, db = self.state, self.db
         auth = state.authorization_event.payload["authorization_id"]
         head = encode_state(state)[schema.HEAD][auth]
         selected = (
@@ -803,8 +807,7 @@ class CeremonyCurrentAcquisitionTests(
                     graph.validate(decoded, facts={**graph_facts, "relations": ()})
 
     def test_missing_projection_roots_cannot_hide_canonical_records(self):
-        state, events = self._refresh_ready()
-        db = self._database()
+        state, db = self.state, self.db
         auth = state.authorization_event.payload["authorization_id"]
         head = encode_state(state)[schema.HEAD][auth]
         cases = (
@@ -839,8 +842,7 @@ class CeremonyCurrentAcquisitionTests(
                 db.execute("RELEASE corruption")
 
     def test_incomplete_marker_and_stale_head_fail_closed(self):
-        state, events = self._refresh_ready()
-        db = self._database()
+        state, db = self.state, self.db
         auth = state.authorization_event.payload["authorization_id"]
         db.execute("UPDATE oauth_ceremony_projection_state SET complete=0")
         for requested in (auth, str(uuid4())):
@@ -856,8 +858,7 @@ class CeremonyCurrentAcquisitionTests(
     def test_unrelated_history_does_not_expand_current_result(self):
         import json
 
-        state, events = self._refresh_ready()
-        db = self._database()
+        state, db = self.state, self.db
         auth = state.authorization_event.payload["authorization_id"]
         before = self._load(db, authorization_id=auth)
 
@@ -876,7 +877,7 @@ class CeremonyCurrentAcquisitionTests(
             return steps[0]
 
         before_steps = work()
-        sequence = max(fact.sequence for fact in events.values())
+        sequence = max(fact.sequence for fact in self.events.values())
         db.executemany(
             "INSERT INTO events(id,sequence,event_type,actor_id,source,payload_json,created_at) VALUES(?,?,?,?,?,?,?)",
             (

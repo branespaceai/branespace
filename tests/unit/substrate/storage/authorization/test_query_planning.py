@@ -276,16 +276,7 @@ class CurrentQueryPlanningTests(unittest.TestCase):
                 self.assertEqual(len(calls), 3 if count == 33 else 2)
 
 
-class SelectorRootParityTests(
-    fold_fixture.refresh_fixture.fixture.OAuthDiscoveryScenario, unittest.TestCase
-):
-    initial = fold_fixture.CeremonyCurrentAcquisitionTests.initial
-    refresh = fold_fixture.CeremonyCurrentAcquisitionTests.refresh
-    _state = fold_fixture.CeremonyCurrentAcquisitionTests._state
-    _refresh_ready = fold_fixture.CeremonyCurrentAcquisitionTests._refresh_ready
-    _database = fold_fixture.CeremonyCurrentAcquisitionTests._database
-    _load = fold_fixture.CeremonyCurrentAcquisitionTests._load
-
+class SelectorRootParityTests(fold_fixture.CurrentCeremonyFixture, unittest.TestCase):
     def test_separate_actor_witnesses_match_complete_history_and_fail_closed(self):
         from branespace.data_layer.common.authorization_journal.ceremony.acquisition.actor_witnesses import (
             acquire_actor_witnesses,
