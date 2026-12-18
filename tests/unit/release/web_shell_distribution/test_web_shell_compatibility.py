@@ -4,9 +4,11 @@ import copy
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from branespace.app.runtime.web_shell.installed_core import (
@@ -44,8 +46,6 @@ from tools.web_shell.distribution.web_shell_compatibility import (
     validate_web_shell_compatibility_record_bytes,
 )
 
-_PERSISTENT_FIXTURE_DIRECTORIES: list[tempfile.TemporaryDirectory[str]] = []
-
 
 @dataclass(frozen=True, slots=True)
 class _CompatibilityFixture:
@@ -69,12 +69,18 @@ class _CompatibilityFixture:
         return validate_web_shell_compatibility_record_bytes(raw, **self.inputs(**overrides))
 
 
-def tearDownModule() -> None:
-    while _PERSISTENT_FIXTURE_DIRECTORIES:
-        _PERSISTENT_FIXTURE_DIRECTORIES.pop().cleanup()
-
-
 class WebShellCompatibilityTests(unittest.TestCase):
+    def _fixture(self) -> _CompatibilityFixture:
+        # Share the deterministic build only. Every test owns its record and both npm trees.
+        fixture = copy.deepcopy(_public_fixture())
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        for name in ("dependency_npm_cache", "dependency_node_modules"):
+            source = fixture.dependencies[name]
+            if not isinstance(source, Path):
+                raise AssertionError(f"{name} is not a fixture path")
+            fixture.dependencies[name] = shutil.copytree(source, root / source.name)
+        return fixture
+
     def test_desktop_input_records_bind_prepared_bytes_for_all_native_hosts(self):
         hosts = (
             RuntimeHost(
@@ -102,6 +108,9 @@ class WebShellCompatibilityTests(unittest.TestCase):
                 systemd_version=256,
             ),
         )
+        schema = json.loads(
+            SCHEMA_PATH.with_name("desktop-release-inputs-v1.schema.json").read_bytes()
+        )
         for host in hosts:
             with self.subTest(host=host.operating_system, architecture=host.architecture):
                 raw, preparation, starter = _desktop_input_fixture(host)
@@ -118,32 +127,20 @@ class WebShellCompatibilityTests(unittest.TestCase):
                         _desktop_input_fixture(host, prepared_architecture=refused_cpu)
                 self.assertEqual(record["observed_host"]["operating_system"], host.operating_system)
                 self.assertNotIn("qualified_host", record)
-                schema = json.loads(
-                    SCHEMA_PATH.with_name("desktop-release-inputs-v1.schema.json").read_bytes()
-                )
                 validate_schema_value(record, schema=schema, root=schema, path="$", depth=0)
-                validate_desktop_runtime_binding(
-                    record, preparation_bytes=preparation, starter_bytes=starter
-                )
+                bindings = {"preparation_bytes": preparation, "starter_bytes": starter}
+                validate_desktop_runtime_binding(record, **bindings)
                 self.assertEqual(compatibility._validate_core_inputs(raw), record)
-                for field, changed in (
-                    ("preparation_bytes", preparation + b" "),
-                    ("starter_bytes", starter + b" "),
-                ):
-                    kwargs = {
-                        "preparation_bytes": preparation,
-                        "starter_bytes": starter,
-                        field: changed,
-                    }
+                for field, contents in bindings.items():
                     with self.assertRaises(WebShellReleaseError):
-                        validate_desktop_runtime_binding(record, **kwargs)
+                        validate_desktop_runtime_binding(
+                            record, **{**bindings, field: contents + b" "}
+                        )
                 for role in ("core_wheel", "dependency_lock"):
                     changed = copy.deepcopy(record)
                     changed["artifacts"][role]["sha256"] = "sha256:" + "0" * 64
                     with self.assertRaises(WebShellReleaseError):
-                        validate_desktop_runtime_binding(
-                            changed, preparation_bytes=preparation, starter_bytes=starter
-                        )
+                        validate_desktop_runtime_binding(changed, **bindings)
 
     def test_desktop_inputs_refuse_unknown_or_incomplete_native_coordinates(self):
         raw, _, _ = _desktop_input_fixture(
@@ -228,7 +225,8 @@ class WebShellCompatibilityTests(unittest.TestCase):
         schema = json.loads(
             SCHEMA_PATH.with_name("web-shell-compatibility-v2.schema.json").read_bytes()
         )
-        for browser in (_browser_manifest_identity(), firefox_identity(), edge_identity()):
+
+        def validate(browser):
             validate_schema_value(
                 browser,
                 schema=schema["$defs"]["browser_coordinate"],
@@ -236,24 +234,19 @@ class WebShellCompatibilityTests(unittest.TestCase):
                 path="$",
                 depth=0,
             )
+
+        for browser in (_browser_manifest_identity(), firefox_identity(), edge_identity()):
+            validate(browser)
             for change in ({"unknown": "value"}, {"name": "other"}, {"version": None}):
                 with (
                     self.subTest(browser=browser["name"], change=change),
                     self.assertRaises(CompatibilityLockError),
                 ):
-                    validate_schema_value(
-                        {**browser, **change},
-                        schema=schema["$defs"]["browser_coordinate"],
-                        root=schema,
-                        path="$",
-                        depth=0,
-                    )
+                    validate({**browser, **change})
         safari = _browser_manifest_identity()
         safari["bundle_identifier"] = "unrelated.browser"
         with self.assertRaises(CompatibilityLockError):
-            validate_schema_value(
-                safari, schema=schema["$defs"]["browser_coordinate"], root=schema, path="$", depth=0
-            )
+            validate(safari)
 
     def test_native_firefox_identity_rejects_missing_and_extra_fields(self):
         browser = firefox_identity()
@@ -268,7 +261,7 @@ class WebShellCompatibilityTests(unittest.TestCase):
                 compatibility._stable_browser_identity({"identity": identity})
 
     def test_constructor_derives_canonical_record_and_requires_public_artifact(self) -> None:
-        fixture = _compatibility_fixture()
+        fixture = self._fixture()
         expected = fixture.record
 
         first = create_web_shell_compatibility_record_bytes(**fixture.inputs())
@@ -295,19 +288,15 @@ class WebShellCompatibilityTests(unittest.TestCase):
     def test_publication_is_private_recoverable_no_replace_and_revalidated(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            files = _write_fixture(root)
+            files = _write_fixture(root, self._fixture())
             output = root / "published-web-shell-compatibility.json"
+
+            files.pop("record_path")
+            files.pop("browser_runtime_coordinates")
 
             def publish(target: Path):
                 return publish_web_shell_compatibility_record(
-                    target,
-                    compatibility_lock_path=_fixture_path(files, "compatibility_lock_path"),
-                    shell_archive_path=_fixture_path(files, "shell_archive_path"),
-                    integration_contract_path=_fixture_path(files, "integration_contract_path"),
-                    browser_runtime_coordinates=_browser_runtime_coordinates(),
-                    dependency_npm_cache=_fixture_path(files, "dependency_npm_cache"),
-                    dependency_node_modules=_fixture_path(files, "dependency_node_modules"),
-                    _project_legal_policy=files["_project_legal_policy"],
+                    target, browser_runtime_coordinates=_browser_runtime_coordinates(), **files
                 )
 
             result = publish(output)
@@ -338,7 +327,7 @@ class WebShellCompatibilityTests(unittest.TestCase):
 
     def test_validates_exact_files_and_returns_external_record_digest(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            files = _write_fixture(Path(temporary).resolve())
+            files = _write_fixture(Path(temporary).resolve(), self._fixture())
 
             result = load_web_shell_compatibility_record(**files)
 
@@ -376,7 +365,7 @@ class WebShellCompatibilityTests(unittest.TestCase):
         self.assertFalse(any("timestamp" in key or key.endswith("_at") for key in all_keys))
 
     def test_noncanonical_unknown_duplicate_and_expected_digest_tampering_fail(self) -> None:
-        fixture = _compatibility_fixture()
+        fixture = self._fixture()
         record = fixture.record
         with (
             self.subTest("noncanonical"),
@@ -409,7 +398,7 @@ class WebShellCompatibilityTests(unittest.TestCase):
             )
 
     def test_each_bound_file_archive_manifest_and_asset_digest_is_tamper_evident(self) -> None:
-        fixture = _compatibility_fixture()
+        fixture = self._fixture()
         record = fixture.record
         cases = {
             "lock": (copy.replace(fixture, lock=fixture.lock + b"\n"), "compatibility-lock"),
@@ -437,60 +426,38 @@ class WebShellCompatibilityTests(unittest.TestCase):
             fixture.validate(canonical_json_bytes(manifest_digest))
 
     def test_core_shell_and_manifest_coordinate_mismatches_fail_closed(self) -> None:
-        fixture = _compatibility_fixture()
+        fixture = self._fixture()
         record = fixture.record
-        mutations = {
-            "Core source": (
-                lambda value: value["core"].__setitem__("source_commit", "0" * 40),
-                "Core source",
-            ),
-            "Core and Web Shell": (
-                lambda value: value["shell"].__setitem__("source_revision", "0" * 40),
-                "Core and Web Shell",
-            ),
-            "Web Shell version": (
-                lambda value: value["shell"].__setitem__("version", "9.9.9"),
-                "Web Shell version",
-            ),
-            "integration id": (
-                lambda value: value["integration_contract"].__setitem__(
-                    "id", "branespace.web_shell.integration.alternate"
-                ),
-                "release contract",
-            ),
-            "integration path": (
-                lambda value: value["integration_contract"].__setitem__(
-                    "bundle_path", "docs/release/alternate.md"
-                ),
-                "release contract",
-            ),
-            "build envelope": (
-                lambda value: value["envelope"]["build"].__setitem__(
-                    "command_sha256", "sha256:" + "0" * 64
-                ),
-                "build envelope",
-            ),
-            "runtime envelope": (
-                lambda value: value["envelope"]["runtime"].__setitem__("version", "3.14.4"),
-                "runtime envelope",
-            ),
-            "browser envelope": (
-                lambda value: value["envelope"]["browser"].__setitem__("version", "139.0.0.0"),
-                "browser envelope",
-            ),
-            "operating-system envelope": (
-                lambda value: value["envelope"]["operating_system"].__setitem__(
-                    "version", "26.5.1"
-                ),
-                "operating-system envelope",
-            ),
-        }
-        for label, (mutate, message) in mutations.items():
+
+        def reject(label, path, value, message=None):
             with self.subTest(label=label):
                 changed = copy.deepcopy(record)
-                mutate(changed)
-                with self.assertRaisesRegex(WebShellCompatibilityError, message):
+                section = changed
+                for key in path[:-1]:
+                    section = section[key]
+                section[path[-1]] = value
+                with self.assertRaisesRegex(WebShellCompatibilityError, message or label):
                     fixture.validate(canonical_json_bytes(changed))
+
+        reject("Core source", ("core", "source_commit"), "0" * 40)
+        reject("Core and Web Shell", ("shell", "source_revision"), "0" * 40)
+        reject("Web Shell version", ("shell", "version"), "9.9.9")
+        reject(
+            "integration id",
+            ("integration_contract", "id"),
+            "branespace.web_shell.integration.alternate",
+            "release contract",
+        )
+        reject(
+            "integration path",
+            ("integration_contract", "bundle_path"),
+            "docs/release/alternate.md",
+            "release contract",
+        )
+        reject("build envelope", ("envelope", "build", "command_sha256"), "sha256:" + "0" * 64)
+        reject("runtime envelope", ("envelope", "runtime", "version"), "3.14.4")
+        reject("browser envelope", ("envelope", "browser", "version"), "139.0.0.0")
+        reject("operating-system envelope", ("envelope", "operating_system", "version"), "26.5.1")
 
         browser_evidence = _browser_runtime_coordinates()
         browser_evidence["safari_build"] = "21622.1.18.11.8"
@@ -503,47 +470,32 @@ class WebShellCompatibilityTests(unittest.TestCase):
     def test_file_api_rejects_relative_ambiguous_overlapping_and_symlink_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            files = _write_fixture(root)
+            files = _write_fixture(root, self._fixture())
 
-            relative = dict(files)
-            relative["record_path"] = Path("record.json")
-            with self.assertRaisesRegex(WebShellCompatibilityError, "must be absolute"):
-                load_web_shell_compatibility_record(**relative)
+            def reject(message: str, **paths: Path) -> None:
+                with self.assertRaisesRegex(WebShellCompatibilityError, message):
+                    load_web_shell_compatibility_record(**(files | paths))
 
-            ambiguous = dict(files)
-            ambiguous["record_path"] = root / "missing" / ".." / "record.json"
-            with self.assertRaisesRegex(WebShellCompatibilityError, "path is ambiguous"):
-                load_web_shell_compatibility_record(**ambiguous)
-
-            overlapping = dict(files)
-            overlapping["shell_archive_path"] = files["integration_contract_path"]
-            with self.assertRaisesRegex(WebShellCompatibilityError, "roles overlap"):
-                load_web_shell_compatibility_record(**overlapping)
+            reject("must be absolute", record_path=Path("record.json"))
+            reject("path is ambiguous", record_path=root / "missing" / ".." / "record.json")
+            reject("roles overlap", shell_archive_path=files["integration_contract_path"])
 
             symlink = root / "archive-link.tar.gz"
             symlink.symlink_to(files["shell_archive_path"])
-            linked = dict(files)
-            linked["shell_archive_path"] = symlink
-            with self.assertRaisesRegex(WebShellCompatibilityError, "not canonical"):
-                load_web_shell_compatibility_record(**linked)
+            reject("not canonical", shell_archive_path=symlink)
 
             parent_alias = root / "alias"
             parent_alias.symlink_to(root, target_is_directory=True)
-            parent_aliased = dict(files)
-            parent_aliased["shell_archive_path"] = parent_alias / files["shell_archive_path"].name
-            with self.assertRaisesRegex(WebShellCompatibilityError, "not canonical"):
-                load_web_shell_compatibility_record(**parent_aliased)
+            reject(
+                "not canonical", shell_archive_path=parent_alias / files["shell_archive_path"].name
+            )
 
             hardlink = root / "record-alias.json"
             os.link(files["record_path"], hardlink)
-            aliased = dict(files)
-            aliased["integration_contract_path"] = hardlink
-            with self.assertRaisesRegex(WebShellCompatibilityError, "bounded non-symlink"):
-                load_web_shell_compatibility_record(**aliased)
+            reject("bounded non-symlink", integration_contract_path=hardlink)
 
 
-def _write_fixture(root: Path) -> dict[str, object]:
-    fixture = _compatibility_fixture()
+def _write_fixture(root: Path, fixture: _CompatibilityFixture) -> dict[str, object]:
     paths = {
         "record_path": root / "record.json",
         "compatibility_lock_path": root / "compatibility-lock.json",
@@ -565,8 +517,10 @@ def _write_fixture(root: Path) -> dict[str, object]:
     return paths
 
 
-def _compatibility_fixture() -> _CompatibilityFixture:
-    fixture_root = _persistent_fixture_root()
+@cache
+def _public_fixture() -> _CompatibilityFixture:
+    fixture_root = Path(unittest.enterModuleContext(tempfile.TemporaryDirectory())).resolve()
+    unittest.addModuleCleanup(_public_fixture.cache_clear)
     (
         archive,
         manifest_value,
@@ -620,12 +574,6 @@ def _compatibility_fixture() -> _CompatibilityFixture:
     return _CompatibilityFixture(lock, archive, contract, record, dependency_evidence)
 
 
-def _persistent_fixture_root() -> Path:
-    temporary = tempfile.TemporaryDirectory()
-    _PERSISTENT_FIXTURE_DIRECTORIES.append(temporary)
-    return Path(temporary.name).resolve()
-
-
 def _artifact_fixture(
     core_commit: str | None,
     *,
@@ -665,13 +613,6 @@ def _artifact_fixture(
         )
     finally:
         fixture.close()
-
-
-def _fixture_path(files: dict[str, object], name: str) -> Path:
-    value = files[name]
-    if not isinstance(value, Path):
-        raise AssertionError(f"{name} is not a fixture path")
-    return value
 
 
 def _browser_manifest_identity() -> dict[str, object]:
