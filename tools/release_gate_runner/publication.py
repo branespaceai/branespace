@@ -16,6 +16,7 @@ from tools.compatibility.compatibility_lock import (
     canonical_json_bytes,
     validate_acceptance_evidence_bytes,
 )
+from tools.release_foundation.bundle_io import read_status_snapshot as _status_snapshot
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import (
     FINAL_GATE_ID,
@@ -796,17 +797,6 @@ def _timestamp(value: object) -> datetime:
     if parsed.tzinfo != UTC:
         raise ReleaseValidationError("acceptance evidence timestamp is invalid")
     return parsed
-
-
-def _status_snapshot(value: os.stat_result) -> tuple[int, ...]:
-    return (
-        value.st_dev,
-        value.st_ino,
-        value.st_mode,
-        value.st_nlink,
-        value.st_size,
-        value.st_mtime_ns,
-    )
 
 
 __all__ = [

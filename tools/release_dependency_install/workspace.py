@@ -17,6 +17,7 @@ from pathlib import Path
 
 from tools.release_dependency_install.environment import (
     FreshEnvironment,
+    _identity,
     core_launcher_bytes,
 )
 from tools.release_foundation.errors import ReleaseValidationError
@@ -562,21 +563,6 @@ def _read_all(descriptor: int, *, maximum: int) -> bytes:
     if len(contents) > maximum:
         raise ReleaseValidationError("private release file exceeds its bound")
     return contents
-
-
-def _identity(status: os.stat_result) -> tuple[int, ...]:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_gid,
-        status.st_nlink,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
-        getattr(status, "st_flags", 0),
-    )
 
 
 __all__ = ("StagedWheelhouse", "publish_canonical_launchers", "staged_wheelhouse")

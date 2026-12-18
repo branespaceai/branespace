@@ -38,6 +38,9 @@ from tools.four_role_acceptance_support.evidence_transaction import (
     promote_four_role_evidence_plan,
     rollback_four_role_evidence_transaction,
 )
+from tools.four_role_acceptance_support.evidence_transaction_codec import (
+    status_snapshot as _status_snapshot,
+)
 
 FOUR_ROLE_GATE_IDS = ("four_role_cli_live", "four_role_http_live")
 DERIVED_GATE_IDS = (
@@ -603,17 +606,6 @@ def _require_directory_current(root: Path, directory_descriptor: int) -> None:
 
 def _target_name(gate_id: str) -> str:
     return f"{gate_id}.json"
-
-
-def _status_snapshot(value: os.stat_result) -> tuple[int, ...]:
-    return (
-        value.st_dev,
-        value.st_ino,
-        value.st_mode,
-        value.st_nlink,
-        value.st_size,
-        value.st_mtime_ns,
-    )
 
 
 def _procedure(procedures: Mapping[str, object], gate_id: str) -> Mapping[str, object]:

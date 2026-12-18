@@ -19,6 +19,7 @@ from tools.compatibility.compatibility_lock import (
     load_acceptance_procedures,
     load_compatibility_lock,
 )
+from tools.release_foundation.bundle_io import read_status_snapshot as _status_snapshot
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_foundation.source_coordinates import SourcePin
@@ -608,17 +609,6 @@ def required_string(values: Mapping[str, object], key: str) -> str:
 
 def digest(contents: bytes) -> str:
     return f"sha256:{hashlib.sha256(contents).hexdigest()}"
-
-
-def _status_snapshot(value: os.stat_result) -> tuple[int, ...]:
-    return (
-        value.st_dev,
-        value.st_ino,
-        value.st_mode,
-        value.st_nlink,
-        value.st_size,
-        value.st_mtime_ns,
-    )
 
 
 __all__ = [

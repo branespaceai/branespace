@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.publication import publish_file_no_replace
+from tools.release_foundation.publication import _inode, publish_file_no_replace
 
 _MAX_RECORD_BYTES = 16 * 1024 * 1024
 
@@ -183,10 +183,6 @@ def _optional_status(path: Path) -> os.stat_result | None:
         return None
     except OSError as exc:
         raise ReleaseValidationError("release recovery namespace is unavailable") from exc
-
-
-def _inode(status: os.stat_result) -> tuple[int, int]:
-    return status.st_dev, status.st_ino
 
 
 def _stable(status: os.stat_result) -> tuple[int, ...]:

@@ -130,6 +130,17 @@ def file_identity(status: os.stat_result) -> tuple[int, ...]:
     )
 
 
+def read_status_snapshot(value: os.stat_result) -> tuple[int, ...]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+    )
+
+
 def read_regular_input(
     path: Path, *, label: str, change_message: str = "changed while it was read"
 ) -> bytes:
@@ -148,22 +159,8 @@ def read_regular_input(
         with os.fdopen(descriptor, "rb", closefd=False) as stream:
             contents = stream.read(MAX_RELEASE_INPUT_BYTES + 1)
         after = os.fstat(descriptor)
-        identity_before = (
-            before.st_dev,
-            before.st_ino,
-            before.st_mode,
-            before.st_nlink,
-            before.st_size,
-            before.st_mtime_ns,
-        )
-        identity_after = (
-            after.st_dev,
-            after.st_ino,
-            after.st_mode,
-            after.st_nlink,
-            after.st_size,
-            after.st_mtime_ns,
-        )
+        identity_before = read_status_snapshot(before)
+        identity_after = read_status_snapshot(after)
         if len(contents) > MAX_RELEASE_INPUT_BYTES or identity_before != identity_after:
             raise ReleaseValidationError(f"{label} {change_message}")
         return contents
