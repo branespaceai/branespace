@@ -6,7 +6,6 @@ import errno
 import gzip
 import io
 import os
-import re
 import secrets
 import stat
 import tarfile
@@ -21,11 +20,13 @@ from tools.plugin_source_release.model import (
     SOURCE_DATE_EPOCH,
     PluginSourceReleaseError,
 )
+from tools.plugin_source_release.model import (
+    _safe_relative as _source_relative_path,
+)
 
 MAX_ARCHIVE_FILES = 32_768
 _MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 _MAX_TAR_BYTES = 768 * 1024 * 1024
-_SAFE_PATH_PATTERN = re.compile(r"[A-Za-z0-9._+@/-]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -494,18 +495,7 @@ def _unlink_exact_identity(
 
 
 def _safe_relative(value: object) -> str:
-    if type(value) is not str or _SAFE_PATH_PATTERN.fullmatch(value) is None:
-        raise PluginSourceReleaseError("plugin source archive path is not canonical ASCII")
-    path = PurePosixPath(value)
-    if (
-        not value
-        or value != value.strip()
-        or path.is_absolute()
-        or value != path.as_posix()
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
-        raise PluginSourceReleaseError("plugin source archive path is unsafe")
-    return value
+    return _source_relative_path(value, label="plugin source archive path")
 
 
 def _stable_file(status: os.stat_result) -> tuple[int, ...]:

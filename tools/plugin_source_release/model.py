@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.source_coordinates import SourcePin
+from tools.release_foundation.source_coordinates import (
+    EXTERNAL_CATALOG_LAYOUT,
+    PROJECT_BY_ROLE,
+    SourcePin,
+)
 from tools.release_support.identity import SOURCE_DATE_EPOCH
 
 SCHEMA_ID = "branespace.first_party_plugin_source_release.v1"
@@ -35,12 +39,46 @@ AGPL_3_ONLY_LICENSE_SHA256 = (
     "sha256:57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
 )
 
+_SAFE_PATH_PATTERN = re.compile(r"[A-Za-z0-9._+@/-]+")
 _COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 _SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class PluginSourceReleaseError(RuntimeError):
     """Raised when plugin source release inputs or artifact bytes are invalid."""
+
+
+def _safe_relative(value: object, *, label: str = "plugin source path") -> str:
+    if type(value) is not str or _SAFE_PATH_PATTERN.fullmatch(value) is None:
+        raise PluginSourceReleaseError(f"{label} is not canonical ASCII")
+    path = PurePosixPath(value)
+    if (
+        not value
+        or value != value.strip()
+        or path.is_absolute()
+        or value != path.as_posix()
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise PluginSourceReleaseError(f"{label} is unsafe")
+    return value
+
+
+def _mapping(value: object, label: str) -> Mapping[str, object]:
+    if type(value) is not dict:
+        raise PluginSourceReleaseError(f"{label} is not an exact object")
+    return value
+
+
+def _sequence(value: object, label: str) -> Sequence[object]:
+    if type(value) is not list:
+        raise PluginSourceReleaseError(f"{label} is not an exact list")
+    return value
+
+
+def _text(value: object, label: str) -> str:
+    if type(value) is not str or not value:
+        raise PluginSourceReleaseError(f"{label} is not exact text")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,101 +107,63 @@ def _prerequisite(identifier: str, kind: str, description: str) -> Mapping[str, 
     )
 
 
+def _role_contract(
+    role: str, plugin_id: str, catalog_directory: str, *prerequisites: Mapping[str, object]
+) -> RoleContract:
+    source_root, plugin_key = EXTERNAL_CATALOG_LAYOUT[role]
+    return RoleContract(
+        role=role,
+        repository_id=PROJECT_BY_ROLE[role],
+        plugin_key=plugin_key,
+        plugin_id=plugin_id,
+        source_root=source_root,
+        catalog_directory=catalog_directory,
+        external_prerequisites=prerequisites,
+        declared_external_python_distributions=(),
+        declared_external_python_import_roots=(),
+    )
+
+
 ROLE_CONTRACTS = (
-    RoleContract(
-        role="agentic_engine",
-        repository_id="agentic_engine",
-        plugin_key="agentic_engine",
-        plugin_id="ai.branespace.core.agentic_engine",
-        source_root=PurePosixPath("."),
-        catalog_directory="agentic_engine",
-        external_prerequisites=(),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
-    ),
-    RoleContract(
-        role="memory",
-        repository_id="memory",
-        plugin_key="memory",
-        plugin_id="ai.branespace.memory.local_vector",
-        source_root=PurePosixPath("."),
-        catalog_directory="memory",
-        external_prerequisites=(),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
-    ),
-    RoleContract(
-        role="macos_computer_resource",
-        repository_id="agentic_computer_resource_local",
-        plugin_key="macos_computer_resource",
-        plugin_id="ai.branespace.provider.computer.local_macos",
-        source_root=PurePosixPath("plugins/provider.computer.local_macos"),
-        catalog_directory="provider.computer.local_macos",
-        external_prerequisites=(
-            _prerequisite(
-                "macos_host",
-                "operating_system",
-                "A compatible macOS host; Apple platform software is not redistributed.",
-            ),
+    _role_contract("agentic_engine", "ai.branespace.core.agentic_engine", "agentic_engine"),
+    _role_contract("memory", "ai.branespace.memory.local_vector", "memory"),
+    _role_contract(
+        "macos_computer_resource",
+        "ai.branespace.provider.computer.local_macos",
+        "provider.computer.local_macos",
+        _prerequisite(
+            "macos_host",
+            "operating_system",
+            "A compatible macOS host; Apple platform software is not redistributed.",
         ),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
     ),
-    RoleContract(
-        role="ollama_provider",
-        repository_id="provider.ollama",
-        plugin_key="ollama",
-        plugin_id="ai.branespace.provider.ollama",
-        source_root=PurePosixPath("."),
-        catalog_directory="provider.ollama",
-        external_prerequisites=(
-            _prerequisite(
-                "ollama_service_and_models",
-                "external_service_and_model",
-                "An operator-provided Ollama service and models; neither is redistributed.",
-            ),
+    _role_contract(
+        "ollama_provider",
+        "ai.branespace.provider.ollama",
+        "provider.ollama",
+        _prerequisite(
+            "ollama_service_and_models",
+            "external_service_and_model",
+            "An operator-provided Ollama service and models; neither is redistributed.",
         ),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
     ),
-    RoleContract(
-        role="openai_provider",
-        repository_id="provider.openai",
-        plugin_key="openai",
-        plugin_id="ai.branespace.provider.openai",
-        source_root=PurePosixPath("."),
-        catalog_directory="provider.openai",
-        external_prerequisites=(
-            _prerequisite(
-                "openai_api",
-                "external_service",
-                "An operator-provided OpenAI API account; the service is not redistributed.",
-            ),
+    _role_contract(
+        "openai_provider",
+        "ai.branespace.provider.openai",
+        "provider.openai",
+        _prerequisite(
+            "openai_api",
+            "external_service",
+            "An operator-provided OpenAI API account; the service is not redistributed.",
         ),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
     ),
-    RoleContract(
-        role="public_text_link_filter",
-        repository_id="provider.public_text_link_filter",
-        plugin_key="public_text_link_filter",
-        plugin_id="ai.branespace.provider.public_text_link_filter",
-        source_root=PurePosixPath("."),
-        catalog_directory="provider.public_text_link_filter",
-        external_prerequisites=(),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
+    _role_contract(
+        "public_text_link_filter",
+        "ai.branespace.provider.public_text_link_filter",
+        "provider.public_text_link_filter",
     ),
-    RoleContract(
-        role="spatial_local_lexical",
-        repository_id="spatial.local_lexical",
-        plugin_key="spatial_local_lexical",
-        plugin_id="ai.branespace.spatial.local_lexical",
-        source_root=PurePosixPath("."),
-        catalog_directory="spatial.local_lexical",
-        external_prerequisites=(),
-        declared_external_python_distributions=(),
-        declared_external_python_import_roots=(),
+    _role_contract(
+        "spatial_local_lexical", "ai.branespace.spatial.local_lexical", "spatial.local_lexical"
     ),
 )
 

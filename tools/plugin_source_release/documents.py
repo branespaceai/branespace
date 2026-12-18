@@ -28,6 +28,9 @@ from tools.plugin_source_release.model import (
     CapturedFile,
     PluginSourceReleaseError,
     RepositoryCapture,
+    _mapping,
+    _sequence,
+    _text,
 )
 
 
@@ -449,24 +452,6 @@ def _digest_hex(value: object, label: str) -> str:
     except ValueError as exc:
         raise PluginSourceReleaseError(f"{label} is invalid") from exc
     return text.removeprefix("sha256:")
-
-
-def _mapping(value: object, label: str) -> Mapping[str, object]:
-    if type(value) is not dict:
-        raise PluginSourceReleaseError(f"{label} is not an exact object")
-    return value
-
-
-def _sequence(value: object, label: str) -> Sequence[object]:
-    if type(value) is not list:
-        raise PluginSourceReleaseError(f"{label} is not an exact list")
-    return value
-
-
-def _text(value: object, label: str) -> str:
-    if type(value) is not str or not value:
-        raise PluginSourceReleaseError(f"{label} is not exact text")
-    return value
 
 
 __all__ = (

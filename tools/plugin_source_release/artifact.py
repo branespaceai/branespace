@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
 from tools.compatibility.compatibility_primitives import (
@@ -15,6 +15,7 @@ from tools.compatibility.compatibility_primitives import (
 from tools.plugin_source_release.archive_io import (
     MAX_ARCHIVE_FILES,
     ArchiveFile,
+    _safe_relative,
     publish_file_no_replace,
     read_archive_file,
     read_normalized_archive,
@@ -60,6 +61,9 @@ from tools.plugin_source_release.model import (
     PluginSourceReleaseError,
     PluginSourceReleasePolicy,
     PluginSourceReleaseSpec,
+    _mapping,
+    _sequence,
+    _text,
 )
 from tools.release_foundation.bundle_io import canonical_absent_output, read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
@@ -67,7 +71,6 @@ from tools.release_foundation.repository import verify_exact_pinned_worktree
 
 _SHA1_PATTERN = re.compile(r"[0-9a-f]{40}")
 _SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
-_SAFE_PATH_PATTERN = re.compile(r"[A-Za-z0-9._+@/-]+")
 
 
 def build_plugin_source_artifact(
@@ -752,39 +755,6 @@ def _required_file(members: Mapping[str, ArchiveFile], path: str) -> ArchiveFile
         raise PluginSourceReleaseError(
             "plugin source archive is missing declared material"
         ) from exc
-
-
-def _safe_relative(value: object) -> str:
-    if type(value) is not str or _SAFE_PATH_PATTERN.fullmatch(value) is None:
-        raise PluginSourceReleaseError("plugin source archive path is not canonical ASCII")
-    path = PurePosixPath(value)
-    if (
-        not value
-        or value != value.strip()
-        or path.is_absolute()
-        or value != path.as_posix()
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
-        raise PluginSourceReleaseError("plugin source archive path is unsafe")
-    return value
-
-
-def _mapping(value: object, label: str) -> Mapping[str, object]:
-    if type(value) is not dict:
-        raise PluginSourceReleaseError(f"{label} is not an exact object")
-    return value
-
-
-def _sequence(value: object, label: str) -> Sequence[object]:
-    if type(value) is not list:
-        raise PluginSourceReleaseError(f"{label} is not an exact list")
-    return value
-
-
-def _text(value: object, label: str) -> str:
-    if type(value) is not str or not value:
-        raise PluginSourceReleaseError(f"{label} is not exact text")
-    return value
 
 
 def _integer(value: object, label: str) -> int:

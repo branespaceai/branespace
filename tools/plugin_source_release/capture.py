@@ -28,6 +28,8 @@ from tools.plugin_source_release.model import (
     PluginSourceRepository,
     RepositoryCapture,
     RoleContract,
+    _mapping,
+    _safe_relative,
 )
 from tools.plugin_source_release.runtime_dependencies import (
     corroborate_runtime_dependency_declaration,
@@ -43,7 +45,6 @@ from tools.release_foundation.repository import (
 )
 
 _TREE_PATTERN = re.compile(r"[0-9a-f]{40}")
-_SAFE_PATH_PATTERN = re.compile(r"[A-Za-z0-9._+@/-]+")
 _MAX_SOURCE_FILES = 16_384
 _MAX_SOURCE_BYTES = 60 * 1024 * 1024
 
@@ -343,27 +344,6 @@ def _capture_full_tree(tree: GitFiles, project: PurePosixPath) -> tuple[Captured
 
 def _source_relative(root: PurePosixPath, relative: str) -> str:
     return _safe_relative(relative if root == PurePosixPath(".") else (root / relative).as_posix())
-
-
-def _safe_relative(value: object) -> str:
-    if type(value) is not str or _SAFE_PATH_PATTERN.fullmatch(value) is None:
-        raise PluginSourceReleaseError("plugin source path is not canonical ASCII")
-    path = PurePosixPath(value)
-    if (
-        not value
-        or value != value.strip()
-        or path.is_absolute()
-        or value != path.as_posix()
-        or any(part in {"", ".", ".."} for part in path.parts)
-    ):
-        raise PluginSourceReleaseError("plugin source path is unsafe")
-    return value
-
-
-def _mapping(value: object, label: str) -> Mapping[str, object]:
-    if type(value) is not dict:
-        raise PluginSourceReleaseError(f"{label} is not an exact object")
-    return value
 
 
 __all__ = (
