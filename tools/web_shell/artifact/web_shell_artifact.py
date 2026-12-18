@@ -23,7 +23,6 @@ from branespace.app.runtime.web_shell.runtime_support import (  # noqa: E402
 )
 from tools.web_shell.artifact._web_shell_artifact_legal import (  # noqa: E402
     ArtifactLegalError,
-    artifact_dist_tree_sha256,
     capture_validated_legal_bundle,
     validate_receipt_legal_correlations,
 )
@@ -48,13 +47,10 @@ from tools.web_shell.artifact._web_shell_artifact_support import (  # noqa: E402
     temporary_output,
     validate_artifact,
     validate_artifact_bytes,
+    validate_artifact_receipt,
     validate_manifest_bytes,
     validate_package_lock,
     write_normalized_archive,
-)
-from tools.web_shell.artifact.web_shell_build_receipt import (  # noqa: E402
-    QualifiedBuildReceiptError,
-    validate_qualified_build_receipt_bytes,
 )
 from tools.web_shell.legal.web_shell_legal import _ProjectLegalPolicy  # noqa: E402
 from tools.web_shell.legal.web_shell_legal_git import capture_clean_git_legal_source  # noqa: E402
@@ -161,6 +157,13 @@ def build_artifact(
     if not asset_records or "index.html" not in asset_payloads:
         raise WebShellArtifactError("Web Shell dist must contain index.html")
 
+    assets = {
+        "file_count": len(asset_records),
+        "files": [record.as_manifest_value() for record in asset_records],
+        "total_bytes": sum(record.size for record in asset_records),
+        "tree_sha256": runtime.asset_tree_sha256(asset_records),
+    }
+
     qualified_receipt_bytes: bytes | None = None
     qualified_receipt_value: object = None
     if spec.strict_public:
@@ -172,39 +175,17 @@ def build_artifact(
             spec.qualified_build_receipt,
             maximum=runtime.MAX_ASSET_FILE_BYTES,
         )
-        try:
-            receipt = validate_qualified_build_receipt_bytes(qualified_receipt_bytes)
-        except QualifiedBuildReceiptError as exc:
-            raise WebShellArtifactError("Web Shell qualified-build receipt is invalid") from exc
-        toolchain = receipt["toolchain"]
-        output_receipt = receipt["output"]
-        expected_node = {
-            "architecture": toolchain["architecture"],
-            "implementation": toolchain["node"]["implementation"],
-            "platform": toolchain["platform"],
-            "version": toolchain["node"]["version"],
-        }
-        expected_npm = {
-            "implementation": toolchain["npm"]["implementation"],
-            "version": toolchain["npm"]["version"],
-        }
-        if (
-            "source_date_epoch" not in receipt
-            or receipt["source"]["commit"] != source_commit
-            or receipt["source"]["package_json"]["sha256"] != sha256(package_json)
-            or receipt["source"]["package_json"]["size"] != len(package_json)
-            or receipt["source"]["package_lock"]["sha256"] != sha256(package_lock)
-            or receipt["source"]["package_lock"]["size"] != len(package_lock)
-            or tuple(receipt["commands"][-1]["argv"]) != spec.build_command
-            or dict(spec.node) != expected_node
-            or dict(spec.npm) != expected_npm
-            or output_receipt["files_count"] != len(asset_records)
-            or output_receipt["total_size"] != sum(record.size for record in asset_records)
-            or output_receipt["tree_sha256"] != artifact_dist_tree_sha256(asset_payloads)
-        ):
-            raise WebShellArtifactError(
-                "Web Shell qualified-build receipt differs from captured build inputs"
-            )
+        receipt = validate_artifact_receipt(
+            qualified_receipt_bytes,
+            source_commit=source_commit,
+            package_json=package_json,
+            package_lock=package_lock,
+            command=spec.build_command,
+            node=spec.node,
+            npm=spec.npm,
+            assets=assets,
+            label="captured build inputs",
+        )
         receipt_path = "provenance/qualified-build-receipt.json"
         qualified_receipt_value = {
             "path": receipt_path,
@@ -355,12 +336,7 @@ def build_artifact(
 
     manifest = {
         "artifact": {"version": spec.artifact_version},
-        "assets": {
-            "file_count": len(asset_records),
-            "files": [record.as_manifest_value() for record in asset_records],
-            "total_bytes": sum(record.size for record in asset_records),
-            "tree_sha256": runtime.asset_tree_sha256(asset_records),
-        },
+        "assets": assets,
         "build": {
             "command": list(spec.build_command),
             "dependency_sbom": {

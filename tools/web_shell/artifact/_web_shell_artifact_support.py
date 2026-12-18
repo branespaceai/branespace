@@ -30,7 +30,6 @@ from tools.release_foundation.trusted_tools import (
 )
 from tools.web_shell.artifact._web_shell_artifact_legal import (
     ArtifactLegalError,
-    artifact_dist_tree_sha256,
     validate_captured_legal_bundle,
     validate_receipt_legal_correlations,
 )
@@ -53,6 +52,7 @@ from tools.web_shell.artifact.web_shell_build_receipt import (
     validate_qualified_build_receipt_bytes,
 )
 from tools.web_shell.legal.web_shell_legal import _ProjectLegalPolicy
+from tools.web_shell.legal.web_shell_legal_support import FileRecord, record_tree_digest
 
 sys.dont_write_bytecode = True
 
@@ -315,18 +315,16 @@ def validate_artifact_bytes(
             raise WebShellArtifactError(
                 "Web Shell qualified-build receipt does not match its manifest"
             )
-        try:
-            receipt_value = validate_qualified_build_receipt_bytes(receipt_bytes)
-        except QualifiedBuildReceiptError as exc:
-            raise WebShellArtifactError("Web Shell qualified-build receipt is invalid") from exc
-        _validate_qualified_receipt_correlations(
-            receipt_value,
-            manifest=manifest,
+        receipt_value = validate_artifact_receipt(
+            receipt_bytes,
+            source_commit=manifest["source"]["commit"],
             package_json=package_json,
             package_lock=package_lock,
-            dist_payloads={
-                record.path: payloads[f"{ARCHIVE_ROOT}/dist/{record.path}"] for record in records
-            },
+            command=tuple(build["command"]),
+            node=build["node"],
+            npm=build["npm"],
+            assets=assets,
+            label="artifact inputs",
         )
 
     for slot, value in manifest["legal"].items():
@@ -410,46 +408,55 @@ def validate_artifact_bytes(
     )
 
 
-def _validate_qualified_receipt_correlations(
-    receipt: dict[str, object],
+def validate_artifact_receipt(
+    contents: bytes,
     *,
-    manifest: dict[str, object],
+    source_commit: str,
     package_json: bytes,
     package_lock: bytes,
-    dist_payloads: dict[str, bytes],
-) -> None:
+    command: tuple[str, ...],
+    node: dict[str, str],
+    npm: dict[str, str],
+    assets: dict[str, object],
+    label: str,
+) -> dict[str, object]:
+    """Bind the receipt to the sorted asset records measured in this pass."""
+
+    try:
+        receipt = validate_qualified_build_receipt_bytes(contents)
+    except QualifiedBuildReceiptError as exc:
+        raise WebShellArtifactError("Web Shell qualified-build receipt is invalid") from exc
     source = receipt["source"]
-    build = manifest["build"]
-    assets = manifest["assets"]
     toolchain = receipt["toolchain"]
     output = receipt["output"]
     if (
         "source_date_epoch" not in receipt
-        or source["commit"] != manifest["source"]["commit"]
+        or source["commit"] != source_commit
         or source["package_json"]["sha256"] != sha256(package_json)
         or source["package_json"]["size"] != len(package_json)
         or source["package_lock"]["sha256"] != sha256(package_lock)
         or source["package_lock"]["size"] != len(package_lock)
-        or build["command"] != receipt["commands"][-1]["argv"]
-        or build["node"]
+        or tuple(receipt["commands"][-1]["argv"]) != command
+        or dict(node)
         != {
             "architecture": toolchain["architecture"],
             "implementation": toolchain["node"]["implementation"],
             "platform": toolchain["platform"],
             "version": toolchain["node"]["version"],
         }
-        or build["npm"]
+        or dict(npm)
         != {
             "implementation": toolchain["npm"]["implementation"],
             "version": toolchain["npm"]["version"],
         }
         or output["files_count"] != assets["file_count"]
         or output["total_size"] != assets["total_bytes"]
-        or output["tree_sha256"] != artifact_dist_tree_sha256(dist_payloads)
+        # The receipt uses the legal bundle's newline-terminated tree encoding.
+        or output["tree_sha256"]
+        != record_tree_digest(tuple(FileRecord(**item) for item in assets["files"]))
     ):
-        raise WebShellArtifactError(
-            "Web Shell qualified-build receipt differs from artifact inputs"
-        )
+        raise WebShellArtifactError(f"Web Shell qualified-build receipt differs from {label}")
+    return receipt
 
 
 def capture_tree(root: Path) -> dict[str, bytes]:
