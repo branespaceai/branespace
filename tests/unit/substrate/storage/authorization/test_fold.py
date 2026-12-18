@@ -274,7 +274,11 @@ class CurrentCeremonyFixture(refresh_fixture.fixture.OAuthDiscoveryScenario):
     initial = refresh_fixture.OAuthRefreshTests.initial
     refresh = refresh_fixture.OAuthRefreshTests.refresh
 
-    def _state(self):
+    def _state(self, journal=None):
+        reducer, facts = journal if journal is not None else self._replay()
+        return reducer.state(), {event.id: event for event in facts}
+
+    def _replay(self):
         with closing(connect_existing_database(database_path(self.home))) as db:
             store = SQLiteAuthorizationCeremonyStore(
                 db,
@@ -295,21 +299,23 @@ class CurrentCeremonyFixture(refresh_fixture.fixture.OAuthDiscoveryScenario):
                 for event in facts:
                     reducer.apply(event)
                 self.assertEqual(reducer.finish(), snapshot)
-                return reducer.state(), {event.id: event for event in facts}
+                return reducer, facts
 
-    def _refresh_ready(self):
-        previous, vault = self.initial()
-        with self.network(
-            (
-                {
-                    "access_token": "current.projection.fixture",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-            )
-        ):
-            self.refresh(previous, vault)
-        return self._state()
+    def _rotate(self, previous, vault, token, *, expires_in=3600, **extra):
+        reply = {"access_token": token, "token_type": "Bearer", "expires_in": expires_in, **extra}
+        with self.network((reply,)):
+            return self.refresh(previous, vault)
+
+    @classmethod
+    def _seed_journal(cls, token):
+        with ExitStack() as cleanup:
+            seed = cls()
+            seed.addCleanup = cleanup.callback
+            CurrentCeremonyFixture.setUp(seed)
+            previous, vault = seed.initial()
+            signed_in = seed._replay()
+            seed._rotate(previous, vault, token)
+            return seed.connection, signed_in, seed._replay()
 
     def _database(self):
         import sqlite3
@@ -347,16 +353,7 @@ class AuthorizationRefreshFoldTests(CurrentCeremonyFixture, unittest.TestCase):
         )
 
         previous, vault = self.initial()
-        with self.network(
-            (
-                {
-                    "access_token": "projection.prefix.fixture",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-            )
-        ):
-            current = self.refresh(previous, vault)
+        current = self._rotate(previous, vault, "projection.prefix.fixture")
         expected = self.inspect()
         self.assert_durable_current(current, history=expected)
         with closing(connect_existing_database(database_path(self.home))) as db:
@@ -415,10 +412,7 @@ class AuthorizationRefreshFoldTests(CurrentCeremonyFixture, unittest.TestCase):
 
     def test_refresh_prefix_renews_external_grants_and_effect_identity_and_detaches_arrays(self):
         previous, vault = self.initial()
-        with self.network(
-            ({"access_token": "native.fold.fixture", "token_type": "Bearer", "expires_in": 3600},)
-        ):
-            current = self.refresh(previous, vault)
+        current = self._rotate(previous, vault, "native.fold.fixture")
         expected = self.inspect()
         self.assert_durable_current(current, history=expected)
         self.assertEqual(expected.lifecycle.state, "ready")
@@ -500,26 +494,20 @@ class AuthorizationRefreshFoldTests(CurrentCeremonyFixture, unittest.TestCase):
 class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
     """Normalized rows remain exact projections of bounded canonical witnesses."""
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Copy containers for each check. Divergent refreshes use fresh journals.
+        _, cls._signed_in, cls._refreshed = cls._seed_journal("current.codec.refresh.fixture")
+
     def _assert_decode_rejected(self, rows, events, authorization_id):
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             decode_state(rows, events, authorization_id=authorization_id)
 
     def test_sign_in_and_refresh_round_trip_keep_original_custody_reservations(self):
-        previous, vault = self.initial()
-        for phase in ("sign_in", "refresh"):
+        for phase, snapshot in (("sign_in", self._signed_in), ("refresh", self._refreshed)):
             with self.subTest(phase=phase):
-                if phase == "refresh":
-                    with self.network(
-                        (
-                            {
-                                "access_token": "current.codec.refresh.fixture",
-                                "token_type": "Bearer",
-                                "expires_in": 3600,
-                            },
-                        )
-                    ):
-                        self.refresh(previous, vault)
-                state, events = self._state()
+                state, events = self._state(snapshot)
                 rows = encode_state(state)
                 authorization_id = state.authorization_event.payload["authorization_id"]
                 decoded = decode_state(rows, events, authorization_id=authorization_id)
@@ -551,7 +539,7 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
         self.assertEqual(observation.actor_id, "ai.branespace.core.connections")
 
     def test_current_head_references_and_incomplete_state_fail_closed(self):
-        state, events = self._refresh_ready()
+        state, events = self._state(self._refreshed)
         rows = encode_state(state)
         authorization_id = state.authorization_event.payload["authorization_id"]
         head = rows[schema.HEAD][authorization_id]
@@ -578,8 +566,7 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
         )
 
     def test_entity_decode_rejects_forged_rows_envelopes_and_missing_local_ancestry(self):
-        self.initial()
-        state, events = self._state()
+        state, events = self._state(self._signed_in)
         rows = encode_state(state)
         authorization_id = state.authorization_event.payload["authorization_id"]
         event = state.operation_events[state.latest_operation_id]
@@ -611,7 +598,7 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
                 self._assert_decode_rejected(changed, events, authorization_id)
 
     def test_refresh_prior_pointer_matches_its_sealed_effect_and_original_bundle(self):
-        state, events = self._refresh_ready()
+        state, events = self._state(self._refreshed)
         rows = encode_state(state)
         authorization_id = state.authorization_event.payload["authorization_id"]
         operation_id = state.latest_operation_id
@@ -658,17 +645,7 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
 
     def test_refresh_scope_change_keeps_the_existing_pointer(self):
         previous, vault = self.initial()
-        with self.network(
-            (
-                {
-                    "access_token": "reduced.codec.fixture",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                    "scope": "",
-                },
-            )
-        ):
-            self.refresh(previous, vault)
+        self._rotate(previous, vault, "reduced.codec.fixture", scope="")
         state, events = self._state()
         rows = encode_state(state)
         auth = state.authorization_event.payload["authorization_id"]
@@ -677,8 +654,7 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
         self.assertEqual(decoded.publications[3], previous.pointer)
 
     def test_boolean_cannot_impersonate_a_native_integer_coordinate(self):
-        self.initial()
-        state, events = self._state()
+        state, events = self._state(self._signed_in)
         rows = encode_state(state)
         auth = state.authorization_event.payload["authorization_id"]
         self.assertEqual(rows[schema.HEAD][auth]["lease_generation"], 1)
@@ -689,16 +665,7 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
     def test_current_decode_does_not_replay_a_prior_refresh_operation(self):
         previous, vault = self.initial()
         for _ in range(2):
-            with self.network(
-                (
-                    {
-                        "access_token": "bounded.codec.fixture",
-                        "token_type": "Bearer",
-                        "expires_in": 110,
-                    },
-                )
-            ):
-                previous = self.refresh(previous, vault)
+            previous = self._rotate(previous, vault, "bounded.codec.fixture", expires_in=110)
         state, events = self._state()
         rows = encode_state(state)
         auth = state.authorization_event.payload["authorization_id"]
@@ -763,12 +730,7 @@ class CeremonyCurrentAcquisitionTests(CurrentCeremonyFixture, unittest.TestCase)
     def setUpClass(cls):
         super().setUpClass()
         # Prepare one real journal. Only the private in-memory copies are mutated.
-        with ExitStack() as cleanup:
-            seed = cls()
-            seed.addCleanup = cleanup.callback
-            CurrentCeremonyFixture.setUp(seed)
-            seed._refresh_ready()
-            cls.connection = seed.connection
+        cls.connection, _, _ = cls._seed_journal("current.projection.fixture")
 
     def setUp(self):
         self.state, self.events = self._state()
