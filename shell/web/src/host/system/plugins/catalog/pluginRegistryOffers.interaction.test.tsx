@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PluginRegistryOperations, PluginRegistrySource } from "../../../../contracts/plugins/pluginRegistry";
 import {
@@ -64,6 +65,97 @@ function setup(configured: PluginRegistrySource[], total = 84) {
 describe("the unified Plugins Manager", () => {
   beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
   afterEach(() => { disposers.splice(0).reverse().forEach(dispose => dispose()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
+
+  const verified = { ...official, kind: "official" as const, acquisitionReady: true, acquisitionAvailable: true };
+  const bundled = { ...plugin(0, { installed: true, enabled: true }), sourceVersion: "0.9.0", lifecycleVersion: "0.9.0", bundledStarter: true };
+
+  async function reviewStarter(source: PluginRegistrySource = verified, latest = source) {
+    const t = setup([source]);
+    t.setLocal(inventory([bundled]));
+    t.browse(1);
+    await vi.waitFor(() => expect(t.pages).toHaveBeenCalledTimes(2));
+    buttonByAriaLabel(t.host, "Open details for Plugin 0").click();
+    const review = button(document.body, "Review registry release");
+    if (latest !== source) t.list.mockImplementation(async () => ({ sources: [latest], recommended: official, acquisitionAvailable: true, acquisitionUnavailableReason: "" }));
+    review.click();
+    await vi.waitFor(() => expect(document.querySelectorAll(".plugin-detail-dialog")).toHaveLength(2));
+    return t;
+  }
+
+  test("reviews the exact bundled release and chooses the official replacement once", async () => {
+    const t = await reviewStarter();
+    expect(document.body.textContent).toContain("Replace bundled v0.9.0 with v1.0.0 from Official registry.");
+    const confirm = await vi.waitFor(() => button(document.body, "Replace release"));
+    expect(t.acquire).not.toHaveBeenCalled();
+    t.acquire.mockRejectedValueOnce(new ApiClientError("HTTP 422", "http", 422));
+    confirm.click(); confirm.click();
+    expect(t.acquire.mock.calls).toEqual([[{ sourceId: verified.sourceId, expectedRevision: verified.revision,
+      pluginId: bundled.pluginId, version: "1.0.0", replaceStarter: {
+        expectedSourceVersion: "0.9.0", expectedSourceManifestDigest: bundled.sourceManifestDigest,
+        expectedLifecycleVersion: "0.9.0", expectedLifecycleState: "enabled",
+      } }]]);
+    expect(t.trust).not.toHaveBeenCalled();
+    expect(t.lifecycle).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Core rejected this replacement."));
+    expect(document.body.textContent).not.toContain("outcome may be unknown");
+    expect(t.acquire).toHaveBeenCalledOnce();
+  });
+
+  test("requires explicit signing-root trust and reads the replacement from a fresh generation", async () => {
+    const t = await reviewStarter({ ...verified, acquisitionAvailable: false });
+    expect((await vi.waitFor(() => button(document.body, "Replace release"))).disabled).toBe(true);
+    button(document.body, "Check package signing root").click();
+    (await vi.waitFor(() => button(document.body, "Trust this signing root"))).click();
+    await vi.waitFor(() => expect(button(document.body, "Replace release").disabled).toBe(false));
+    expect(t.acquire).not.toHaveBeenCalled();
+    button(document.body, "Replace release").click();
+    expect(t.acquire.mock.calls[0]?.[0].expectedRevision).toBe("confirmed");
+    t.pending.resolve({ pluginId: bundled.pluginId, version: "1.0.0", runtimeReconciliation: "managed_reconnect" });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Core is reconnecting"));
+    const next = { ...inventory([{ ...bundled, sourceVersion: "1.0.0", lifecycleVersion: "1.0.0" }]), runtimeGenerationId: "new-generation" };
+    t.setLocal(next);
+    expect(document.body.textContent).toContain("Core is reconnecting");
+    t.setLocal({ ...next, entries: [{ ...next.entries[0]!, bundledStarter: false }] });
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("Core is reconnecting"));
+    expect(t.acquire).toHaveBeenCalledOnce();
+    expect(t.lifecycle).not.toHaveBeenCalled();
+  });
+
+  test("a new published version invalidates the open review until the user reviews it again", async () => {
+    const t = await reviewStarter();
+    const previousButton = await vi.waitFor(() => button(document.body, "Replace release"));
+    const next = catalogPage(verified, bundled.pluginId, "A newer release");
+    t.pages.mockResolvedValue({ ...next, items: [{ ...next.items[0]!, currentVersion: "1.1.0" }] });
+    t.browse(2);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("review the current releases."));
+    expect(() => button(document.body, "Replace release")).toThrow();
+    previousButton.click();
+    expect(t.acquire).not.toHaveBeenCalled();
+    button(document.body, "Close").click();
+    expect(t.acquire).not.toHaveBeenCalled();
+  });
+
+  test("a changed bundled manifest invalidates the open replacement review", async () => {
+    const t = await reviewStarter();
+    const previousButton = await vi.waitFor(() => button(document.body, "Replace release"));
+    t.setLocal(inventory([{ ...bundled, sourceManifestDigest: `sha256:${"f".repeat(64)}` }]));
+    expect(document.body.textContent).toContain("Refresh Plugins and review the release again.");
+    previousButton.click();
+    expect(t.acquire).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [team, team, "Only the official Branespace Registry"],
+    [verified, { ...verified, revision: "changed" }, "Refresh Plugins and review the release again."],
+  ] as const)("keeps an ineligible registry release read-only", async (source, latest, reason) => {
+    const t = await reviewStarter(source, latest);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(reason));
+    expect(() => button(document.body, "Replace release")).toThrow();
+    expect(() => button(document.body, "Install")).toThrow();
+    button(document.body, "Close").click();
+    expect(t.acquire).not.toHaveBeenCalled();
+    expect(t.trust).not.toHaveBeenCalled();
+  });
 
   test("browses every page in the manager, keeps searches local, and installs one reviewed release into Installed", async () => {
     const t = setup([official]);

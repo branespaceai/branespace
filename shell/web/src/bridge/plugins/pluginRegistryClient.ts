@@ -12,6 +12,7 @@ import type {
   PluginRegistryVerification,
 } from "../../contracts/plugins/pluginRegistry";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { requireDigest, requireLifecycleState, requirePluginVersion } from "./pluginSystemResponseValues";
 
 const MAX_RESPONSE_BYTES = 1_048_576;
 const MAX_SOURCES = 100;
@@ -23,6 +24,7 @@ const REGISTRY_ID = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const SOURCE_ID = /^registry_source_[0-9a-f]{32}$/;
 const REVISION = /^rev_[0-9a-f]{32}$/;
+type AcquireInput = Parameters<NonNullable<PluginRegistryOperations["acquireRegistryPlugin"]>>[0];
 type ProbeInput = Parameters<PluginRegistryOperations["probePluginRegistry"]>[0];
 type InspectInput = Parameters<PluginRegistryOperations["inspectPluginRegistry"]>[0];
 type AddInput = Parameters<PluginRegistryOperations["addPluginRegistry"]>[0];
@@ -60,14 +62,22 @@ export function createPluginRegistryOperations(
       bool(response.changed);
       return { sourceId, sourceRevision: revision(response.source_revision) };
     },
-    async acquireRegistryPlugin(input: { sourceId: string; expectedRevision: string; pluginId: string; version: string }) {
+    async acquireRegistryPlugin(input: AcquireInput) {
       const sourceId = sourceIdValue(input.sourceId);
       const pluginId = boundedString(input.pluginId, 1, 128);
       if (!PLUGIN_ID.test(pluginId)) throw new TypeError("Plugin id is invalid.");
       const version = boundedString(input.version, 1, 128);
       const response = exactRecord(await client.post(
         `/api/v1/plugin-registries/${encodeURIComponent(sourceId)}/acquisition/install`,
-        { body: { expected_revision: revision(input.expectedRevision), plugin_id: pluginId, version }, maxResponseBytes: 8192 },
+        {
+          body: {
+            expected_revision: revision(input.expectedRevision), plugin_id: pluginId, version,
+            ...(Object.hasOwn(input, "replaceStarter") && input.replaceStarter !== undefined
+              ? { replace_starter: starterReplacement(input.replaceStarter) }
+              : {}),
+          },
+          maxResponseBytes: 8192,
+        },
       ), ["source_id", "source_revision", "plugin_id", "version", "package_sha256", "state", "acquired", "activation_changed", "runtime_reconciliation"],
       "Registry installation response is invalid.");
       if (response.source_id !== sourceId || response.plugin_id !== pluginId || response.version !== version
@@ -243,6 +253,18 @@ export function createPluginRegistryOperations(
       return catalog;
     },
   });
+}
+
+function starterReplacement(value: unknown) {
+  const identity = exactRecord(value, [
+    "expectedSourceVersion", "expectedSourceManifestDigest", "expectedLifecycleVersion", "expectedLifecycleState",
+  ], "Bundled starter replacement identity is invalid.");
+  return {
+    expected_source_version: requirePluginVersion(identity.expectedSourceVersion, "Expected source version"),
+    expected_source_manifest_digest: requireDigest(identity.expectedSourceManifestDigest, "Expected source manifest digest"),
+    expected_lifecycle_version: requirePluginVersion(identity.expectedLifecycleVersion, "Expected lifecycle version"),
+    expected_lifecycle_state: requireLifecycleState(identity.expectedLifecycleState),
+  };
 }
 
 export function parsePluginRegistryList(value: unknown): PluginRegistryList {

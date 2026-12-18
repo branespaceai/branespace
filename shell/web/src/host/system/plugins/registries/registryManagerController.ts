@@ -15,6 +15,7 @@ import type {
   PluginRegistryOperations,
   PluginRegistryProbe,
   PluginRegistrySource,
+  PluginStarterReplacement,
 } from "../../../../contracts/plugins/pluginRegistry";
 
 export interface RegistryManagerProps {
@@ -75,6 +76,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   const [editEnabled, setEditEnabled] = createSignal(false);
   const [dialogKind, setDialogKind] = createSignal<RegistryDialog>();
   const [dialogSourceId, setDialogSourceId] = createSignal<string>();
+  const [confirmedRevision, setConfirmedRevision] = createSignal<string>();
   const [packageRoot, setPackageRoot] = createSignal<{ sourceId: string; sourceRevision: string; rootSha256: string }>();
   let controller: AbortController | undefined;
   let catalogController: AbortController | undefined;
@@ -544,7 +546,8 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     if (!operation || !root || busy() || root.sourceId !== source.sourceId || root.sourceRevision !== source.revision) return;
     setBusy(true); setError(undefined); setStatus(undefined);
     try {
-      await operation({ sourceId: source.sourceId, expectedRevision: source.revision, expectedRootSha256: root.rootSha256 });
+      const confirmed = await operation({ sourceId: source.sourceId, expectedRevision: source.revision, expectedRootSha256: root.rootSha256 });
+      setConfirmedRevision(confirmed.sourceRevision);
       setPackageRoot(undefined);
       await refreshSources({ preserveNotice: true });
       setStatus("Package signing root confirmed. You can now install releases from this registry.");
@@ -570,14 +573,14 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     props.onReady(plugin);
   });
 
-  async function installCatalogPlugin(source: PluginRegistrySource, plugin: PluginRegistryCatalogItem) {
+  async function installCatalogPlugin(source: PluginRegistrySource, plugin: PluginRegistryCatalogItem, replaceStarter?: PluginStarterReplacement) {
     const operation = props.operations?.acquireRegistryPlugin;
     if (!operation || busy() || !source.acquisitionAvailable || !canInstall()) return;
     const generation = props.inventory?.runtimeGenerationId;
     setBusy(true); setError(undefined); setStatus(undefined);
     try {
       const result = await operation({ sourceId: source.sourceId, expectedRevision: source.revision,
-        pluginId: plugin.pluginId, version: plugin.currentVersion });
+        pluginId: plugin.pluginId, version: plugin.currentVersion, ...(replaceStarter && { replaceStarter }) });
       if (props.onReady) setInstalled({ ...result, generation });
       props.onInstalled?.(result.pluginId);
       setStatus(result.runtimeReconciliation === "manual_development_restart"
@@ -586,8 +589,13 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
           ? `${plugin.displayName} is installed. You can enable it in Plugins.`
           : `${plugin.displayName} is installed. Core is reconnecting; enable and activate it in Plugins when ready.`);
       if (result.runtimeReconciliation === "not_required") await refreshSources({ preserveNotice: true });
-    } catch (caught) { await handleMutationFailure(caught, source.sourceId); }
-    finally { setBusy(false); }
+    } catch (caught) {
+      if (caught instanceof ApiClientError && caught.status === 422) {
+        setError(replaceStarter
+          ? "Core rejected this replacement. Refresh Plugins and review the bundled release and its official registry update."
+          : "Core rejected this installation. Check the installed plugin’s source and the selected registry release.");
+      } else await handleMutationFailure(caught, source.sourceId);
+    } finally { setBusy(false); }
   }
 
   async function handleMutationFailure(caught: unknown, sourceId?: string) {
@@ -631,6 +639,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   }
 
   return {
+    confirmedRevision,
     packageRoot,
     checkPackageRoot,
     trustPackageRoot,

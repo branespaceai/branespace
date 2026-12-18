@@ -268,17 +268,18 @@ function PluginStatusChip(props: { plugin: PluginLifecycleProjection; inventory?
 }
 
 export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void;
-  onInstall?: () => void; busy?: boolean; error?: string; status?: string; children?: JSX.Element }) {
+  starterVersion?: string; onInstall?: () => void; busy?: boolean; error?: string; status?: string; children?: JSX.Element }) {
   return <DialogWindow class="plugin-detail-dialog" size="large" title={props.detail.item.displayName}
     description={`v${props.detail.item.currentVersion} · ${props.detail.item.pluginId}`}
     closeLabel="Close plugin details" onClose={props.onClose}
     footer={<div class="plugin-detail-dialog__footer">
-      <span>{props.detail.source.acquisitionAvailable ? "Installation keeps activation and permissions under your control."
+      <span>{props.starterVersion ? `Replace bundled v${props.starterVersion} with v${props.detail.item.currentVersion} from ${props.detail.source.displayName}. The new release starts inactive.`
+        : props.detail.source.acquisitionAvailable ? "Installation keeps activation and permissions under your control."
         : props.detail.source.acquisitionUnavailableReason}</span>
       <div>
         <Button variant="secondary" disabled={props.busy} onClick={props.onClose}>Close</Button>
         <Show when={props.onInstall}><Button variant="primary" disabled={props.busy || !props.detail.source.acquisitionAvailable}
-          onClick={props.onInstall}>{props.busy ? "Installing…" : "Install"}</Button></Show>
+          onClick={props.onInstall}>{props.starterVersion ? (props.busy ? "Replacing…" : "Replace release") : (props.busy ? "Installing…" : "Install")}</Button></Show>
       </div>
     </div>}>
     <Show when={props.error}>{(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}</Show>

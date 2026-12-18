@@ -338,7 +338,10 @@ Browsers, Data Authority, Permissions, Profiles, and module settings.
   follows local lifecycle records. **Available** shows uninstalled plugins from
   both sources. Search filters this list locally. If several registries offer
   one plugin, show their separate releases and let the user choose a source.
-  Review the signing root and install directly in the plugin details.
+  Review the signing root and install directly in the plugin details. For an installed desktop
+  starter model provider, the official release details show the bundled and proposed
+  versions. **Replace release** confirms the source change and leaves the new release
+  inactive. A change to the reviewed source or installed release requires a fresh review.
 - On wide screens the plugin toolbar is one row: filter, search, **Update all
   (N)** and **Resume update setup** only when there is something to do, and a ⋯
   menu for rare tools (**Check for updates**, **Check all setup**) paired with

@@ -1,10 +1,11 @@
 import { Button, DialogWindow } from "@brane-uikit";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
-import type { PluginRegistryOperations } from "../../../../contracts/plugins/pluginRegistry";
+import type { PluginRegistryOperations, PluginStarterReplacement } from "../../../../contracts/plugins/pluginRegistry";
 import { RegistryRootReview } from "../registries/RegistryPresentation";
 import { createRegistryManagerController } from "../registries/registryManagerController";
 import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "../manager/PluginDetailsDialog";
+import { installedReleaseKey } from "../manager/pluginReleasePresentation";
 import type { PluginOffer } from "./pluginRegistryOffers";
 
 export function RegistryOfferDetails(props: {
@@ -17,13 +18,41 @@ export function RegistryOfferDetails(props: {
   onClose(): void;
 }) {
   const [sourceId, setSourceId] = createSignal(props.offer.releases.length === 1 ? props.offer.releases[0].source.sourceId : undefined);
+  const installedStarter = () => props.inventory?.entries.find(plugin => plugin.pluginId === props.offer.pluginId && plugin.installed && plugin.bundledStarter);
+  const starter = installedStarter();
   const manager = createRegistryManagerController({
     get operations() { return props.operations; }, context: "system",
-    get inventory() { return props.inventory; }, onInstalled: props.onInstalled, onReady: props.onReady,
+    get inventory() { return props.inventory; }, onInstalled: props.onInstalled,
+    onReady(plugin) { if (!starter || plugin.bundledStarter === false) props.onReady(plugin); },
   });
   const release = createMemo(() => props.offer.releases.find(row => row.source.sourceId === sourceId()));
-  const current = createMemo(() => manager.sources().find(source => source.enabled && source.status === "active" &&
-    source.sourceId === release()?.source.sourceId && source.identityDigest === release()?.source.identityDigest));
+  const review = createMemo(() => {
+    const row = release();
+    if (!row || !manager.canInstall()) return {};
+    const source = manager.sources().find(s => s.enabled && s.sourceId === row.source.sourceId && s.identityDigest === row.source.identityDigest);
+    if (!source) return { error: manager.loadingSources() ? undefined : "This registry is unavailable or disabled. Refresh Plugins to check its releases." };
+    const available = props.canInstall(row);
+    const now = installedStarter();
+    let identity: PluginStarterReplacement | undefined;
+    if (starter || now) {
+      if (source.kind !== "official") return { error: "Only the official Branespace Registry can replace a bundled starter." };
+      const state = starter?.lifecycleState;
+      if (!now?.sourceDiscovered || !starter?.sourceVersion || !starter.sourceManifestDigest || !starter.lifecycleVersion ||
+          (state !== "installed" && state !== "enabled" && state !== "disabled") || installedReleaseKey(now) !== installedReleaseKey(starter) ||
+          (source.revision !== row.source.revision && source.revision !== manager.confirmedRevision())) {
+        return { error: "The installed release or registry changed. Refresh Plugins and review the release again." };
+      }
+      if (!available) return { error: "This registry release is unavailable for replacement. Refresh Plugins and review the current releases." };
+      identity = { expectedSourceVersion: starter.sourceVersion, expectedSourceManifestDigest: starter.sourceManifestDigest,
+        expectedLifecycleVersion: starter.lifecycleVersion, expectedLifecycleState: state };
+    }
+    return { source, identity, installable: available && !!props.operations?.acquireRegistryPlugin };
+  });
+  function install() {
+    const { source, identity, installable } = review();
+    const row = release();
+    if (installable && source && row) void manager.installCatalogPlugin(source, row.item, identity);
+  }
   return <Show when={release()} fallback={
     <DialogWindow size="small" title="Choose an install source" closeLabel="Close plugin details" onClose={props.onClose}>
       <p>These registries publish separate releases for {props.offer.pluginId}. Choose the source you want to review.</p>
@@ -32,15 +61,11 @@ export function RegistryOfferDetails(props: {
       }</For>
     </DialogWindow>
   }>{row =>
-    <RegistryPluginDetailsDialog detail={{ item: row().item, source: current() ?? row().source }}
-      busy={manager.busy()} status={manager.status()}
-      error={manager.error() ?? (!manager.loadingSources() && !current() ? "This registry is unavailable or disabled. Refresh Plugins to check its releases." : undefined)}
-      onInstall={current() && props.canInstall(row()) && manager.canInstall() && props.operations?.acquireRegistryPlugin ? () => {
-        const source = current();
-        if (source && props.canInstall(row())) void manager.installCatalogPlugin(source, row().item);
-      } : undefined}
+    <RegistryPluginDetailsDialog detail={{ item: row().item, source: review().source ?? row().source }}
+      starterVersion={review().identity?.expectedLifecycleVersion} busy={manager.busy()} status={manager.status()}
+      error={manager.error() ?? review().error} onInstall={review().installable ? install : undefined}
       onClose={() => { if (!manager.busy()) props.onClose(); }}>
-      <Show when={props.operations && manager.canInstall() && current()}>{source => <RegistryRootReview manager={manager} source={source()} />}</Show>
+      <Show when={review().source}>{source => <RegistryRootReview manager={manager} source={source()} />}</Show>
     </RegistryPluginDetailsDialog>
   }</Show>;
 }

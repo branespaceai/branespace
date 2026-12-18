@@ -38,8 +38,9 @@ import type {
   PluginPreviewOperations,
 } from "../../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiLoadingIndicator, UiTooltip } from "../../../ui/UiPrimitives";
-import { pluginVersionLabel } from "./pluginReleasePresentation";
+import { installedReleaseKey, pluginVersionLabel } from "./pluginReleasePresentation";
 import {
+  activeRegistrySources,
   checkInstalledPluginRegistryReleases,
   compareRegistryRelease,
   type PluginUpdateCheckResult,
@@ -125,6 +126,11 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     const plugin = localById().get(id);
     if (!plugin) return true;
     if (plugin.sourceOnly || plugin.installed === null) return false;
+    if (plugin.installed && plugin.bundledStarter) {
+      const current = reviewableOffer(plugin)?.releases.find(row => row.source.sourceId === detail.source.sourceId);
+      if (!current || current.source.identityDigest !== detail.source.identityDigest || current.source.revision !== detail.source.revision ||
+          current.item.currentVersion !== detail.item.currentVersion) return false;
+    }
     return !plugin.installed || (!!plugin.lifecycleVersion && compareRegistryRelease(plugin.lifecycleVersion, detail.item.currentVersion) === "higher");
   }
   const knownInventory = () => props.inventory !== undefined && !props.error && !props.inventory.lifecycleError;
@@ -292,6 +298,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   }
   let updateController: AbortController | undefined;
   let updateSequence = 0;
+  const installedInventoryIdentity = () => entries().filter(plugin => plugin.installed).map(installedReleaseKey).sort().join("\u0001");
   let checkedInventoryIdentity: string | undefined;
   let previousDetailsRequest: number | undefined;
 
@@ -334,7 +341,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   createEffect(on(skillsKey, () => untrack(() => loadPluginSkills(selectedPlugin()))));
 
   createEffect(() => {
-    const identity = installedInventoryIdentity(entries());
+    const identity = installedInventoryIdentity();
     if (
       checkedInventoryIdentity !== undefined &&
       checkedInventoryIdentity !== identity
@@ -475,16 +482,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       const listing = await operations.listPluginRegistries({
         signal: controller.signal,
       });
-      const sources = [...listing.sources]
-        .filter(
-          (source) => source.status === "active" && source.enabled === true,
-        )
-        .sort(
-          (left, right) =>
-            left.priority - right.priority ||
-            left.sourceId.localeCompare(right.sourceId),
-        );
-      for (const source of sources) {
+      for (const source of activeRegistrySources(listing.sources)) {
         try {
           const catalog = await operations.listPluginRegistryCatalog({
             sourceId: source.sourceId,
@@ -539,7 +537,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     const controller = new AbortController();
     updateController = controller;
     const sequence = ++updateSequence;
-    checkedInventoryIdentity = installedInventoryIdentity(entries());
+    checkedInventoryIdentity = installedInventoryIdentity();
     setUpdateCheck(undefined);
     setUpdateCheckError(undefined);
     setUpdateCheckLoading(true);
@@ -926,16 +924,8 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             loading={props.loading}
             inventoryError={props.error}
             busyPluginId={props.busyPluginId}
-            lifecycleError={
-              props.lifecycleFeedbackPluginId === plugin().pluginId
-                ? props.lifecycleError
-                : undefined
-            }
-            lifecycleStatus={
-              props.lifecycleFeedbackPluginId === plugin().pluginId
-                ? props.lifecycleStatus
-                : undefined
-            }
+            lifecycleError={selectedPluginOwnsLifecycleFeedback() ? props.lifecycleError : undefined}
+            lifecycleStatus={selectedPluginOwnsLifecycleFeedback() ? props.lifecycleStatus : undefined}
             activationConfirmation={props.activationConfirmation}
             contributions={contributions()}
             onOpenModuleSettings={leaveDetails(props.onOpenModuleSettings, true)}
@@ -971,19 +961,6 @@ function inlineActionLabel(
     return plugin.activated ? "Reload" : "Activate";
   }
   return lifecycleOperationLabel(operation, plugin);
-}
-
-function installedInventoryIdentity(
-  plugins: readonly PluginLifecycleProjection[],
-): string {
-  return plugins
-    .filter((plugin) => plugin.installed === true)
-    .map(
-      (plugin) =>
-        `${plugin.pluginId}\u0000${plugin.lifecycleVersion ?? ""}\u0000${plugin.lifecycleState ?? ""}\u0000${plugin.sourceVersion ?? ""}\u0000${plugin.sourceManifestDigest ?? ""}`,
-    )
-    .sort()
-    .join("\u0001");
 }
 
 function pluginUpdateCheckTooltip(

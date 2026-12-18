@@ -124,7 +124,7 @@ function parsePluginList(value: unknown) {
         "enabled",
         "activated",
         "runtime_loaded",
-        ...["summary", "description", "runtime_reconciliation_required", "source_only", "installed_release_activated", "preview"].filter(key => Object.hasOwn(item, key)),
+        ...["summary", "description", "runtime_reconciliation_required", "source_only", "bundled_starter", "installed_release_activated", "preview"].filter(key => Object.hasOwn(item, key)),
       ]);
       const parsed = {
         pluginId: requirePluginId(item.plugin_id),
@@ -139,6 +139,8 @@ function parsePluginList(value: unknown) {
         ),
         sourceOnly: Object.hasOwn(item, "source_only")
           ? requireBoolean(item.source_only, "Source-only state") : false,
+        bundledStarter: Object.hasOwn(item, "bundled_starter")
+          ? requireBoolean(item.bundled_starter, "Bundled starter state") : false,
         sourceVersion: requireNullablePluginVersion(
           item.source_version,
           "Source version",

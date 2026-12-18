@@ -49,11 +49,7 @@ export async function checkInstalledPluginRegistryReleases(input: {
   const listing = await input.operations.listPluginRegistries({
     signal: input.signal,
   });
-  const sources = [...listing.sources]
-    .filter(
-      (source) => source.status === "active" && source.enabled === true,
-    )
-    .sort(compareRegistrySources);
+  const sources = activeRegistrySources(listing.sources);
   const installedPlugins = input.plugins
     .filter(
       (plugin): plugin is PluginLifecycleProjection & {
@@ -176,11 +172,7 @@ function compareUnsignedDecimal(left: string, right: string): number {
       : 0;
 }
 
-function compareRegistrySources(
-  left: PluginRegistrySource,
-  right: PluginRegistrySource,
-): number {
-  return (
-    left.priority - right.priority || left.sourceId.localeCompare(right.sourceId)
-  );
+export function activeRegistrySources(sources: readonly PluginRegistrySource[]): PluginRegistrySource[] {
+  return sources.filter(source => source.status === "active" && source.enabled)
+    .sort((left, right) => left.priority - right.priority || left.sourceId.localeCompare(right.sourceId));
 }

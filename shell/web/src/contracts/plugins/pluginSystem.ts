@@ -9,6 +9,7 @@ export interface PluginLifecycleProjection {
   readonly version: string;
   readonly sourceDiscovered: boolean;
   readonly sourceOnly?: boolean;
+  readonly bundledStarter?: boolean;
   readonly sourceVersion: string | null;
   readonly sourceManifestDigest: string | null;
   readonly installed: boolean | null;

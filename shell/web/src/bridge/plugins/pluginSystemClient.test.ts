@@ -312,6 +312,23 @@ describe("plugin runtime inventory bridge", () => {
     await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin list source-only state is inconsistent");
   });
 
+  test("accepts only a boolean bundled starter marker and defaults older inventories to false", async () => {
+    const documents = inventoryDocuments();
+    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
+    const entry = list.entries[0]!;
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    const flag = async () => (await operations.inspectPluginInventory()).entries[0]?.bundledStarter;
+    expect(await flag()).toBe(false);
+    for (const value of [true, false]) {
+      entry.bundled_starter = value;
+      expect(await flag()).toBe(value);
+    }
+    for (const value of [null, 1, "true"]) {
+      entry.bundled_starter = value;
+      await expect(flag()).rejects.toThrow("Bundled starter state");
+    }
+  });
+
   test("accepts multiple handler registrations for one active provider", () => {
     const runtime = runtimeDocument();
     runtime.provider_handler_count = 4;

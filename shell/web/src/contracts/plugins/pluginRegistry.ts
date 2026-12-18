@@ -94,6 +94,13 @@ export interface PluginRegistryCatalogPage {
   readonly items: readonly PluginRegistryCatalogItem[];
 }
 
+export interface PluginStarterReplacement {
+  readonly expectedSourceVersion: string;
+  readonly expectedSourceManifestDigest: string;
+  readonly expectedLifecycleVersion: string;
+  readonly expectedLifecycleState: "installed" | "enabled" | "disabled";
+}
+
 export interface PluginRegistryOperations {
   probeRegistryAcquisition?(input: { sourceId: string; expectedRevision: string }): Promise<{
     sourceId: string; sourceRevision: string; rootSha256: string;
@@ -103,6 +110,7 @@ export interface PluginRegistryOperations {
   }): Promise<{ sourceId: string; sourceRevision: string }>;
   acquireRegistryPlugin?(input: {
     sourceId: string; expectedRevision: string; pluginId: string; version: string;
+    replaceStarter?: PluginStarterReplacement;
   }): Promise<{ pluginId: string; version: string; runtimeReconciliation: string }>;
   listPluginRegistries(options?: {
     signal?: AbortSignal;

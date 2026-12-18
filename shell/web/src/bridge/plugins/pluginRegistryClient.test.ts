@@ -38,6 +38,31 @@ describe("plugin registry trusted HTTP adapter", () => {
     expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/install`, {
       body: { expected_revision: REVISION, plugin_id: pluginId, version: "0.1.0" }, maxResponseBytes: 8192,
     });
+    const replaceStarter = {
+      expectedSourceVersion: "0.0.9", expectedSourceManifestDigest: IDENTITY,
+      expectedLifecycleVersion: "0.0.9", expectedLifecycleState: "enabled",
+    } as const;
+    post.mockResolvedValueOnce(result);
+    await operations.acquireRegistryPlugin!({ ...input, replaceStarter });
+    expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/install`, {
+      body: { expected_revision: REVISION, plugin_id: pluginId, version: "0.1.0", replace_starter: {
+        expected_source_version: "0.0.9", expected_source_manifest_digest: IDENTITY,
+        expected_lifecycle_version: "0.0.9", expected_lifecycle_state: "enabled",
+      } }, maxResponseBytes: 8192,
+    });
+    post.mockResolvedValueOnce(result);
+    await operations.acquireRegistryPlugin!(Object.assign(Object.create({ replaceStarter }), input));
+    expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/install`, {
+      body: { expected_revision: REVISION, plugin_id: pluginId, version: "0.1.0" }, maxResponseBytes: 8192,
+    });
+    post.mockClear();
+    for (const invalid of [null, {}, { ...replaceStarter, confirmed: true },
+      { ...replaceStarter, expectedSourceVersion: null }, { ...replaceStarter, expectedSourceVersion: "0.1" },
+      { ...replaceStarter, expectedSourceManifestDigest: "a".repeat(64) },
+      { ...replaceStarter, expectedLifecycleVersion: null }, { ...replaceStarter, expectedLifecycleState: "active" }]) {
+      await expect(operations.acquireRegistryPlugin!({ ...input, replaceStarter: invalid as typeof replaceStarter })).rejects.toThrow();
+    }
+    expect(post).not.toHaveBeenCalled();
     for (const changed of [{ plugin_id: "ai.branespace.other" }, { version: "0.2.0" },
       { activation_changed: true }, { package_sha256: "invalid" }, { unexpected: true }]) {
       post.mockResolvedValueOnce({ ...result, ...changed });

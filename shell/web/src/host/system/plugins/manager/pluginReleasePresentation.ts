@@ -13,6 +13,11 @@ export function hasLocalPluginReleaseDifference(
   );
 }
 
+/** The installed and discovered release coordinates reviewed by the Plugins manager. */
+export function installedReleaseKey(plugin: PluginLifecycleProjection): string {
+  return [plugin.pluginId, plugin.lifecycleVersion, plugin.lifecycleState, plugin.sourceVersion, plugin.sourceManifestDigest].join("\u0000");
+}
+
 /** A card's version line: "v0.7.0", and in the mixed All list "v0.1.0 · Not installed". */
 export function pluginVersionLabel(
   plugin: PluginLifecycleProjection,
