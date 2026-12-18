@@ -48,11 +48,12 @@ def _read(stream: BinaryIO, size: int) -> bytes:
 
 def _name(value: str) -> str:
     value = value.removeprefix("./").removesuffix("/")
+    path = PurePosixPath(value)
     if (
         not value
-        or PurePosixPath(value).is_absolute()
-        or PurePosixPath(value).as_posix() != value
-        or ".." in PurePosixPath(value).parts
+        or path.is_absolute()
+        or path.as_posix() != value
+        or ".." in path.parts
         or any(ord(c) < 32 or ord(c) == 127 for c in value)
         or len(value.encode("utf-8")) > 4096
     ):
@@ -79,8 +80,9 @@ def _entry(
     expected: dict,
     seen: set[str],
     link: str | None = None,
-    copy_to: BinaryIO | None = None,
-) -> str | None:
+    capture: tuple[str, BinaryIO] | None = None,
+    checksums: dict[str, str] | None = None,
+) -> None:
     name = _name(name)
     if name in seen or name not in expected:
         _reject("Native package contains repeated or unexpected paths")
@@ -91,7 +93,7 @@ def _entry(
     if "directory" in wanted:
         if kind != "directory" or mode != wanted["mode"] or size:
             _reject("Native package directory metadata differs")
-        return None
+        return
     if "link" in wanted:
         if kind != "link" or mode != 0o777:
             _reject("Native package link metadata differs")
@@ -103,25 +105,29 @@ def _entry(
             _reject("Tar link unexpectedly contains payload bytes")
         if link != wanted["link"]:
             _reject("Native package link target differs")
-        return None
+        return
     size_matches = (
         size == wanted["size"] if "size" in wanted else 0 < size <= wanted["maximum_size"]
     )
     if kind != "file" or mode != wanted["mode"] or not size_matches:
         _reject("Native package file metadata differs")
     sha256 = hashlib.sha256()
-    md5 = hashlib.md5(usedforsecurity=False)  # Debian installed-file convention only.
+    # Only Debian records MD5 sums of installed files. Both formats verify SHA-256.
+    md5 = hashlib.md5(usedforsecurity=False) if checksums is not None else None
+    copy_to = capture[1] if capture is not None and capture[0] == name else None
     remaining = size
     while remaining:
         data = _read(stream, min(remaining, 1024 * 1024))
         sha256.update(data)
-        md5.update(data)
+        if md5 is not None:
+            md5.update(data)
         if copy_to is not None:
             copy_to.write(data)
         remaining -= len(data)
     if sha256.hexdigest() != wanted["sha256"]:
         _reject("Native package file bytes differ")
-    return md5.hexdigest()
+    if md5 is not None:
+        checksums[name] = md5.hexdigest()
 
 
 def inspect_tar(
@@ -172,10 +178,9 @@ def inspect_tar(
                 and member.type != tarfile.SYMTYPE
             ):
                 _reject("Native tar contains unsupported file semantics")
-            name = long_name if long_name is not None else member.name
-            digest = _entry(
+            _entry(
                 stream,
-                name=name,
+                name=long_name if long_name is not None else member.name,
                 kind=kinds[member.type],
                 mode=member.mode,
                 uid=member.uid,
@@ -186,10 +191,9 @@ def inspect_tar(
                 link=(long_link if long_link is not None else member.linkname)
                 if member.type == tarfile.SYMTYPE
                 else None,
-                copy_to=capture[1] if capture is not None and _name(name) == capture[0] else None,
+                capture=capture,
+                checksums=checksums,
             )
-            if digest is not None:
-                checksums[_name(name)] = digest
             long_name = long_link = None
         if any(_read(stream, -member.size % 512)):
             _reject("Native tar contains nonzero padding")
@@ -237,7 +241,7 @@ def inspect_cpio(
             size=size,
             expected=expected,
             seen=seen,
-            copy_to=capture[1] if capture is not None and _name(name) == capture[0] else None,
+            capture=capture,
         )
         if any(_read(stream, -size % 4)):
             _reject("Native cpio contains nonzero payload padding")

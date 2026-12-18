@@ -548,26 +548,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         )
         hook = retained / "package/extracted" / identity.apt_hook.relative_to("/")
         self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
-        if package_name == "branespace":
-            installed = retained / "package/extracted" / identity.target.relative_to("/")
-            self.assertEqual(
-                (installed / "distribution.json").read_bytes(),
-                (self.app / "distribution.json").read_bytes(),
-            )
-            self._native_repository(retained, arguments, identity)
-            with self.assertRaises(ReleaseValidationError):
-                inspection.inspect_package(
-                    workspace=retained / "wrong-revision", **{**arguments, "package_revision": 3}
-                )
-            with self.assertRaises(ReleaseValidationError):
-                inspection.inspect_package(
-                    workspace=retained / "wrong-name",
-                    **{**arguments, "package_name": "branespace-rd", "package_revision": None},
-                )
-        arguments["expected_apt_hook_sha256"] = "0" * 64
-        with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
-            inspection.inspect_package(workspace=retained / "wrong-hook", **arguments)
-        self.assertTrue((retained / "wrong-hook/failure.json").is_file())
+        self._check_package_pins(retained, arguments, identity, "expected_apt_hook_sha256")
 
     @unittest.skipUnless(
         os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"
@@ -620,7 +601,10 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
         self.assertEqual(inspected["dnf_plugin_sha256"], result["dnf_plugin_sha256"])
         self.assertFalse(inspected["publication_eligible"])
-        if package_name == "branespace":
+        self._check_package_pins(retained, arguments, identity, "expected_dnf_plugin_sha256")
+
+    def _check_package_pins(self, retained, arguments, identity, hook_digest):
+        if arguments["package_name"] == "branespace":
             installed = retained / "package/extracted" / identity.target.relative_to("/")
             self.assertEqual(
                 (installed / "distribution.json").read_bytes(),
@@ -636,7 +620,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
                     workspace=retained / "wrong-name",
                     **{**arguments, "package_name": "branespace-rd", "package_revision": None},
                 )
-        arguments["expected_dnf_plugin_sha256"] = "0" * 64
+        arguments[hook_digest] = "0" * 64
         with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
             inspection.inspect_package(workspace=retained / "wrong-hook", **arguments)
         self.assertTrue((retained / "wrong-hook/failure.json").is_file())
