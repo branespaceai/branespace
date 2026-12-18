@@ -104,14 +104,22 @@ def _add_runtime_pin_argument(parser: argparse.ArgumentParser, *, builder: bool 
     )
 
 
+def _add_required_paths(parser: argparse.ArgumentParser, *options: str) -> None:
+    for option in options:
+        parser.add_argument(option, required=True, type=Path)
+
+
 def _add_gate_inputs(parser: argparse.ArgumentParser) -> None:
     _add_runtime_pin_argument(parser)
-    parser.add_argument("--compatibility-lock", required=True, type=Path)
-    parser.add_argument("--evidence-dir", required=True, type=Path)
-    parser.add_argument("--diagnostic-dir", required=True, type=Path)
-    parser.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    parser.add_argument("--runtime-python", required=True, type=Path)
-    parser.add_argument("--external-python", required=True, type=Path)
+    _add_required_paths(
+        parser,
+        "--compatibility-lock",
+        "--evidence-dir",
+        "--diagnostic-dir",
+        "--dependency-wheelhouse",
+        "--runtime-python",
+        "--external-python",
+    )
     _add_external_repository_arguments(parser)
 
 
@@ -136,6 +144,18 @@ _EXTERNAL_REPOSITORIES = {
 }
 
 
+# Order used for direct-gate command lines and Web Shell repository inputs.
+_GATE_REPOSITORIES = (
+    "ollama_provider",
+    "openai_provider",
+    "public_text_link_filter",
+    "spatial_local_lexical",
+    "agentic_engine",
+    "memory",
+    "macos_computer",
+)
+
+
 def _add_external_repository_arguments(
     parser: argparse.ArgumentParser, *, with_pins: bool = False
 ) -> None:
@@ -157,10 +177,47 @@ def _external_repository_paths(
     return paths
 
 
+def _add_web_shell_arguments(parser: argparse.ArgumentParser) -> None:
+    _add_runtime_pin_argument(parser)
+    _add_required_paths(
+        parser,
+        "--compatibility-lock",
+        "--core-wheel",
+        "--core-artifact-directory",
+        "--dependency-wheelhouse",
+        "--shell-archive",
+        "--shell-compatibility",
+    )
+    parser.add_argument("--expected-shell-compatibility-sha256", required=True)
+    _add_required_paths(
+        parser,
+        "--node-executable",
+        "--npm-cli",
+        "--npm-cache",
+        "--integration-contract",
+    )
+
+
+def _web_shell_inputs(args: argparse.Namespace) -> dict[str, object]:
+    return dict(
+        runtime_pin=args.runtime_pin,
+        compatibility_lock=args.compatibility_lock,
+        core_wheel=args.core_wheel,
+        core_artifact_directory=args.core_artifact_directory,
+        dependency_wheelhouse=args.dependency_wheelhouse,
+        shell_archive=args.shell_archive,
+        shell_compatibility=args.shell_compatibility,
+        expected_shell_compatibility_sha256=args.expected_shell_compatibility_sha256,
+        node_executable=args.node_executable,
+        npm_cli=args.npm_cli,
+        npm_cache=args.npm_cache,
+        integration_contract=args.integration_contract,
+        repositories={role: getattr(args, f"{role}_repository") for role in _GATE_REPOSITORIES},
+    )
+
+
 def _add_core_legal_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--compatibility-lock", required=True, type=Path)
-    parser.add_argument("--artifact-dir", required=True, type=Path)
-    parser.add_argument("--dependency-wheelhouse", required=True, type=Path)
+    _add_required_paths(parser, "--compatibility-lock", "--artifact-dir", "--dependency-wheelhouse")
     parser.add_argument(
         "--document-namespace",
         required=True,
@@ -219,8 +276,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run the full non-live suite or a fixed first-stable test scope",
     )
     _add_runtime_pin_argument(non_live)
-    non_live.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    non_live.add_argument("--artifact-dir", required=True, type=Path)
+    _add_required_paths(non_live, "--dependency-wheelhouse", "--artifact-dir")
     non_live.add_argument(
         "--scope",
         choices=NON_LIVE_SCOPES,
@@ -253,56 +309,40 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run the Agentic Engine suite under an exact installed Core artifact",
     )
     _add_runtime_pin_argument(agentic_engine_tests)
-    agentic_engine_tests.add_argument(
+    _add_required_paths(
+        agentic_engine_tests,
         "--dependency-wheelhouse",
-        required=True,
-        type=Path,
-    )
-    agentic_engine_tests.add_argument(
         "--openai-provider-repository",
-        required=True,
-        type=Path,
-    )
-    agentic_engine_tests.add_argument(
         "--ollama-provider-repository",
-        required=True,
-        type=Path,
+        "--artifact-dir",
     )
-    agentic_engine_tests.add_argument("--artifact-dir", required=True, type=Path)
     macos_computer_tests = subparsers.add_parser(
         "macos-computer-tests",
         help="run the macOS provider suite under an exact installed Core artifact",
     )
     _add_runtime_pin_argument(macos_computer_tests)
-    macos_computer_tests.add_argument(
-        "--dependency-wheelhouse",
-        required=True,
-        type=Path,
-    )
-    macos_computer_tests.add_argument("--artifact-dir", required=True, type=Path)
+    _add_required_paths(macos_computer_tests, "--dependency-wheelhouse", "--artifact-dir")
     plugin_boundary_tests = subparsers.add_parser(
         "plugin-boundary-tests",
         help="run Core and external plugin-boundary verifiers against installed Core",
     )
     _add_runtime_pin_argument(plugin_boundary_tests)
-    plugin_boundary_tests.add_argument(
+    _add_required_paths(
+        plugin_boundary_tests,
         "--public-text-link-filter-repository",
-        required=True,
-        type=Path,
-    )
-    plugin_boundary_tests.add_argument(
         "--spatial-local-lexical-repository",
-        required=True,
-        type=Path,
     )
     verify_rebuild = subparsers.add_parser(
         "verify-rebuild",
         help="rebuild exact R and compare both archives to the final lock",
     )
     _add_runtime_pin_argument(verify_rebuild, builder=True)
-    verify_rebuild.add_argument("--compatibility-lock", required=True, type=Path)
-    verify_rebuild.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    verify_rebuild.add_argument("--output-dir", required=True, type=Path)
+    _add_required_paths(
+        verify_rebuild,
+        "--compatibility-lock",
+        "--dependency-wheelhouse",
+        "--output-dir",
+    )
     create_core_legal = subparsers.add_parser(
         "create-core-legal",
         help="generate strict public Core SPDX and third-party-notice evidence",
@@ -320,17 +360,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="install the exact offline dev-lock closure into a fresh environment",
     )
     _add_runtime_pin_argument(install_dev, builder=True)
-    install_dev.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    install_dev.add_argument("--python", required=True, type=Path)
+    _add_required_paths(install_dev, "--dependency-wheelhouse", "--python")
     install_server = subparsers.add_parser(
         "install-server",
         help="install the exact L-bound Core server closure into a fresh environment",
     )
     _add_runtime_pin_argument(install_server, builder=True)
-    install_server.add_argument("--compatibility-lock", required=True, type=Path)
-    install_server.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    install_server.add_argument("--artifact-dir", required=True, type=Path)
-    install_server.add_argument("--python", required=True, type=Path)
+    _add_required_paths(
+        install_server,
+        "--compatibility-lock",
+        "--dependency-wheelhouse",
+        "--artifact-dir",
+        "--python",
+    )
     create_lock = subparsers.add_parser(
         "create-lock",
         help="derive and atomically publish the canonical compatibility lock",
@@ -374,51 +416,31 @@ def _build_parser() -> argparse.ArgumentParser:
         help="derive and atomically publish the initial strict Web Shell receipt/archive pair",
     )
     _add_runtime_pin_argument(web_shell_candidate)
-    web_shell_candidate.add_argument("--node-executable", required=True, type=Path)
-    web_shell_candidate.add_argument("--npm-cli", required=True, type=Path)
-    web_shell_candidate.add_argument("--npm-cache", required=True, type=Path)
-    web_shell_candidate.add_argument("--output-directory", required=True, type=Path)
+    _add_required_paths(
+        web_shell_candidate,
+        "--node-executable",
+        "--npm-cli",
+        "--npm-cache",
+        "--output-directory",
+    )
     web_shell_candidate.add_argument("--support-profile-json", type=support_profile_argument)
     accessibility_review = subparsers.add_parser(
         "web-shell-prepare-accessibility-review",
         help="qualify and deliver two secret-safe installed-product accessibility probes",
     )
-    _add_runtime_pin_argument(accessibility_review)
-    accessibility_review.add_argument("--compatibility-lock", required=True, type=Path)
-    accessibility_review.add_argument("--core-wheel", required=True, type=Path)
-    accessibility_review.add_argument("--core-artifact-directory", required=True, type=Path)
-    accessibility_review.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    accessibility_review.add_argument("--shell-archive", required=True, type=Path)
-    accessibility_review.add_argument("--shell-compatibility", required=True, type=Path)
-    accessibility_review.add_argument("--expected-shell-compatibility-sha256", required=True)
-    accessibility_review.add_argument("--node-executable", required=True, type=Path)
-    accessibility_review.add_argument("--npm-cli", required=True, type=Path)
-    accessibility_review.add_argument("--npm-cache", required=True, type=Path)
-    accessibility_review.add_argument("--integration-contract", required=True, type=Path)
+    _add_web_shell_arguments(accessibility_review)
     accessibility_review.add_argument("--review-directory", required=True, type=Path)
     _add_external_repository_arguments(accessibility_review)
     web_shell_acceptance = subparsers.add_parser(
         "web-shell-acceptance",
         help="run the fixed Web Shell production-acceptance procedure",
     )
-    _add_runtime_pin_argument(web_shell_acceptance)
-    web_shell_acceptance.add_argument("--compatibility-lock", required=True, type=Path)
-    web_shell_acceptance.add_argument("--core-wheel", required=True, type=Path)
-    web_shell_acceptance.add_argument("--core-artifact-directory", required=True, type=Path)
-    web_shell_acceptance.add_argument("--dependency-wheelhouse", required=True, type=Path)
-    web_shell_acceptance.add_argument("--shell-archive", required=True, type=Path)
-    web_shell_acceptance.add_argument("--shell-compatibility", required=True, type=Path)
-    web_shell_acceptance.add_argument("--expected-shell-compatibility-sha256", required=True)
-    web_shell_acceptance.add_argument("--node-executable", required=True, type=Path)
-    web_shell_acceptance.add_argument("--npm-cli", required=True, type=Path)
-    web_shell_acceptance.add_argument("--npm-cache", required=True, type=Path)
-    web_shell_acceptance.add_argument("--integration-contract", required=True, type=Path)
+    _add_web_shell_arguments(web_shell_acceptance)
     web_shell_acceptance.add_argument("--accessibility-review", required=True, type=Path)
     web_shell_acceptance.add_argument("--accessibility-review-signature", type=Path)
     web_shell_acceptance.add_argument("--chrome-history-row", type=Path)
     web_shell_acceptance.add_argument("--expected-chrome-history-row-sha256")
-    web_shell_acceptance.add_argument("--rollback-record", required=True, type=Path)
-    web_shell_acceptance.add_argument("--diagnostic-dir", required=True, type=Path)
+    _add_required_paths(web_shell_acceptance, "--rollback-record", "--diagnostic-dir")
     _add_external_repository_arguments(web_shell_acceptance)
     web_shell_acceptance.add_argument("--result", required=True, type=Path)
     create_audit = subparsers.add_parser(
@@ -426,8 +448,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="construct the canonical acceptance audit from exact evidence",
     )
     _add_runtime_pin_argument(create_audit)
-    create_audit.add_argument("--compatibility-lock", required=True, type=Path)
-    create_audit.add_argument("--evidence-dir", required=True, type=Path)
+    _add_required_paths(create_audit, "--compatibility-lock", "--evidence-dir")
     _add_external_repository_arguments(create_audit)
     create_audit.add_argument("--output", required=True, type=Path)
     verify_clean = subparsers.add_parser(
@@ -477,9 +498,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_runtime_pin_argument(bundle)
     _add_closeout_arguments(bundle)
-    bundle.add_argument("--compatibility-lock", required=True, type=Path)
-    bundle.add_argument("--artifact-dir", required=True, type=Path)
-    bundle.add_argument("--evidence-dir", required=True, type=Path)
+    _add_required_paths(bundle, "--compatibility-lock", "--artifact-dir", "--evidence-dir")
     _add_external_repository_arguments(bundle, with_pins=True)
     bundle.add_argument("--output-dir", required=True, type=Path)
     return parser
@@ -503,16 +522,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print("Exact Core fast and extended non-live test lanes passed.")
             else:
                 print(f"Core non-live test scope {args.scope} passed.")
-            return 0
-        if args.command == "smoke":
-            artifacts = artifacts_from_directory(args.artifact_dir)
-            smoke_fresh_install(
-                artifacts,
-                runtime_pin=args.runtime_pin,
-                build_profile=args.build_profile,
-                dependency_wheelhouse=args.dependency_wheelhouse,
-            )
-            print(f"Fresh non-editable install smoke passed for {CORE_VERSION}.")
             return 0
         if args.command == "agentic-engine-tests":
             run_agentic_engine_test_suite(
@@ -604,13 +613,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "dependency_wheelhouse",
                 "runtime_python",
                 "external_python",
-                "ollama_provider_repository",
-                "openai_provider_repository",
-                "public_text_link_filter_repository",
-                "spatial_local_lexical_repository",
-                "agentic_engine_repository",
-                "memory_repository",
-                "macos_computer_repository",
+                *(f"{role}_repository" for role in _GATE_REPOSITORIES),
             ):
                 common.extend(("--" + field.replace("_", "-"), str(getattr(args, field))))
             run_batch(
@@ -671,28 +674,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "web-shell-prepare-accessibility-review":
             identity = prepare_accessibility_review(
                 AccessibilityReviewPreparationSpec(
-                    runtime_pin=args.runtime_pin,
-                    compatibility_lock=args.compatibility_lock,
-                    core_wheel=args.core_wheel,
-                    core_artifact_directory=args.core_artifact_directory,
-                    dependency_wheelhouse=args.dependency_wheelhouse,
-                    shell_archive=args.shell_archive,
-                    shell_compatibility=args.shell_compatibility,
-                    expected_shell_compatibility_sha256=(args.expected_shell_compatibility_sha256),
-                    node_executable=args.node_executable,
-                    npm_cli=args.npm_cli,
-                    npm_cache=args.npm_cache,
-                    integration_contract=args.integration_contract,
+                    **_web_shell_inputs(args),
                     review_directory=args.review_directory,
-                    repositories={
-                        "ollama_provider": args.ollama_provider_repository,
-                        "openai_provider": args.openai_provider_repository,
-                        "public_text_link_filter": args.public_text_link_filter_repository,
-                        "spatial_local_lexical": args.spatial_local_lexical_repository,
-                        "agentic_engine": args.agentic_engine_repository,
-                        "memory": args.memory_repository,
-                        "macos_computer": args.macos_computer_repository,
-                    },
                 )
             )
             print(
@@ -705,33 +688,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "web-shell-acceptance":
             output = run_web_shell_acceptance(
                 WebShellAcceptanceSpec(
-                    runtime_pin=args.runtime_pin,
-                    compatibility_lock=args.compatibility_lock,
-                    core_wheel=args.core_wheel,
-                    core_artifact_directory=args.core_artifact_directory,
-                    dependency_wheelhouse=args.dependency_wheelhouse,
-                    shell_archive=args.shell_archive,
-                    shell_compatibility=args.shell_compatibility,
-                    expected_shell_compatibility_sha256=(args.expected_shell_compatibility_sha256),
-                    node_executable=args.node_executable,
-                    npm_cli=args.npm_cli,
-                    npm_cache=args.npm_cache,
-                    integration_contract=args.integration_contract,
+                    **_web_shell_inputs(args),
                     accessibility_review=args.accessibility_review,
                     accessibility_review_signature=args.accessibility_review_signature,
                     chrome_history_row=args.chrome_history_row,
                     expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
                     rollback_record=args.rollback_record,
                     diagnostic_directory=args.diagnostic_dir,
-                    repositories={
-                        "ollama_provider": args.ollama_provider_repository,
-                        "openai_provider": args.openai_provider_repository,
-                        "public_text_link_filter": (args.public_text_link_filter_repository),
-                        "spatial_local_lexical": args.spatial_local_lexical_repository,
-                        "agentic_engine": args.agentic_engine_repository,
-                        "memory": args.memory_repository,
-                        "macos_computer": args.macos_computer_repository,
-                    },
                     result=args.result,
                 )
             )
@@ -817,14 +780,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "all regression artifacts were discarded."
             )
             return 0
-        artifacts = build_release_artifacts(
-            args.output_dir,
-            runtime_pin=args.runtime_pin,
-            build_profile=args.build_profile,
-            dependency_wheelhouse=args.dependency_wheelhouse,
-        )
-        print(f"Validated release artifacts written to {artifacts.directory}")
-        if args.command == "all":
+        if args.command == "smoke":
+            artifacts = artifacts_from_directory(args.artifact_dir)
+        else:
+            artifacts = build_release_artifacts(
+                args.output_dir,
+                runtime_pin=args.runtime_pin,
+                build_profile=args.build_profile,
+                dependency_wheelhouse=args.dependency_wheelhouse,
+            )
+            print(f"Validated release artifacts written to {artifacts.directory}")
+        if args.command in {"smoke", "all"}:
             smoke_fresh_install(
                 artifacts,
                 runtime_pin=args.runtime_pin,
