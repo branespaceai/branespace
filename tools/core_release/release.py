@@ -124,14 +124,37 @@ def _closeout_repository(args: argparse.Namespace) -> BundleRepository:
     return BundleRepository("closeout", args.closeout_repository, args.closeout_pin)
 
 
-def _add_external_repository_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--ollama-provider-repository", required=True, type=Path)
-    parser.add_argument("--openai-provider-repository", required=True, type=Path)
-    parser.add_argument("--public-text-link-filter-repository", required=True, type=Path)
-    parser.add_argument("--agentic-engine-repository", required=True, type=Path)
-    parser.add_argument("--memory-repository", required=True, type=Path)
-    parser.add_argument("--macos-computer-repository", required=True, type=Path)
-    parser.add_argument("--spatial-local-lexical-repository", required=True, type=Path)
+# CLI option stem to bundle role, in public argument order.
+_EXTERNAL_REPOSITORIES = {
+    "ollama_provider": "ollama_provider",
+    "openai_provider": "openai_provider",
+    "public_text_link_filter": "public_text_link_filter",
+    "agentic_engine": "agentic_engine",
+    "memory": "memory",
+    "macos_computer": "macos_computer_resource",
+    "spatial_local_lexical": "spatial_local_lexical",
+}
+
+
+def _add_external_repository_arguments(
+    parser: argparse.ArgumentParser, *, with_pins: bool = False
+) -> None:
+    for role in _EXTERNAL_REPOSITORIES:
+        option = "--" + role.replace("_", "-")
+        parser.add_argument(f"{option}-repository", required=True, type=Path)
+        if with_pins:
+            parser.add_argument(f"{option}-pin", required=True)
+
+
+def _external_repository_paths(
+    args: argparse.Namespace, *, with_pins: bool = False
+) -> dict[str, Path | str]:
+    paths: dict[str, Path | str] = {}
+    for role in _EXTERNAL_REPOSITORIES:
+        paths[f"{role}_repository"] = getattr(args, f"{role}_repository")
+        if with_pins:
+            paths[f"{role}_pin"] = getattr(args, f"{role}_pin")
+    return paths
 
 
 def _add_core_legal_arguments(parser: argparse.ArgumentParser) -> None:
@@ -313,28 +336,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="derive and atomically publish the canonical compatibility lock",
     )
     _add_runtime_pin_argument(create_lock, builder=True)
-    create_lock.add_argument("--ollama-provider-repository", required=True, type=Path)
-    create_lock.add_argument("--ollama-provider-pin", required=True)
-    create_lock.add_argument("--openai-provider-repository", required=True, type=Path)
-    create_lock.add_argument("--openai-provider-pin", required=True)
-    create_lock.add_argument(
-        "--public-text-link-filter-repository",
-        required=True,
-        type=Path,
-    )
-    create_lock.add_argument("--public-text-link-filter-pin", required=True)
-    create_lock.add_argument("--agentic-engine-repository", required=True, type=Path)
-    create_lock.add_argument("--agentic-engine-pin", required=True)
-    create_lock.add_argument("--memory-repository", required=True, type=Path)
-    create_lock.add_argument("--memory-pin", required=True)
-    create_lock.add_argument("--macos-computer-repository", required=True, type=Path)
-    create_lock.add_argument("--macos-computer-pin", required=True)
-    create_lock.add_argument(
-        "--spatial-local-lexical-repository",
-        required=True,
-        type=Path,
-    )
-    create_lock.add_argument("--spatial-local-lexical-pin", required=True)
+    _add_external_repository_arguments(create_lock, with_pins=True)
     create_lock.add_argument("--artifact-dir", required=True, type=Path)
     create_lock.add_argument("--ollama-base-url", required=True)
     create_lock.add_argument("--inference-model", required=True)
@@ -478,28 +480,7 @@ def _build_parser() -> argparse.ArgumentParser:
     bundle.add_argument("--compatibility-lock", required=True, type=Path)
     bundle.add_argument("--artifact-dir", required=True, type=Path)
     bundle.add_argument("--evidence-dir", required=True, type=Path)
-    bundle.add_argument("--ollama-provider-repository", required=True, type=Path)
-    bundle.add_argument("--ollama-provider-pin", required=True)
-    bundle.add_argument("--openai-provider-repository", required=True, type=Path)
-    bundle.add_argument("--openai-provider-pin", required=True)
-    bundle.add_argument(
-        "--public-text-link-filter-repository",
-        required=True,
-        type=Path,
-    )
-    bundle.add_argument("--public-text-link-filter-pin", required=True)
-    bundle.add_argument("--agentic-engine-repository", required=True, type=Path)
-    bundle.add_argument("--agentic-engine-pin", required=True)
-    bundle.add_argument("--memory-repository", required=True, type=Path)
-    bundle.add_argument("--memory-pin", required=True)
-    bundle.add_argument("--macos-computer-repository", required=True, type=Path)
-    bundle.add_argument("--macos-computer-pin", required=True)
-    bundle.add_argument(
-        "--spatial-local-lexical-repository",
-        required=True,
-        type=Path,
-    )
-    bundle.add_argument("--spatial-local-lexical-pin", required=True)
+    _add_external_repository_arguments(bundle, with_pins=True)
     bundle.add_argument("--output-dir", required=True, type=Path)
     return parser
 
@@ -602,20 +583,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.output,
                 runtime_pin=args.runtime_pin,
                 build_profile=args.build_profile,
-                ollama_provider_repository=args.ollama_provider_repository,
-                ollama_provider_pin=args.ollama_provider_pin,
-                openai_provider_repository=args.openai_provider_repository,
-                openai_provider_pin=args.openai_provider_pin,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                public_text_link_filter_pin=args.public_text_link_filter_pin,
-                agentic_engine_repository=args.agentic_engine_repository,
-                agentic_engine_pin=args.agentic_engine_pin,
-                memory_repository=args.memory_repository,
-                memory_pin=args.memory_pin,
-                macos_computer_repository=args.macos_computer_repository,
-                macos_computer_pin=args.macos_computer_pin,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
-                spatial_local_lexical_pin=args.spatial_local_lexical_pin,
+                **_external_repository_paths(args, with_pins=True),
                 artifact_directory=args.artifact_dir,
                 ollama_base_url=args.ollama_base_url,
                 inference_model_id=args.inference_model,
@@ -663,13 +631,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 runtime_pin=args.runtime_pin,
                 runtime_python=args.runtime_python,
                 external_python=args.external_python,
-                ollama_provider_repository=args.ollama_provider_repository,
-                openai_provider_repository=args.openai_provider_repository,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                agentic_engine_repository=args.agentic_engine_repository,
-                memory_repository=args.memory_repository,
-                macos_computer_repository=args.macos_computer_repository,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                **_external_repository_paths(args),
                 artifact_directory=args.artifact_dir,
                 verified_rebuild_directory=args.verified_rebuild_dir,
                 web_shell_archive=args.web_shell_archive,
@@ -781,13 +743,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 compatibility_lock=args.compatibility_lock,
                 evidence_directory=args.evidence_dir,
                 runtime_pin=args.runtime_pin,
-                ollama_provider_repository=args.ollama_provider_repository,
-                openai_provider_repository=args.openai_provider_repository,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                agentic_engine_repository=args.agentic_engine_repository,
-                memory_repository=args.memory_repository,
-                macos_computer_repository=args.macos_computer_repository,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                **_external_repository_paths(args),
             )
             print(f"Canonical acceptance audit written to {output}.")
             return 0
@@ -795,13 +751,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             verify_clean_source_pins(
                 runtime_pin=args.runtime_pin,
                 compatibility_lock=args.compatibility_lock,
-                ollama_provider_repository=args.ollama_provider_repository,
-                openai_provider_repository=args.openai_provider_repository,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                agentic_engine_repository=args.agentic_engine_repository,
-                memory_repository=args.memory_repository,
-                macos_computer_repository=args.macos_computer_repository,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                **_external_repository_paths(args),
             )
             print("Exact Core and plugin source pins are clean, including ignored material.")
             return 0
@@ -811,13 +761,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 bundle_root=args.bundle_root,
                 runtime_pin=args.runtime_pin,
                 closeout=_closeout_repository(args),
-                ollama_provider_repository=args.ollama_provider_repository,
-                openai_provider_repository=args.openai_provider_repository,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                agentic_engine_repository=args.agentic_engine_repository,
-                memory_repository=args.memory_repository,
-                macos_computer_repository=args.macos_computer_repository,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                **_external_repository_paths(args),
                 tag_name=args.tag,
             )
             print(f"Canonical tag receipt written to {output}; no tag was created.")
@@ -827,13 +771,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.bundle_root,
                 runtime_pin=args.runtime_pin,
                 closeout=_closeout_repository(args),
-                ollama_provider_repository=args.ollama_provider_repository,
-                openai_provider_repository=args.openai_provider_repository,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                agentic_engine_repository=args.agentic_engine_repository,
-                memory_repository=args.memory_repository,
-                macos_computer_repository=args.macos_computer_repository,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                **_external_repository_paths(args),
                 tag_name=args.tag,
             )
             print(f"Annotated tag {args.tag} and its release bundle are valid.")
@@ -851,13 +789,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.bundle_root,
                 runtime_pin=args.runtime_pin,
                 closeout=_closeout_repository(args),
-                ollama_provider_repository=args.ollama_provider_repository,
-                openai_provider_repository=args.openai_provider_repository,
-                public_text_link_filter_repository=(args.public_text_link_filter_repository),
-                agentic_engine_repository=args.agentic_engine_repository,
-                memory_repository=args.memory_repository,
-                macos_computer_repository=args.macos_computer_repository,
-                spatial_local_lexical_repository=(args.spatial_local_lexical_repository),
+                **_external_repository_paths(args),
             )
             print(f"Release bundle is valid for Core {args.runtime_pin}.")
             return 0
@@ -869,41 +801,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 artifact_directory=args.artifact_dir,
                 evidence_directory=args.evidence_dir,
                 closeout=_closeout_repository(args),
-                ollama_provider=BundleRepository(
-                    "ollama_provider",
-                    args.ollama_provider_repository,
-                    args.ollama_provider_pin,
-                ),
-                openai_provider=BundleRepository(
-                    "openai_provider",
-                    args.openai_provider_repository,
-                    args.openai_provider_pin,
-                ),
-                public_text_link_filter=BundleRepository(
-                    "public_text_link_filter",
-                    args.public_text_link_filter_repository,
-                    args.public_text_link_filter_pin,
-                ),
-                agentic_engine=BundleRepository(
-                    "agentic_engine",
-                    args.agentic_engine_repository,
-                    args.agentic_engine_pin,
-                ),
-                memory=BundleRepository(
-                    "memory",
-                    args.memory_repository,
-                    args.memory_pin,
-                ),
-                macos_computer=BundleRepository(
-                    "macos_computer_resource",
-                    args.macos_computer_repository,
-                    args.macos_computer_pin,
-                ),
-                spatial_local_lexical=BundleRepository(
-                    "spatial_local_lexical",
-                    args.spatial_local_lexical_repository,
-                    args.spatial_local_lexical_pin,
-                ),
+                **{
+                    name: BundleRepository(
+                        role, getattr(args, f"{name}_repository"), getattr(args, f"{name}_pin")
+                    )
+                    for name, role in _EXTERNAL_REPOSITORIES.items()
+                },
             )
             print(f"Closed release bundle written to {output}.")
             return 0

@@ -61,37 +61,20 @@ class ReleaseToolCliTests(unittest.TestCase):
         output = ("--output-dir", "/tmp/release-artifacts")
         lock = "/tmp/compatibility-lock.json"
         closeout = ("--closeout-repository", "/tmp/closeout", "--closeout-pin", "e" * 40)
-        ollama = ("--ollama-provider-repository", "/tmp/ollama")
-        openai = ("--openai-provider-repository", "/tmp/openai")
-        link_filter = ("--public-text-link-filter-repository", "/tmp/public-text-link-filter")
-        engine = ("--agentic-engine-repository", "/tmp/engine")
-        memory = ("--memory-repository", "/tmp/memory")
-        computer = ("--macos-computer-repository", "/tmp/computer")
-        spatial = ("--spatial-local-lexical-repository", "/tmp/spatial-local-lexical")
-        repositories = (*ollama, *openai, *link_filter, *engine, *memory, *computer, *spatial)
-        pinned_repositories = (
-            *ollama,
-            "--ollama-provider-pin",
-            "f" * 40,
-            *openai,
-            "--openai-provider-pin",
-            "9" * 40,
-            *link_filter,
-            "--public-text-link-filter-pin",
-            "1" * 40,
-            *engine,
-            "--agentic-engine-pin",
-            "b" * 40,
-            *memory,
-            "--memory-pin",
-            "c" * 40,
-            *computer,
-            "--macos-computer-pin",
-            "d" * 40,
-            *spatial,
-            "--spatial-local-lexical-pin",
-            "3" * 40,
+        sources = (
+            ("ollama-provider", "ollama", "f"),
+            ("openai-provider", "openai", "9"),
+            ("public-text-link-filter", "public-text-link-filter", "1"),
+            ("agentic-engine", "engine", "b"),
+            ("memory", "memory", "c"),
+            ("macos-computer", "computer", "d"),
+            ("spatial-local-lexical", "spatial-local-lexical", "3"),
         )
+        repositories, pinned_repositories = [], []
+        for option, folder, pin in sources:
+            pair = (f"--{option}-repository", f"/tmp/{folder}")
+            repositories.extend(pair)
+            pinned_repositories.extend((*pair, f"--{option}-pin", pin * 40))
 
         assert_command("validate", *runtime)
         assert_command("non-live-tests", *runtime, *wheels, *artifacts)
@@ -103,8 +86,10 @@ class ReleaseToolCliTests(unittest.TestCase):
             "agentic-engine-tests",
             *runtime,
             *wheels,
-            *openai,
-            *ollama,
+            "--openai-provider-repository",
+            "/tmp/openai",
+            "--ollama-provider-repository",
+            "/tmp/ollama",
             "--artifact-dir",
             "/tmp/release-artifacts",
         )
@@ -149,7 +134,7 @@ class ReleaseToolCliTests(unittest.TestCase):
         )
         assert_command("verify-lock", *runtime, *closeout, lock)
         assert_command("verify-bundle", *runtime, *closeout, *repositories, "/tmp/release-bundle")
-        assert_command(
+        bundle = (
             "bundle",
             *runtime,
             *closeout,
@@ -162,6 +147,20 @@ class ReleaseToolCliTests(unittest.TestCase):
             "--output-dir",
             "/tmp/bundle",
         )
+
+        with (
+            patch.object(release, "construct_release_bundle", autospec=True) as build,
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(release.main(bundle), 0)
+        build.assert_called_once()
+        for option, folder, pin in sources:
+            name = option.replace("-", "_")
+            role = "macos_computer_resource" if name == "macos_computer" else name
+            self.assertEqual(
+                build.call_args.kwargs[name],
+                release.BundleRepository(role, Path("/tmp") / folder, pin * 40),
+            )
 
     def test_first_stable_non_live_scopes_execute_only_their_registered_phases(self) -> None:
         wheelhouse = Path("/private/tmp/test-qualified-wheels")
