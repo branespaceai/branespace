@@ -16,7 +16,6 @@ import sys
 import tempfile
 import textwrap
 import time
-import tomllib
 import unittest
 import urllib.request
 from collections import Counter
@@ -24,6 +23,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from branespace import __version__
+from tools.development.ci_requirements import locks_root, pinned_versions
 from tools.release_foundation.bundle_io import MAX_RELEASE_INPUT_BYTES
 from tools.release_foundation.python_wheel import (
     QUALIFIED_PIP_VERSION,
@@ -91,12 +91,6 @@ ALLOWLISTED_DARWIN_FAST_SKIPS = frozenset(
 )
 
 
-def _locks_root(repo_root: Path = REPOSITORY_ROOT) -> Path:
-    if Path(__version__).name != __version__ or __version__ in {"", ".", ".."}:
-        raise ValueError(f"invalid Core version coordinate: {__version__!r}")
-    return repo_root / "docs" / "release" / "locks" / __version__
-
-
 def write_qualified_pip_requirement(output: Path) -> None:
     output.write_text(
         f"pip=={QUALIFIED_PIP_VERSION} --hash=sha256:{QUALIFIED_PIP_WHEEL_SHA256}\n",
@@ -107,15 +101,8 @@ def write_qualified_pip_requirement(output: Path) -> None:
 def prepare_fast_requirements(*, output: Path, pip_output: Path) -> None:
     if sys.platform != "linux" or sys.version_info[:3] != (3, 14, 5):
         raise RuntimeError(f"unexpected fast bootstrap host: {sys.platform} {sys.version}")
-    lock = tomllib.loads((_locks_root() / "pylock.dev-macos-arm64-py314.toml").read_text("utf-8"))
-    output.write_text(
-        "".join(
-            f"{pkg['name']}=={pkg['version']}\n"
-            for pkg in lock["packages"]
-            if pkg["name"].lower() not in PLUGIN_ONLY_PACKAGES
-        ),
-        encoding="utf-8",
-    )
+    lock = locks_root(REPOSITORY_ROOT, __version__) / "pylock.dev-macos-arm64-py314.toml"
+    output.write_text(pinned_versions(lock, exclude=PLUGIN_ONLY_PACKAGES), encoding="utf-8")
     write_qualified_pip_requirement(pip_output)
 
 
@@ -126,7 +113,7 @@ DEVELOPMENT_PLUGINS_OVERRIDES: dict[str, str] = {
 
 
 def resolve_ci_plugins_selection(repo_root: Path = REPOSITORY_ROOT) -> tuple[str, Path]:
-    locks = _locks_root(repo_root)
+    locks = locks_root(repo_root, __version__)
     catalog = json.loads((locks / "official-plugin-archives.json").read_bytes())
     if not isinstance(catalog, dict) or catalog.get("coreVersion") != __version__:
         raise ValueError("official-plugin-archives.json coreVersion mismatch")
@@ -169,11 +156,7 @@ def prepare_golden_selection(*, requirements_output: Path, pip_output: Path) -> 
     if sys.platform != "linux" or sys.version_info[:3] != (3, 14, 5):
         raise RuntimeError(f"unexpected golden bootstrap host: {sys.platform} {sys.version}")
     plugins_sha, dev_lock = resolve_ci_plugins_selection()
-    lock = tomllib.loads(dev_lock.read_text("utf-8"))
-    requirements_output.write_text(
-        "".join(f"{pkg['name']}=={pkg['version']}\n" for pkg in lock["packages"]),
-        encoding="utf-8",
-    )
+    requirements_output.write_text(pinned_versions(dev_lock), encoding="utf-8")
     write_qualified_pip_requirement(pip_output)
     return plugins_sha
 
@@ -704,7 +687,9 @@ def main(argv: list[str] | None = None) -> int:
         ):
             raise RuntimeError(f"unexpected Darwin host: {sys.platform} {platform.machine()}")
         write_qualified_pip_requirement(args.pip_output)
-        print(f"dev_lock={_locks_root() / 'pylock.dev-macos-arm64-py314.toml'}")
+        print(
+            f"dev_lock={locks_root(REPOSITORY_ROOT, __version__) / 'pylock.dev-macos-arm64-py314.toml'}"
+        )
         return 0
     if args.command == "prepare-candidate-selection":
         plugins_sha, dev_lock = prepare_candidate_selection()

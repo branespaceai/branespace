@@ -302,15 +302,18 @@ jobs:
   windows-download:
     needs: change-scope
     if: ${{ needs.change-scope.outputs.runtime_checks == 'true' && (inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-download' || inputs.focused_check == 'windows-runtime' || inputs.focused_check == 'windows-startup') }}
-    name: Windows / native application delivery (unqualified)
+    name: Windows / native application ${{ matrix.scope }} (unqualified)
     runs-on: windows-2025
-    # Four sequential native checks have 19 minutes of step budgets in total.
-    # Allow time for checkout, Python setup and cleanup as well.
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON(inputs.focused_check == 'windows-startup' && '["delivery"]' || inputs.focused_check == 'windows-runtime' && '["runtime"]' || '["delivery", "runtime"]') }}
     timeout-minutes: 23
     steps:
       - *checkout
 
       - name: Verify the read-only Windows package status report
+        if: ${{ matrix.scope == 'delivery' || inputs.focused_check == 'windows-runtime' }}
         shell: powershell
         run: ./tests/unit/release/web_shell_delivery/windows_bootstrap/pending_inspection_probe.ps1
 
@@ -324,19 +327,11 @@ jobs:
       - name: Install the pinned owner-retirement fixture dependency
         shell: bash
         run: |
-          python - <<'PYTHON'
-          import os
-          import tomllib
-          from pathlib import Path
-
-          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
-          constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-retirement-constraints.txt"
-          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
-          PYTHON
-          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-retirement-constraints.txt" cryptography setuptools
+          python -B -m tools.development.ci_requirements win32
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" cryptography setuptools
 
       - name: Verify signatures and exact payloads
-        if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
+        if: &windows-delivery ${{ matrix.scope == 'delivery' && inputs.focused_check != 'windows-startup' }}
         shell: powershell
         timeout-minutes: 5
         env:
@@ -349,7 +344,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/authenticode_probe.ps1
 
       - name: Check desktop update selection, cancellation and offline signing batches
-        if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
+        if: *windows-delivery
         shell: powershell
         run: >-
           python -B -m unittest -v
@@ -359,7 +354,7 @@ jobs:
           tests.unit.release.web_shell_delivery.windows_signing.test_batch
 
       - name: Inspect native image custody across file relocation
-        if: ${{ inputs.focused_check != 'windows-startup' && inputs.focused_check != 'windows-runtime' }}
+        if: *windows-delivery
         shell: powershell
         timeout-minutes: 2
         env:
@@ -370,7 +365,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/package_gate_probe.ps1
 
       - name: Check native startup custody before Python
-        if: ${{ inputs.focused_check != 'windows-runtime' }}
+        if: ${{ matrix.scope == 'delivery' }}
         shell: powershell
         # Includes two fresh ordinary-account profiles and their registration
         # rehearsals before the separately bounded actual-launcher checks.
@@ -381,7 +376,7 @@ jobs:
           & ./tests/unit/release/web_shell_delivery/windows/application_lease_probe.ps1
 
       - name: Prepare Windows Python and the real Core dependency closure
-        if: ${{ inputs.focused_check != 'windows-startup' }}
+        if: ${{ matrix.scope == 'runtime' }}
         shell: bash
         timeout-minutes: 8
         # Download an exact public input; the preparer itself is offline. No
@@ -503,24 +498,16 @@ jobs:
         if: ${{ matrix.scope != 'files' }}
         shell: bash
         run: |
-          python - <<'PYTHON'
-          import os
-          import tomllib
-          from pathlib import Path
-
-          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
-          constraints = Path(os.environ["RUNNER_TEMP"]) / "owner-preflight-constraints.txt"
-          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
-          PYTHON
-          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-preflight-constraints.txt" cryptography
+          python -B -m tools.development.ci_requirements win32
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" cryptography
 
       - name: Install the real Core and Shell fixture dependencies
         if: ${{ matrix.scope == 'continuation' }}
         shell: bash
         # Core's clean child imports this exact revision from the host runtime.
         run: |
-          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/owner-preflight-constraints.txt" setuptools
-          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/owner-preflight-constraints.txt" '.[server,identity]'
+          python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" setuptools
+          python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server,identity]'
           python -m pip check
 
       - name: Verify native inspection and lifecycle custody
@@ -675,21 +662,7 @@ jobs:
 
       - name: Reuse development versions for the native test dependencies
         run: |
-          python - <<'PY'
-          import os
-          import platform
-          import sys
-          import tomllib
-          from pathlib import Path
-
-          assert sys.platform == "win32", sys.platform
-          assert platform.machine() == "AMD64", platform.machine()
-          assert sys.version_info[:3] == (3, 14, 5), sys.version
-          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
-          # Reuse versions, not macOS wheels. This is an unqualified test environment.
-          constraints = Path(os.environ["RUNNER_TEMP"]) / "native-test-constraints.txt"
-          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
-          PY
+          python -B -m tools.development.ci_requirements win32
           python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" setuptools
           python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server,identity]'
           python -m pip check
@@ -844,22 +817,7 @@ jobs:
 
       - name: Reuse development versions for the native test dependencies
         run: |
-          python - <<'PYCODE'
-          import os
-          import platform
-          import sys
-          import tomllib
-          from pathlib import Path
-
-          assert sys.platform == "darwin", sys.platform
-          expected_machine = {"arm64": "arm64", "x64": "x86_64"}[os.environ["TEST_ARCHITECTURE"]]
-          assert platform.machine() == expected_machine, platform.machine()
-          assert sys.version_info[:3] == (3, 14, 5), sys.version
-          lock = tomllib.loads(Path("docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text())
-          # Versions only: the ephemeral runner uses its own native wheels.
-          constraints = Path(os.environ["RUNNER_TEMP"]) / "native-test-constraints.txt"
-          constraints.write_text("".join(f"{p['name']}=={p['version']}\n" for p in lock["packages"]))
-          PYCODE
+          python -B -m tools.development.ci_requirements darwin
           python -m pip install --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" setuptools
           python -m pip install --no-build-isolation --only-binary=:all: --constraint "$RUNNER_TEMP/native-test-constraints.txt" '.[server]'
           python -m pip check

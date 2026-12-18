@@ -23,7 +23,7 @@ from tests.unit.release.web_shell_delivery.posix.fixtures import (
     await_fixture_startup_line,
     settle_fixture_process,
 )
-from tools.development import candidate_ci, hosted_ci_lanes
+from tools.development import candidate_ci, ci_requirements, hosted_ci_lanes
 from tools.release_foundation.python_wheel import (
     QUALIFIED_PIP_VERSION,
     QUALIFIED_PIP_WHEEL_SHA256,
@@ -254,9 +254,17 @@ class HostedCILanesTests(unittest.TestCase):
                 ),
                 patch.object(hosted_ci_lanes.sys, "platform", "darwin"),
                 patch.object(hosted_ci_lanes.platform, "machine", return_value="arm64"),
+                patch.dict(os.environ, RUNNER_TEMP=tmp, TEST_ARCHITECTURE="arm64"),
+                patch.object(sys, "version_info", (3, 14, 5)),
                 patch.object(hosted_ci_lanes.platform, "python_version", return_value="3.14.5"),
             ):
                 cand_sha, cand_lock = hosted_ci_lanes.prepare_candidate_selection()
+                ci_requirements.write_native_constraints("darwin")
+                self.assertEqual(
+                    (root / "native-test-constraints.txt").read_bytes(), golden_req.read_bytes()
+                )
+                with self.assertRaises(SystemExit):
+                    ci_requirements.write_native_constraints("win32")
             self.assertEqual(cand_sha, plugins_sha)
             self.assertEqual(
                 cand_lock.relative_to(_ROOT).as_posix(),

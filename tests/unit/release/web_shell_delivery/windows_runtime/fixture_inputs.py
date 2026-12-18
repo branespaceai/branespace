@@ -9,11 +9,11 @@ import hashlib
 import json
 import subprocess
 import sys
-import tomllib
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
 
+from tools.development.ci_requirements import pinned_versions
 from tools.release_foundation.python_wheel import (
     QUALIFIED_PIP_VERSION,
     QUALIFIED_PIP_WHEEL_FILENAME,
@@ -30,17 +30,9 @@ def prepare(
         raise RuntimeError("Native Windows fixture inputs require Windows")
     root.mkdir()
     repository = Path(__file__).resolve().parents[5]
-    development = tomllib.loads(
-        (repository / "docs/release/locks/0.1.0/pylock.dev-macos-arm64-py314.toml").read_text()
-    )
     constraints = root / "constraints.txt"
-    constraints.write_text(
-        "".join(
-            f"{p['name']}=={p['version']}\n"
-            for p in development["packages"]
-            if p["name"] not in {"certifi", "pip"}
-        )
-    )
+    # The desktop inputs below pin certifi and pip separately.
+    constraints.write_text(pinned_versions(exclude=frozenset({"certifi", "pip"})), encoding="utf-8")
 
     def pip(*arguments, timeout=120):
         result = subprocess.run(
