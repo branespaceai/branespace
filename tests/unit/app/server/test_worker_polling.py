@@ -255,12 +255,10 @@ class WorkerPollingTests(TestCase):
         self.assertEqual(self.provider.agent_work_availability.call_count, 2)
 
     def test_signal_wakes_without_polling_and_deadline_shortens_shared_reconciliation(self):
-        from datetime import UTC, datetime, timedelta
-        from types import SimpleNamespace
-        from unittest.mock import patch
+        from datetime import UTC, datetime
 
+        from branespace.app.server.features.agents.agent_sessions import polling as worker
         from branespace.data_layer.common.transactions.connections import LocalStorageChanges
-        from branespace.kernel.domain.agents.scheduling.contract import timestamp
 
         changes, observed = LocalStorageChanges(), Event()
 
@@ -285,15 +283,15 @@ class WorkerPollingTests(TestCase):
         self.assertTrue(observed.wait(1))
         self.assertEqual(provider.calls, 2)
         polling.stop()
-        with patch(
-            "branespace.app.server.features.agents.agent_sessions.polling.monotonic",
-            return_value=100.0,
+        polling._value = Mock(next_due_at="2026-01-01T00:00:02Z")
+        with (
+            patch.object(worker, "monotonic", return_value=100),
+            patch.object(worker, "datetime") as clock,
         ):
-            polling._value = SimpleNamespace(
-                next_due_at=timestamp(datetime.now(UTC) + timedelta(seconds=2))
-            )
-            self.assertLessEqual(polling._delay(110.0), 2.0)
-            self.assertGreater(polling._delay(110.0), 1.0)
+            clock.now.return_value = datetime(2026, 1, 1, microsecond=500000, tzinfo=UTC)
+            self.assertEqual(polling._delay(110), 1.5)
+            self.assertEqual(polling._delay(101), 1.0)
+            clock.now.assert_called_with(UTC)
 
     def test_three_consumers_share_one_observation_and_never_reuse_their_cycle(self):
         first, second, third = (self.polling.subscribe() for _ in range(3))
