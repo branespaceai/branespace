@@ -16,6 +16,31 @@ from tools.core_release import release
 from tools.release_support import archives, build, identity, inputs, smoke
 from tools.release_support import bundle as release_bundle
 from tools.release_support import compatibility as qualified_compatibility
+from tools.release_support.bundle import BundleRepository
+
+_RUNTIME_PIN = "a" * 40
+_CLOSEOUT = BundleRepository("closeout", Path("/tmp/closeout"), "e" * 40)
+
+
+def _verify_test_bundle(lock_pin: str) -> None:
+    lock = {"source_pins": {"core": {"commit": lock_pin}}}
+    with (
+        patch.object(qualified_compatibility, "validate_release_inputs"),
+        patch.object(qualified_compatibility, "verify_qualified_release_bundle", return_value=lock),
+        patch.object(qualified_compatibility, "_require_four_role_coordinates"),
+    ):
+        qualified_compatibility.verify_release_bundle(
+            Path("/tmp/release-bundle"),
+            runtime_pin=_RUNTIME_PIN,
+            closeout=_CLOSEOUT,
+            ollama_provider_repository=Path("/tmp/ollama"),
+            openai_provider_repository=Path("/tmp/openai"),
+            public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
+            agentic_engine_repository=Path("/tmp/engine"),
+            memory_repository=Path("/tmp/memory"),
+            macos_computer_repository=Path("/tmp/computer"),
+            spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
+        )
 
 
 class ReleaseToolTests(unittest.TestCase):
@@ -42,7 +67,6 @@ class ReleaseToolTests(unittest.TestCase):
         coverage.assert_called_once_with()
 
     def test_compatibility_lock_rejects_a_different_core_runtime_pin(self) -> None:
-        runtime_pin = "a" * 40
         lock = {"source_pins": {"core": {"commit": "b" * 40}}}
         with (
             patch.object(qualified_compatibility, "validate_release_inputs"),
@@ -60,54 +84,16 @@ class ReleaseToolTests(unittest.TestCase):
         ):
             qualified_compatibility.validate_release_compatibility_lock(
                 Path("/tmp/compatibility-lock.json"),
-                runtime_pin=runtime_pin,
-                closeout=release_bundle.BundleRepository(
-                    "closeout", Path("/tmp/closeout"), "e" * 40
-                ),
+                runtime_pin=_RUNTIME_PIN,
+                closeout=_CLOSEOUT,
             )
 
     def test_complete_bundle_rejects_a_different_core_runtime_pin(self) -> None:
-        runtime_pin = "a" * 40
-        lock = {"source_pins": {"core": {"commit": "b" * 40}}}
-        with (
-            patch.object(qualified_compatibility, "validate_release_inputs"),
-            patch.object(
-                qualified_compatibility,
-                "verify_qualified_release_bundle",
-                return_value=lock,
-            ),
-            patch.object(qualified_compatibility, "_require_four_role_coordinates"),
-            self.assertRaisesRegex(
-                release.ReleaseValidationError,
-                "Core pin does not match",
-            ),
-        ):
-            qualified_compatibility.verify_release_bundle(
-                Path("/tmp/release-bundle"),
-                runtime_pin=runtime_pin,
-                closeout=release_bundle.BundleRepository(
-                    "closeout", Path("/tmp/closeout"), "e" * 40
-                ),
-                ollama_provider_repository=Path("/tmp/ollama"),
-                openai_provider_repository=Path("/tmp/openai"),
-                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
-                agentic_engine_repository=Path("/tmp/engine"),
-                memory_repository=Path("/tmp/memory"),
-                macos_computer_repository=Path("/tmp/computer"),
-                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
-            )
+        with self.assertRaisesRegex(release.ReleaseValidationError, "Core pin does not match"):
+            _verify_test_bundle("b" * 40)
 
     def test_qualified_bundle_runs_a_full_content_check_last(self) -> None:
-        runtime_pin = "a" * 40
-        lock = {"source_pins": {"core": {"commit": runtime_pin}}}
         with (
-            patch.object(qualified_compatibility, "validate_release_inputs"),
-            patch.object(
-                qualified_compatibility,
-                "verify_qualified_release_bundle",
-                return_value=lock,
-            ),
-            patch.object(qualified_compatibility, "_require_four_role_coordinates"),
             patch.object(
                 qualified_compatibility,
                 "verify_bundle",
@@ -115,26 +101,12 @@ class ReleaseToolTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(release.ReleaseValidationError, "changed during qualification"),
         ):
-            qualified_compatibility.verify_release_bundle(
-                Path("/tmp/release-bundle"),
-                runtime_pin=runtime_pin,
-                closeout=release_bundle.BundleRepository(
-                    "closeout", Path("/tmp/closeout"), "e" * 40
-                ),
-                ollama_provider_repository=Path("/tmp/ollama"),
-                openai_provider_repository=Path("/tmp/openai"),
-                public_text_link_filter_repository=Path("/tmp/public-text-link-filter"),
-                agentic_engine_repository=Path("/tmp/engine"),
-                memory_repository=Path("/tmp/memory"),
-                macos_computer_repository=Path("/tmp/computer"),
-                spatial_local_lexical_repository=Path("/tmp/spatial-local-lexical"),
-            )
+            _verify_test_bundle(_RUNTIME_PIN)
 
     def test_bundle_constructor_rejects_an_external_explicit_pin_mismatch(self) -> None:
-        runtime_pin = "a" * 40
         lock = {
             "source_pins": {
-                "core": {"commit": runtime_pin},
+                "core": {"commit": _RUNTIME_PIN},
                 "ollama_provider": {"commit": "1" * 40},
                 "openai_provider": {"commit": "9" * 40},
                 "public_text_link_filter": {"commit": "2" * 40},
@@ -151,35 +123,23 @@ class ReleaseToolTests(unittest.TestCase):
         ):
             release_bundle.construct_release_bundle(
                 Path("/tmp/output"),
-                runtime_pin=runtime_pin,
+                runtime_pin=_RUNTIME_PIN,
                 compatibility_lock=Path("/tmp/lock"),
                 artifact_directory=Path("/tmp/artifacts"),
                 evidence_directory=Path("/tmp/evidence"),
-                closeout=release_bundle.BundleRepository(
-                    "closeout", Path("/tmp/closeout"), "f" * 40
+                closeout=BundleRepository("closeout", Path("/tmp/closeout"), "f" * 40),
+                ollama_provider=BundleRepository("ollama_provider", Path("/tmp/ollama"), "1" * 40),
+                openai_provider=BundleRepository("openai_provider", Path("/tmp/openai"), "9" * 40),
+                public_text_link_filter=BundleRepository(
+                    "public_text_link_filter", Path("/tmp/public-text-link-filter"), "2" * 40
                 ),
-                ollama_provider=release_bundle.BundleRepository(
-                    "ollama_provider", Path("/tmp/ollama"), "1" * 40
-                ),
-                openai_provider=release_bundle.BundleRepository(
-                    "openai_provider", Path("/tmp/openai"), "9" * 40
-                ),
-                public_text_link_filter=release_bundle.BundleRepository(
-                    "public_text_link_filter",
-                    Path("/tmp/public-text-link-filter"),
-                    "2" * 40,
-                ),
-                agentic_engine=release_bundle.BundleRepository(
-                    "agentic_engine", Path("/tmp/engine"), "e" * 40
-                ),
-                memory=release_bundle.BundleRepository("memory", Path("/tmp/memory"), "c" * 40),
-                macos_computer=release_bundle.BundleRepository(
+                agentic_engine=BundleRepository("agentic_engine", Path("/tmp/engine"), "e" * 40),
+                memory=BundleRepository("memory", Path("/tmp/memory"), "c" * 40),
+                macos_computer=BundleRepository(
                     "macos_computer_resource", Path("/tmp/computer"), "d" * 40
                 ),
-                spatial_local_lexical=release_bundle.BundleRepository(
-                    "spatial_local_lexical",
-                    Path("/tmp/spatial-local-lexical"),
-                    "3" * 40,
+                spatial_local_lexical=BundleRepository(
+                    "spatial_local_lexical", Path("/tmp/spatial-local-lexical"), "3" * 40
                 ),
             )
 
@@ -222,8 +182,6 @@ class ReleaseToolTests(unittest.TestCase):
                 )
 
     def test_closeout_rejects_a_runtime_change_between_r_and_k(self) -> None:
-        closeout = release_bundle.BundleRepository("closeout", Path("/tmp/closeout"), "e" * 40)
-        runtime_pin = "a" * 40
         stable = ("100644", "blob", "1" * 40)
         runtime_entries = {"branespace/app/cli/main/__init__.py": stable}
         closeout_entries = {
@@ -241,7 +199,7 @@ class ReleaseToolTests(unittest.TestCase):
             patch.object(
                 release_bundle,
                 "_raw_commit_coordinates",
-                side_effect=(("5" * 40, ()), ("6" * 40, (runtime_pin,))),
+                side_effect=(("5" * 40, ()), ("6" * 40, (_RUNTIME_PIN,))),
             ),
             patch.object(
                 release_bundle,
@@ -250,7 +208,7 @@ class ReleaseToolTests(unittest.TestCase):
             ),
             self.assertRaisesRegex(release.ReleaseValidationError, "closeout allowlist"),
         ):
-            release_bundle.validate_closeout_derivation(closeout, runtime_pin=runtime_pin)
+            release_bundle.validate_closeout_derivation(_CLOSEOUT, runtime_pin=_RUNTIME_PIN)
 
     def test_manifest_catalog_staging_uses_only_declared_pinned_bytes(self) -> None:
         manifest = (
@@ -265,16 +223,14 @@ class ReleaseToolTests(unittest.TestCase):
 
         files = {"plugin.json": manifest, "runtime.py": b"PINNED = True\n"}
 
-        def read_pinned(_repository: release_bundle.BundleRepository, relative: object) -> bytes:
+        def read_pinned(_repository: BundleRepository, relative: object) -> bytes:
             return files.pop(str(relative))
 
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary) / "catalog"
             with patch.object(release_bundle, "_read_pinned_file", side_effect=read_pinned):
                 release_bundle._stage_manifest_plugin(
-                    repository=release_bundle.BundleRepository(
-                        "fixture", Path("/unused"), "a" * 40
-                    ),
+                    repository=BundleRepository("fixture", Path("/unused"), "a" * 40),
                     source_root=PurePosixPath("."),
                     destination=destination,
                     expected_plugin_id="ai.branespace.fixture",
