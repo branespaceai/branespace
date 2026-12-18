@@ -76,14 +76,7 @@ def verify_and_capture_worktree(
     """Verify every file. Retain bytes and modes only for explicitly selected paths."""
     if type(expected_commit) is not str or _COMMIT_PATTERN.fullmatch(expected_commit) is None:
         raise ReleaseValidationError(f"{label} commit is invalid")
-    root, named_before_git = _canonical_repository_root(repository, label=label)
-    object_format, _, head = _git_text(
-        root, "rev-parse", "--show-object-format", "--verify", "HEAD^{commit}"
-    ).partition("\n")
-    if head != expected_commit:
-        raise ReleaseValidationError(f"{label} checkout is not at its exact pin")
-    if object_format != "sha1":
-        raise ReleaseValidationError(f"{label} Git object format is unsupported")
+    root, named_before_git = _canonical_repository_root(repository, expected_commit, label)
     expected, files = _commit_tree(
         root,
         expected_commit=expected_commit,
@@ -144,9 +137,7 @@ def verify_and_capture_worktree(
 
 
 def _canonical_repository_root(
-    repository: Path,
-    *,
-    label: str,
+    repository: Path, expected_commit: str, label: str
 ) -> tuple[Path, os.stat_result]:
     expanded = repository.expanduser()
     try:
@@ -159,12 +150,25 @@ def _canonical_repository_root(
         raise ReleaseValidationError(f"{label} repository path must be canonical")
     _validate_directory_status(before, root_device=before.st_dev, label=f"{label} repository root")
     try:
-        reported = Path(_git_text(root, "rev-parse", "--show-toplevel")).resolve(strict=True)
+        # Only the two trailing fields are line delimited. A path can contain newlines.
+        top, object_format, head = _git_text(
+            root,
+            "rev-parse",
+            "--show-toplevel",
+            "--show-object-format",
+            "--verify",
+            "HEAD^{commit}",
+        ).rsplit("\n", 2)
+        reported = Path(top.strip()).resolve(strict=True)
         after = root.lstat()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         raise ReleaseValidationError(f"{label} repository is unavailable") from exc
     if reported != root or _stable_identity(before) != _stable_identity(after):
         raise ReleaseValidationError(f"{label} path is not its stable canonical Git root")
+    if head != expected_commit:
+        raise ReleaseValidationError(f"{label} checkout is not at its exact pin")
+    if object_format != "sha1":
+        raise ReleaseValidationError(f"{label} Git object format is unsupported")
     return root, after
 
 
@@ -181,7 +185,7 @@ def _commit_tree(
         for record in _git_bytes(
             root,
             "ls-tree",
-            "-r",
+            "-rl",
             "-z",
             "--full-tree",
             expected_commit,
@@ -193,11 +197,13 @@ def _commit_tree(
         raise ReleaseValidationError(f"{label} pinned tree inventory is invalid")
     coordinates: dict[str, tuple[str, bool]] = {}
     selected: dict[str, list[str]] = {}
+    sizes: dict[str, int] = {}
     collision_keys: set[str] = set()
     for record in records:
         try:
             metadata, encoded_path = record.split(b"\t", 1)
-            mode, kind, object_id = metadata.split(b" ", 2)
+            mode, kind, object_id, encoded_size = metadata.split(b" ", 3)
+            size = int(encoded_size)
             relative = encoded_path.decode("utf-8")
             object_text = object_id.decode("ascii")
         except (UnicodeError, ValueError) as exc:
@@ -208,17 +214,20 @@ def _commit_tree(
             kind != b"blob"
             or mode not in {b"100644", b"100755"}
             or _COMMIT_PATTERN.fullmatch(object_text) is None
+            or not 0 <= size <= _MAX_FILE_BYTES
+            or sizes.get(object_text, size) != size
             or safe in coordinates
             or collision_key in collision_keys
         ):
             raise ReleaseValidationError(f"{label} pinned tree entry is unsupported")
+        sizes[object_text] = size
         coordinates[safe] = (object_text, mode == b"100755")
         collision_keys.add(collision_key)
         if include is not None and include(safe):
             selected.setdefault(object_text, []).append(safe)
     blobs = {}
     files = {}
-    for oid, data in _read_blobs(root, {oid for oid, _ in coordinates.values()}):
+    for oid, data in _read_blobs(root, sizes):
         blobs[oid] = (len(data), hashlib.sha256(data).digest())
         for name in selected.get(oid, ()):
             files[PurePosixPath(name)] = data, coordinates[name][1]
@@ -229,37 +238,14 @@ def _commit_tree(
     return expected, files
 
 
-def _read_blobs(root: Path, object_ids: set[str]) -> Iterator[tuple[str, bytes]]:
-    ordered = tuple(sorted(object_ids))
-    request = b"".join(object_id.encode("ascii") + b"\n" for object_id in ordered)
-    checked = _git_bytes(
-        root,
-        "cat-file",
-        "--batch-check=%(objectname) %(objecttype) %(objectsize)",
-        input_bytes=request,
-    )
-    sizes: dict[str, int] = {}
-    aggregate = 0
-    lines = checked.splitlines()
-    if len(lines) != len(ordered):
-        raise ReleaseValidationError("trusted Git returned an incomplete blob inventory")
-    for expected_id, line in zip(ordered, lines, strict=True):
-        try:
-            found_id, kind, encoded_size = line.decode("ascii").split(" ")
-            size = int(encoded_size)
-        except (UnicodeError, ValueError) as exc:
-            raise ReleaseValidationError("trusted Git returned invalid blob metadata") from exc
-        if found_id != expected_id or kind != "blob" or not 0 <= size <= _MAX_FILE_BYTES:
-            raise ReleaseValidationError("trusted Git returned an unsupported blob")
-        aggregate += size
-        if aggregate > _MAX_AGGREGATE_BYTES:
-            raise ReleaseValidationError("pinned Git blobs exceed the aggregate size limit")
-        sizes[expected_id] = size
+def _read_blobs(root: Path, sizes: dict[str, int]) -> Iterator[tuple[str, bytes]]:
+    if sum(sizes.values()) > _MAX_AGGREGATE_BYTES:
+        raise ReleaseValidationError("pinned Git blobs exceed the aggregate size limit")
     # Keep each captured child output below the process layer's 64 MiB ceiling,
     # even when the repository's aggregate source inventory is larger.
     batch: list[str] = []
     batch_bytes = 0
-    for object_id in ordered:
+    for object_id in sorted(sizes):
         if batch and batch_bytes + sizes[object_id] > _MAX_FILE_BYTES:
             yield from _read_blob_batch(root, tuple(batch), sizes)
             batch = []

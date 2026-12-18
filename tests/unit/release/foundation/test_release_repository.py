@@ -5,6 +5,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -284,10 +285,8 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
         verify.assert_called_once_with(identity.REPOSITORY_ROOT, runtime_pin, "Core runtime")
 
     def test_accepts_an_exact_closed_worktree(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            base = Path(temporary).resolve()
-            root = _repository(base / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
+            base = root.parent
 
             self.assertEqual(
                 verify_exact_pinned_worktree(root, commit, "probe"),
@@ -309,20 +308,23 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((materialized / "tracked.txt").stat().st_mode), 0o644)
 
     def test_aggregate_limit_is_enforced_before_reading_blob_payloads(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
             with (
                 patch.object(repository_support, "_MAX_AGGREGATE_BYTES", 6),
                 self.assertRaisesRegex(ReleaseValidationError, "aggregate size limit"),
             ):
                 verify_exact_pinned_worktree(root, commit, "bounded source")
+            with (
+                patch.object(repository_support, "_MAX_FILE_BYTES", 6),
+                self.assertRaisesRegex(ReleaseValidationError, "tree entry is unsupported"),
+            ):
+                verify_exact_pinned_worktree(root, commit, "oversized file")
             with patch.object(repository_support, "_MAX_AGGREGATE_BYTES", 7):
                 self.assertEqual(verify_exact_pinned_worktree(root, commit, "exact bound"), root)
 
     def test_source_larger_than_one_capture_is_read_in_bounded_batches(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
+            root = _repository(Path(temporary).resolve() / "line\nbreak")
             (root / "same.txt").write_bytes(b"pinned\n")
             (root / "same.txt").chmod(0o755)
             (root / "second.txt").write_bytes(b"second")
@@ -342,13 +344,13 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             blobs = [call for call in reads.call_args_list if "--batch" in call.args]
             (listing,) = (call for call in reads.call_args_list if "ls-tree" in call.args)
             self.assertEqual(listing.kwargs["max_stdout"], 16 * 1024 * 1024)
+            self.assertEqual(sum("rev-parse" in call.args for call in reads.call_args_list), 2)
+            self.assertEqual(sum("cat-file" in call.args for call in reads.call_args_list), 3)
             self.assertEqual(len(blobs), 3)
             self.assertTrue(all(call.kwargs["max_stdout"] <= 8 + 96 for call in blobs))
 
     def test_rejects_assume_unchanged_byte_drift(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
             _git(root, "update-index", "--assume-unchanged", "tracked.txt")
             (root / "tracked.txt").write_text("drift\n", encoding="utf-8")
 
@@ -358,18 +360,14 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 )
 
     def test_rejects_skip_worktree_index_flags(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
             _git(root, "update-index", "--skip-worktree", "tracked.txt")
 
             with self.assertRaisesRegex(ReleaseValidationError, "index flags"):
                 verify_exact_pinned_worktree(root, commit, "probe")
 
     def test_rejects_staged_index_coordinates_that_differ_from_head(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
             (root / "tracked.txt").write_text("staged drift\n", encoding="utf-8")
             _git(root, "add", "tracked.txt")
 
@@ -405,9 +403,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 verify_exact_pinned_worktree(root, commit, "probe")
 
     def test_rejects_hardlinks_and_non_git_modes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
             os.link(root / "tracked.txt", root / "alias.txt")
 
             with self.assertRaisesRegex(ReleaseValidationError, "non-private file"):
@@ -460,9 +456,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 )
 
     def test_rejects_a_git_replace_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            original = _commit(root)
+        with _committed_source() as (root, original):
             (root / "tracked.txt").write_text("replacement\n", encoding="utf-8")
             replacement = _commit(root)
             _git(root, "replace", original, replacement)
@@ -472,9 +466,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 verify_exact_pinned_worktree(root, original, "probe")
 
     def test_local_fsmonitor_configuration_cannot_execute(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = _repository(Path(temporary).resolve() / "source")
-            commit = _commit(root)
+        with _committed_source() as (root, commit):
             marker = root.parent / "fsmonitor-executed"
             hook = root / ".git/fsmonitor-hook"
             hook.write_text(f"#!/bin/sh\n/usr/bin/touch {marker}\n", encoding="utf-8")
@@ -493,9 +485,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             (Path(".git/refs/replace"), "replacement-ref", "directory"),
         )
         for relative, message, kind in redirects:
-            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
-                root = _repository(Path(temporary).resolve() / "source")
-                commit = _commit(root)
+            with self.subTest(relative=relative), _committed_source() as (root, commit):
                 redirect = root / relative
                 if kind == "directory":
                     redirect.mkdir()
@@ -581,6 +571,13 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             ):
                 verify_exact_pinned_worktree(root, commit, "probe")
             self.assertTrue((nested / "late.txt").is_file())
+
+
+@contextmanager
+def _committed_source():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = _repository(Path(temporary).resolve() / "source")
+        yield root, _commit(root)
 
 
 def _repository(path: Path) -> Path:
