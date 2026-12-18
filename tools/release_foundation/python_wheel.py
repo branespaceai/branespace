@@ -25,7 +25,12 @@ from tools.release_foundation.errors import ReleaseValidationError
 
 _MAX_FILES = 16_384
 _MAX_FILE_BYTES = 64 * 1024 * 1024
-_MAX_RECORD_BYTES = 16 * 1024 * 1024
+_DIRECTORY_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_CLOEXEC", 0)
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+)
 _SCRIPT_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,127})")
 _EntryIdentity = tuple[int, int, int, int, int, int, int, int]
 QUALIFIED_PIP_WHEEL_FILENAME = "pip-26.1.1-py3-none-any.whl"
@@ -418,16 +423,13 @@ def _canonical_private_wheelhouse(path: Path) -> Path:
 
 
 def _open_directory(path: Path, *, label: str) -> int:
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
+    descriptor = -1
     try:
-        descriptor = os.open(path, flags)
+        descriptor = os.open(path, _DIRECTORY_FLAGS)
         status = os.fstat(descriptor)
     except OSError as exc:
+        if descriptor >= 0:
+            os.close(descriptor)
         raise ReleaseValidationError(f"{label} could not be opened") from exc
     if not stat.S_ISDIR(status.st_mode):
         os.close(descriptor)
@@ -473,6 +475,19 @@ def _stable_wheelhouse_inventory(
     return before_identity, identities
 
 
+def _read_exact(descriptor: int, remaining: int, *, label: str) -> bytes:
+    chunks: list[bytes] = []
+    while remaining:
+        chunk = os.read(descriptor, min(1024 * 1024, remaining))
+        if not chunk:
+            raise ReleaseValidationError(f"{label} changed while being read")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    if os.read(descriptor, 1):
+        raise ReleaseValidationError(f"{label} changed while being read")
+    return b"".join(chunks)
+
+
 def _read_regular_at(
     directory_descriptor: int,
     name: str,
@@ -486,18 +501,7 @@ def _read_regular_at(
         _validate_entry_authority(before, is_file=True)
         if before.st_size < 0 or before.st_size > maximum:
             raise ReleaseValidationError("dependency wheelhouse archive has an invalid size")
-        chunks: list[bytes] = []
-        remaining = before.st_size
-        while remaining:
-            chunk = os.read(descriptor, min(1024 * 1024, remaining))
-            if not chunk:
-                raise ReleaseValidationError(
-                    "dependency wheelhouse archive changed while being read"
-                )
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        if os.read(descriptor, 1):
-            raise ReleaseValidationError("dependency wheelhouse archive changed while being read")
+        contents = _read_exact(descriptor, before.st_size, label="dependency wheelhouse archive")
         after = os.fstat(descriptor)
         named = os.stat(name, dir_fd=directory_descriptor, follow_symlinks=False)
     except OSError as exc:
@@ -508,10 +512,15 @@ def _read_regular_at(
     identity = _entry_identity(before)
     if identity != _entry_identity(after) or identity != _entry_identity(named):
         raise ReleaseValidationError("dependency wheelhouse archive changed while being read")
-    return b"".join(chunks), identity
+    return contents, identity
 
 
-def _validate_entry_authority(status: os.stat_result, *, is_file: bool) -> None:
+def _validate_entry_authority(
+    status: os.stat_result,
+    *,
+    is_file: bool,
+    error: str = "filesystem entry has an unsafe identity",
+) -> None:
     mode = stat.S_IMODE(status.st_mode)
     owner_permissions = mode & 0o700
     execute_permissions = mode & 0o111
@@ -524,7 +533,7 @@ def _validate_entry_authority(status: os.stat_result, *, is_file: bool) -> None:
         or (is_file and status.st_nlink != 1)
         or (not is_file and status.st_nlink < 1)
     ):
-        raise ReleaseValidationError("filesystem entry has an unsafe identity")
+        raise ReleaseValidationError(error)
 
 
 def _entry_identity(status: os.stat_result) -> _EntryIdentity:
@@ -641,7 +650,8 @@ def _installed_wheel_payloads(
             if digest or size:
                 raise ReleaseValidationError("locked wheel RECORD authenticates itself")
             continue
-        _validate_wheel_record_digest(contents, digest=digest, size=size)
+        if not _matches_record(contents, digest, size):
+            raise ReleaseValidationError("locked wheel RECORD does not authenticate its payload")
         if name.startswith(data_prefix):
             data_path = name.removeprefix(data_prefix)
             category, separator, installed_name = data_path.partition("/")
@@ -676,10 +686,9 @@ def _installed_wheel_payloads(
     return payloads, scripts
 
 
-def _validate_wheel_record_digest(contents: bytes, *, digest: str, size: str) -> None:
+def _matches_record(contents: bytes, digest: str, size: str) -> bool:
     encoded = base64.urlsafe_b64encode(hashlib.sha256(contents).digest()).rstrip(b"=")
-    if digest != f"sha256={encoded.decode('ascii')}" or size != str(len(contents)):
-        raise ReleaseValidationError("locked wheel RECORD does not authenticate its payload")
+    return digest == f"sha256={encoded.decode('ascii')}" and size == str(len(contents))
 
 
 def _inside_path(value: str) -> str:
@@ -736,16 +745,7 @@ def _read_regular_file(path: Path, *, maximum: int) -> bytes:
         before = os.fstat(descriptor)
         if not stat.S_ISREG(before.st_mode) or before.st_size < 0 or before.st_size > maximum:
             raise ReleaseValidationError("installed payload has an invalid size")
-        chunks: list[bytes] = []
-        remaining = before.st_size
-        while remaining:
-            chunk = os.read(descriptor, min(1024 * 1024, remaining))
-            if not chunk:
-                raise ReleaseValidationError("installed payload changed while being read")
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        if os.read(descriptor, 1):
-            raise ReleaseValidationError("installed payload changed while being read")
+        contents = _read_exact(descriptor, before.st_size, label="installed payload")
         after = os.fstat(descriptor)
         current = path.lstat()
     except OSError as exc:
@@ -756,7 +756,7 @@ def _read_regular_file(path: Path, *, maximum: int) -> bytes:
     identity = _entry_identity(before)
     if identity != _entry_identity(after) or identity != _entry_identity(current):
         raise ReleaseValidationError("installed payload changed while being read")
-    return b"".join(chunks)
+    return contents
 
 
 __all__ = [

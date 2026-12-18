@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import importlib.util
 import io
 import json
@@ -18,32 +16,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from tools.release_foundation import python_wheel as _wheel
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
 from tools.release_foundation.python_wheel import (
+    _DIRECTORY_FLAGS,
     QUALIFIED_PIP_VERSION,
     QUALIFIED_PIP_WHEEL_FILENAME,
     QUALIFIED_PIP_WHEEL_SHA256,
     LockedWheel,
     LockedWheelhouseSnapshot,
+    _entry_identity,
+    _EntryIdentity,
     inspect_locked_wheelhouse,
     locked_wheel_scripts,
     validate_locked_wheelhouse_current,
-)
-from tools.release_foundation.python_wheel import (
-    canonical_distribution_name as _canonical_distribution_name,
-)
-from tools.release_foundation.python_wheel import (
-    canonical_locked_wheels as _canonical_locked_wheels,
-)
-from tools.release_foundation.python_wheel import (
-    distribution_identity_bytes as _distribution_identity_bytes,
-)
-from tools.release_foundation.python_wheel import (
-    record_rows_bytes as _record_rows_bytes,
-)
-from tools.release_foundation.python_wheel import (
-    validate_locked_wheel_payloads as _validate_locked_wheel_payloads,
 )
 
 _MAX_FILES = 16_384
@@ -51,7 +38,6 @@ _MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_RECORD_BYTES = 16 * 1024 * 1024
 _MAX_INVENTORY_PATH_BYTES = 512 * 1024
 _STARTUP_MODULES = ("sitecustomize", "usercustomize")
-_EntryIdentity = tuple[int, int, int, int, int, int, int, int]
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +110,7 @@ def validate_site_packages_inventory(
 
     root = _canonical_directory(site_packages)
     expected = _canonical_expected_packages(expected_packages)
-    wheels = _canonical_locked_wheels(locked_wheels, expected=expected)
+    wheels = _wheel.canonical_locked_wheels(locked_wheels, expected=expected)
     files, directories, initial_snapshot = _scan_site_packages(root)
     _reject_startup_customizations(files=files, directories=directories)
 
@@ -151,22 +137,20 @@ def validate_site_packages_inventory(
         if metadata_path not in files or record_path not in files:
             raise ReleaseValidationError("installed distribution metadata is incomplete")
         name, version = _distribution_identity(root / metadata_path)
-        canonical_name = _canonical_distribution_name(name)
+        canonical_name = _wheel.canonical_distribution_name(name)
         if canonical_name in installed:
             raise ReleaseValidationError("installed distribution inventory is ambiguous")
         installed[canonical_name] = version
         installed_dist_info[canonical_name] = dist_info
 
-        local_claims: set[str] = set()
         for path, digest, size in _record_rows(root / record_path):
             site_relative = _site_relative_record_path(root, path)
             if site_relative is None:
                 continue
-            if site_relative in local_claims or site_relative in claims:
+            if site_relative in claims:
                 raise ReleaseValidationError("installed RECORD ownership is ambiguous")
             if site_relative not in files:
                 raise ReleaseValidationError("installed RECORD names a missing payload")
-            local_claims.add(site_relative)
             claims[site_relative] = _RecordClaim(
                 distribution=canonical_name,
                 record_path=record_path,
@@ -198,7 +182,7 @@ def validate_site_packages_inventory(
     ):
         raise ReleaseValidationError("site-packages .pth policy is invalid")
     _validate_pth_files(files, allowed=allowed_locked_pth)
-    _validate_locked_wheel_payloads(
+    _wheel.validate_locked_wheel_payloads(
         root,
         files=files,
         claims=claims,
@@ -237,7 +221,7 @@ def _canonical_expected_packages(value: Mapping[str, str]) -> dict[str, str]:
     if not items:
         raise ReleaseValidationError("expected distribution inventory is empty")
     for raw_name, version in items:
-        name = _canonical_distribution_name(raw_name)
+        name = _wheel.canonical_distribution_name(raw_name)
         if type(version) is not str or not version or version != version.strip() or name in result:
             raise ReleaseValidationError("expected distribution inventory is invalid")
         result[name] = version
@@ -253,18 +237,12 @@ def _scan_site_packages(
     pending: list[tuple[int, Path, PurePosixPath]] = []
     normalized_paths: set[str] = set()
     path_bytes = 0
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
     try:
-        root_descriptor = os.open(root, flags)
+        root_descriptor = os.open(root, _DIRECTORY_FLAGS)
+        pending.append((root_descriptor, root, PurePosixPath()))
         root_status = os.fstat(root_descriptor)
         _validate_entry_authority(root_status, is_file=False)
         snapshots[""] = _entry_identity(root_status)
-        pending.append((root_descriptor, root, PurePosixPath()))
         while pending:
             descriptor, directory, relative_parent = pending.pop()
             try:
@@ -280,11 +258,9 @@ def _scan_site_packages(
                         raise ReleaseValidationError("site-packages entry name is invalid")
                     relative_path = relative_parent / name
                     relative = relative_path.as_posix()
-                    normalized = unicodedata.normalize("NFC", relative).casefold()
-                    if (
-                        relative != unicodedata.normalize("NFC", relative)
-                        or normalized in normalized_paths
-                    ):
+                    canonical = unicodedata.normalize("NFC", relative)
+                    normalized = canonical.casefold()
+                    if relative != canonical or normalized in normalized_paths:
                         raise ReleaseValidationError("site-packages path identity is ambiguous")
                     normalized_paths.add(normalized)
                     path_bytes += len(relative.encode("utf-8"))
@@ -295,22 +271,26 @@ def _scan_site_packages(
                     if stat.S_ISLNK(status.st_mode):
                         raise ReleaseValidationError("site-packages contains a symbolic link")
                     path = directory / name
+                    identity = _entry_identity(status)
                     if stat.S_ISDIR(status.st_mode):
                         _validate_entry_authority(status, is_file=False)
-                        child_descriptor = os.open(name, flags, dir_fd=descriptor)
-                        child_status = os.fstat(child_descriptor)
-                        if _entry_identity(child_status) != _entry_identity(status):
+                        child_descriptor = os.open(name, _DIRECTORY_FLAGS, dir_fd=descriptor)
+                        try:
+                            if _entry_identity(os.fstat(child_descriptor)) != identity:
+                                raise ReleaseValidationError(
+                                    "site-packages changed during enumeration"
+                                )
+                        except BaseException:
                             os.close(child_descriptor)
-                            raise ReleaseValidationError("site-packages changed during enumeration")
-                        directories.add(relative)
-                        snapshots[relative] = _entry_identity(status)
+                            raise
                         pending.append((child_descriptor, path, relative_path))
+                        directories.add(relative)
                     elif stat.S_ISREG(status.st_mode):
                         _validate_entry_authority(status, is_file=True)
                         files[relative] = path
-                        snapshots[relative] = _entry_identity(status)
                     else:
                         raise ReleaseValidationError("site-packages contains a special file")
+                    snapshots[relative] = identity
                     if len(files) + len(directories) > _MAX_FILES:
                         raise ReleaseValidationError("site-packages inventory exceeds its bound")
                 if _entry_identity(os.fstat(descriptor)) != expected_identity:
@@ -340,14 +320,8 @@ def _stable_directory_inventory(
     expected = _entry_identity(os.fstat(descriptor))
     inventories: list[tuple[tuple[str, _EntryIdentity], ...]] = []
     statuses: tuple[tuple[str, os.stat_result], ...] = ()
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-    )
     for _attempt in range(2):
-        listing_descriptor = os.open(".", flags, dir_fd=descriptor)
+        listing_descriptor = os.open(".", _DIRECTORY_FLAGS, dir_fd=descriptor)
         try:
             if _entry_identity(os.fstat(listing_descriptor)) != expected:
                 raise ReleaseValidationError("site-packages changed during enumeration")
@@ -373,31 +347,10 @@ def _stable_directory_inventory(
 
 
 def _validate_entry_authority(status: os.stat_result, *, is_file: bool) -> None:
-    mode = stat.S_IMODE(status.st_mode)
-    owner_permissions = mode & 0o700
-    execute_permissions = mode & 0o111
-    if (
-        status.st_uid != os.geteuid()
-        or mode & 0o7022
-        or (is_file and owner_permissions & 0o600 != 0o600)
-        or (is_file and execute_permissions and not execute_permissions & 0o100)
-        or (not is_file and owner_permissions != 0o700)
-        or (is_file and status.st_nlink != 1)
-        or (not is_file and status.st_nlink < 1)
-    ):
-        raise ReleaseValidationError("site-packages entry has an unsafe filesystem identity")
-
-
-def _entry_identity(status: os.stat_result) -> _EntryIdentity:
-    return (
-        status.st_dev,
-        status.st_ino,
-        status.st_mode,
-        status.st_uid,
-        status.st_nlink,
-        status.st_size,
-        status.st_mtime_ns,
-        status.st_ctime_ns,
+    _wheel._validate_entry_authority(
+        status,
+        is_file=is_file,
+        error="site-packages entry has an unsafe filesystem identity",
     )
 
 
@@ -414,12 +367,12 @@ def _reject_startup_customizations(
 
 def _distribution_identity(path: Path) -> tuple[str, str]:
     contents, _status = _read_regular_file(path, maximum=_MAX_FILE_BYTES)
-    return _distribution_identity_bytes(contents)
+    return _wheel.distribution_identity_bytes(contents)
 
 
 def _record_rows(path: Path) -> tuple[tuple[str, str, str], ...]:
     contents, _status = _read_regular_file(path, maximum=_MAX_RECORD_BYTES)
-    return _record_rows_bytes(contents)
+    return _wheel.record_rows_bytes(contents)
 
 
 def _site_relative_record_path(root: Path, value: str) -> str | None:
@@ -461,8 +414,7 @@ def _validate_record_payload(path: Path, *, relative: str, claim: _RecordClaim) 
     if not claim.digest or not re.fullmatch(r"0|[1-9][0-9]*", claim.size):
         raise ReleaseValidationError("installed RECORD payload authentication is incomplete")
     contents, _status = _read_regular_file(path, maximum=_MAX_FILE_BYTES)
-    encoded = base64.urlsafe_b64encode(hashlib.sha256(contents).digest()).rstrip(b"=")
-    if claim.digest != f"sha256={encoded.decode('ascii')}" or claim.size != str(len(contents)):
+    if not _wheel._matches_record(contents, claim.digest, claim.size):
         raise ReleaseValidationError("installed RECORD payload is not current")
 
 
@@ -601,16 +553,7 @@ def _read_regular_file(path: Path, *, maximum: int) -> tuple[bytes, os.stat_resu
         before = os.fstat(descriptor)
         if not stat.S_ISREG(before.st_mode) or before.st_size < 0 or before.st_size > maximum:
             raise ReleaseValidationError("installed payload has an invalid size")
-        chunks: list[bytes] = []
-        remaining = before.st_size
-        while remaining:
-            chunk = os.read(descriptor, min(1024 * 1024, remaining))
-            if not chunk:
-                raise ReleaseValidationError("installed payload changed while being read")
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        if os.read(descriptor, 1):
-            raise ReleaseValidationError("installed payload changed while being read")
+        contents = _wheel._read_exact(descriptor, before.st_size, label="installed payload")
         after = os.fstat(descriptor)
     except OSError as exc:
         raise ReleaseValidationError("installed payload could not be read") from exc
@@ -620,12 +563,9 @@ def _read_regular_file(path: Path, *, maximum: int) -> tuple[bytes, os.stat_resu
         current = path.lstat()
     except OSError as exc:
         raise ReleaseValidationError("installed payload changed while being read") from exc
-    before_identity = _entry_identity(before)
-    after_identity = _entry_identity(after)
-    current_identity = _entry_identity(current)
-    if before_identity != after_identity or after_identity != current_identity:
+    if not _entry_identity(before) == _entry_identity(after) == _entry_identity(current):
         raise ReleaseValidationError("installed payload changed while being read")
-    return b"".join(chunks), after
+    return contents, after
 
 
 __all__ = [

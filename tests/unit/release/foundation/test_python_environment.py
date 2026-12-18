@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import errno
 import hashlib
 import io
 import os
@@ -176,6 +177,32 @@ class PythonEnvironmentTests(unittest.TestCase):
         ):
             _validate_demo(site, wheel)
         self.assertTrue(late_file.is_file())
+
+    def test_inventory_closes_directories_when_fstat_fails(self) -> None:
+        site, wheel = self._installed_demo()
+        house, lock = self._wheelhouse(wheel.contents)
+        fstat = os.fstat
+
+        def fail(expected: os.stat_result, fd: int) -> os.stat_result:
+            status = fstat(fd)
+            if os.path.samestat(status, expected):
+                failed.append(fd)
+                raise OSError("injected fstat failure")
+            return status
+
+        for directory in (site, site / "demo", house):
+            failed: list[int] = []
+            blocked = partial(fail, directory.stat())
+            with self.subTest(directory=directory.name), mock.patch.object(os, "fstat", blocked):
+                with self.assertRaises(ReleaseValidationError):
+                    if directory == house:
+                        inspect_locked_wheelhouse(house, lock, include_bundled_pip=False)
+                    else:
+                        _validate_demo(site, wheel)
+                (descriptor,) = failed
+                with self.assertRaises(OSError) as closed:
+                    fstat(descriptor)
+                self.assertEqual(closed.exception.errno, errno.EBADF)
 
     def test_wheelhouse_snapshot_is_immutable_and_current(self) -> None:
         wheel_bytes = _demo_wheel_bytes()
