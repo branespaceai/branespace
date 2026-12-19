@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import starter_inventory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.preparation import starter
 
@@ -19,18 +20,7 @@ class StarterArchiveTests(unittest.TestCase):
         name = "plugins/stewards/fixture/plugin.json"
         raw = b"inert fixture bytes"
         self.files = {name: raw}
-        self.record = {
-            "schema": "branespace.desktop_starter_inventory.v1",
-            "release_qualified": False,
-            "plugins": {starter.WINDOWS_COMPUTER_PLUGIN: {}},
-            "files": {
-                name: {
-                    "size": len(raw),
-                    "sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
-                    "executable": False,
-                }
-            },
-        }
+        self.record = starter_inventory(self.files, {starter.WINDOWS_COMPUTER_PLUGIN: {}})
 
     def archive(self, *, extra=None, symlink=False):
         path = self.root / "starter.zip"
@@ -103,12 +93,6 @@ class StarterArchiveTests(unittest.TestCase):
         raw = b"inert"
         for name in ("plugins/../escape", "plugins/nul.txt", "plugins/stream:secret"):
             self.files = {name: raw}
-            self.record["files"] = {
-                name: {
-                    "size": len(raw),
-                    "sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
-                    "executable": False,
-                }
-            }
+            self.record = starter_inventory(self.files, self.record["plugins"])
             with self.subTest(name=name), self.assertRaises(ReleaseValidationError):
                 starter.read_starter(*self.archive())

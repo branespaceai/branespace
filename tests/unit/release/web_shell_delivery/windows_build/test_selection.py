@@ -8,8 +8,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.unit.release.web_shell_delivery.windows_build import test_inputs, test_release_inputs
-from tests.unit.release.web_shell_delivery.windows_build.test_inputs import COMMIT, sha
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import (
+    COMMIT,
+    release_arguments,
+    sha,
+    source_archive,
+)
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.pipeline import inputs, native, release_inputs, sources
@@ -95,7 +99,7 @@ class SelectionTests(unittest.TestCase):
         for owner in ("direct", "chocolatey"):
             with self.subTest(owner=owner):
                 root = self.workspace()
-                archive, digest, files, record = test_inputs.BuildInputTests().fixture(
+                archive, digest, files, record = source_archive(
                     root, installation_owner=owner, revision=9999
                 )
                 with patch.object(verifier, "PACKAGE_SHA256", sha(b"fixed verifier")):
@@ -109,7 +113,7 @@ class SelectionTests(unittest.TestCase):
     def test_crossed_owner_or_revision_refuses_before_native_materialization(self):
         for change in ({"installation_owner": "chocolatey"}, {"revision": 2}):
             root = self.workspace()
-            archive, digest, _, _ = test_inputs.BuildInputTests().fixture(root)
+            archive, digest, _, _ = source_archive(root)
             with (
                 self.subTest(**change),
                 patch.object(native.tree, "write_tree") as write,
@@ -128,7 +132,7 @@ class SelectionTests(unittest.TestCase):
                 run.assert_not_called()
 
     def _reject(self, owner, change):
-        archive, digest, _, _ = test_inputs.BuildInputTests().fixture(
+        archive, digest, _, _ = source_archive(
             self.workspace(), installation_owner=owner, change=change
         )
         with (
@@ -188,7 +192,7 @@ class SelectionTests(unittest.TestCase):
     def test_release_composition_cannot_change_owner_or_revision(self):
         for change in ({"installation_owner": "chocolatey"}, {"revision": 2}):
             root = self.workspace()
-            arguments = test_release_inputs.ReleaseInputTests().fixture(root)
+            arguments = release_arguments(root)
             with self.subTest(**change), patch.object(release_inputs, "build_artifact") as build:
                 with self.assertRaises(ReleaseValidationError):
                     release_inputs.prepare(**arguments, output=root / "output", **change)

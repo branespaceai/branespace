@@ -1,7 +1,6 @@
 """Archive transfer preserves required directories and refuses unsafe job inputs."""
 
 import base64
-import hashlib
 import stat
 import tempfile
 import unittest
@@ -10,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.desktop.application import RELEASE_FILES
-from tests.unit.release.web_shell_delivery.windows_build import test_inputs
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import COMMIT, sha, source_archive
 from tests.unit.release.web_shell_delivery.windows_runtime.test_application_bundle import (
     prepared_fixture,
 )
@@ -38,12 +37,15 @@ class AssemblyInputTests(unittest.TestCase):
         self.assertEqual(observed, {**contents, "runtime": None})
         self.assertEqual(list(self.root.iterdir()), [path])
 
-    def test_changed_job_hash_refuses_before_decompression(self):
-        path, _sha = self.archive("changed.zip", [("file", b"content")])
+    def assert_rejected_before_decompression(self, path, digest):
         with patch.object(zipfile.ZipFile, "read") as read:
             with self.assertRaises(ReleaseValidationError):
-                assemble.capture_archive(path, "b" * 64)
+                assemble.capture_archive(path, digest)
             read.assert_not_called()
+
+    def test_changed_job_hash_refuses_before_decompression(self):
+        path, _sha = self.archive("changed.zip", [("file", b"content")])
+        self.assert_rejected_before_decompression(path, "b" * 64)
 
     def test_path_aliases_traversal_links_and_directory_payloads_are_rejected(self):
         link = zipfile.ZipInfo("link")
@@ -58,24 +60,15 @@ class AssemblyInputTests(unittest.TestCase):
         )
         for index, entries in enumerate(cases):
             with self.subTest(index=index):
-                path, sha = self.archive(str(index) + ".zip", entries)
-                with patch.object(zipfile.ZipFile, "read") as read:
-                    with self.assertRaises(ReleaseValidationError):
-                        assemble.capture_archive(path, sha)
-                    read.assert_not_called()
+                path, digest = self.archive(str(index) + ".zip", entries)
+                self.assert_rejected_before_decompression(path, digest)
 
     def test_entry_and_expansion_bounds_apply_before_decompression(self):
-        path, sha = self.archive("bounded.zip", [("one", b"1" * 300), ("two", b"2" * 300)])
+        path, digest = self.archive("bounded.zip", [("one", b"1" * 300), ("two", b"2" * 300)])
         self.assertLess(path.stat().st_size, 500)
         for name, limit in (("MAX_ENTRIES", 1), ("MAX_FILE_BYTES", 299), ("MAX_TREE_BYTES", 500)):
-            with (
-                self.subTest(name=name),
-                patch.object(assemble.tree, name, limit),
-                patch.object(zipfile.ZipFile, "read") as read,
-            ):
-                with self.assertRaises(ReleaseValidationError):
-                    assemble.capture_archive(path, sha)
-                read.assert_not_called()
+            with self.subTest(name=name), patch.object(assemble.tree, name, limit):
+                self.assert_rejected_before_decompression(path, digest)
 
     def test_unproven_runtime_is_rejected_before_native_writes_or_execution(self):
         prepared, prepared_sha = self.archive("runtime.zip", [("runtime/python.exe", b"MZ")])
@@ -96,7 +89,7 @@ class AssemblyInputTests(unittest.TestCase):
                 prepared_sha256=prepared_sha,
                 release_archive=release,
                 release_sha256=release_sha,
-                compatibility_sha256="sha256:" + hashlib.sha256(b"unproven").hexdigest(),
+                compatibility_sha256="sha256:" + sha(b"unproven"),
                 output=self.root / "unused-output",
             )
         write.assert_not_called()
@@ -109,7 +102,7 @@ class AssemblyInputTests(unittest.TestCase):
         prepared_claim = write_archive(contents, prepared)
         release_path = self.root / "release.zip"
         release_claim = write_archive(release, release_path)
-        source, source_sha, _, _ = test_inputs.BuildInputTests().fixture(self.root)
+        source, source_sha, _, _ = source_archive(self.root)
         for owner, revision in (("chocolatey", 1), ("direct", 2)):
             with (
                 self.subTest(owner=owner, revision=revision),
@@ -119,15 +112,14 @@ class AssemblyInputTests(unittest.TestCase):
                 with self.assertRaisesRegex(ReleaseValidationError, "Hosted input record"):
                     assemble.prepare(
                         repository=self.root,
-                        core_commit=test_inputs.COMMIT,
+                        core_commit=COMMIT,
                         source_archive=source,
                         source_sha256=source_sha,
                         prepared_archive=prepared,
                         prepared_sha256=prepared_claim["sha256"],
                         release_archive=release_path,
                         release_sha256=release_claim["sha256"],
-                        compatibility_sha256="sha256:"
-                        + hashlib.sha256(release["shell-compatibility.json"]).hexdigest(),
+                        compatibility_sha256="sha256:" + sha(release["shell-compatibility.json"]),
                         output=self.root / "unused",
                         installation_owner=owner,
                         revision=revision,
@@ -139,7 +131,7 @@ class AssemblyInputTests(unittest.TestCase):
 class SigningOutputTests(unittest.TestCase):
     def test_job_output_preserves_exact_manifest_bytes_and_trailing_newline(self):
         raw = b'{"schema":"fixture"}\n'
-        digest = hashlib.sha256(raw).hexdigest()
+        digest = sha(raw)
         outputs = assemble.signing_outputs(raw, digest)
         self.assertEqual(base64.b64decode(outputs["manifest_base64"], validate=True), raw)
         self.assertEqual(outputs["manifest_sha256"], digest)
@@ -147,9 +139,9 @@ class SigningOutputTests(unittest.TestCase):
 
     def test_changed_missing_or_oversized_manifest_never_becomes_signing_input(self):
         for raw, digest in (
-            (b"changed", hashlib.sha256(b"selected").hexdigest()),
-            (b"", hashlib.sha256(b"").hexdigest()),
-            (b"a" * 4097, hashlib.sha256(b"a" * 4097).hexdigest()),
+            (b"changed", sha(b"selected")),
+            (b"", sha(b"")),
+            (b"a" * 4097, sha(b"a" * 4097)),
             (b"selected", "invalid"),
         ):
             with self.subTest(raw_length=len(raw)), self.assertRaises(ReleaseValidationError):

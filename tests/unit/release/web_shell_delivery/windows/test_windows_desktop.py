@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 from branespace.app.runtime.desktop import files, inputs_windows, windows
 from branespace.app.runtime.inspection import application_updates as updates
 from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import desktop_inputs
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.delivery.render import render_updater
 from tools.web_shell.windows.preparation import desktop_entry as entry
@@ -527,32 +528,12 @@ class WindowsDistributionTests(unittest.TestCase):
         )
 
     def desktop_input_record(self):
-        return {
-            "schema_id": "branespace.desktop_release_inputs.v1",
-            "schema_version": 1,
-            "release": {"product": "branespace", "version": "1.0.0"},
-            "source_pins": {"core": {"repository_id": "branespace", "commit": "a" * 40}},
-            "artifacts": {
-                role: {"sha256": "sha256:" + "b" * 64}
-                for role in (
-                    "core_wheel",
-                    "runtime_preparation",
-                    "dependency_lock",
-                    "starter_inventory",
-                )
-            },
-            "observed_host": {
-                "architecture": "x86_64",
-                "operating_system": "windows",
-                "operating_system_version": "10.0.26100",
-                "windows_kind": "server",
-                "python_implementation": "CPython",
-                "python_version": "3.14.8",
-                "libc_family": "",
-                "libc_version": "",
-                "systemd_version": 0,
-            },
-        }
+        return desktop_inputs(
+            core_wheel="b" * 64,
+            runtime_preparation="b" * 64,
+            dependency_lock="b" * 64,
+            starter_inventory="b" * 64,
+        )
 
     def select_desktop_inputs(self, value):
         files.remove_file(self.root / "distribution.json")

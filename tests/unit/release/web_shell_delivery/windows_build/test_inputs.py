@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import io
 import json
 import os
@@ -13,16 +12,12 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import COMMIT, sha, source_archive
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.distribution.starter_plugins import _manifests
 from tools.web_shell.windows.pipeline import inputs, native, sources
 
-COMMIT = "a" * 40
 URL = "https://files.pythonhosted.org/packages/selected.whl"
-
-
-def sha(raw):
-    return hashlib.sha256(raw).hexdigest()
 
 
 class BuildInputTests(unittest.TestCase):
@@ -41,46 +36,15 @@ class BuildInputTests(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(ReleaseValidationError):
                 sources._wheel_source(wheel, "0.1.0", tag)
 
-    def fixture(self, root, *, change=None, installation_owner="direct", revision=1):
-        files = {
-            "python.zip": b"python",
-            "pylock.toml": b"lock",
-            "windows-starter.zip": b"starter",
-            "native/Branespace.exe": b"desktop",
-            "native/BranespaceService.exe": b"service",
-            "native/BranespaceInstaller.exe": b"installer",
-            "wheels/core.whl": b"core",
-        }
-        if installation_owner == "chocolatey":
-            files[inputs.NUGET_INPUT] = b"fixed verifier"
-        record = {
-            "qualified": False,
-            "installation_owner": installation_owner,
-            "revision": revision,
-            "core_commit": COMMIT,
-            "plugins_commit": "b" * 40,
-            "starter_sha256": sha(b"starter"),
-            "core_wheel": "core.whl",
-            "files": {name: sha(raw) for name, raw in files.items()},
-        }
-        if change:
-            change(files, record)
-        archive = root / "inputs.zip"
-        with zipfile.ZipFile(archive, "x") as bundle:
-            for name, raw in files.items():
-                bundle.writestr(name, raw)
-            bundle.writestr("inputs.json", json.dumps(record))
-        return archive, inputs.digest(archive), files, record
-
     def test_exact_archive_is_captured_without_creating_runtime_files(self):
         root = self.workspace()
-        archive, digest, files, record = self.fixture(root)
+        archive, digest, files, record = source_archive(root)
         self.assertEqual(native.capture_inputs(archive, digest, COMMIT), (files, record))
         self.assertEqual(list(root.iterdir()), [archive])
 
     def test_changed_archive_or_source_refuses_before_zip_or_runtime_use(self):
         root = self.workspace()
-        archive, digest, _files, _record = self.fixture(root)
+        archive, digest, _files, _record = source_archive(root)
         with self.assertRaises(ReleaseValidationError):
             native.capture_inputs(archive, digest, "c" * 40)
         archive.write_bytes(archive.read_bytes() + b"changed")
@@ -98,12 +62,12 @@ class BuildInputTests(unittest.TestCase):
         )
         for change in changes:
             with self.subTest(change=change):
-                archive, digest, _, _ = self.fixture(self.workspace(), change=change)
+                archive, digest, _, _ = source_archive(self.workspace(), change=change)
                 with self.assertRaises(ReleaseValidationError):
                     native.capture_inputs(archive, digest, COMMIT)
 
     def test_large_expansion_refuses_before_reading_payloads(self):
-        archive, digest, _, _ = self.fixture(self.workspace())
+        archive, digest, _, _ = source_archive(self.workspace())
         with (
             patch.object(native.tree, "MAX_TREE_BYTES", 10),
             patch.object(zipfile.ZipFile, "read") as read,
@@ -118,7 +82,7 @@ class BuildInputTests(unittest.TestCase):
             record["files"]["../escaped"] = sha(b"outside")
 
         root = self.workspace()
-        archive, digest, _, _ = self.fixture(root, change=change)
+        archive, digest, _, _ = source_archive(root, change=change)
         with self.assertRaises(ReleaseValidationError):
             native.capture_inputs(archive, digest, COMMIT)
         self.assertFalse((root.parent / "escaped").exists())

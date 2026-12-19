@@ -1,7 +1,6 @@
 """Windows assembly binds prepared bytes before any selected interpreter executes."""
 
 import copy
-import hashlib
 import io
 import json
 import tempfile
@@ -13,6 +12,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.web_shell.installed_core import canonical_json_bytes, sha256
 from branespace.app.runtime.web_shell.runtime_support import RuntimeHost
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import sha, starter_inventory
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.artifact.desktop_release_inputs import create_desktop_release_inputs
 from tools.web_shell.windows.preparation import application_bundle as assembly
@@ -40,47 +40,33 @@ def prepared_fixture(architecture="x86_64"):
         for name, raw in contents.items()
         if name.startswith(("plugins/", "plugin-licenses/"))
     }
-    inventory = {
-        "schema": "branespace.desktop_starter_inventory.v1",
-        "release_qualified": False,
-        "plugins": {starter.WINDOWS_COMPUTER_PLUGIN: {}},
-        "files": {
-            name: {"sha256": sha256(raw), "size": len(raw), "executable": False}
-            for name, raw in sources.items()
-        },
-    }
+    inventory = starter_inventory(sources, {starter.WINDOWS_COMPUTER_PLUGIN: {}})
     contents[starter.INVENTORY] = canonical_json_bytes(inventory)
     core_wheel, lock = b"exact Core wheel", b"exact dependency lock"
+
+    def subtree(prefix):
+        return tree.inventory(
+            {
+                name.removeprefix(prefix): raw
+                for name, raw in contents.items()
+                if name.startswith(prefix)
+            }
+        )
+
     record = {
         "schema": "branespace.desktop_runtime_preparation.v1",
         "release_qualified": False,
         "publication_eligible": False,
         "architecture": architecture,
-        "dependency_lock_sha256": hashlib.sha256(lock).hexdigest(),
-        "starter_inventory_sha256": hashlib.sha256(contents[starter.INVENTORY]).hexdigest(),
-        "packages": {
-            "branespace": {"version": "0.1.0rc1", "sha256": hashlib.sha256(core_wheel).hexdigest()}
-        },
-        "files": tree.inventory(
-            {
-                name.removeprefix("runtime/"): raw
-                for name, raw in contents.items()
-                if name.startswith("runtime/")
-            }
-        ),
-        "launchers": tree.inventory(
-            {
-                name.removeprefix("bin/"): raw
-                for name, raw in contents.items()
-                if name.startswith("bin/")
-            }
-        ),
+        "dependency_lock_sha256": sha(lock),
+        "starter_inventory_sha256": sha(contents[starter.INVENTORY]),
+        "packages": {"branespace": {"version": "0.1.0rc1", "sha256": sha(core_wheel)}},
+        "files": subtree("runtime/"),
+        "launchers": subtree("bin/"),
         "desktop": {
-            "desktop_source_sha256": hashlib.sha256(contents["desktop/desktop_ui.py"]).hexdigest(),
-            "desktop_icon_sha256": hashlib.sha256(contents["desktop/branespace.png"]).hexdigest(),
-            "desktop_text_sha256": hashlib.sha256(
-                contents["desktop/desktop_text.json"]
-            ).hexdigest(),
+            "desktop_source_sha256": sha(contents["desktop/desktop_ui.py"]),
+            "desktop_icon_sha256": sha(contents["desktop/branespace.png"]),
+            "desktop_text_sha256": sha(contents["desktop/desktop_text.json"]),
         },
     }
     contents["desktop/preparation.json"] = canonical_json_bytes(record["desktop"])

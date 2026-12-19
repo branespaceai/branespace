@@ -1,7 +1,6 @@
 """Production Windows assembly requires its selected client, Starter, signer and owner audience."""
 
 import copy
-import hashlib
 import io
 import json
 import tempfile
@@ -14,7 +13,12 @@ from unittest.mock import patch
 
 from branespace.app.runtime.web_shell.installed_core import canonical_json_bytes
 from branespace.app.runtime.web_shell.runtime_support import RuntimeHost, SupportProfileError
-from tests.unit.release.web_shell_delivery.windows_build import test_inputs, test_release_inputs
+from tests.unit.release.web_shell_delivery.windows_build.fixtures import (
+    COMMIT,
+    release_arguments,
+    sha,
+    starter_inventory,
+)
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.distribution.web_shell_compatibility import INTEGRATION_CONTRACT_PATH
@@ -26,7 +30,7 @@ class ProductionTargetTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         target = json.loads((inputs.HERE / "rnd-target.json").read_bytes())
-        self.core = test_inputs.COMMIT
+        self.core = COMMIT
         self.plugins = "e" * 40
         target.update(
             schema="branespace.windows_client_release_target.v1",
@@ -145,12 +149,16 @@ class ProductionTargetTests(unittest.TestCase):
         with self.assertRaises(ReleaseValidationError):
             self.load(self.target, "1" * 64)
 
-    def test_native_starter_source_pins_and_desktop_lock_match(self):
-        args = test_release_inputs.ReleaseInputTests().fixture(self.root)
+    def client_inputs(self, *, change=None):
+        args = release_arguments(self.root, change=change)
         lock = json.loads(args["desktop_inputs"].read_bytes())
         lock["observed_host"].update(
             operating_system_version=self.host.os_version, windows_kind="client"
         )
+        return args, lock
+
+    def test_native_starter_source_pins_and_desktop_lock_match(self):
+        _, lock = self.client_inputs()
         source = {"plugins_commit": self.plugins, "core_commit": self.core}
         plugins = {
             "base": {"source": 0, "commit": self.core},
@@ -159,9 +167,7 @@ class ProductionTargetTests(unittest.TestCase):
 
         def install_lock(items):
             raw = json.dumps({"plugins": items}).encode()
-            lock["artifacts"]["starter_inventory"]["sha256"] = (
-                "sha256:" + hashlib.sha256(raw).hexdigest()
-            )
+            lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + sha(raw)
             return raw
 
         starter = install_lock(plugins)
@@ -195,11 +201,7 @@ class ProductionTargetTests(unittest.TestCase):
                 production_target.verify_binding(self.target, changed_source, changed_lock, data)
 
     def test_mixed_starter_requires_the_selected_inventory_and_every_source_pin(self):
-        args = test_release_inputs.ReleaseInputTests().fixture(self.root)
-        lock = json.loads(args["desktop_inputs"].read_bytes())
-        lock["observed_host"].update(
-            operating_system_version=self.host.os_version, windows_kind="client"
-        )
+        _, lock = self.client_inputs()
         earlier = "c" * 40
         commits = [self.core, earlier, self.plugins]
         source = {"core_commit": self.core, "plugins_commit": self.plugins}
@@ -211,7 +213,7 @@ class ProductionTargetTests(unittest.TestCase):
 
         def capture(rows):
             raw = json.dumps({"plugins": rows}).encode()
-            digest = hashlib.sha256(raw).hexdigest()
+            digest = sha(raw)
             lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + digest
             return raw, {"source_commits": commits, "inventory_sha256": digest}
 
@@ -279,24 +281,15 @@ class ProductionTargetTests(unittest.TestCase):
                 production_target.verify_assembly(self.target, altered, pin, host)
 
     def selected_inputs(self):
-        arguments = test_release_inputs.ReleaseInputTests().fixture(self.root)
         payload = b"read-only manifest"
         name = "plugins/sample/plugin.json"
-        inventory = {
-            "schema": "branespace.desktop_starter_inventory.v1",
-            "release_qualified": False,
-            "plugins": {
+        inventory = starter_inventory(
+            {name: payload},
+            {
                 "base": {"source": 0, "commit": self.core},
                 starter.WINDOWS_COMPUTER_PLUGIN: {"source": 1, "commit": self.plugins},
             },
-            "files": {
-                name: {
-                    "size": len(payload),
-                    "sha256": "sha256:" + test_inputs.sha(payload),
-                    "executable": False,
-                }
-            },
-        }
+        )
         encoded = json.dumps(inventory).encode()
         packed = io.BytesIO()
         with zipfile.ZipFile(packed, "w") as archive:
@@ -308,28 +301,17 @@ class ProductionTargetTests(unittest.TestCase):
             record.update(
                 core_commit=self.core,
                 plugins_commit=self.plugins,
-                starter_sha256=test_inputs.sha(packed.getvalue()),
+                starter_sha256=sha(packed.getvalue()),
             )
             record["files"]["windows-starter.zip"] = record["starter_sha256"]
 
-        source_dir = self.root / "selected"
-        source_dir.mkdir()
-        source, digest, _, _ = test_inputs.BuildInputTests().fixture(source_dir, change=select)
+        arguments, lock = self.client_inputs(change=select)
         path = arguments["desktop_inputs"]
-        lock = json.loads(path.read_bytes())
         lock["release"]["version"] = self.target["version"]
         lock["source_pins"]["core"]["commit"] = self.core
-        lock["observed_host"].update(
-            operating_system_version=self.host.os_version, windows_kind="client"
-        )
-        lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + test_inputs.sha(encoded)
+        lock["artifacts"]["starter_inventory"]["sha256"] = "sha256:" + sha(encoded)
         path.write_bytes(canonical_json_bytes(lock))
-        arguments.update(
-            source_archive=source,
-            source_sha256=digest,
-            desktop_inputs_sha256=inputs.digest(path),
-            core_commit=self.core,
-        )
+        arguments.update(desktop_inputs_sha256=inputs.digest(path), core_commit=self.core)
         return arguments, lock
 
     def test_release_capture_binds_the_actual_bytes_of_the_original_starter_archive(self):
