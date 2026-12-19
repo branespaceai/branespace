@@ -489,9 +489,7 @@ def publish_file_no_replace(source: Path, destination: Path) -> None:
             label="release stage",
         )
         source_status = os.fstat(source_descriptor)
-        bound_mode = stat.S_IMODE(source_status.st_mode)
-        bound_uid = source_status.st_uid
-        if bound_uid != os.geteuid() or bound_mode != 0o600:
+        if source_status.st_uid != os.geteuid() or stat.S_IMODE(source_status.st_mode) != 0o600:
             raise ReleaseValidationError(
                 "release stage must be owned by the current user with mode 0600"
             )
@@ -501,7 +499,7 @@ def publish_file_no_replace(source: Path, destination: Path) -> None:
             os.fsync(source_descriptor)
         except OSError as exc:
             raise ReleaseValidationError("release stage durability could not be confirmed") from exc
-        bound_size, bound_digest = _descriptor_content(source_descriptor, source_status)
+        size_and_digest = _descriptor_content(source_descriptor, source_status)
         bound_inode = _inode(source_status)
 
         try:
@@ -526,39 +524,16 @@ def publish_file_no_replace(source: Path, destination: Path) -> None:
             )
         except OSError as exc:
             raise ReleaseValidationError("published release file could not be inspected") from exc
-        _validate_file_at(
-            parent_descriptor,
-            destination.name,
-            expected_inode=bound_inode,
-            expected_size=bound_size,
-            expected_digest=bound_digest,
-            expected_mode=bound_mode,
-            expected_uid=bound_uid,
-            expected_links=2,
-            label="published release file",
+        _validate_published_file(
+            parent_descriptor, destination.name, source_status, size_and_digest, links=2
         )
-        _validate_name_inode(
-            parent_descriptor,
-            source.name,
-            expected_inode=bound_inode,
-            expected_mode=bound_mode,
-            expected_uid=bound_uid,
-            label="release stage",
-        )
+        _validate_stage_name(parent_descriptor, source.name, source_status)
         try:
             os.unlink(source.name, dir_fd=parent_descriptor)
         except OSError as exc:
             raise ReleaseValidationError("release stage changed before publication") from exc
-        _validate_file_at(
-            parent_descriptor,
-            destination.name,
-            expected_inode=bound_inode,
-            expected_size=bound_size,
-            expected_digest=bound_digest,
-            expected_mode=bound_mode,
-            expected_uid=bound_uid,
-            expected_links=1,
-            label="published release file",
+        _validate_published_file(
+            parent_descriptor, destination.name, source_status, size_and_digest, links=1
         )
         try:
             os.fsync(parent_descriptor)
@@ -566,16 +541,8 @@ def publish_file_no_replace(source: Path, destination: Path) -> None:
             raise ReleaseValidationError(
                 "release file publication durability failed closed"
             ) from exc
-        _validate_file_at(
-            parent_descriptor,
-            destination.name,
-            expected_inode=bound_inode,
-            expected_size=bound_size,
-            expected_digest=bound_digest,
-            expected_mode=bound_mode,
-            expected_uid=bound_uid,
-            expected_links=1,
-            label="published release file",
+        _validate_published_file(
+            parent_descriptor, destination.name, source_status, size_and_digest, links=1
         )
         owned_target = None
     except BaseException as exc:
@@ -633,56 +600,42 @@ def _descriptor_content(descriptor: int, initial_status: os.stat_result) -> tupl
     return size, digest.digest()
 
 
-def _validate_file_at(
+def _validate_published_file(
     parent_descriptor: int,
     name: str,
+    source: os.stat_result,
+    size_and_digest: tuple[int, bytes],
     *,
-    expected_inode: tuple[int, int],
-    expected_size: int,
-    expected_digest: bytes,
-    expected_mode: int,
-    expected_uid: int,
-    expected_links: int,
-    label: str,
+    links: int,
 ) -> None:
-    descriptor = _open_regular_file_at(parent_descriptor, name, label=label)
+    descriptor = _open_regular_file_at(parent_descriptor, name, label="published release file")
     try:
-        initial_status = os.fstat(descriptor)
-        size, digest = _descriptor_content(descriptor, initial_status)
-        final_status = os.fstat(descriptor)
+        observed = _descriptor_content(descriptor, os.fstat(descriptor))
+        status = os.fstat(descriptor)
         if (
-            _inode(final_status) != expected_inode
-            or final_status.st_nlink != expected_links
-            or stat.S_IMODE(final_status.st_mode) != expected_mode
-            or final_status.st_uid != expected_uid
-            or size != expected_size
-            or digest != expected_digest
+            _inode(status) != _inode(source)
+            or status.st_nlink != links
+            or stat.S_IMODE(status.st_mode) != stat.S_IMODE(source.st_mode)
+            or status.st_uid != source.st_uid
+            or observed != size_and_digest
         ):
-            raise ReleaseValidationError(f"{label} changed during publication")
+            raise ReleaseValidationError("published release file changed during publication")
     finally:
         os.close(descriptor)
 
 
-def _validate_name_inode(
-    parent_descriptor: int,
-    name: str,
-    *,
-    expected_inode: tuple[int, int],
-    expected_mode: int,
-    expected_uid: int,
-    label: str,
-) -> None:
+def _validate_stage_name(parent_descriptor: int, name: str, source: os.stat_result) -> None:
     try:
         status = os.stat(name, dir_fd=parent_descriptor, follow_symlinks=False)
     except OSError as exc:
-        raise ReleaseValidationError(f"{label} changed during publication") from exc
+        raise ReleaseValidationError("release stage changed during publication") from exc
     if (
         not stat.S_ISREG(status.st_mode)
-        or _inode(status) != expected_inode
-        or stat.S_IMODE(status.st_mode) != expected_mode
-        or status.st_uid != expected_uid
+        or _inode(status) != _inode(source)
+        or stat.S_IMODE(status.st_mode) != stat.S_IMODE(source.st_mode)
+        or status.st_uid != source.st_uid
     ):
-        raise ReleaseValidationError(f"{label} changed during publication")
+        raise ReleaseValidationError("release stage changed during publication")
 
 
 def _rollback_owned_file(
