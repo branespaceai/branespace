@@ -220,44 +220,54 @@ def import_references(path: Path) -> tuple[ImportReference, ...]:
     return _import_references_from_source(cached_source_text(path), None, ())
 
 
-# Keep room for both the plain and package-relative scans of the same files.
+@dataclass(frozen=True, slots=True)
+class _Import:
+    lineno: int
+    module: str | None
+    level: int | None  # Only from-imports have a level, including zero.
+    names: tuple[str, ...]
+
+
 @digest_lru_cache(maxsize=2 * 8192)
+def _imports(source: str) -> tuple[_Import, ...]:
+    """Reuse only source facts across plain and package-relative scans."""
+    result = []
+    for node in cached_ast_walk(source):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = tuple(alias.name for alias in node.names)
+            if isinstance(node, ast.ImportFrom):
+                result.append(_Import(node.lineno, node.module, node.level, names))
+            else:
+                result.append(_Import(node.lineno, None, None, names))
+    return tuple(result)
+
+
 def _import_references_from_source(
     source: str,
     package_parts: tuple[str, ...] | None,
     allowed_from_imports: tuple[str, ...],
 ) -> tuple[ImportReference, ...]:
     references = []
-    for node in cached_ast_walk(source):
-        if isinstance(node, ast.Import):
-            references.extend(
-                ImportReference(module_name=alias.name, lineno=node.lineno) for alias in node.names
-            )
+    for item in _imports(source):
+        if item.level is None:
+            references.extend(ImportReference(name, item.lineno) for name in item.names)
             continue
-        if not isinstance(node, ast.ImportFrom):
-            continue
-
-        module_name = node.module
-        if node.level and package_parts is not None:
-            keep = len(package_parts) - node.level + 1
+        module = item.module
+        if item.level and package_parts is not None:
+            keep = len(package_parts) - item.level + 1
             if keep <= 0:
                 continue
             package = ".".join(package_parts[:keep])
-            module_name = f"{package}.{module_name}" if module_name else package
-        if module_name is None:
+            module = f"{package}.{module}" if module else package
+        if module is None:
             continue
         if allowed_from_imports and all(
-            f"{module_name}.{alias.name}" in allowed_from_imports for alias in node.names
+            f"{module}.{name}" in allowed_from_imports for name in item.names
         ):
             continue
-        references.append(ImportReference(module_name=module_name, lineno=node.lineno))
+        references.append(ImportReference(module, item.lineno))
         references.extend(
-            ImportReference(
-                module_name=f"{module_name}.{alias.name}",
-                lineno=node.lineno,
-            )
-            for alias in node.names
-            if alias.name != "*"
+            ImportReference(f"{module}.{name}", item.lineno) for name in item.names if name != "*"
         )
     return tuple(references)
 
@@ -277,38 +287,22 @@ def import_references_with_package_context(
 
 
 def data_layer_import_member_references(path: Path) -> tuple[ImportReference, ...]:
-    references = []
-    for node in cached_ast_walk(cached_source_text(path)):
-        if not isinstance(node, ast.ImportFrom) or node.module is None:
-            continue
-        if not node.module.startswith("branespace.data_layer"):
-            continue
-        references.extend(
-            ImportReference(
-                module_name=f"{node.module}.{alias.name}",
-                lineno=node.lineno,
-            )
-            for alias in node.names
-        )
-    return tuple(references)
+    return tuple(
+        ImportReference(f"{item.module}.{name}", item.lineno)
+        for item in _imports(cached_source_text(path))
+        if item.module and item.module.startswith("branespace.data_layer")
+        for name in item.names
+    )
 
 
 def broad_data_layer_import_references(path: Path) -> tuple[ImportReference, ...]:
     references = []
-    for node in cached_ast_walk(cached_source_text(path)):
-        if isinstance(node, ast.Import):
-            references.extend(
-                ImportReference(module_name=alias.name, lineno=node.lineno)
-                for alias in node.names
-                if alias.name.startswith("branespace.data_layer")
-            )
-            continue
-        if isinstance(node, ast.ImportFrom) and node.module == "branespace":
-            references.extend(
-                ImportReference(module_name=f"{node.module}.{alias.name}", lineno=node.lineno)
-                for alias in node.names
-                if alias.name == "data_layer"
-            )
+    for item in _imports(cached_source_text(path)):
+        for name in item.names:
+            if item.level is None and name.startswith("branespace.data_layer"):
+                references.append(ImportReference(name, item.lineno))
+            elif item.module == "branespace" and name == "data_layer":
+                references.append(ImportReference("branespace.data_layer", item.lineno))
     return tuple(references)
 
 
