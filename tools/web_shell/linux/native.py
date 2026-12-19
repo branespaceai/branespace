@@ -7,8 +7,10 @@ import json
 import os
 import re
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
@@ -26,6 +28,57 @@ def private_directory(path: Path) -> None:
         raise ReleaseValidationError(
             "Linux preparation workspace must be canonical, owned and private"
         )
+
+
+def compile_coordinator_objects(
+    sources: Path,
+    workspace: Path,
+    *,
+    manager: Literal["apt", "dnf"],
+    run_step: Callable[..., bytes],
+    recovery_database: bool = False,
+) -> list[str]:
+    """Compile the C objects used by the native package-manager hooks."""
+    flags = ("-fPIC",) if manager == "dnf" else ()
+    files = [
+        sources.parent / "linux/fingerprint.c",
+        sources.parent / "native/application_guard.c",
+        sources.parent / "native/application_lease.c",
+        sources.parent / "native/update_custody.c",
+        sources / "consumer_registry.c",
+        sources / "owner_inspection.c",
+        sources / "owner_update.c",
+        sources.parent / "package_retirement/guard.c",
+        sources.parent / "package_retirement/recovery_files.c",
+        sources.parent / "package_retirement/owners.c",
+    ]
+    if recovery_database:
+        files.append(sources.parent / "package_retirement/recovery_database.c")
+    objects = []
+    for source in files:
+        output = workspace / (source.stem + ".o")
+        if output.exists() or output.is_symlink():
+            raise ReleaseValidationError(f"{manager.upper()} build workspace is not new")
+        run_step(
+            [
+                "/usr/bin/cc",
+                "-std=c11",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O2",
+                *flags,
+                "-c",
+                str(source),
+                "-o",
+                str(output),
+            ],
+            workspace=workspace,
+            label=f"{manager}-{source.stem}-build",
+            timeout=30,
+        )
+        objects.append(str(output))
+    return objects
 
 
 MAX_NATIVE_INPUT_BYTES = 160 * 1024 * 1024

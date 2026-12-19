@@ -9,7 +9,7 @@ from pathlib import Path
 
 from branespace.app.runtime.web_shell.runtime_support import version
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell.linux.native import private_directory
+from tools.web_shell.linux.native import compile_coordinator_objects, private_directory
 from tools.web_shell.native.commands import run_step
 
 HOOK = Path("/usr/libexec/branespace-rd-apt")
@@ -185,40 +185,5 @@ def build_hook(destination: Path, *, workspace: Path, package_name="branespace-r
 def native_objects(workspace: Path) -> list[str]:
     """The hook and its disposable bridge fixture use the same native custody."""
     private_directory(workspace)
-    sources = Path(__file__).parent.parent
-    objects = []
-    for relative in (
-        "linux/fingerprint.c",
-        "native/application_guard.c",
-        "native/application_lease.c",
-        "native/update_custody.c",
-        "package_linux/consumer_registry.c",
-        "package_linux/owner_inspection.c",
-        "package_linux/owner_update.c",
-        "package_retirement/guard.c",
-        "package_retirement/recovery_files.c",
-        "package_retirement/owners.c",
-    ):
-        source = sources / relative
-        output = workspace / (source.stem + ".o")
-        if output.exists() or output.is_symlink():
-            raise ReleaseValidationError("APT build workspace is not new")
-        run_step(
-            [
-                "/usr/bin/cc",
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-O2",
-                "-c",
-                str(source),
-                "-o",
-                str(output),
-            ],
-            workspace=workspace,
-            label="apt-" + source.stem + "-build",
-            timeout=30,
-        )
-        objects.append(str(output))
-    return objects
+    sources = Path(__file__).parents[1] / "package_linux"
+    return compile_coordinator_objects(sources, workspace, manager="apt", run_step=run_step)
