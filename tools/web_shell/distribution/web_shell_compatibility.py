@@ -39,6 +39,7 @@ from tools.compatibility.compatibility_primitives import (
     read_regular_file,
     validate_schema_value,
 )
+from tools.release_foundation.bundle_io import file_identity
 from tools.release_foundation.durable_record import publish_durable_record
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.artifact._web_shell_artifact_support import runtime_module
@@ -180,36 +181,23 @@ def publish_web_shell_compatibility_record(
         "Shell archive": shell_archive_path,
         "integration contract": integration_contract_path,
     }
-    captured = {role: _capture_file(path, role=role) for role, path in paths.items()}
-    _validate_distinct_file_roles(captured)
+    captured = _capture_distinct_files(paths)
     if output in {snapshot.resolved_path for snapshot in captured.values()}:
         raise WebShellCompatibilityError("Web Shell compatibility output overlaps an input")
-    browser_coordinates = dict(browser_runtime_coordinates)
-    raw = create_web_shell_compatibility_record_bytes(
-        compatibility_lock_bytes=captured["Core compatibility lock"].contents,
-        shell_archive_bytes=captured["Shell archive"].contents,
-        integration_contract_bytes=captured["integration contract"].contents,
-        browser_runtime_coordinates=browser_coordinates,
-        dependency_npm_cache=dependency_npm_cache,
-        dependency_node_modules=dependency_node_modules,
-        _project_legal_policy=_project_legal_policy,
-        support_profile=support_profile,
-    )
-    for role, path in paths.items():
-        if _capture_file(path, role=role) != captured[role]:
-            raise WebShellCompatibilityError(f"{role} changed before record publication")
+    inputs = {
+        "compatibility_lock_bytes": captured["Core compatibility lock"].contents,
+        "shell_archive_bytes": captured["Shell archive"].contents,
+        "integration_contract_bytes": captured["integration contract"].contents,
+        "browser_runtime_coordinates": dict(browser_runtime_coordinates),
+        "dependency_npm_cache": dependency_npm_cache,
+        "dependency_node_modules": dependency_node_modules,
+        "_project_legal_policy": _project_legal_policy,
+    }
+    raw = create_web_shell_compatibility_record_bytes(**inputs, support_profile=support_profile)
+    _require_unchanged(captured, "before record publication")
 
     def validate_candidate(candidate: bytes) -> None:
-        validate_web_shell_compatibility_record_bytes(
-            candidate,
-            compatibility_lock_bytes=captured["Core compatibility lock"].contents,
-            shell_archive_bytes=captured["Shell archive"].contents,
-            integration_contract_bytes=captured["integration contract"].contents,
-            browser_runtime_coordinates=browser_coordinates,
-            dependency_npm_cache=dependency_npm_cache,
-            dependency_node_modules=dependency_node_modules,
-            _project_legal_policy=_project_legal_policy,
-        )
+        validate_web_shell_compatibility_record_bytes(candidate, **inputs)
 
     try:
         published_path, published_bytes = publish_durable_record(
@@ -232,23 +220,13 @@ def publish_web_shell_compatibility_record(
     ):
         raise WebShellCompatibilityError("published Web Shell compatibility record is unsafe")
     result = validate_web_shell_compatibility_record_bytes(
-        published.contents,
-        compatibility_lock_bytes=captured["Core compatibility lock"].contents,
-        shell_archive_bytes=captured["Shell archive"].contents,
-        integration_contract_bytes=captured["integration contract"].contents,
-        browser_runtime_coordinates=browser_coordinates,
-        dependency_npm_cache=dependency_npm_cache,
-        dependency_node_modules=dependency_node_modules,
-        _project_legal_policy=_project_legal_policy,
-        expected_record_sha256=published.sha256,
+        published.contents, **inputs, expected_record_sha256=published.sha256
     )
     if _capture_file(output, role="published Web Shell compatibility record") != published:
         raise WebShellCompatibilityError(
             "published Web Shell compatibility record changed during verification"
         )
-    for role, path in paths.items():
-        if _capture_file(path, role=role) != captured[role]:
-            raise WebShellCompatibilityError(f"{role} changed during record publication")
+    _require_unchanged(captured, "during record publication")
     return result
 
 
@@ -273,8 +251,7 @@ def load_web_shell_compatibility_record(
         "integration contract": integration_contract_path,
     }
     try:
-        captured = {role: _capture_file(path, role=role) for role, path in paths.items()}
-        _validate_distinct_file_roles(captured)
+        captured = _capture_distinct_files(paths)
         result = validate_web_shell_compatibility_record_bytes(
             captured["record"].contents,
             compatibility_lock_bytes=captured["Core compatibility lock"].contents,
@@ -286,9 +263,7 @@ def load_web_shell_compatibility_record(
             expected_record_sha256=expected_record_sha256,
             _project_legal_policy=_project_legal_policy,
         )
-        for role, path in paths.items():
-            if _capture_file(path, role=role) != captured[role]:
-                raise WebShellCompatibilityError(f"{role} changed during verification")
+        _require_unchanged(captured, "during verification")
         return result
     except WebShellCompatibilityError:
         raise
@@ -426,6 +401,16 @@ def _validate_core_inputs(raw: bytes) -> dict:
         raise WebShellCompatibilityError(str(error)) from error
 
 
+def _core_pin(lock: Mapping[str, object], manifest: Mapping[str, object]) -> Mapping[str, object]:
+    if (
+        lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID
+        and manifest.get("schema_version") != 2
+    ):
+        raise WebShellCompatibilityError("Desktop release inputs require a v2 Shell tuple")
+    source_pins = mapping(lock.get("source_pins"), path="compatibility lock source_pins")
+    return mapping(source_pins.get("core"), path="compatibility lock core source pin")
+
+
 def _derived_record_value(
     *,
     lock: Mapping[str, object],
@@ -436,13 +421,7 @@ def _derived_record_value(
     browser_identity: Mapping[str, object],
     support_profile: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    if (
-        lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID
-        and manifest.get("schema_version") != 2
-    ):
-        raise WebShellCompatibilityError("Desktop release inputs require a v2 Shell tuple")
-    source_pins = mapping(lock.get("source_pins"), path="compatibility lock source_pins")
-    core_pin = mapping(source_pins.get("core"), path="compatibility lock core source pin")
+    core_pin = _core_pin(lock, manifest)
     artifact = mapping(manifest.get("artifact"), path="Shell manifest artifact")
     source = mapping(manifest.get("source"), path="Shell manifest source")
     build = mapping(manifest.get("build"), path="Shell manifest build")
@@ -528,13 +507,7 @@ def _validate_core_and_shell_coordinates(
     lock: Mapping[str, object],
     manifest: Mapping[str, object],
 ) -> None:
-    if (
-        lock.get("schema_id") == DESKTOP_RELEASE_INPUTS_SCHEMA_ID
-        and manifest.get("schema_version") != 2
-    ):
-        raise WebShellCompatibilityError("Desktop release inputs require a v2 Shell tuple")
-    source_pins = mapping(lock.get("source_pins"), path="compatibility lock source_pins")
-    core_pin = mapping(source_pins.get("core"), path="compatibility lock core source pin")
+    core_pin = _core_pin(lock, manifest)
     core = mapping(record["core"], path="$.core")
     shell = mapping(record["shell"], path="$.shell")
     manifest_source = mapping(manifest.get("source"), path="Shell manifest source")
@@ -737,14 +710,15 @@ def _capture_file(path: Path, *, role: str) -> _FileSnapshot:
         descriptor = os.open(path, flags)
         opened_before = os.fstat(descriptor)
         _validate_file_status(opened_before, role=role)
-        if _status_snapshot(named_before) != _status_snapshot(opened_before):
+        identity = file_identity(opened_before)
+        if file_identity(named_before) != identity:
             raise WebShellCompatibilityError(f"{role} path identity changed during capture")
         contents = _pread_exact(descriptor, opened_before.st_size)
         opened_after = os.fstat(descriptor)
         named_after = os.lstat(path)
         if (
-            _status_snapshot(opened_after) != _status_snapshot(opened_before)
-            or _status_snapshot(named_after) != _status_snapshot(opened_before)
+            file_identity(opened_after) != identity
+            or file_identity(named_after) != identity
             or len(contents) != opened_before.st_size
         ):
             raise WebShellCompatibilityError(f"{role} changed during capture")
@@ -794,29 +768,19 @@ def _pread_exact(descriptor: int, expected_size: int) -> bytes:
     return b"".join(chunks)
 
 
-def _validate_distinct_file_roles(captured: Mapping[str, _FileSnapshot]) -> None:
-    resolved_paths: set[Path] = set()
-    file_identities: set[tuple[int, int]] = set()
+def _capture_distinct_files(paths: Mapping[str, Path]) -> dict[str, _FileSnapshot]:
+    captured = {role: _capture_file(path, role=role) for role, path in paths.items()}
+    resolved = {f.resolved_path for f in captured.values()}
+    identities = {(f.device, f.inode) for f in captured.values()}
+    if len(resolved) != len(captured) or len(identities) != len(captured):
+        raise WebShellCompatibilityError("Web Shell verification file roles overlap")
+    return captured
+
+
+def _require_unchanged(captured: Mapping[str, _FileSnapshot], phase: str) -> None:
     for snapshot in captured.values():
-        identity = (snapshot.device, snapshot.inode)
-        if snapshot.resolved_path in resolved_paths or identity in file_identities:
-            raise WebShellCompatibilityError("Web Shell verification file roles overlap")
-        resolved_paths.add(snapshot.resolved_path)
-        file_identities.add(identity)
-
-
-def _status_snapshot(value: os.stat_result) -> tuple[int, ...]:
-    return (
-        value.st_dev,
-        value.st_ino,
-        value.st_mode,
-        value.st_nlink,
-        value.st_uid,
-        value.st_gid,
-        value.st_size,
-        value.st_mtime_ns,
-        value.st_ctime_ns,
-    )
+        if _capture_file(snapshot.path, role=snapshot.role) != snapshot:
+            raise WebShellCompatibilityError(f"{snapshot.role} changed {phase}")
 
 
 def _canonical_output(path: Path) -> Path:

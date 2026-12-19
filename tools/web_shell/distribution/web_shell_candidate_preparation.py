@@ -45,7 +45,9 @@ from tools.release_support.identity import (  # noqa: E402
     SOURCE_DATE_EPOCH,
 )
 from tools.release_support.inputs import validate_qualified_host  # noqa: E402
+from tools.web_shell.artifact._web_shell_artifact_support import LEGAL_PATHS  # noqa: E402
 from tools.web_shell.artifact.web_shell_artifact import (  # noqa: E402
+    ArtifactIdentity,
     ArtifactSpec,
     WebShellArtifactError,
     build_artifact,
@@ -317,13 +319,7 @@ def prepare_web_shell_candidate(
                         },
                     ),
                     browsers=(_browser_coordinate(safari),),
-                    legal_files={
-                        "license": None,
-                        "copyright": None,
-                        "licensing": None,
-                        "notice": None,
-                        "third_party_notices": None,
-                    },
+                    legal_files=dict.fromkeys(LEGAL_PATHS),
                     license_texts_root=None,
                     dependency_legal_bundle=legal_root,
                     dependency_node_modules=node_modules,
@@ -335,34 +331,41 @@ def prepare_web_shell_candidate(
                 _project_legal_policy=_project_legal_policy,
                 _source_repository_root=checkout,
             )
-            validated = validate_artifact(
-                archive_path,
-                strict_public=True,
-                dependency_npm_cache=cache,
-                dependency_node_modules=node_modules,
-                _project_legal_policy=_project_legal_policy,
-            )
-            if validated != artifact:
+
+            def validate_archive(path: Path) -> ArtifactIdentity:
+                return validate_artifact(
+                    path,
+                    strict_public=True,
+                    dependency_npm_cache=cache,
+                    dependency_node_modules=node_modules,
+                    _project_legal_policy=_project_legal_policy,
+                )
+
+            if validate_archive(archive_path) != artifact:
                 raise WebShellCandidatePreparationError(
                     "Web Shell candidate identity changed during validation"
                 )
-            _require_authorities_current(
-                source=source,
-                runtime_pin=spec.runtime_pin,
-                cache=cache,
-                cache_identity=cache_identity,
-                node=node,
-                node_bytes=node_bytes,
-                npm=npm,
-                npm_bytes=npm_bytes,
-                host_toolchain=host_toolchain,
-                workspace=workspace,
-            )
-            if (
-                observed is not None
-                and _capture_v2_target(support, _safari_coordinates) != observed
-            ):
-                raise WebShellCandidatePreparationError("Runtime or browser observations changed")
+
+            def recheck_inputs(observation_error: str) -> None:
+                _require_authorities_current(
+                    source=source,
+                    runtime_pin=spec.runtime_pin,
+                    cache=cache,
+                    cache_identity=cache_identity,
+                    node=node,
+                    node_bytes=node_bytes,
+                    npm=npm,
+                    npm_bytes=npm_bytes,
+                    host_toolchain=host_toolchain,
+                    workspace=workspace,
+                )
+                if (
+                    observed is not None
+                    and _capture_v2_target(support, _safari_coordinates) != observed
+                ):
+                    raise WebShellCandidatePreparationError(observation_error)
+
+            recheck_inputs("Runtime or browser observations changed")
             archive_bytes = _capture(
                 archive_path,
                 label="strict Web Shell candidate archive",
@@ -380,13 +383,7 @@ def prepare_web_shell_candidate(
                     "published Web Shell candidate bytes differ"
                 )
             validate_qualified_build_receipt_bytes(published_receipt)
-            published_identity = validate_artifact(
-                published / ARTIFACT_FILENAME,
-                strict_public=True,
-                dependency_npm_cache=cache,
-                dependency_node_modules=node_modules,
-                _project_legal_policy=_project_legal_policy,
-            )
+            published_identity = validate_archive(published / ARTIFACT_FILENAME)
             if (
                 published_identity.artifact_sha256 != artifact.artifact_sha256
                 or published_identity.manifest_sha256 != artifact.manifest_sha256
@@ -397,23 +394,7 @@ def prepare_web_shell_candidate(
                     "published Web Shell candidate identity differs"
                 )
             _require_output_authority_current(output_authority, published=True)
-            _require_authorities_current(
-                source=source,
-                runtime_pin=spec.runtime_pin,
-                cache=cache,
-                cache_identity=cache_identity,
-                node=node,
-                node_bytes=node_bytes,
-                npm=npm,
-                npm_bytes=npm_bytes,
-                host_toolchain=host_toolchain,
-                workspace=workspace,
-            )
-            if (
-                observed is not None
-                and _capture_v2_target(support, _safari_coordinates) != observed
-            ):
-                raise WebShellCandidatePreparationError("Published candidate observations changed")
+            recheck_inputs("Published candidate observations changed")
         _require_output_authority_current(output_authority, published=True)
         if _capture_published_pair(published) != published_pair:
             raise WebShellCandidatePreparationError(
@@ -620,24 +601,12 @@ def _capture_installed_toolchain(web_root: Path, node_modules: Path) -> dict[str
     package_lock = _capture(web_root / "package-lock.json", label="Web Shell package lock")
     lock = load_lock(package_lock, package_json)
     return {
-        "typescript": _package_tool(
-            node_modules,
-            lock=lock,
-            package_name="typescript",
-            entrypoint="bin/tsc",
-        ),
-        "vite": _package_tool(
-            node_modules,
-            lock=lock,
-            package_name="vite",
-            entrypoint="bin/vite.js",
-        ),
-        "vite_plugin_solid": _package_tool(
-            node_modules,
-            lock=lock,
-            package_name="vite-plugin-solid",
-            entrypoint=None,
-        ),
+        key: _package_tool(node_modules, lock=lock, package_name=package, entrypoint=entrypoint)
+        for key, package, entrypoint in (
+            ("typescript", "typescript", "bin/tsc"),
+            ("vite", "vite", "bin/vite.js"),
+            ("vite_plugin_solid", "vite-plugin-solid", None),
+        )
     }
 
 
