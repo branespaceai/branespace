@@ -844,6 +844,8 @@ jobs:
           suite = unittest.defaultTestLoader.loadTestsFromNames([
               "tests.system.package_lifecycle.test_initial_package.MacInitialPackageTests",
               "tests.system.package_lifecycle.test_package_update.MacPackageTransactionTests",
+              "tests.system.package_lifecycle.test_package_update.MacPackageRetirementTests",
+              "tests.system.package_lifecycle.test_package_guard.MacosApplicationRemovalTests",
           ])
           scope = os.environ["TEST_PACKAGE_SCOPE"]
           assert scope in {"install-update", "repair", "owner-cancel"}
