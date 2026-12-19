@@ -138,16 +138,6 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             ):
                 inventory(self.app)
 
-    def configure_update(self, package_format="deb", *, revision=3):
-        from tools.web_shell.delivery.linux_distribution import write_distribution
-
-        return write_distribution(
-            self.app,
-            self.update_configuration(),
-            identity=package.PackageCoordinates("branespace", "0.1.0rc1", revision),
-            package_format=package_format,
-        )
-
     def test_linux_update_preparation_binds_native_owner_and_release(self):
         from branespace.app.runtime.inspection.application_updates import read_distribution
 
@@ -168,7 +158,6 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
 
     def test_linux_update_preparation_is_idempotent_and_never_overwrites_policy(self):
         from branespace.app.runtime.desktop.files import DesktopServiceError
-        from tools.web_shell.delivery.linux_distribution import write_distribution
 
         self.configure_update()
         path = self.app / "distribution.json"
@@ -182,12 +171,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         ):
             with self.subTest(configuration=configuration, package_format=package_format):
                 with self.assertRaises(DesktopServiceError):
-                    write_distribution(
-                        self.app,
-                        configuration,
-                        identity=package.PackageCoordinates("branespace", "0.1.0rc1", 3),
-                        package_format=package_format,
-                    )
+                    self.configure_update(package_format, configuration=configuration)
                 self.assertEqual(path.read_bytes(), before)
 
     def test_production_native_update_configuration_binds_the_observed_distro(self):
@@ -253,35 +237,30 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
     def test_wrong_manager_refuses_before_package_build_or_inspection_workspace(self):
         self.configure_update("deb")
         digest = inventory_digest(inventory(self.app))
+        selection = dict(
+            app=self.app,
+            workspace=self.output,
+            package_format="rpm",
+            package_name="branespace",
+            package_revision=3,
+        )
         with patch.object(sys, "platform", "linux"), patch.object(package, "_rpm") as build:
             with self.assertRaisesRegex(ReleaseValidationError, "update configuration"):
-                package.prepare(
-                    app=self.app,
-                    workspace=self.output,
-                    expected_sha256=digest,
-                    package_format="rpm",
-                    package_name="branespace",
-                    package_revision=3,
-                )
+                package.prepare(expected_sha256=digest, **selection)
             build.assert_not_called()
             self.assertFalse(self.output.exists())
             with patch.object(inspection, "_capture") as capture:
                 with self.assertRaisesRegex(ReleaseValidationError, "update configuration"):
                     inspection.inspect_package(
-                        app=self.app,
+                        **selection,
                         artifact=self.root / "not-opened.rpm",
-                        workspace=self.output,
-                        package_format="rpm",
                         expected_application_sha256=digest,
                         expected_package_sha256="a" * 64,
-                        package_name="branespace",
-                        package_revision=3,
                     )
                 capture.assert_not_called()
                 self.assertFalse(self.output.exists())
 
     def test_invalid_update_configuration_refuses_before_publication(self):
-        from tools.web_shell.delivery.linux_distribution import write_distribution
 
         valid = self.update_configuration()
         for change in (
@@ -294,12 +273,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             {"signer_sha256": ["a" * 64]},
         ):
             with self.subTest(change=change), self.assertRaises(ReleaseValidationError):
-                write_distribution(
-                    self.app,
-                    {**valid, **change},
-                    identity=package.PackageCoordinates("branespace", "0.1.0rc1", 3),
-                    package_format="deb",
-                )
+                self.configure_update(configuration=valid | change)
             self.assertFalse((self.app / "distribution.json").exists())
 
     def test_update_configuration_cli_uses_explicit_package_coordinates(self):
@@ -350,11 +324,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
                 systemd_version=257,
             )
         )
-        self.write("release/compatibility-lock.json", lock)
-        self.record["core"]["compatibility_lock_sha256"] = (
-            "sha256:" + hashlib.sha256(lock).hexdigest()
-        )
-        self.write_record()
+        self.write_lock(lock)
         facts = package.coordinates(self.app, package_name="branespace", package_revision=3)
         self.assertEqual(facts["package_coordinates"]["release_version"], "0.1.0rc1")
         self.assertEqual(facts["glibc_minimum"], "2.41")
@@ -383,12 +353,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         for release in (None, [], "0.1.0", {}, {"version": None}, {"version": "0.1.0;id"}):
             with self.subTest(release=release):
                 lock["release"] = release
-                raw = json.dumps(lock).encode()
-                self.write("release/compatibility-lock.json", raw)
-                self.record["core"]["compatibility_lock_sha256"] = (
-                    "sha256:" + hashlib.sha256(raw).hexdigest()
-                )
-                self.write_record()
+                self.write_lock(json.dumps(lock).encode())
                 with self.assertRaises(ReleaseValidationError):
                     package.coordinates(self.app, package_name="branespace", package_revision=1)
 
@@ -516,31 +481,29 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             tempfile.mkdtemp(prefix=f"brane-{package_format}-hook-package-", dir="/var/tmp")
         )
         print(f"Disposable {package_format.upper()} hook preparation: {retained}", flush=True)
-        result = package.prepare(
+        selection = dict(
             app=self.app,
-            workspace=retained / "package",
-            expected_sha256=self.digest,
             package_format=package_format,
             package_name=package_name,
             package_revision=revision,
         )
-        return retained, result
+        result = package.prepare(
+            workspace=retained / "package", expected_sha256=self.digest, **selection
+        )
+        arguments = dict(
+            selection,
+            artifact=Path(result["package"]),
+            expected_application_sha256=self.digest,
+            expected_package_sha256=result["package_sha256"],
+        )
+        return retained, result, arguments
 
     def _native_deb_package(self, package_name, revision):
-        retained, result = self._prepare_hook_package("deb", package_name, revision)
+        retained, result, arguments = self._prepare_hook_package("deb", package_name, revision)
         self.assertEqual((retained / "package").stat().st_mode & 0o777, 0o700)
         self.assertEqual((retained / "package/payload/DEBIAN").stat().st_mode & 0o777, 0o755)
         identity = package.package_identity(result)
-        arguments = dict(
-            app=self.app,
-            artifact=Path(result["package"]),
-            package_format="deb",
-            package_name=package_name,
-            package_revision=revision,
-            expected_application_sha256=self.digest,
-            expected_package_sha256=result["package_sha256"],
-            expected_apt_hook_sha256=result["apt_hook_sha256"],
-        )
+        arguments["expected_apt_hook_sha256"] = result["apt_hook_sha256"]
         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
         self.assertTrue(result["apt_update_hook"])
         self.assertEqual(inspected["apt_distribution"], apt_build.host_distribution())
@@ -571,23 +534,14 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
                 self._native_rpm_package(package_name, revision)
 
     def _native_rpm_package(self, package_name, revision):
-        retained, result = self._prepare_hook_package("rpm", package_name, revision)
+        retained, result, arguments = self._prepare_hook_package("rpm", package_name, revision)
         identity = package.package_identity(result)
         self.assertTrue(result["dnf5_update_hook"])
         self.assertFalse(result["package_consumer_initialization_only"])
         for relative in (identity.dnf_plugin, identity.dnf_configuration):
             path = retained / "package/extracted" / relative.relative_to("/")
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
-        arguments = dict(
-            app=self.app,
-            artifact=Path(result["package"]),
-            package_format="rpm",
-            package_name=package_name,
-            package_revision=revision,
-            expected_application_sha256=self.digest,
-            expected_package_sha256=result["package_sha256"],
-            expected_dnf_plugin_sha256=result["dnf_plugin_sha256"],
-        )
+        arguments["expected_dnf_plugin_sha256"] = result["dnf_plugin_sha256"]
         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
         self.assertEqual(inspected["dnf_plugin_sha256"], result["dnf_plugin_sha256"])
         self.assertFalse(inspected["publication_eligible"])

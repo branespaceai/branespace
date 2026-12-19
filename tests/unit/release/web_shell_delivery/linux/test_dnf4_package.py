@@ -124,15 +124,18 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
         "explicit disposable unprivileged native EL10 build only",
     )
     def test_native_el10_inspects_both_rpms_and_refuses_substitutions(self):
-        from tools.web_shell.delivery.linux_distribution import write_distribution
-
         def stamp(revision, channel="production"):
             configuration = {**self.update_configuration(), "channel": channel}
-            write_distribution(
-                self.app,
-                configuration,
-                identity=package.PackageCoordinates("branespace", "0.1.0rc1", revision),
+            self.configure_update("rpm", revision=revision, configuration=configuration)
+
+        def prepare(workspace, revision):
+            return package.prepare(
+                app=self.app,
+                workspace=self.root / workspace,
+                expected_sha256=inventory_digest(inventory(self.app)),
                 package_format="rpm",
+                package_name="branespace",
+                package_revision=revision,
             )
 
         profile = self.record["envelope"]["support_profile"]
@@ -144,14 +147,7 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
             platform.freedesktop_os_release()[key] for key in ("ID", "VERSION_ID")
         )
         with self.assertRaisesRegex(ReleaseValidationError, f"{expected_scope} update feed"):
-            package.prepare(
-                app=self.app,
-                workspace=self.root / "wrong-feed",
-                expected_sha256=inventory_digest(inventory(self.app)),
-                package_format="rpm",
-                package_name="branespace",
-                package_revision=1,
-            )
+            prepare("wrong-feed", 1)
         selection = self.app / "distribution.json"
         selection.unlink()
         if platform.machine() == "x86_64":
@@ -164,32 +160,17 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
             with self.assertRaisesRegex(
                 ReleaseValidationError, "configuration differs from the selected package"
             ):
-                package.prepare(
-                    app=self.app,
-                    workspace=self.root / "foreign-distribution",
-                    expected_sha256=inventory_digest(inventory(self.app)),
-                    package_format="rpm",
-                    package_name="branespace",
-                    package_revision=1,
-                )
+                prepare("foreign-distribution", 1)
             selection.unlink()
         pairs = []
         for revision in (1, 2):
             stamp(revision)
-            digest = inventory_digest(inventory(self.app))
-            result = package.prepare(
-                app=self.app,
-                workspace=self.root / f"build-{revision}",
-                expected_sha256=digest,
-                package_format="rpm",
-                package_name="branespace",
-                package_revision=revision,
-            )
+            result = prepare(f"build-{revision}", revision)
             pairs.append(result)
             self.assertEqual(set(result["dnf4_helper_member_sha256"]), set(map(str, dnf4.MEMBERS)))
             self.assertTrue(result["dnf4_update_hook"])
             self.assertFalse(result["dnf5_update_hook"])
-            (self.app / "distribution.json").unlink()
+            selection.unlink()
         stamp(1)
         first, second = pairs
         arguments = dict(

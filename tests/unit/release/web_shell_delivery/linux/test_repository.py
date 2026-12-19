@@ -154,7 +154,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             with self.assertRaises(ReleaseValidationError):
                 channel_origin("production", "A" * 40, pins, hashlib.sha256(data).hexdigest())
 
-    def test_production_requires_the_matching_installed_distribution_before_signing(self):
+    def production_options(self):
         pins = self.root / "channel-keys.json"
         pins.write_text(
             json.dumps(
@@ -164,11 +164,14 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
                 }
             )
         )
-        options = dict(
+        return dict(
             channel="production",
             channel_pins=pins,
             expected_channel_pins_sha256=hashlib.sha256(pins.read_bytes()).hexdigest(),
         )
+
+    def test_production_requires_the_matching_installed_distribution_before_signing(self):
+        options = self.production_options()
         with self.assertRaisesRegex(ReleaseValidationError, "versioned branespace"):
             self.prepare(**options)
         facts = dict(
@@ -298,22 +301,11 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
         self.assertEqual(run.call_args_list[1].args[0][-2:], ["--import", str(key)])
 
     def test_enterprise_helper_inputs_cannot_substitute_for_another_rpm_or_key(self):
-        pins = self.root / "channel-keys.json"
-        pins.write_text(
-            json.dumps(
-                {
-                    "staging": {"origin": "https://stage.example", "fingerprint": "B" * 40},
-                    "production": {"origin": "https://branespace.ai", "fingerprint": "A" * 40},
-                }
-            )
-        )
         options = dict(
-            channel="production",
-            channel_pins=pins,
+            self.production_options(),
             package_name="branespace",
             package_revision=1,
             package_format="rpm",
-            expected_channel_pins_sha256=hashlib.sha256(pins.read_bytes()).hexdigest(),
         )
         pair = dict(
             dnf4_helper_artifact=self.root / "helper.rpm",
@@ -459,18 +451,19 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
         newer.write_bytes(b"second native package")
         previous_root = self.root / "older"
         previous_root.mkdir()
-        old_release = repository._apt_catalog(
-            previous_root,
-            artifact,
-            {
-                **self.facts,
-                "package_coordinates": PackageCoordinates("branespace", "0.1.0", 1).record(),
-            },
-            issued,
-            issued + timedelta(hours=2),
-            channel="production",
-        )
-        old_index = old_release.parent / "main/binary-arm64/Packages"
+
+        def production_index(directory, package, revision, predecessor=None):
+            coordinates = PackageCoordinates("branespace", "0.1.0", revision)
+            catalog = repository._apt_catalog(
+                directory,
+                package,
+                dict(self.facts, package_coordinates=coordinates.record()),
+                issued,
+                issued + timedelta(hours=2),
+                channel="production",
+                predecessor=predecessor,
+            )
+            return catalog.parent / "main/binary-arm64/Packages"
 
         def capture_prior(index_path, artifacts):
             by_hash = {
@@ -478,21 +471,10 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             }
             return AptPredecessor(artifacts, index_path.read_bytes(), by_hash)
 
+        old_index = production_index(previous_root, artifact, 1)
         old_package = HistoricalPackage(artifact, "0.1.0-1", digest)
         previous = capture_prior(old_index, (old_package,))
-        next_release = repository._apt_catalog(
-            pair,
-            newer,
-            {
-                **self.facts,
-                "package_coordinates": PackageCoordinates("branespace", "0.1.0", 2).record(),
-            },
-            issued,
-            issued + timedelta(hours=2),
-            channel="production",
-            predecessor=previous,
-        )
-        next_index = next_release.parent / "main/binary-arm64/Packages"
+        next_index = production_index(pair, newer, 2, previous)
         self.assertTrue(next_index.read_bytes().endswith(previous.packages))
         self.assertEqual(next_index.read_bytes().count(b"\n\n"), 2)
         self.assertIn(b"Version: 0.1.0-2\n", next_index.read_bytes())
@@ -517,17 +499,7 @@ class LinuxRepositoryPreparationTests(unittest.TestCase):
             newer, "0.1.0-2", hashlib.sha256(newer.read_bytes()).hexdigest()
         )
         second = capture_prior(next_index, (next_package, old_package))
-        latest_release = repository._apt_catalog(
-            third,
-            latest,
-            self.facts
-            | {"package_coordinates": PackageCoordinates("branespace", "0.1.0", 3).record()},
-            issued,
-            issued + timedelta(hours=2),
-            channel="production",
-            predecessor=second,
-        )
-        index3 = latest_release.parent / "main/binary-arm64/Packages"
+        index3 = production_index(third, latest, 3, second)
         self.assertTrue(index3.read_bytes().endswith(next_index.read_bytes()))
         self.assertEqual(index3.read_bytes().count(b"\n\n"), 3)
         for pkg in (old_package, next_package):

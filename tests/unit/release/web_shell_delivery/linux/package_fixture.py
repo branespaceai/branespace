@@ -34,7 +34,7 @@ class LinuxPackageFixture:
         self.record = {
             "schema_id": "branespace.web_shell_compatibility.v2",
             "schema_version": 2,
-            "core": {"compatibility_lock_sha256": "sha256:" + hashlib.sha256(lock).hexdigest()},
+            "core": {},
             "envelope": {
                 "operating_system": {
                     "name": "linux",
@@ -65,8 +65,7 @@ class LinuxPackageFixture:
                 },
             },
         }
-        self.write("release/compatibility-lock.json", lock)
-        self.write_record()
+        self.write_lock(lock)
         self.original = inventory(self.app)
         self.digest = inventory_digest(self.original)
 
@@ -75,6 +74,13 @@ class LinuxPackageFixture:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.write_bytes(data)
         path.chmod(0o700 if executable else 0o600)
+
+    def write_lock(self, raw):
+        self.write("release/compatibility-lock.json", raw)
+        self.record["core"]["compatibility_lock_sha256"] = (
+            "sha256:" + hashlib.sha256(raw).hexdigest()
+        )
+        self.write_record()
 
     def write_record(self):
         raw = json.dumps(self.record).encode()
@@ -98,12 +104,7 @@ class LinuxPackageFixture:
         envelope["support_profile"]["architecture"] = architecture
         lock = json.loads((self.app / "release/compatibility-lock.json").read_bytes())
         lock["qualified_host"]["architecture"] = machine
-        raw = json.dumps(lock).encode()
-        self.write("release/compatibility-lock.json", raw)
-        self.record["core"]["compatibility_lock_sha256"] = (
-            "sha256:" + hashlib.sha256(raw).hexdigest()
-        )
-        self.write_record()
+        self.write_lock(json.dumps(lock).encode())
         self.original = inventory(self.app)
         self.digest = inventory_digest(self.original)
 
@@ -111,14 +112,19 @@ class LinuxPackageFixture:
         lock_path = self.app / "release/compatibility-lock.json"
         lock = json.loads(lock_path.read_bytes())
         lock.update(schema_id="branespace.release_compatibility_lock.v1", schema_version=1)
-        raw = json.dumps(lock).encode()
-        self.write("release/compatibility-lock.json", raw)
-        self.record["core"]["compatibility_lock_sha256"] = (
-            "sha256:" + hashlib.sha256(raw).hexdigest()
-        )
-        self.write_record()
+        self.write_lock(json.dumps(lock).encode())
         return {
             "origin": "https://private.example.test",
             "channel": "staging",
             "track": "preview",
         }
+
+    def configure_update(self, package_format="deb", *, revision=3, configuration=None):
+        from tools.web_shell.delivery.linux_distribution import write_distribution
+
+        return write_distribution(
+            self.app,
+            self.update_configuration() if configuration is None else configuration,
+            identity=package.PackageCoordinates("branespace", "0.1.0rc1", revision),
+            package_format=package_format,
+        )
