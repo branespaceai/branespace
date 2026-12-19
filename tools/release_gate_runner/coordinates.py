@@ -37,6 +37,14 @@ LOCK_ROLE_BY_WORKING_ROLE = {
     "macos_computer": "macos_computer_resource",
 }
 
+WORKING_ROLES = tuple(LOCK_ROLE_BY_WORKING_ROLE)
+AGENTIC_ENGINE_EXECUTION_ROLES = ("agentic_engine", "openai_provider", "ollama_provider")
+PLUGIN_BOUNDARY_EXECUTION_ROLES = (
+    "core_runtime",
+    "public_text_link_filter",
+    "spatial_local_lexical",
+)
+
 PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
 TEST_TIER_GATES = frozenset({"core_non_live_test_suite", "test_tier_inventory"})
@@ -139,41 +147,12 @@ class RolePaths:
         working_role: str,
         final_gate: bool,
     ) -> tuple[str, ...]:
-        if final_gate or gate_id in TEST_TIER_GATES:
-            return (
-                "core_runtime",
-                "ollama_provider",
-                "openai_provider",
-                "public_text_link_filter",
-                "spatial_local_lexical",
-                "agentic_engine",
-                "memory",
-                "macos_computer",
-            )
+        if final_gate or gate_id in TEST_TIER_GATES or gate_id == "web_shell_presenter_contract":
+            return WORKING_ROLES
         if gate_id == "agentic_engine_test_suite":
-            return (
-                "core_runtime",
-                "agentic_engine",
-                "openai_provider",
-                "ollama_provider",
-            )
+            return ("core_runtime", *AGENTIC_ENGINE_EXECUTION_ROLES)
         if gate_id == "plugin_boundaries":
-            return (
-                "core_runtime",
-                "public_text_link_filter",
-                "spatial_local_lexical",
-            )
-        if gate_id == "web_shell_presenter_contract":
-            return (
-                "core_runtime",
-                "ollama_provider",
-                "openai_provider",
-                "public_text_link_filter",
-                "spatial_local_lexical",
-                "agentic_engine",
-                "memory",
-                "macos_computer",
-            )
+            return PLUGIN_BOUNDARY_EXECUTION_ROLES
         if working_role == "core_runtime":
             return ("core_runtime",)
         return ("core_runtime", working_role)
@@ -286,16 +265,7 @@ def role_paths(
             label="macOS computer repository",
         ),
     )
-    values = (
-        roles.core_runtime,
-        roles.ollama_provider,
-        roles.openai_provider,
-        roles.public_text_link_filter,
-        roles.spatial_local_lexical,
-        roles.agentic_engine,
-        roles.memory,
-        roles.macos_computer,
-    )
+    values = tuple(getattr(roles, role) for role in WORKING_ROLES)
     if len(set(values)) != len(values):
         raise ReleaseValidationError("direct gate repository roles must be distinct")
     return roles

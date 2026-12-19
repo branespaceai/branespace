@@ -19,6 +19,7 @@ from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.release_dependency_install.artifacts import CoreArtifactSnapshot
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import (
+    WORKING_ROLES,
     RolePaths,
     canonical_regular_file,
     optional_input_directory,
@@ -268,33 +269,14 @@ def require_gate_alignment(gate_id: str, inputs: WebShellGateInputs | None) -> N
 def execution_role_names(gate_id: str) -> tuple[str, ...] | None:
     if gate_id != WEB_SHELL_GATE_ID:
         return None
-    return (
-        "core_runtime",
-        "ollama_provider",
-        "openai_provider",
-        "public_text_link_filter",
-        "spatial_local_lexical",
-        "agentic_engine",
-        "memory",
-        "macos_computer",
-    )
+    return WORKING_ROLES
 
 
 def materialized_roles(
     roles: RolePaths,
     materialized: Mapping[str, tuple[Path, str]],
 ) -> RolePaths:
-    return replace(
-        roles,
-        core_runtime=materialized["core_runtime"][0],
-        ollama_provider=materialized["ollama_provider"][0],
-        openai_provider=materialized["openai_provider"][0],
-        public_text_link_filter=materialized["public_text_link_filter"][0],
-        spatial_local_lexical=materialized["spatial_local_lexical"][0],
-        agentic_engine=materialized["agentic_engine"][0],
-        memory=materialized["memory"][0],
-        macos_computer=materialized["macos_computer"][0],
-    )
+    return replace(roles, **{name: materialized[name][0] for name in WORKING_ROLES})
 
 
 def prepare_child(

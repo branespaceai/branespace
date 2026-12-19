@@ -23,7 +23,9 @@ from tools.release_foundation.python_environment import (
     require_isolated_release_interpreter,
 )
 from tools.release_gate_runner.coordinates import (
+    AGENTIC_ENGINE_EXECUTION_ROLES,
     FINAL_GATE_ID,
+    PLUGIN_BOUNDARY_EXECUTION_ROLES,
     TEST_TIER_GATES,
     InputSnapshot,
     RolePaths,
@@ -378,22 +380,11 @@ def _run_with_custody(
         if tier_fixture is not None:
             execution_role_names = ("core_runtime", "agentic_engine")
         elif gate_id == "plugin_boundaries":
-            execution_role_names = (
-                "core_runtime",
-                "public_text_link_filter",
-                "spatial_local_lexical",
-            )
+            execution_role_names = PLUGIN_BOUNDARY_EXECUTION_ROLES
         elif gate_id == "agentic_engine_test_suite":
-            execution_role_names = (
-                "agentic_engine",
-                "openai_provider",
-                "ollama_provider",
-            )
-        elif web_shell_execution_role_names(gate_id) is not None:
-            execution_role_names = web_shell_execution_role_names(gate_id)
-            assert execution_role_names is not None
+            execution_role_names = AGENTIC_ENGINE_EXECUTION_ROLES
         else:
-            execution_role_names = (working_role,)
+            execution_role_names = web_shell_execution_role_names(gate_id) or (working_role,)
         materialized: dict[str, tuple[Path, str]] = {}
         checkouts: dict[tuple[Path, str], Path] = {}
         for role_name in execution_role_names:
@@ -420,19 +411,9 @@ def _run_with_custody(
             environment=environment,
         )
         working_directory = materialized[working_role][0]
-        if gate_id == "plugin_boundaries":
+        if gate_id in {"plugin_boundaries", "agentic_engine_test_suite"}:
             execution_roles = replace(
-                roles,
-                core_runtime=materialized["core_runtime"][0],
-                public_text_link_filter=materialized["public_text_link_filter"][0],
-                spatial_local_lexical=materialized["spatial_local_lexical"][0],
-            )
-        elif gate_id == "agentic_engine_test_suite":
-            execution_roles = replace(
-                roles,
-                agentic_engine=materialized["agentic_engine"][0],
-                openai_provider=materialized["openai_provider"][0],
-                ollama_provider=materialized["ollama_provider"][0],
+                roles, **{name: materialized[name][0] for name in execution_role_names}
             )
         elif gate_id == WEB_SHELL_GATE_ID:
             execution_roles = web_shell_materialized_roles(roles, materialized)
