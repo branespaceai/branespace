@@ -50,12 +50,6 @@ AGPL_3_ONLY_LICENSE = REPOSITORY_ROOT / "LICENSE"
 NOTICE_BYTES = b"Copyright 2026 Branespace contributors\n"
 
 
-@contextmanager
-def _workspace():
-    with tempfile.TemporaryDirectory() as raw:
-        yield _fixture(Path(raw))
-
-
 @cache
 def _archive_for_mutation() -> tuple[bytes, str]:
     """Share only the bytes and digest. Each case mutates its own private files."""
@@ -68,11 +62,10 @@ class PluginSourceReleaseTests(unittest.TestCase):
     def test_reproducible_closed_archive_and_public_projection(self) -> None:
         with _workspace() as fixture:
             first = build_plugin_source_artifact(fixture.spec)
-            clones = _clone_repositories(fixture)
             second_spec = replace(
                 fixture.spec,
                 output=fixture.root / "candidate-b.tar.gz",
-                repositories=tuple(clones[role] for role in ROLE_NAMES),
+                repositories=_clone_repositories(fixture),
             )
             second = build_plugin_source_artifact(second_spec)
 
@@ -194,67 +187,52 @@ class PluginSourceReleaseTests(unittest.TestCase):
                     build_plugin_source_artifact(candidate)
 
     def test_external_python_runtime_dependency_is_rejected(self) -> None:
-        with _workspace() as fixture:
-            contract = ROLE_BY_NAME["memory"]
-            source = _source_files(fixture.repositories["memory"].root)
-            files = _replace_source_file(source, "runtime.py", b"import requests\n")
-            with self.assertRaisesRegex(PluginSourceReleaseError, "undeclared external"):
-                derive_catalog_from_source(contract, files)
+        contract = ROLE_BY_NAME["memory"]
+        source = _memory_source()
+        files = _replace_source_files(source, {"runtime.py": b"import requests\n"})
+        with self.assertRaisesRegex(PluginSourceReleaseError, "undeclared external"):
+            derive_catalog_from_source(contract, files)
 
     def test_relative_closure_is_corroborated_and_dynamic_imports_are_rejected(self) -> None:
-        with _workspace() as fixture:
-            contract = ROLE_BY_NAME["memory"]
-            source = _source_files(fixture.repositories["memory"].root)
-            files = _runtime_variant(
-                source,
-                {
-                    "runtime_pkg/__init__.py": b"",
-                    "runtime_pkg/helper.py": b"VALUE = 1\n",
-                    "runtime_pkg/runtime.py": b"from .helper import VALUE\n",
-                },
-            )
-            _catalog, _plugin, corroboration = derive_catalog_from_source(contract, files)
-            self.assertEqual(
-                corroboration["result"],
-                "no_undeclared_external_import_syntax_observed",
-            )
+        contract = ROLE_BY_NAME["memory"]
+        source = _memory_source()
+        files = _runtime_variant(source, b"from .helper import VALUE\n", helper=True)
+        _catalog, _plugin, corroboration = derive_catalog_from_source(contract, files)
+        self.assertEqual(
+            corroboration["result"],
+            "no_undeclared_external_import_syntax_observed",
+        )
 
-            unresolved_sources = (
-                b"from .missing import VALUE\n",
-                b"from . import missing\n",
-                b"import runtime_pkg.missing\n",
-            )
-            for unresolved_source in unresolved_sources:
-                with self.subTest(unresolved_source=unresolved_source):
-                    unresolved = _runtime_variant(
-                        source,
-                        {
-                            "runtime_pkg/__init__.py": b"",
-                            "runtime_pkg/runtime.py": unresolved_source,
-                        },
-                    )
-                    with self.assertRaisesRegex(
-                        PluginSourceReleaseError,
-                        "relative.*closure|local.*closure",
-                    ):
-                        derive_catalog_from_source(contract, unresolved)
+        unresolved_sources = (
+            b"from .missing import VALUE\n",
+            b"from . import missing\n",
+            b"import runtime_pkg.missing\n",
+        )
+        for unresolved_source in unresolved_sources:
+            with self.subTest(unresolved_source=unresolved_source):
+                unresolved = _runtime_variant(source, unresolved_source)
+                with self.assertRaisesRegex(
+                    PluginSourceReleaseError,
+                    "relative.*closure|local.*closure",
+                ):
+                    derive_catalog_from_source(contract, unresolved)
 
-            dynamic_sources = (
-                b'import importlib as loader\nloader.import_module("requests")\n',
-                b'from importlib import import_module as load\nload("requests")\n',
-                b'import builtins as runtime_builtins\nruntime_builtins.__import__("requests")\n',
-                b'import importlib\ngetattr(importlib, "import_module")("requests")\n',
-                b'import importlib\nname = "requests"\nimportlib.import_module(name)\n',
-                b'exec("import requests")\n',
-            )
-            for dynamic_source in dynamic_sources:
-                with self.subTest(dynamic_source=dynamic_source):
-                    variant = _replace_source_file(source, "runtime.py", dynamic_source)
-                    with self.assertRaisesRegex(
-                        PluginSourceReleaseError,
-                        "dynamic import|code generation",
-                    ):
-                        derive_catalog_from_source(contract, variant)
+        dynamic_sources = (
+            b'import importlib as loader\nloader.import_module("requests")\n',
+            b'from importlib import import_module as load\nload("requests")\n',
+            b'import builtins as runtime_builtins\nruntime_builtins.__import__("requests")\n',
+            b'import importlib\ngetattr(importlib, "import_module")("requests")\n',
+            b'import importlib\nname = "requests"\nimportlib.import_module(name)\n',
+            b'exec("import requests")\n',
+        )
+        for dynamic_source in dynamic_sources:
+            with self.subTest(dynamic_source=dynamic_source):
+                variant = _replace_source_files(source, {"runtime.py": dynamic_source})
+                with self.assertRaisesRegex(
+                    PluginSourceReleaseError,
+                    "dynamic import|code generation",
+                ):
+                    derive_catalog_from_source(contract, variant)
 
     def test_stale_lock_dirty_tree_and_index_flags_are_rejected(self) -> None:
         with _workspace() as fixture:
@@ -286,16 +264,7 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 "--cacheinfo",
                 f"160000,{original.commit},vendor",
             )
-            _git(
-                original.root,
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "--quiet",
-                "-m",
-                "unsupported gitlink",
-            )
-            commit = _git(original.root, "rev-parse", "HEAD").stdout.strip()
+            commit = _commit(original.root, "unsupported gitlink")
             replacement = replace(original, commit=commit)
             lock = json.loads(fixture.lock_path.read_bytes())
             lock["source_pins"]["memory"]["commit"] = commit
@@ -414,36 +383,39 @@ class PluginSourceReleaseTests(unittest.TestCase):
                 build_plugin_source_artifact(fixture.spec)
             self.assertFalse(fixture.spec.output.exists())
 
-        with _workspace() as fixture:
-            with (
-                patch(
-                    "tools.plugin_source_release.artifact.validate_plugin_source_artifact",
-                    side_effect=PluginSourceReleaseError("simulated replay failure"),
-                ),
-                self.assertRaisesRegex(PluginSourceReleaseError, "simulated replay failure"),
-            ):
-                build_plugin_source_artifact(fixture.spec)
-            self.assertFalse(fixture.spec.output.exists())
+        calls = 0
 
-        with _workspace() as fixture:
-            calls = 0
+        def fail_post_publication_currentness(*args: object, **kwargs: object) -> Path:
+            nonlocal calls
+            calls += 1
+            if calls == len(ROLE_NAMES) + 1:
+                raise PluginSourceReleaseError("simulated post-publication source race")
+            return _real_verify_exact_pinned_worktree(*args, **kwargs)
 
-            def fail_post_publication_currentness(*args: object, **kwargs: object) -> Path:
-                nonlocal calls
-                calls += 1
-                if calls == len(ROLE_NAMES) + 1:
-                    raise PluginSourceReleaseError("simulated post-publication source race")
-                return _real_verify_exact_pinned_worktree(*args, **kwargs)
-
-            with (
-                patch(
-                    "tools.plugin_source_release.artifact.verify_exact_pinned_worktree",
-                    side_effect=fail_post_publication_currentness,
-                ),
-                self.assertRaisesRegex(PluginSourceReleaseError, "during published candidate"),
-            ):
-                build_plugin_source_artifact(fixture.spec)
-            self.assertFalse(fixture.spec.output.exists())
+        for target, effect, error in (
+            (
+                "validate_plugin_source_artifact",
+                PluginSourceReleaseError("simulated replay failure"),
+                "simulated replay failure",
+            ),
+            (
+                "verify_exact_pinned_worktree",
+                fail_post_publication_currentness,
+                "during published candidate",
+            ),
+            (
+                "verify_exact_pinned_worktree",
+                PluginSourceReleaseError("simulated final source race"),
+                "changed before",
+            ),
+        ):
+            with self.subTest(phase=error), _workspace() as fixture:
+                with (
+                    patch(f"tools.plugin_source_release.artifact.{target}", side_effect=effect),
+                    self.assertRaisesRegex(PluginSourceReleaseError, error),
+                ):
+                    build_plugin_source_artifact(fixture.spec)
+                self.assertFalse(fixture.spec.output.exists())
 
         with _workspace() as fixture:
             replacement = fixture.root / "replacement.bin"
@@ -468,17 +440,6 @@ class PluginSourceReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(PluginSourceReleaseError, "output already exists"):
                 build_plugin_source_artifact(fixture.spec)
             self.assertEqual(fixture.spec.output.read_bytes(), b"user-owned-output\n")
-
-        with _workspace() as fixture:
-            with (
-                patch(
-                    "tools.plugin_source_release.artifact.verify_exact_pinned_worktree",
-                    side_effect=PluginSourceReleaseError("simulated final source race"),
-                ),
-                self.assertRaisesRegex(PluginSourceReleaseError, "changed before"),
-            ):
-                build_plugin_source_artifact(fixture.spec)
-            self.assertFalse(fixture.spec.output.exists())
 
 
 @dataclass(slots=True)
@@ -511,15 +472,20 @@ def _commit_fixture(root: Path, message: str) -> str:
     _git(root, "config", "user.name", "Release Fixture")
     _git(root, "config", "user.email", "release-fixture@example.invalid")
     _git(root, "add", "--all")
+    return _commit(root, message)
+
+
+def _commit(root: Path, message: str) -> str:
     _git(root, "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
     return _git(root, "rev-parse", "HEAD").stdout.strip()
 
 
 @cache
 def _source_template():
-    """Only copy from this private tree. Every case gets its own files and Git objects."""
+    """Share only immutable source bytes. Each writable workspace gets its own Git objects."""
     root = _template_root()
-    repositories: dict[str, PluginSourceRepository] = {}
+    repositories: list[PluginSourceRepository] = []
+    lock = lock_fixture()
     for role in ROLE_NAMES:
         contract = ROLE_BY_NAME[role]
         repository_root = root / role
@@ -556,17 +522,13 @@ def _source_template():
         )
         (repository_root / "README.md").write_text(f"# {role}\n", encoding="utf-8")
         (repository_root / ".gitignore").write_text(".cache/\n", encoding="utf-8")
-        commit = _commit_fixture(repository_root, "fixture")
-        repositories[role] = PluginSourceRepository(
+        repository = PluginSourceRepository(
             role=role,
             repository_id=contract.repository_id,
             root=repository_root,
-            commit=commit,
+            commit=_commit_fixture(repository_root, "fixture"),
         )
-
-    lock = lock_fixture()
-    for role, repository in repositories.items():
-        contract = ROLE_BY_NAME[role]
+        repositories.append(repository)
         lock["source_pins"][role] = {
             "repository_id": repository.repository_id,
             "commit": repository.commit,
@@ -584,37 +546,39 @@ def _source_template():
         plugin = plugin_by_id[sidecar["provider_plugin_id"]]
         sidecar["activated_manifest_digest"] = plugin["activated_manifest_digest"]
         sidecar["runtime_artifact_revision"] = plugin["runtime_artifact_revision"]
-    return root, tuple(repositories.values()), canonical_json_bytes(lock)
+    return root, tuple(repositories), canonical_json_bytes(lock)
 
 
-def _fixture(root: Path, *, template=_source_template) -> _Fixture:
-    root = root.resolve(strict=True)
-    source_root, sources, lock_bytes = template()
-    checkout = root / "repositories"
-    shutil.copytree(source_root, checkout, symlinks=True)
-    repositories = {
-        r.role: replace(r, root=checkout / r.root.relative_to(source_root)) for r in sources
-    }
-    license_path = root / "LICENSE"
-    license_path.write_bytes(AGPL_3_ONLY_LICENSE.read_bytes())
-    notice_path = root / "NOTICE"
-    notice_path.write_bytes(NOTICE_BYTES)
-    lock_path = root / "compatibility-lock.json"
-    lock_path.write_bytes(lock_bytes)
-    policy = PluginSourceReleasePolicy(
-        approved_notice_sha256="sha256:" + hashlib.sha256(NOTICE_BYTES).hexdigest(),
-        approved_license_sha256=AGPL_3_ONLY_LICENSE_SHA256,
-        approved_license_expression="AGPL-3.0-only",
-    )
-    spec = PluginSourceReleaseSpec(
-        output=root / "candidate-a.tar.gz",
-        compatibility_lock=lock_path,
-        repositories=tuple(repositories[role] for role in reversed(ROLE_NAMES)),
-        shared_license=license_path,
-        shared_notice=notice_path,
-        policy=policy,
-    )
-    return _Fixture(root, spec, repositories, lock_path, policy)
+@contextmanager
+def _workspace(*, template=_source_template):
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw).resolve(strict=True)
+        source_root, sources, lock_bytes = template()
+        checkout = root / "repositories"
+        shutil.copytree(source_root, checkout, symlinks=True)
+        repositories = {
+            r.role: replace(r, root=checkout / r.root.relative_to(source_root)) for r in sources
+        }
+        license_path = root / "LICENSE"
+        license_path.write_bytes(AGPL_3_ONLY_LICENSE.read_bytes())
+        notice_path = root / "NOTICE"
+        notice_path.write_bytes(NOTICE_BYTES)
+        lock_path = root / "compatibility-lock.json"
+        lock_path.write_bytes(lock_bytes)
+        policy = PluginSourceReleasePolicy(
+            approved_notice_sha256="sha256:" + hashlib.sha256(NOTICE_BYTES).hexdigest(),
+            approved_license_sha256=AGPL_3_ONLY_LICENSE_SHA256,
+            approved_license_expression="AGPL-3.0-only",
+        )
+        spec = PluginSourceReleaseSpec(
+            output=root / "candidate-a.tar.gz",
+            compatibility_lock=lock_path,
+            repositories=tuple(repositories[role] for role in reversed(ROLE_NAMES)),
+            shared_license=license_path,
+            shared_notice=notice_path,
+            policy=policy,
+        )
+        yield _Fixture(root, spec, repositories, lock_path, policy)
 
 
 def _source_files(root: Path) -> tuple[CapturedFile, ...]:
@@ -627,47 +591,46 @@ def _source_files(root: Path) -> tuple[CapturedFile, ...]:
     return tuple(sorted(files, key=lambda file: file.relative))
 
 
-def _replace_source_file(
-    files: tuple[CapturedFile, ...],
-    relative: str,
-    contents: bytes,
+@cache
+def _memory_source() -> tuple[CapturedFile, ...]:
+    root, _, _ = _source_template()
+    return _source_files(root / "memory")
+
+
+def _replace_source_files(
+    files: tuple[CapturedFile, ...], changes: dict[str, bytes]
 ) -> tuple[CapturedFile, ...]:
     by_path = {file.relative: file for file in files}
-    mode = by_path[relative].mode if relative in by_path else 0o644
-    by_path[relative] = CapturedFile(relative=relative, mode=mode, contents=contents)
+    for path, contents in changes.items():
+        mode = by_path[path].mode if path in by_path else 0o644
+        by_path[path] = CapturedFile(relative=path, mode=mode, contents=contents)
     return tuple(by_path[path] for path in sorted(by_path))
 
 
 def _runtime_variant(
-    files: tuple[CapturedFile, ...],
-    runtime_files: dict[str, bytes],
+    files: tuple[CapturedFile, ...], source: bytes, *, helper: bool = False
 ) -> tuple[CapturedFile, ...]:
-    by_path = {file.relative: file for file in files}
-    manifest = json.loads(by_path["plugin.json"].contents)
-    manifest["runtime_artifacts"] = list(runtime_files)
+    runtime = {"runtime_pkg/__init__.py": b""}
+    if helper:
+        runtime["runtime_pkg/helper.py"] = b"VALUE = 1\n"
+    runtime["runtime_pkg/runtime.py"] = source
+    manifest = json.loads(next(file.contents for file in files if file.relative == "plugin.json"))
+    manifest["runtime_artifacts"] = list(runtime)
     manifest["entrypoints"] = {"python": "runtime_pkg.runtime:register"}
-    result = _replace_source_file(files, "plugin.json", canonical_json_bytes(manifest))
-    for relative, contents in runtime_files.items():
-        result = _replace_source_file(result, relative, contents)
-    return result
+    return _replace_source_files(files, {"plugin.json": canonical_json_bytes(manifest), **runtime})
 
 
-def _clone_repositories(fixture: _Fixture) -> dict[str, PluginSourceRepository]:
-    clones: dict[str, PluginSourceRepository] = {}
+def _clone_repositories(fixture: _Fixture) -> tuple[PluginSourceRepository, ...]:
+    clones = []
+    parent = fixture.root / "clones"
+    parent.mkdir()
     for role in ROLE_NAMES:
         source = fixture.repositories[role]
-        target = fixture.root / "clones" / role
-        target.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ("git", "clone", "--quiet", "--no-hardlinks", str(source.root), str(target)),
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        target = parent / role
+        _git(parent, "clone", "--quiet", "--no-hardlinks", str(source.root), str(target))
         _git(target, "checkout", "--quiet", "--detach", source.commit)
-        clones[role] = replace(source, root=target)
-    return clones
+        clones.append(replace(source, root=target))
+    return tuple(clones)
 
 
 def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:

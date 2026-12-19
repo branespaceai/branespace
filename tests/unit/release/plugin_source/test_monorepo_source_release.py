@@ -2,22 +2,21 @@ from __future__ import annotations
 
 import json
 import shutil
-import tempfile
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import cache
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.unit.release.plugin_source.plugin_source_release_archive_fixtures import archive_files
 from tests.unit.release.plugin_source.test_plugin_source_release import (
     _commit_fixture,
-    _fixture,
     _git,
     _source_template,
     _template_root,
+    _workspace,
 )
 from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
 from tools.compatibility.compatibility_primitives import (
@@ -62,8 +61,7 @@ def _monorepo_template():
 
 @contextmanager
 def monorepo_fixture():
-    with tempfile.TemporaryDirectory() as raw:
-        fixture = _fixture(Path(raw), template=_monorepo_template)
+    with _workspace(template=_monorepo_template) as fixture:
         yield fixture, fixture.spec.repositories[0].root, json.loads(fixture.lock_path.read_bytes())
 
 
