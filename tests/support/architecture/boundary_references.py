@@ -625,6 +625,7 @@ def forbidden_call_references(
     *,
     forbidden_calls: tuple[str, ...],
     forbidden_methods: tuple[str, ...],
+    package_root: Path = PACKAGE_ROOT,
 ) -> list[str]:
     offenders = []
     for node in cached_ast_walk(cached_source_text(path)):
@@ -632,12 +633,12 @@ def forbidden_call_references(
             continue
         if isinstance(node.func, ast.Name) and node.func.id in forbidden_calls:
             offenders.append(
-                f"{path.relative_to(PACKAGE_ROOT)} calls {node.func.id} on line {node.lineno}"
+                f"{path.relative_to(package_root)} calls {node.func.id} on line {node.lineno}"
             )
             continue
         if isinstance(node.func, ast.Attribute) and node.func.attr in forbidden_methods:
             offenders.append(
-                f"{path.relative_to(PACKAGE_ROOT)} calls {node.func.attr} on line {node.lineno}"
+                f"{path.relative_to(package_root)} calls {node.func.attr} on line {node.lineno}"
             )
     return offenders
 

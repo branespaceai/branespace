@@ -27,11 +27,6 @@ ADMIN_CLI_PATHS = (
     PACKAGE_ROOT / "app/cli/presenters/rendering_admin.py",
 )
 
-PLUGIN_SOURCE_ROOTS = (
-    PROJECT_ROOT / "plugins",
-    PROJECT_ROOT / "tests" / "fixtures" / "plugin_catalog",
-)
-
 
 def repository_source_and_plugin_manifest_files(
     *, project_root: Path = PROJECT_ROOT
@@ -82,15 +77,18 @@ def python_source(*lines: str) -> str:
     return "\n".join(lines)
 
 
-def python_source_files() -> tuple[Path, ...]:
-    return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
+def python_source_files(package_root: Path = PACKAGE_ROOT) -> tuple[Path, ...]:
+    return tuple(path for path in package_root.rglob("*.py") if "__pycache__" not in path.parts)
 
 
-def executable_plugin_source_files() -> tuple[Path, ...]:
+def executable_plugin_source_files(project_root: Path = PROJECT_ROOT) -> tuple[Path, ...]:
     return tuple(
         sorted(
             path
-            for plugin_root in PLUGIN_SOURCE_ROOTS
+            for plugin_root in (
+                project_root / "plugins",
+                project_root / "tests/fixtures/plugin_catalog",
+            )
             if plugin_root.exists()
             for path in plugin_root.rglob("*.py")
             if path.is_file() and "__pycache__" not in path.parts

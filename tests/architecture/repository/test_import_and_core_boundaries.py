@@ -31,12 +31,135 @@ from tests.support.architecture.paths import (
     PROJECT_ROOT,
     executable_plugin_source_files,
     python_source_files,
-    write_temporary_source,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
+_KERNEL_EXCLUDES = (
+    "branespace.app",
+    "branespace.bootstrap",
+    "branespace.data_layer",
+    "branespace.surfaces",
+)
+
+
+def _layer_offenders(package_root: Path, layer: str, prefixes: tuple[str, ...]) -> list[str]:
+    return [
+        f"{path.relative_to(package_root)} imports {name}"
+        for path in (package_root / layer).rglob("*.py")
+        for name in imported_module_names(path, package_root=package_root)
+        if name.startswith(prefixes)
+    ]
+
+
+def _service_offenders(package_root: Path) -> list[str]:
+    service_root = package_root / "kernel" / "services" / "extensions" / "plugins"
+    forbidden_imports = (
+        "glob",
+        "importlib.resources",
+        "io",
+        "json.load",
+        "json.loads",
+        "os",
+        "pathlib",
+        "shutil",
+        "tempfile",
+    )
+    forbidden_methods = (
+        "exists",
+        "glob",
+        "is_dir",
+        "is_file",
+        "iterdir",
+        "load",
+        "loads",
+        "open",
+        "read_bytes",
+        "read_text",
+        "rglob",
+        "write_bytes",
+        "write_text",
+    )
+    offenders = []
+
+    source_paths = sorted(service_root.rglob("*.py"))
+    if not source_paths:
+        raise AssertionError(f"No kernel plugin services found at {service_root}")
+    for path in source_paths:
+        for reference in import_references(path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_imports):
+                offenders.append(
+                    f"{path.relative_to(package_root)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(
+            forbidden_call_references(
+                path,
+                forbidden_calls=("open",),
+                package_root=package_root,
+                forbidden_methods=forbidden_methods,
+            )
+        )
+
+    return offenders
+
+
+def _sqlite_offenders(project_root: Path) -> list[str]:
+    package_root = project_root / "branespace"
+    offenders = []
+    for path in (*python_source_files(package_root), *executable_plugin_source_files(project_root)):
+        if path.is_relative_to(package_root):
+            relative_path = path.relative_to(package_root)
+            if relative_path.parts[:1] == ("data_layer",):
+                continue
+        else:
+            relative_path = path.relative_to(project_root)
+        text = path.read_text(encoding="utf-8")
+        for reason in sqlite_boundary_reasons(text):
+            offenders.append(f"{relative_path} contains {reason}")
+
+    return offenders
+
+
+def _plugin_offenders(project_root: Path) -> list[str]:
+    forbidden_prefixes = (
+        "branespace.app",
+        "branespace.data_layer",
+    )
+    catalog = project_root / CONFORMANCE_PLUGIN_SOURCE_ROOT.relative_to(PROJECT_ROOT)
+    opaque_external_snapshot_roots = (
+        catalog / "provider.ollama",
+        catalog / "provider.openai",
+    )
+    offenders = []
+
+    for path in executable_plugin_source_files(project_root):
+        for reference in import_references(path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                offenders.append(
+                    f"{path.relative_to(project_root)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        # ADR-130 treats independently released provider snapshots as
+        # opaque interoperability inputs. Their private process custody is
+        # verified in provider-owned repositories, not by Core source
+        # inspection.
+        if not any(path.is_relative_to(root) for root in opaque_external_snapshot_roots):
+            offenders.extend(runtime_loading_symbol_references(path))
+
+    return offenders
+
 
 class ImportReferenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.package_root = self.root / "branespace"
+
+    def _source(self, source: str, relative: str = "architecture_helper_fixture.py") -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+        return path
+
     def test_prompt_decode_composition_admits_only_exact_inert_helpers(self):
         source = (
             "from branespace.data_layer.common.transactions.connections import PROMPT_DEPENDENCIES\n"
@@ -149,7 +272,7 @@ class ImportReferenceTests(unittest.TestCase):
                 "broker.decide_for_provider(request, provider)",
             )
         )
-        offenders = permission_broker_decide_references(write_temporary_source(source))
+        offenders = permission_broker_decide_references(self._source(source))
         self.assertEqual(
             offenders,
             (
@@ -159,36 +282,16 @@ class ImportReferenceTests(unittest.TestCase):
         )
 
     def test_plugin_sibling_import_guard_uses_entrypoint_module_ownership(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            first = root / "first"
-            second = root / "second"
-            first.mkdir()
-            second.mkdir()
-            (first / "plugin.json").write_text(
+        for name in ("first", "second"):
+            self._source(
                 json.dumps(
-                    {
-                        "id": "fixture.first",
-                        "entrypoints": {"python": "first_runtime:register"},
-                    }
+                    {"id": f"fixture.{name}", "entrypoints": {"python": f"{name}_runtime:register"}}
                 ),
-                encoding="utf-8",
+                f"{name}/plugin.json",
             )
-            (second / "plugin.json").write_text(
-                json.dumps(
-                    {
-                        "id": "fixture.second",
-                        "entrypoints": {"python": "second_runtime:register"},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            (first / "first_runtime.py").write_text(
-                "import second_runtime\n",
-                encoding="utf-8",
-            )
-            (second / "second_runtime.py").write_text("", encoding="utf-8")
-            offenders = plugin_sibling_import_offenders(root)
+        self._source("import second_runtime\n", "first/first_runtime.py")
+        self._source("", "second/second_runtime.py")
+        offenders = plugin_sibling_import_offenders(self.root)
         self.assertEqual(
             offenders,
             ("first/first_runtime.py imports sibling entrypoint module second_runtime on line 1",),
@@ -234,100 +337,36 @@ class ImportReferenceTests(unittest.TestCase):
                 "from branespace.app.services.extensions.runtime import commands",
             )
         )
-        references = import_references(write_temporary_source(source))
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.extensions",
-                lineno=1,
-            ),
+        references = import_references(self._source(source))
+        self.assertEqual(
             references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.extensions.runtime",
-                lineno=1,
+            (
+                ImportReference("branespace.app.services.extensions", 1),
+                ImportReference("branespace.app.services.extensions.runtime", 1),
+                ImportReference("branespace.app.services", 2),
+                ImportReference("branespace.app.services.extensions.runtime", 3),
+                ImportReference("branespace.app.services.extensions.runtime.commands", 3),
             ),
-            references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services",
-                lineno=2,
-            ),
-            references,
-        )
-        self.assertNotIn(
-            ImportReference(
-                module_name="branespace.app.services.*",
-                lineno=2,
-            ),
-            references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.extensions.runtime",
-                lineno=3,
-            ),
-            references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.extensions.runtime.commands",
-                lineno=3,
-            ),
-            references,
         )
 
     def test_import_references_with_package_context_resolves_relative_imports(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            package_root = Path(directory) / "branespace"
-            source_path = (
-                package_root
-                / "app/services/governance/local_access/shell_authority_handoff/commands.py"
-            )
-            source_path.parent.mkdir(parents=True)
-            source_path.write_text(
-                "\n".join(
-                    (
-                        "from .dtos import ShellAuthorityHandoffResult",
-                        "from ....substrate_inspection.events import queries",
-                    )
-                ),
-                encoding="utf-8",
-            )
-            references = import_references_with_package_context(source_path, package_root)
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.governance.local_access.shell_authority_handoff.dtos",
-                lineno=1,
-            ),
-            references,
+        source_path = self._source(
+            "from .dtos import ShellAuthorityHandoffResult\nfrom ....substrate_inspection.events import queries",
+            "branespace/app/services/governance/local_access/shell_authority_handoff/commands.py",
         )
-        self.assertIn(
-            ImportReference(
-                module_name=(
-                    "branespace.app.services.governance.local_access.shell_authority_handoff.dtos."
-                    "ShellAuthorityHandoffResult"
-                ),
-                lineno=1,
-            ),
+        references = import_references_with_package_context(source_path, self.package_root)
+        dtos = "branespace.app.services.governance.local_access.shell_authority_handoff.dtos"
+        events = "branespace.app.services.substrate_inspection.events"
+        self.assertEqual(
             references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.substrate_inspection.events",
-                lineno=2,
+            (
+                ImportReference(dtos, 1),
+                ImportReference(f"{dtos}.ShellAuthorityHandoffResult", 1),
+                ImportReference(events, 2),
+                ImportReference(f"{events}.queries", 2),
             ),
-            references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.app.services.substrate_inspection.events.queries",
-                lineno=2,
-            ),
-            references,
         )
         self.assertEqual(
             tuple(
@@ -346,162 +385,87 @@ class ImportReferenceTests(unittest.TestCase):
         )
 
     def test_imported_module_names_resolves_relative_imports_under_package_root(self) -> None:
-        source_path = PACKAGE_ROOT / "kernel" / "_architecture_relative_import_fixture.py"
-        try:
-            source_path.write_text(
-                "from ..data_layer.sqlite import database\n",
-                encoding="utf-8",
-            )
-            names = imported_module_names(source_path)
-        finally:
-            source_path.unlink(missing_ok=True)
-        self.assertIn("branespace.data_layer.sqlite", names)
+        path = self._source(
+            "from ..data_layer.sqlite import database\n", "branespace/kernel/fixture.py"
+        )
+        self.assertIn(
+            "branespace.data_layer.sqlite", imported_module_names(path, self.package_root)
+        )
 
-    def test_imported_module_names_includes_absolute_and_relative_import_from_members(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            package_root = Path(directory) / "branespace"
-            source_path = package_root / "kernel" / "services" / "fixture.py"
-            source_path.parent.mkdir(parents=True)
-            source_path.write_text(
-                "from branespace import data_layer\nfrom ... import app\n",
-                encoding="utf-8",
-            )
-            names = imported_module_names(source_path, package_root=package_root)
+    def test_imported_module_names_includes_absolute_and_relative_import_from_members(self) -> None:
+        path = self._source(
+            "from branespace import data_layer\nfrom ... import app\n",
+            "branespace/kernel/services/fixture.py",
+        )
+        names = imported_module_names(path, self.package_root)
         self.assertIn("branespace.data_layer", names)
         self.assertIn("branespace.app", names)
 
     def test_kernel_boundary_rejects_import_from_member_bypasses(self) -> None:
-        source_path = PACKAGE_ROOT / "kernel" / "_architecture_member_import_fixture.py"
-        bypasses = (
-            "from branespace import data_layer\n",
-            "from .. import app\n",
-        )
-        try:
-            for source in bypasses:
-                with self.subTest(source=source):
-                    source_path.write_text(source, encoding="utf-8")
-                    with self.assertRaises(AssertionError):
-                        ArchitectureBoundaryTests(
-                            "test_kernel_does_not_import_concrete_layers"
-                        ).test_kernel_does_not_import_concrete_layers()
-        finally:
-            source_path.unlink(missing_ok=True)
+        for source, name in (
+            ("from branespace import data_layer\n", "data_layer"),
+            ("from .. import app\n", "app"),
+        ):
+            with self.subTest(source=source):
+                self._source(source, "branespace/kernel/fixture.py")
+                self.assertEqual(
+                    _layer_offenders(self.package_root, "kernel", _KERNEL_EXCLUDES),
+                    [f"{Path('kernel/fixture.py')} imports branespace.{name}"],
+                )
 
     def test_sqlite_boundary_rejects_raw_sql_literals_outside_data_layer(self) -> None:
-        source_path = PACKAGE_ROOT / "app" / "_architecture_sql_fixture.py"
-        try:
-            source_path.write_text(
-                'QUERY = "SELECT * FROM events"\n',
-                encoding="utf-8",
-            )
+        self._source('QUERY = "SELECT * FROM events"\n', "branespace/app/fixture.py")
+        self.assertEqual(
+            _sqlite_offenders(self.root), [f"{Path('app/fixture.py')} contains SQL literal"]
+        )
 
-            with self.assertRaises(AssertionError):
-                ArchitectureBoundaryTests(
-                    "test_sqlite_code_lives_only_in_data_layer"
-                ).test_sqlite_code_lives_only_in_data_layer()
-        finally:
-            source_path.unlink(missing_ok=True)
+    def test_sqlite_boundary_rejects_raw_sql_literals_in_executable_plugin_sources(self) -> None:
+        relative = "plugins/sample/runtime.py"
+        self._source('QUERY = "SELECT * FROM events"\n', relative)
+        self.assertEqual(_sqlite_offenders(self.root), [f"{Path(relative)} contains SQL literal"])
 
-    def test_sqlite_boundary_rejects_raw_sql_literals_in_executable_plugin_sources(
-        self,
-    ) -> None:
-        fixture_dir = PROJECT_ROOT / "plugins" / "_architecture_sql_fixture"
-        source_path = fixture_dir / "runtime.py"
-        try:
-            fixture_dir.mkdir()
-            source_path.write_text(
-                'QUERY = "SELECT * FROM events"\n',
-                encoding="utf-8",
-            )
-
-            with self.assertRaises(AssertionError):
-                ArchitectureBoundaryTests(
-                    "test_sqlite_code_lives_only_in_data_layer"
-                ).test_sqlite_code_lives_only_in_data_layer()
-        finally:
-            source_path.unlink(missing_ok=True)
-            fixture_dir.rmdir()
-
-    def test_executable_plugin_source_guard_rejects_import_from_member_bypasses(
-        self,
-    ) -> None:
-        fixture_dir = PROJECT_ROOT / "plugins" / "_architecture_coupling_fixture"
-        source_path = fixture_dir / "runtime.py"
-        try:
-            fixture_dir.mkdir()
-            source_path.write_text(
-                "from branespace import app, data_layer\n",
-                encoding="utf-8",
-            )
-
-            with self.assertRaises(AssertionError):
-                ArchitectureBoundaryTests(
-                    "test_executable_plugin_sources_do_not_import_app_or_data_layer"
-                ).test_executable_plugin_sources_do_not_import_app_or_data_layer()
-        finally:
-            source_path.unlink(missing_ok=True)
-            fixture_dir.rmdir()
+    def test_executable_plugin_source_guard_rejects_import_from_member_bypasses(self) -> None:
+        relative = "plugins/sample/runtime.py"
+        self._source("from branespace import app, data_layer\n", relative)
+        self.assertEqual(
+            _plugin_offenders(self.root),
+            [
+                f"{Path(relative)} imports branespace.{name} on line 1"
+                for name in ("app", "data_layer")
+            ],
+        )
 
     def test_executable_plugin_source_guard_rejects_dynamic_import_bypasses(self) -> None:
-        fixture_dir = PROJECT_ROOT / "plugins" / "_architecture_dynamic_import_fixture"
-        source_path = fixture_dir / "runtime.py"
-        bypasses = (
-            '__import__("branespace.data_layer")\n',
-            'import importlib\nimportlib.import_module("branespace.app")\n',
-        )
-        try:
-            fixture_dir.mkdir()
-            for source in bypasses:
-                with self.subTest(source=source):
-                    source_path.write_text(source, encoding="utf-8")
-                    with self.assertRaises(AssertionError):
-                        ArchitectureBoundaryTests(
-                            "test_executable_plugin_sources_do_not_import_app_or_data_layer"
-                        ).test_executable_plugin_sources_do_not_import_app_or_data_layer()
-        finally:
-            source_path.unlink(missing_ok=True)
-            fixture_dir.rmdir()
+        for source, message in (
+            ('__import__("branespace.data_layer")\n', "calls __import__ on line 1"),
+            (
+                'import importlib\nimportlib.import_module("branespace.app")\n',
+                "calls importlib.import_module via importlib.import_module on line 2",
+            ),
+        ):
+            with self.subTest(source=source):
+                self._source(source, "plugins/sample/runtime.py")
+                self.assertIn(f"runtime.py {message}", _plugin_offenders(self.root))
 
     def test_kernel_plugin_service_guard_rejects_relocated_manifest_io(self) -> None:
-        source_path = (
-            PACKAGE_ROOT
-            / "kernel"
-            / "services"
-            / "extensions"
-            / "plugins"
-            / "_architecture_manifest_io_fixture.py"
+        relative = "kernel/services/extensions/plugins/fixture.py"
+        self._source(
+            "import json\nfrom pathlib import Path\n"
+            'MANIFEST = json.loads(Path("plugin.json").read_text())\n',
+            f"branespace/{relative}",
         )
-        try:
-            source_path.write_text(
-                "import json\nfrom pathlib import Path\n"
-                'MANIFEST = json.loads(Path("plugin.json").read_text())\n',
-                encoding="utf-8",
-            )
-
-            with self.assertRaises(AssertionError):
-                ArchitectureBoundaryTests(
-                    "test_kernel_plugin_services_perform_no_filesystem_or_json_loading"
-                ).test_kernel_plugin_services_perform_no_filesystem_or_json_loading()
-        finally:
-            source_path.unlink(missing_ok=True)
+        offenders = _service_offenders(self.package_root)
+        self.assertIn(f"{Path(relative)} calls loads on line 3", offenders)
+        self.assertIn(f"{Path(relative)} calls read_text on line 3", offenders)
 
     def test_shell_handoff_route_guard_resolves_relative_imports(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            package_root = Path(directory) / "branespace"
-            route_path = package_root / "surfaces/http/features/governance/local_access/routes.py"
-            route_path.parent.mkdir(parents=True)
-            route_path.write_text(
-                "from ......kernel.ports import events\n",
-                encoding="utf-8",
-            )
-
-            offenders = shell_authority_handoff_route_offenders(
-                route_path,
-                package_root=package_root,
-            )
-
+        route_path = self._source(
+            "from ......kernel.ports import events\n",
+            "branespace/surfaces/http/features/governance/local_access/routes.py",
+        )
+        offenders = shell_authority_handoff_route_offenders(
+            route_path, package_root=self.package_root
+        )
         self.assertEqual(
             offenders,
             [
@@ -513,23 +477,13 @@ class ImportReferenceTests(unittest.TestCase):
     def test_shell_handoff_service_guard_catches_relative_kernel_domain_imports(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            package_root = Path(directory) / "branespace"
-            service_path = (
-                package_root
-                / "app/services/governance/local_access/shell_authority_handoff/commands.py"
-            )
-            service_path.parent.mkdir(parents=True)
-            service_path.write_text(
-                "from ......kernel.domain import branes\n",
-                encoding="utf-8",
-            )
-
-            offenders = shell_authority_handoff_service_offenders(
-                (service_path,),
-                package_root=package_root,
-            )
-
+        service_path = self._source(
+            "from ......kernel.domain import branes\n",
+            "branespace/app/services/governance/local_access/shell_authority_handoff/commands.py",
+        )
+        offenders = shell_authority_handoff_service_offenders(
+            (service_path,), package_root=self.package_root
+        )
         self.assertEqual(
             offenders,
             [
@@ -549,29 +503,11 @@ class ImportReferenceTests(unittest.TestCase):
             )
         )
 
-        references = broad_data_layer_import_references(write_temporary_source(source))
+        references = broad_data_layer_import_references(self._source(source))
 
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.data_layer",
-                lineno=1,
-            ),
-            references,
-        )
-        self.assertIn(
-            ImportReference(
-                module_name="branespace.data_layer.sqlite",
-                lineno=3,
-            ),
-            references,
-        )
-        self.assertNotIn(
-            ImportReference(
-                module_name="branespace.app",
-                lineno=2,
-            ),
-            references,
-        )
+        self.assertIn(ImportReference("branespace.data_layer", 1), references)
+        self.assertIn(ImportReference("branespace.data_layer.sqlite", 3), references)
+        self.assertNotIn(ImportReference("branespace.app", 2), references)
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
@@ -739,56 +675,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
 
     def test_kernel_plugin_services_perform_no_filesystem_or_json_loading(self) -> None:
-        service_root = PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins"
-        forbidden_imports = (
-            "glob",
-            "importlib.resources",
-            "io",
-            "os",
-            "pathlib",
-            "shutil",
-            "tempfile",
-        )
-        forbidden_json_imports = ("json.load", "json.loads")
-        forbidden_calls = ("open",)
-        forbidden_methods = (
-            "exists",
-            "glob",
-            "is_dir",
-            "is_file",
-            "iterdir",
-            "load",
-            "loads",
-            "open",
-            "read_bytes",
-            "read_text",
-            "rglob",
-            "write_bytes",
-            "write_text",
-        )
-        offenders = []
-
-        source_paths = sorted(service_root.rglob("*.py"))
-        self.assertTrue(source_paths, f"No kernel plugin services found at {service_root}")
-        for path in source_paths:
-            for reference in import_references(path):
-                if imports_forbidden_prefix(
-                    reference.module_name,
-                    (*forbidden_imports, *forbidden_json_imports),
-                ):
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            offenders.extend(
-                forbidden_call_references(
-                    path,
-                    forbidden_calls=forbidden_calls,
-                    forbidden_methods=forbidden_methods,
-                )
-            )
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(_service_offenders(PACKAGE_ROOT), [])
 
     def test_private_memory_sql_implementation_is_retired(self):
         storage = PACKAGE_ROOT / "data_layer/sqlite/extensions/plugins"
@@ -842,37 +729,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
-        offenders = []
-        for path in (*python_source_files(), *executable_plugin_source_files()):
-            if path.is_relative_to(PACKAGE_ROOT):
-                relative_path = path.relative_to(PACKAGE_ROOT)
-                if relative_path.parts[:1] == ("data_layer",):
-                    continue
-            else:
-                relative_path = path.relative_to(PROJECT_ROOT)
-            text = path.read_text(encoding="utf-8")
-            for reason in sqlite_boundary_reasons(text):
-                offenders.append(f"{relative_path} contains {reason}")
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(_sqlite_offenders(PROJECT_ROOT), [])
 
     def _assert_layer_excludes(self, layer: str, *prefixes: str) -> None:
-        offenders = [
-            f"{path.relative_to(PACKAGE_ROOT)} imports {name}"
-            for path in (PACKAGE_ROOT / layer).rglob("*.py")
-            for name in imported_module_names(path)
-            if name.startswith(prefixes)
-        ]
-        self.assertEqual(offenders, [])
+        self.assertEqual(_layer_offenders(PACKAGE_ROOT, layer, prefixes), [])
 
     def test_kernel_does_not_import_concrete_layers(self) -> None:
-        self._assert_layer_excludes(
-            "kernel",
-            "branespace.app",
-            "branespace.bootstrap",
-            "branespace.data_layer",
-            "branespace.surfaces",
-        )
+        self.assertEqual(_layer_offenders(PACKAGE_ROOT, "kernel", _KERNEL_EXCLUDES), [])
 
     def test_data_layer_does_not_import_app_bootstrap_or_surfaces(self) -> None:
         self._assert_layer_excludes(
@@ -938,31 +801,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_executable_plugin_sources_do_not_import_app_or_data_layer(self) -> None:
-        forbidden_prefixes = (
-            "branespace.app",
-            "branespace.data_layer",
-        )
-        opaque_external_snapshot_roots = (
-            CONFORMANCE_PLUGIN_SOURCE_ROOT / "provider.ollama",
-            CONFORMANCE_PLUGIN_SOURCE_ROOT / "provider.openai",
-        )
-        offenders = []
-
-        for path in executable_plugin_source_files():
-            for reference in import_references(path):
-                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
-                    offenders.append(
-                        f"{path.relative_to(PROJECT_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            # ADR-130 treats independently released provider snapshots as
-            # opaque interoperability inputs. Their private process custody is
-            # verified in provider-owned repositories, not by Core source
-            # inspection.
-            if not any(path.is_relative_to(root) for root in opaque_external_snapshot_roots):
-                offenders.extend(runtime_loading_symbol_references(path))
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(_plugin_offenders(PROJECT_ROOT), [])
 
     def test_executable_plugins_do_not_import_sibling_entrypoint_modules(self) -> None:
         self.assertEqual(plugin_sibling_import_offenders(PROJECT_ROOT / "plugins"), ())
