@@ -52,11 +52,6 @@ jobs:
         id: scope
         run: python -B tools/repository/ci_scope.py
 
-      - name: Record non-blocking shadow scope telemetry
-        if: ${{ always() }}
-        continue-on-error: true
-        run: python -B tools/repository/ci_scope.py --shadow-summary
-
   source-checks:
     if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' }}
     name: Source policy / Python 3.14
@@ -176,7 +171,7 @@ jobs:
           "$venv/bin/python" -B -c "import tests.unit.substrate.storage.authorization.test_sqlserver_closed_reads"
 
       - name: Validate the explicit test tier inventory
-        if: ${{ matrix.shard == 1 }}
+        if: ${{ matrix.shard == 3 }}
         run: |
           "$RUNNER_TEMP/core-fast-venv/bin/python" -B tools/repository/test_tiers.py validate
 
