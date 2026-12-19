@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
@@ -99,17 +99,14 @@ class _Fixture:
     output: Path
     package_json: bytes
     package_lock: bytes
-    project_license: bytes
-    project_copyright: bytes
-    project_licensing: bytes
-    project_notice: bytes
     source_commit: str
     project_policy: _ProjectLegalPolicy
     cache_files: dict[str, Path]
 
-    def spec(self, *, output: Path | None = None) -> LegalBundleSpec:
+    def spec(self, *, build_target: dict[str, object] | None = None) -> LegalBundleSpec:
         return LegalBundleSpec(
-            output=output or self.output,
+            output=self.output,
+            build_target=build_target,
             source_root=self.source_root,
             npm_cache=self.npm_cache,
             node_modules=self.node_modules,
@@ -118,14 +115,19 @@ class _Fixture:
             document_namespace=_NAMESPACE,
         )
 
+    def build(self, *, build_target: dict[str, object] | None = None) -> legal.LegalBundleIdentity:
+        return build_legal_bundle(
+            self.spec(build_target=build_target), _project_legal_policy=self.project_policy
+        )
+
     def exact_validation(self) -> dict[str, object]:
         return {
             "expected_package_json": self.package_json,
             "expected_package_lock": self.package_lock,
-            "expected_project_license": self.project_license,
-            "expected_project_copyright": self.project_copyright,
-            "expected_project_licensing": self.project_licensing,
-            "expected_project_notice": self.project_notice,
+            "expected_project_license": _PROJECT_LICENSE,
+            "expected_project_copyright": _PROJECT_COPYRIGHT,
+            "expected_project_licensing": _PROJECT_LICENSING,
+            "expected_project_notice": _PROJECT_NOTICE,
             "expected_source_commit": self.source_commit,
             "expected_npm_cache": self.npm_cache,
             "expected_node_modules": self.node_modules,
@@ -134,10 +136,15 @@ class _Fixture:
         }
 
 
+@contextmanager
+def _temporary_fixture(factory, **options):
+    with tempfile.TemporaryDirectory() as temporary:
+        yield factory(Path(temporary).resolve(), **options)
+
+
 class WebShellLegalTests(unittest.TestCase):
     def test_production_policy_rejects_noncanonical_fixture_legal_files(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_base_fixture) as fixture:
             with self.assertRaisesRegex(LegalInputError, "legal bytes differ"):
                 build_legal_bundle(fixture.spec())
             self.assertFalse(fixture.output.exists())
@@ -150,27 +157,23 @@ class WebShellLegalTests(unittest.TestCase):
             ].write_bytes(b"corrupt cached tarball"),
         }
         for message, mutate in cases.items():
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as temporary:
-                fixture = _base_fixture(Path(temporary).resolve())
+            with self.subTest(message=message), _temporary_fixture(_base_fixture) as fixture:
                 mutate(fixture)
                 with self.assertRaisesRegex(LegalInputError, message):
-                    build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                    fixture.build()
                 self.assertFalse(fixture.output.exists())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve(), alpha_symlink_member=True)
+        with _temporary_fixture(_base_fixture, alpha_symlink_member=True) as fixture:
             with self.assertRaisesRegex(LegalInputError, "unsafe package member"):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                fixture.build()
             self.assertFalse(fixture.output.exists())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve(), alpha_tar_root="alpha")
-            build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+        with _temporary_fixture(_base_fixture, alpha_tar_root="alpha") as fixture:
+            fixture.build()
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve(), alpha_second_root=True)
+        with _temporary_fixture(_base_fixture, alpha_second_root=True) as fixture:
             with self.assertRaisesRegex(LegalInputError, "multiple package roots"):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                fixture.build()
             self.assertFalse(fixture.output.exists())
 
     def test_rejects_disallowed_or_ambiguous_legal_metadata_and_install_tampering(self) -> None:
@@ -188,20 +191,18 @@ class WebShellLegalTests(unittest.TestCase):
         for message, options in construction_cases:
             with (
                 self.subTest(message=message, options=options),
-                tempfile.TemporaryDirectory() as temp,
+                _temporary_fixture(_base_fixture, **options) as fixture,
             ):
-                fixture = _base_fixture(Path(temp).resolve(), **options)
                 with self.assertRaisesRegex(LegalInputError, message):
-                    build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                    fixture.build()
                 self.assertFalse(fixture.output.exists())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(
-                Path(temporary).resolve(),
-                alpha_license="BSD-2-Clause",
-                alpha_license_files={"LICENSE": _BSD2_VARIANT},
-            )
-            build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+        with _temporary_fixture(
+            _base_fixture,
+            alpha_license="BSD-2-Clause",
+            alpha_license_files={"LICENSE": _BSD2_VARIANT},
+        ) as fixture:
+            fixture.build()
 
         mutations = {
             "differs from authenticated tarball": lambda fixture: (
@@ -217,23 +218,20 @@ class WebShellLegalTests(unittest.TestCase):
             ),
         }
         for message, mutate in mutations.items():
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as temporary:
-                fixture = _base_fixture(Path(temporary).resolve())
+            with self.subTest(message=message), _temporary_fixture(_base_fixture) as fixture:
                 mutate(fixture)
                 with self.assertRaisesRegex(LegalInputError, message):
-                    build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                    fixture.build()
                 self.assertFalse(fixture.output.exists())
 
     def test_dirty_source_and_staging_failure_leave_no_final_output(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_base_fixture) as fixture:
             (fixture.source_root / "untracked.txt").write_bytes(b"dirty\n")
             with self.assertRaisesRegex(LegalInputError, "exact clean Git checkout"):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                fixture.build()
             self.assertFalse(fixture.output.exists())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_base_fixture) as fixture:
             with (
                 patch.object(
                     legal,
@@ -242,7 +240,7 @@ class WebShellLegalTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(LegalInputError, "forced full stage validation failure"),
             ):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                fixture.build()
             self.assertFalse(fixture.output.exists())
             self.assertFalse(
                 any(path.name.startswith(".legal-bundle-legal-") for path in fixture.root.iterdir())
@@ -455,10 +453,6 @@ class _NpmProject:
             output=self.root / "legal-bundle",
             package_json=package_json,
             package_lock=package_lock,
-            project_license=_PROJECT_LICENSE,
-            project_copyright=_PROJECT_COPYRIGHT,
-            project_licensing=_PROJECT_LICENSING,
-            project_notice=_PROJECT_NOTICE,
             source_commit=_git(self.source, "rev-parse", "--verify", "HEAD^{commit}"),
             project_policy=_fixture_project_legal_policy(
                 license_bytes=_PROJECT_LICENSE,

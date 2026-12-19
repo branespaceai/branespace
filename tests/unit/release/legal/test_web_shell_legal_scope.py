@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from tests.unit.release.legal.test_web_shell_legal import (
     _APACHE,
@@ -23,11 +21,11 @@ from tests.unit.release.legal.test_web_shell_legal import (
     _special_digest_policy,
     _special_fixture,
     _stackback_digest_policy,
+    _temporary_fixture,
 )
 from tools.web_shell.legal import web_shell_legal_manifest as legal_manifest
 from tools.web_shell.legal.web_shell_legal import (
     LegalInputError,
-    build_legal_bundle,
     validate_legal_bundle,
 )
 from tools.web_shell.legal.web_shell_legal_inventory import (
@@ -41,15 +39,12 @@ from tools.web_shell.legal.web_shell_legal_support import canonical_json_bytes, 
 
 class WebShellLegalScopeTests(unittest.TestCase):
     def test_builds_deterministic_full_lock_sbom_notices_and_exact_identity(self) -> None:
-        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
-            fixture_one = _base_fixture(Path(first).resolve())
-            fixture_two = _base_fixture(Path(second).resolve())
-            identity_one = build_legal_bundle(
-                fixture_one.spec(), _project_legal_policy=fixture_one.project_policy
-            )
-            identity_two = build_legal_bundle(
-                fixture_two.spec(), _project_legal_policy=fixture_two.project_policy
-            )
+        with (
+            _temporary_fixture(_base_fixture) as fixture_one,
+            _temporary_fixture(_base_fixture) as fixture_two,
+        ):
+            identity_one = fixture_one.build()
+            identity_two = fixture_two.build()
 
             self.assertEqual(_bundle_bytes(identity_one.path), _bundle_bytes(identity_two.path))
             self.assertEqual(identity_one.source_commit, fixture_one.source_commit)
@@ -140,11 +135,8 @@ class WebShellLegalScopeTests(unittest.TestCase):
             self.assertFalse(basic.source_inputs_validated)
 
     def test_scope_aware_lock_materialization_is_closed_and_target_bound(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _scope_fixture(Path(temporary).resolve())
-            identity = build_legal_bundle(
-                fixture.spec(), _project_legal_policy=fixture.project_policy
-            )
+        with _temporary_fixture(_scope_fixture) as fixture:
+            identity = fixture.build()
             self.assertEqual(identity.full_lock_package_count, 4)
             self.assertEqual(identity.authenticated_installed_package_count, 2)
             self.assertEqual(identity.lock_only_excluded_optional_package_count, 2)
@@ -197,33 +189,30 @@ class WebShellLegalScopeTests(unittest.TestCase):
             ("not optional build-only", {"optional_direct": False}),
         )
         for message, options in cases:
-            with self.subTest(options=options), tempfile.TemporaryDirectory() as temporary:
-                fixture = _scope_fixture(Path(temporary).resolve(), **options)
+            with (
+                self.subTest(options=options),
+                _temporary_fixture(_scope_fixture, **options) as fixture,
+            ):
                 with self.assertRaisesRegex(LegalInputError, message):
-                    build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                    fixture.build()
                 self.assertFalse(fixture.output.exists())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _scope_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_scope_fixture) as fixture:
             fixture.cache_files["builder"].unlink()
             with self.assertRaisesRegex(LegalInputError, "absent or unsafe"):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                fixture.build()
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _scope_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_scope_fixture) as fixture:
             extra = fixture.node_modules / "unlocked"
             extra.mkdir()
             (extra / "package.json").write_bytes(b"{}")
             with self.assertRaisesRegex(LegalInputError, "outside the exact lock"):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                fixture.build()
 
     def test_build_only_missing_text_requires_no_bounded_dist_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _missing_text_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_missing_text_fixture) as fixture:
             with _stackback_digest_policy():
-                identity = build_legal_bundle(
-                    fixture.spec(), _project_legal_policy=fixture.project_policy
-                )
+                identity = fixture.build()
             manifest = _json(identity.path / "manifest.json")
             packages = {
                 package["name"]: package for package in manifest["lock_inventory"]["packages"]
@@ -250,24 +239,21 @@ class WebShellLegalScopeTests(unittest.TestCase):
             b"window.fixture = '" + _VITE_LITERAL + b"';\n",
         )
         for leaked in leak_cases:
-            with self.subTest(leaked=leaked[:32]), tempfile.TemporaryDirectory() as temporary:
-                fixture = _missing_text_fixture(Path(temporary).resolve())
+            with (
+                self.subTest(leaked=leaked[:32]),
+                _temporary_fixture(_missing_text_fixture) as fixture,
+            ):
                 (fixture.dist / "assets/leaked.js").write_bytes(leaked)
                 with (
                     _stackback_digest_policy(),
                     self.assertRaisesRegex(LegalInputError, "missing or ambiguous"),
                 ):
-                    build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                    fixture.build()
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _missing_text_fixture(
-                Path(temporary).resolve(), include_stackback_license=True
-            )
+        with _temporary_fixture(_missing_text_fixture, include_stackback_license=True) as fixture:
             (fixture.dist / "assets/v8-license.js").write_bytes(_V8_BSD3_HEADER)
             with _stackback_digest_policy():
-                identity = build_legal_bundle(
-                    fixture.spec(), _project_legal_policy=fixture.project_policy
-                )
+                identity = fixture.build()
             stackback = next(
                 package
                 for package in _json(identity.path / "manifest.json")["lock_inventory"]["packages"]
@@ -281,12 +267,9 @@ class WebShellLegalScopeTests(unittest.TestCase):
             )
 
     def test_special_policy_keeps_exact_katex_ofl_and_notice_attribution_bytes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, katex_attributions = _special_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_special_fixture) as (fixture, katex_attributions):
             with _special_digest_policy():
-                identity = build_legal_bundle(
-                    fixture.spec(), _project_legal_policy=fixture.project_policy
-                )
+                identity = fixture.build()
 
             manifest = _json(identity.path / "manifest.json")
             packages = {
@@ -321,10 +304,12 @@ class WebShellLegalScopeTests(unittest.TestCase):
             ("es-toolkit NOTICE coverage", {"omit_es_notice": True}),
         )
         for message, options in cases:
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as temporary:
-                fixture, _ = _special_fixture(Path(temporary).resolve(), **options)
+            with (
+                self.subTest(message=message),
+                _temporary_fixture(_special_fixture, **options) as (fixture, _),
+            ):
                 with _special_digest_policy(), self.assertRaisesRegex(LegalInputError, message):
-                    build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
+                    fixture.build()
                 self.assertFalse(fixture.output.exists())
 
     def test_typescript_third_party_notice_is_retained_without_near_name_or_path_drift(
@@ -346,8 +331,7 @@ class WebShellLegalScopeTests(unittest.TestCase):
         third_party_notice = b"TypeScript authenticated third-party attribution notice\n"
         near_name = b"must not be classified from a backup-like suffix\n"
         nested_notice = b"must not escape the root legal-file policy\n"
-        with tempfile.TemporaryDirectory() as temporary:
-            project = _NpmProject(Path(temporary).resolve())
+        with _temporary_fixture(_NpmProject) as project:
             project.add(
                 "typescript",
                 "6.0.3",
@@ -363,9 +347,7 @@ class WebShellLegalScopeTests(unittest.TestCase):
             (project.dist / "assets/app.js").write_bytes(b"window.compiler = 'typescript';\n")
             fixture = project.finish(dependencies={}, dev_dependencies={"typescript": "6.0.3"})
 
-            identity = build_legal_bundle(
-                fixture.spec(), _project_legal_policy=fixture.project_policy
-            )
+            identity = fixture.build()
             package = _json(identity.path / "manifest.json")["lock_inventory"]["packages"][0]
             reference = text_path(third_party_notice)
             self.assertTrue(package["redistributed"])
@@ -379,11 +361,8 @@ class WebShellLegalScopeTests(unittest.TestCase):
     def test_validator_requires_full_exact_inputs_and_rejects_self_consistent_tampering(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve())
-            identity = build_legal_bundle(
-                fixture.spec(), _project_legal_policy=fixture.project_policy
-            )
+        with _temporary_fixture(_base_fixture) as fixture:
+            identity = fixture.build()
             wrong = "sha256:" + "0" * 64
             with self.assertRaisesRegex(LegalInputError, "package-lock correlation"):
                 validate_legal_bundle(
@@ -413,11 +392,8 @@ class WebShellLegalScopeTests(unittest.TestCase):
             with self.assertRaisesRegex(LegalInputError, "does not bind its exact source inputs"):
                 validate_legal_bundle(identity.path, **fixture.exact_validation())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _base_fixture(Path(temporary).resolve())
-            identity = build_legal_bundle(
-                fixture.spec(), _project_legal_policy=fixture.project_policy
-            )
+        with _temporary_fixture(_base_fixture) as fixture:
+            identity = fixture.build()
             (identity.path / "unknown.txt").write_bytes(b"unexpected")
             with self.assertRaisesRegex(LegalInputError, "inventory is not closed"):
                 validate_legal_bundle(identity.path, _project_legal_policy=fixture.project_policy)

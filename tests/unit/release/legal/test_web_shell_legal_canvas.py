@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 import copy
-import tempfile
 import unittest
 from contextlib import contextmanager
-from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 from tests.unit.release.legal.test_web_shell_legal import (
     _MIT,
     _json,
     _NpmProject,
+    _temporary_fixture,
 )
 from tools.web_shell.legal import web_shell_legal_canvas as canvas
 from tools.web_shell.legal.web_shell_legal import (
     LegalInputError,
-    build_legal_bundle,
     validate_legal_bundle,
 )
 from tools.web_shell.legal.web_shell_legal_cache import capture_authenticated_tarball
@@ -31,57 +28,47 @@ _REPOSITORY = {"type": "git", "url": "git+https://github.com/Brooooooklyn/canvas
 
 @contextmanager
 def _canvas_fixture(
-    root: Path,
     *,
     parent_metadata=None,
     native_metadata=None,
     license_bytes=_MIT,
     native_version="1.0.8",
 ):
-    project = _NpmProject(root)
-    parent = project.add(
-        "@napi-rs/canvas",
-        "1.0.8",
-        "MIT",
-        {"LICENSE": license_bytes},
-        optional_dependencies={_NATIVE: native_version},
-        package_metadata={"repository": _REPOSITORY, **(parent_metadata or {})},
-    )
-    native = project.add(
-        _NATIVE,
-        native_version,
-        "MIT",
-        {"skia.darwin-arm64.node": b"inert native test fixture"},
-        optional=True,
-        package_metadata={"repository": _REPOSITORY, **(native_metadata or {})},
-    )
-    fixture = project.finish(dependencies={"@napi-rs/canvas": "1.0.8"}, dev_dependencies={})
-    # Only fixture anchors change; normal tarball authentication and exact replay run.
-    with (
-        patch.object(canvas, "PARENT_INTEGRITY", parent["integrity"]),
-        patch.object(canvas, "NATIVE_INTEGRITIES", {_NATIVE: native["integrity"]}),
-        patch.object(canvas, "LICENSE_SHA256", digest(_MIT)),
-    ):
-        yield fixture, project.entries
+    with _temporary_fixture(_NpmProject) as project:
+        parent = project.add(
+            "@napi-rs/canvas",
+            "1.0.8",
+            "MIT",
+            {"LICENSE": license_bytes},
+            optional_dependencies={_NATIVE: native_version},
+            package_metadata={"repository": _REPOSITORY, **(parent_metadata or {})},
+        )
+        native = project.add(
+            _NATIVE,
+            native_version,
+            "MIT",
+            {"skia.darwin-arm64.node": b"inert native test fixture"},
+            optional=True,
+            package_metadata={"repository": _REPOSITORY, **(native_metadata or {})},
+        )
+        fixture = project.finish(dependencies={"@napi-rs/canvas": "1.0.8"}, dev_dependencies={})
+        # Only fixture anchors change; normal tarball authentication and exact replay run.
+        with (
+            patch.object(canvas, "PARENT_INTEGRITY", parent["integrity"]),
+            patch.object(canvas, "NATIVE_INTEGRITIES", {_NATIVE: native["integrity"]}),
+            patch.object(canvas, "LICENSE_SHA256", digest(_MIT)),
+        ):
+            yield fixture, project.entries
 
 
 class CanvasLicenseProvenanceTests(unittest.TestCase):
     def _build(self, fixture):
-        return build_legal_bundle(
-            replace(
-                fixture.spec(),
-                build_target=portable_build_target(
-                    platform="darwin", architecture="arm64", libc=None
-                ),
-            ),
-            _project_legal_policy=fixture.project_policy,
+        return fixture.build(
+            build_target=portable_build_target(platform="darwin", architecture="arm64", libc=None)
         )
 
     def test_exact_parent_license_and_provenance_survive_full_bundle_replay(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _canvas_fixture(Path(temporary).resolve()) as (fixture, _),
-        ):
+        with _canvas_fixture() as (fixture, _):
             identity = self._build(fixture)
             self.assertEqual(
                 validate_legal_bundle(identity.path, **fixture.exact_validation()), identity
@@ -98,18 +85,14 @@ class CanvasLicenseProvenanceTests(unittest.TestCase):
 
     def test_changed_native_identity_is_not_covered_by_parent_license(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            _canvas_fixture(Path(temporary).resolve()) as (fixture, _),
+            _canvas_fixture() as (fixture, _),
             patch.object(canvas, "NATIVE_INTEGRITIES", {_NATIVE: canvas.PARENT_INTEGRITY}),
             self.assertRaisesRegex(LegalInputError, "exact package"),
         ):
             self._build(fixture)
 
     def test_parent_must_be_installed_and_match_exact_coordinates(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _canvas_fixture(Path(temporary).resolve()) as (fixture, entries),
-        ):
+        with _canvas_fixture() as (fixture, entries):
             native = capture_authenticated_tarball(
                 fixture.npm_cache,
                 integrity=canvas.NATIVE_INTEGRITIES[_NATIVE],
@@ -142,8 +125,7 @@ class CanvasLicenseProvenanceTests(unittest.TestCase):
         ):
             with (
                 self.subTest(options=options),
-                tempfile.TemporaryDirectory() as temporary,
-                _canvas_fixture(Path(temporary).resolve(), **options) as (fixture, _),
+                _canvas_fixture(**options) as (fixture, _),
             ):
                 with self.assertRaises(LegalInputError):
                     self._build(fixture)
@@ -151,17 +133,13 @@ class CanvasLicenseProvenanceTests(unittest.TestCase):
 
     def test_new_version_still_requires_its_own_license_or_reviewed_provenance(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            _canvas_fixture(Path(temporary).resolve(), native_version="1.0.9") as (fixture, _),
+            _canvas_fixture(native_version="1.0.9") as (fixture, _),
             self.assertRaisesRegex(LegalInputError, "license text is missing"),
         ):
             self._build(fixture)
 
     def test_parent_cache_corruption_is_rejected_before_license_inheritance(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _canvas_fixture(Path(temporary).resolve()) as (fixture, _),
-        ):
+        with _canvas_fixture() as (fixture, _):
             fixture.cache_files["@napi-rs/canvas"].write_bytes(
                 b"not the authenticated parent package"
             )
@@ -169,10 +147,7 @@ class CanvasLicenseProvenanceTests(unittest.TestCase):
                 self._build(fixture)
 
     def test_serialized_provenance_binds_both_packages_and_original_text(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _canvas_fixture(Path(temporary).resolve()) as (fixture, _),
-        ):
+        with _canvas_fixture() as (fixture, _):
             identity = self._build(fixture)
             records = _json(identity.path / "manifest.json")["lock_inventory"]["packages"]
             for slot, field, replacement in (

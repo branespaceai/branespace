@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import copy
-import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 from tests.unit.release.legal.test_web_shell_legal import (
     _MIT,
     _json,
     _NpmProject,
+    _temporary_fixture,
 )
 from tools.web_shell.legal.web_shell_legal import (
     LegalInputError,
-    build_legal_bundle,
     validate_legal_bundle,
 )
 from tools.web_shell.legal.web_shell_legal_inventory import load_lock
@@ -77,19 +75,23 @@ def _portable_fixture(
     return project.finish(dependencies={"alpha": "1.0.0"}, dev_dependencies={})
 
 
+def _classify(fixture, target):
+    return classify_materialization(
+        load_lock(fixture.package_lock, fixture.package_json),
+        fixture.node_modules,
+        build_target=target,
+    )
+
+
 class PortableLegalMaterializationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.target = portable_build_target(platform="darwin", architecture="arm64", libc=None)
 
     def test_optional_production_exclusions_round_trip_with_exact_sources(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _portable_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_portable_fixture) as fixture:
             with self.assertRaisesRegex(LegalInputError, "not optional build-only"):
-                build_legal_bundle(fixture.spec(), _project_legal_policy=fixture.project_policy)
-            identity = build_legal_bundle(
-                replace(fixture.spec(), build_target=self.target),
-                _project_legal_policy=fixture.project_policy,
-            )
+                fixture.build()
+            identity = fixture.build(build_target=self.target)
             self.assertEqual(
                 validate_legal_bundle(identity.path, **fixture.exact_validation()), identity
             )
@@ -111,23 +113,15 @@ class PortableLegalMaterializationTests(unittest.TestCase):
             self.assertEqual([item["name"] for item in inventory["packages"]], ["alpha"])
 
     def test_required_edge_cannot_be_hidden_by_optional_package_flag(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _portable_fixture(Path(temporary).resolve(), required=True)
-            with self.assertRaisesRegex(LegalInputError, "omit a required dependency"):
-                classify_materialization(
-                    load_lock(fixture.package_lock, fixture.package_json),
-                    fixture.node_modules,
-                    build_target=self.target,
-                )
+        with (
+            _temporary_fixture(_portable_fixture, required=True) as fixture,
+            self.assertRaisesRegex(LegalInputError, "omit a required dependency"),
+        ):
+            _classify(fixture, self.target)
 
     def test_shared_mandatory_descendant_is_retained(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _portable_fixture(Path(temporary).resolve(), shared=True)
-            scope = classify_materialization(
-                load_lock(fixture.package_lock, fixture.package_json),
-                fixture.node_modules,
-                build_target=self.target,
-            )
+        with _temporary_fixture(_portable_fixture, shared=True) as fixture:
+            scope = _classify(fixture, self.target)
             self.assertEqual(scope.excluded_paths, ("node_modules/platform-binary",))
             self.assertIn("node_modules/wasm-helper", scope.authenticated_paths)
 
@@ -136,14 +130,12 @@ class PortableLegalMaterializationTests(unittest.TestCase):
             ({"binary_os": "darwin", "binary_cpu": "arm64"}, "host-applicable"),
             ({"installed_binary": True}, "incompatible with the exact build target"),
         ):
-            with self.subTest(options=options), tempfile.TemporaryDirectory() as temporary:
-                fixture = _portable_fixture(Path(temporary).resolve(), **options)
-                with self.assertRaisesRegex(LegalInputError, message):
-                    classify_materialization(
-                        load_lock(fixture.package_lock, fixture.package_json),
-                        fixture.node_modules,
-                        build_target=self.target,
-                    )
+            with (
+                self.subTest(options=options),
+                _temporary_fixture(_portable_fixture, **options) as fixture,
+                self.assertRaisesRegex(LegalInputError, message),
+            ):
+                _classify(fixture, self.target)
 
     def test_linux_libc_and_windows_cpu_select_exact_optional_nodes(self) -> None:
         for platform, architecture, libc, options in (
@@ -163,15 +155,11 @@ class PortableLegalMaterializationTests(unittest.TestCase):
         ):
             with (
                 self.subTest(platform=platform, libc=libc),
-                tempfile.TemporaryDirectory() as temporary,
+                _temporary_fixture(_portable_fixture, **options) as fixture,
             ):
-                fixture = _portable_fixture(Path(temporary).resolve(), **options)
-                scope = classify_materialization(
-                    load_lock(fixture.package_lock, fixture.package_json),
-                    fixture.node_modules,
-                    build_target=portable_build_target(
-                        platform=platform, architecture=architecture, libc=libc
-                    ),
+                scope = _classify(
+                    fixture,
+                    portable_build_target(platform=platform, architecture=architecture, libc=libc),
                 )
                 self.assertEqual(scope.authenticated_paths, ("node_modules/alpha",))
 
@@ -189,13 +177,8 @@ class PortableLegalMaterializationTests(unittest.TestCase):
                 validate_build_target(target)
 
     def test_serialized_graph_cannot_omit_a_required_root_or_edge(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _portable_fixture(Path(temporary).resolve())
-            scope = classify_materialization(
-                load_lock(fixture.package_lock, fixture.package_json),
-                fixture.node_modules,
-                build_target=self.target,
-            )
+        with _temporary_fixture(_portable_fixture) as fixture:
+            scope = _classify(fixture, self.target)
             coordinates = list(scope.coordinates)
             for root_required, edge_required in (
                 (["node_modules/alpha", "node_modules/platform-binary"], False),
@@ -214,12 +197,8 @@ class PortableLegalMaterializationTests(unittest.TestCase):
                     )
 
     def test_exact_replay_rejects_forged_target_and_v1_relabelling(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _portable_fixture(Path(temporary).resolve())
-            identity = build_legal_bundle(
-                replace(fixture.spec(), build_target=self.target),
-                _project_legal_policy=fixture.project_policy,
-            )
+        with _temporary_fixture(_portable_fixture) as fixture:
+            identity = fixture.build(build_target=self.target)
             path = identity.path / "manifest.json"
             original = _json(path)
             for mutate in (
@@ -235,12 +214,8 @@ class PortableLegalMaterializationTests(unittest.TestCase):
                     validate_legal_bundle(identity.path, **fixture.exact_validation())
 
     def test_dist_containing_excluded_identity_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture = _portable_fixture(Path(temporary).resolve())
+        with _temporary_fixture(_portable_fixture) as fixture:
             (fixture.dist / "assets/app.js").write_bytes(b"console.log('platform-binary');\n")
             with self.assertRaisesRegex(LegalInputError, "identity appears in browser dist"):
-                build_legal_bundle(
-                    replace(fixture.spec(), build_target=self.target),
-                    _project_legal_policy=fixture.project_policy,
-                )
+                fixture.build(build_target=self.target)
             self.assertFalse(fixture.output.exists())
