@@ -14,7 +14,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -41,10 +40,6 @@ from tools.web_shell.linux.native import file_facts, inspect_elf
 from tools.web_shell.native.commands import run_step
 from tools.web_shell.package_apt import build as apt_build
 from tools.web_shell.package_linux import dnf_build
-
-TARGET = RND_COORDINATES.target
-COMMAND = RND_COORDINATES.command
-MENU = RND_COORDINATES.menu
 
 
 def initialize_consumers_script(identity: PackageCoordinates = RND_COORDINATES) -> str:
@@ -247,46 +242,6 @@ def _write(path: Path, contents: str, *, public: bool = False) -> None:
     path.chmod(0o644 if public else 0o600)
 
 
-def _archive_command(
-    command: list[str],
-    *,
-    workspace: Path,
-    label: str,
-    source: Path | None = None,
-    destination: Path | None = None,
-    cwd: Path | None = None,
-) -> None:
-    """Keep large local archives off captured stdout; retain bounded-step errors."""
-    progress = workspace / "progress.json"
-    progress.write_text(json.dumps({"phase": label, "state": "running"}) + "\n")
-    try:
-        with (workspace / (label + ".log")).open("xb") as log:
-            incoming = source.open("rb") if source else None
-            outgoing = destination.open("xb") if destination else None
-            try:
-                result = subprocess.run(
-                    command,
-                    stdin=incoming or subprocess.DEVNULL,
-                    stdout=outgoing or log,
-                    stderr=log,
-                    cwd=cwd or workspace,
-                    env={"HOME": str(workspace), "PATH": "/usr/bin:/bin", "LANG": "C"},
-                    timeout=180,
-                    umask=0o077,
-                )
-                if result.returncode:
-                    raise ReleaseValidationError(f"{label} failed; see private preparation log")
-            finally:
-                if incoming:
-                    incoming.close()
-                if outgoing:
-                    outgoing.close()
-    except BaseException:
-        progress.write_text(json.dumps({"phase": label, "state": "failed"}) + "\n")
-        raise
-    progress.write_text(json.dumps({"phase": label, "state": "passed"}) + "\n")
-
-
 def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path, Path]:
     identity = package_identity(facts)
     for name in ("SOURCES", "SPECS", "BUILD", "BUILDROOT", "RPMS", "SRPMS"):
@@ -333,67 +288,7 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         wanted.add(dnf4.rpm_path(workspace, facts, dnf4.build.PACKAGE))
     if set((workspace / "RPMS").rglob("*.rpm")) != wanted:
         raise ReleaseValidationError("RPM build did not produce its exact selected packages")
-    for query in ("scripts", "triggers"):
-        observed = (
-            run_step(
-                ["/usr/bin/rpm", "-qp", "--" + query, str(package)],
-                workspace=workspace,
-                label="rpm-" + query,
-            )
-            .decode()
-            .strip()
-        )
-        if observed != (rpm_scripts(identity).strip() if query == "scripts" else ""):
-            raise ReleaseValidationError("RPM contains unadmitted runtime scripts or triggers")
-    provides = (
-        run_step(
-            ["/usr/bin/rpm", "-qp", "--provides", str(package)],
-            workspace=workspace,
-            label="rpm-provides",
-        )
-        .decode()
-        .splitlines()
-    )
-    if any(
-        not (line.startswith(identity.name + " ") or line.startswith(identity.name + "("))
-        for line in provides
-    ):
-        raise ReleaseValidationError("RPM exports private runtime libraries")
-    # Validate the complete header before extracting this locally built archive.
-    paths = workspace / "rpm-paths.txt"
-    _archive_command(
-        ["/usr/bin/rpm", "-qpl", str(package)],
-        workspace=workspace,
-        label="rpm-paths",
-        destination=paths,
-    )
-    names = set(read_regular_input(paths, label="RPM file list").decode().splitlines())
-    target = identity.target
-    expected = {str(target / name) for name in selected} | {
-        str(identity.command),
-        str(identity.menu),
-    }
-    if not enterprise:
-        expected.update((str(identity.dnf_plugin), str(identity.dnf_configuration)))
-    if names != expected:
-        raise ReleaseValidationError("RPM contains unexpected installation paths")
-    archive = workspace / "payload.cpio"
-    _archive_command(
-        ["/usr/bin/rpm2cpio", str(package)],
-        workspace=workspace,
-        label="rpm-archive",
-        destination=archive,
-    )
-    extracted = workspace / "extracted"
-    extracted.mkdir(mode=0o700)
-    _archive_command(
-        ["/usr/bin/cpio", "-id", "--no-absolute-filenames", "--quiet"],
-        workspace=workspace,
-        label="rpm-extract",
-        source=archive,
-        cwd=extracted,
-    )
-    return package, extracted
+    return package, plugin
 
 
 def _debian_checksums(payload: Path) -> str:
@@ -443,8 +338,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     control = payload / "DEBIAN"
     control.mkdir(mode=0o755)
     _write(control / "control", deb_control(facts, dependencies), public=True)
-    checksums = _debian_checksums(payload)
-    _write(control / "md5sums", checksums, public=True)
+    _write(control / "md5sums", _debian_checksums(payload), public=True)
     _write(control / "postinst", deb_postinst(identity), public=True)
     (control / "postinst").chmod(0o755)
     # The DEB metadata and OS-owned directories require public traversal regardless of umask.
@@ -469,34 +363,7 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
         label="deb-build",
         timeout=300,
     )
-    extracted = workspace / "extracted"
-    run_step(
-        ["/usr/bin/dpkg-deb", "--raw-extract", str(package), str(extracted)],
-        workspace=workspace,
-        label="deb-extract",
-    )
-    if set(p.name for p in (extracted / "DEBIAN").iterdir()) != {"control", "md5sums", "postinst"}:
-        raise ReleaseValidationError("Debian archive contains unexpected maintainer files")
-    if (extracted / "DEBIAN/control").read_text() != deb_control(facts, dependencies):
-        raise ReleaseValidationError("Debian archive metadata changed")
-    if (extracted / "DEBIAN/md5sums").read_text() != checksums:
-        raise ReleaseValidationError("Debian archive checksums changed")
-    if (extracted / "DEBIAN/postinst").read_text() != deb_postinst(identity):
-        raise ReleaseValidationError("Debian archive initialization changed")
-    expected = {str(target / name) for name in selected} | {
-        *system_directories,
-        "DEBIAN",
-        "DEBIAN/control",
-        "DEBIAN/md5sums",
-        "DEBIAN/postinst",
-        str(identity.command.relative_to("/")),
-        str(identity.menu.relative_to("/")),
-        str(identity.apt_hook.relative_to("/")),
-        str(identity.apt_configuration.relative_to("/")),
-    }
-    if {p.relative_to(extracted).as_posix() for p in extracted.rglob("*")} != expected:
-        raise ReleaseValidationError("Debian archive contains unexpected installation paths")
-    return package, extracted
+    return package, hook
 
 
 def prepare(
@@ -533,80 +400,55 @@ def prepare(
     if inventory_digest(selected) != expected_sha256:
         raise ReleaseValidationError("Application differs from the explicitly inspected digest")
     facts = coordinates(app, package_name=package_name, package_revision=package_revision)
-    identity = native_coordinates(app, package_format, facts)
+    native_coordinates(app, package_format, facts)
     workspace.mkdir(mode=0o700)
     try:
         _write(
             workspace / "application-inventory.json", json.dumps(selected, sort_keys=True) + "\n"
         )
         build = _rpm if package_format == "rpm" else _deb
-        package, extracted = build(app, workspace, facts, selected)
-        if (
-            inventory(extracted / identity.target.relative_to("/")) != selected
-            or inventory(app) != selected
-        ):
-            raise ReleaseValidationError("Built package changed the selected application")
-        if os.readlink(extracted / identity.command.relative_to("/")) != str(
-            identity.target / "bin/branespace"
-        ):
-            raise ReleaseValidationError("Built package changed its command target")
-        if (extracted / identity.menu.relative_to("/")).read_text() != entry_contents(
-            identity.target
-        ):
-            raise ReleaseValidationError("Built package changed its desktop entry")
+        package, hook = build(app, workspace, facts, selected)
         with package.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        integration = {}
-        if dnf4.selected(facts):
-            from tools.web_shell.delivery.linux_package_inspection import inspect_package
-
+        hook_sha256 = file_facts(hook, label="Built update hook").sha256
+        enterprise = dnf4.selected(facts)
+        pins = {}
+        if enterprise:
             helper = dnf4.rpm_path(workspace, facts, dnf4.build.PACKAGE)
-            with helper.open("rb") as stream:
-                helper_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-            library = file_facts(
-                workspace / "SOURCES" / dnf4.build.LIBRARY.name, label="Built DNF4 library"
-            )
-            inspected = inspect_package(
-                app=app,
-                artifact=package,
-                workspace=workspace / "paired-inspection",
-                package_format="rpm",
-                expected_application_sha256=expected_sha256,
-                expected_package_sha256=digest,
-                package_name=package_name,
-                package_revision=package_revision,
-                dnf4_helper_artifact=helper,
-                expected_dnf4_helper_sha256=helper_sha256,
-                expected_dnf4_library_sha256=library.sha256,
-            )
+            pins = {
+                "dnf4_helper_artifact": helper,
+                "expected_dnf4_helper_sha256": file_facts(helper, label="Built DNF4 helper").sha256,
+                "expected_dnf4_library_sha256": hook_sha256,
+            }
+        elif package_format == "rpm":
+            pins["expected_dnf_plugin_sha256"] = hook_sha256
+        else:
+            pins["expected_apt_hook_sha256"] = hook_sha256
+
+        # Inspect the archive itself, including native metadata, without unpacking a second tree.
+        from tools.web_shell.delivery.linux_package_inspection import inspect_package
+
+        inspected = inspect_package(
+            app=app,
+            artifact=package,
+            workspace=workspace / ("paired-inspection" if enterprise else "inspection"),
+            package_format=package_format,
+            expected_application_sha256=expected_sha256,
+            expected_package_sha256=digest,
+            package_name=package_name,
+            package_revision=package_revision,
+            **pins,
+        )
+        if enterprise:
             integration = {
                 "dnf4_update_hook": True,
                 "dnf4_helper_package": str(helper),
                 "dnf4_helper_package_bytes": helper.stat().st_size,
                 **{key: value for key, value in inspected.items() if key.startswith("dnf4_")},
             }
-        elif package_format == "rpm":
-            built = file_facts(workspace / f"SOURCES/{identity.name}.so", label="Built DNF hook")
-            unpacked = file_facts(
-                extracted / identity.dnf_plugin.relative_to("/"), label="Packaged DNF hook"
-            )
-            configuration = extracted / identity.dnf_configuration.relative_to("/")
-            if built != unpacked or configuration.read_text() != dnf_build.configuration(
-                identity.name
-            ):
-                raise ReleaseValidationError("Built package changed its DNF integration")
-            integration["dnf_plugin_sha256"] = built.sha256
         else:
-            built = file_facts(workspace / f"{identity.name}-apt", label="Built APT hook")
-            unpacked = file_facts(
-                extracted / identity.apt_hook.relative_to("/"), label="Packaged APT hook"
-            )
-            configuration = extracted / identity.apt_configuration.relative_to("/")
-            if built != unpacked or configuration.read_text() != apt_build.configuration(
-                identity.name
-            ):
-                raise ReleaseValidationError("Built package changed its APT integration")
-            integration["apt_hook_sha256"] = built.sha256
+            key = "dnf_plugin_sha256" if package_format == "rpm" else "apt_hook_sha256"
+            integration = {key: inspected[key]}
         result = {
             "mode": "R&D",
             "release_qualified": False,
@@ -620,7 +462,7 @@ def prepare(
             "archive_payload_verified": True,
             "package_consumer_initialization_only": False,
             "apt_update_hook": package_format == "deb",
-            "dnf5_update_hook": package_format == "rpm" and not dnf4.selected(facts),
+            "dnf5_update_hook": package_format == "rpm" and not enterprise,
             "release_admission_executed": False,
             **integration,
             **facts,

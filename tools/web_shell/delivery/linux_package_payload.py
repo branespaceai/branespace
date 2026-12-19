@@ -118,6 +118,11 @@ def copy_payload(source: Path, destination: Path, expected: dict) -> None:
         if "directory" in record:
             target.mkdir(mode=0o755)
         elif "link" in record:
+            # A link that leaves the tree and re-enters by its build name breaks on relocation.
+            origin = source / Path(name).parent / record["link"]
+            for parent in origin.parents:
+                if parent.name == ".." and not parent.resolve(strict=True).is_relative_to(source):
+                    raise ReleaseValidationError("Package link leaves its application")
             links.append((target, record["link"]))
         else:
             shutil.copyfile(source / name, target, follow_symlinks=False)

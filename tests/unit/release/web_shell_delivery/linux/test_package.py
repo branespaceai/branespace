@@ -4,6 +4,7 @@ import os
 import platform
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -24,6 +25,10 @@ from tools.web_shell.package_apt import build as apt_build
 
 
 class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o022))
+        super().setUp()
+
     def prepare(self):
         with (
             patch.object(package.sys, "platform", "linux"),
@@ -36,29 +41,42 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
                 package_format="deb",
             )
 
-    def fake_build(self, app, workspace, facts, selected):
-        extracted = workspace / "extracted"
-        (extracted / "opt").mkdir(parents=True)
-        copy_payload(app, extracted / package.TARGET.relative_to("/"), selected)
-        for path in (package.COMMAND, package.MENU):
-            (extracted / path.relative_to("/")).parent.mkdir(parents=True, exist_ok=True)
-        (extracted / package.COMMAND.relative_to("/")).symlink_to(package.TARGET / "bin/branespace")
-        (extracted / package.MENU.relative_to("/")).write_text(
-            package.entry_contents(package.TARGET)
-        )
-        hook = workspace / "branespace-rd-apt"
-        hook.write_bytes(b"inert hook fixture")
-        hook.chmod(0o755)
-        for path in (apt_build.HOOK, apt_build.CONFIGURATION):
-            (extracted / path.relative_to("/")).parent.mkdir(parents=True, exist_ok=True)
-        (extracted / apt_build.HOOK.relative_to("/")).write_bytes(hook.read_bytes())
-        (extracted / apt_build.HOOK.relative_to("/")).chmod(0o755)
-        (extracted / apt_build.CONFIGURATION.relative_to("/")).write_text(
-            apt_build.configuration("branespace-rd")
-        )
-        artifact = workspace / "test.deb"
-        artifact.write_bytes(b"inert archive fixture")
-        return artifact, extracted
+    def simulated_deb(self, *, corrupt=False):
+        # Substitute only native tools. Exercise the real staging tree and both archive checks.
+        def spool(command, workspace, label, maximum):
+            payload = self.output / "payload"
+            if corrupt and label == "deb-data":
+                (payload / "opt/branespace-rd/runtime/data.txt").write_bytes(b"modified data!")
+
+            def root(member):
+                if member.name.startswith("./DEBIAN"):
+                    return None
+                if member.issym():
+                    member.mode = 0o777  # Linux symlinks have fixed permissions.
+                return member.replace(uid=0, gid=0, uname="root", gname="root", deep=False)
+
+            target = workspace / label
+            with tarfile.open(target, "x", format=tarfile.GNU_FORMAT) as archive:
+                archive.add(
+                    payload if label == "deb-data" else payload / "DEBIAN", ".", filter=root
+                )
+            return target
+
+        with (
+            patch.object(
+                apt_build,
+                "build_hook",
+                side_effect=lambda path, **kw: path.write_bytes(b"inert hook fixture"),
+            ),
+            patch.object(apt_build, "debian_requirements", return_value=("libapt-pkg7.0",)),
+            patch.object(package, "inspect_elf"),
+            patch.object(inspection, "inspect_elf"),
+            patch.object(
+                package, "run_step", side_effect=lambda cmd, **kw: Path(cmd[-1]).write_bytes(b"deb")
+            ),
+            patch.object(inspection, "_spool", side_effect=spool),
+        ):
+            return self.prepare()
 
     def test_exact_capture_preserves_links_bytes_and_executable_meaning(self):
         target = self.root / "captured"
@@ -103,6 +121,19 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             link.symlink_to(value)
             with self.subTest(target=value), self.assertRaises(ReleaseValidationError):
                 inventory(self.app)
+
+    def test_package_links_must_survive_relocation(self):
+        stage = self.root / "stage"
+        stage.mkdir(mode=0o700)
+        link = self.app / "runtime/alias"
+        link.unlink()
+        link.symlink_to("../runtime/data.txt")
+        copy_payload(self.app, stage / "renamed", inventory(self.app))
+        link.unlink()
+        # A link can resolve at both build locations yet break under /opt/branespace.
+        link.symlink_to("../../input/runtime/data.txt")
+        with self.assertRaises(ReleaseValidationError):
+            copy_payload(self.app, stage / self.app.name, inventory(self.app))
 
     def test_special_files_control_characters_and_indirect_roots_refused(self):
         fifo = self.app / "runtime/fifo"
@@ -439,8 +470,9 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             package.coordinates(self.app)
 
     def test_success_retains_digest_and_explicit_unqualified_result(self):
-        with patch.object(package, "_deb", side_effect=self.fake_build):
-            result = self.prepare()
+        result = self.simulated_deb()
+        self.assertFalse((self.output / "extracted").exists())
+        self.assertTrue((self.output / "inspection/inspection.json").is_file())
         self.assertTrue(result["archive_payload_verified"])
         self.assertFalse(result["release_qualified"])
         self.assertFalse(result["publication_eligible"])
@@ -496,6 +528,24 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             expected_application_sha256=self.digest,
             expected_package_sha256=result["package_sha256"],
         )
+        # Exercise native extraction independently on these small, verified test fixtures.
+        extracted = retained / "extracted"
+        if package_format == "deb":
+            subprocess.run(
+                ["/usr/bin/dpkg-deb", "--raw-extract", result["package"], extracted],
+                check=True,
+                timeout=30,
+            )
+        else:
+            extracted.mkdir()
+            with (retained / "package/inspection/rpm-data.payload").open("rb") as source:
+                subprocess.run(
+                    ["/usr/bin/cpio", "-id", "--no-absolute-filenames", "--quiet"],
+                    cwd=extracted,
+                    stdin=source,
+                    check=True,
+                    timeout=30,
+                )
         return retained, result, arguments
 
     def _native_deb_package(self, package_name, revision):
@@ -506,7 +556,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
             self.assertEqual(int(archive.read(36)[24:36]), 0)  # First ar member timestamp.
         identity = package.package_identity(result)
         arguments["expected_apt_hook_sha256"] = result["apt_hook_sha256"]
-        inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
+        inspected = json.loads((retained / "package/inspection/inspection.json").read_text())
         self.assertTrue(result["apt_update_hook"])
         self.assertEqual(inspected["apt_distribution"], apt_build.host_distribution())
         self.assertEqual(result["apt_distribution"], inspected["apt_distribution"])
@@ -517,7 +567,7 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         self.assertTrue(
             any(row.startswith("libarchive") for row in inspected["apt_native_requirements"])
         )
-        hook = retained / "package/extracted" / identity.apt_hook.relative_to("/")
+        hook = retained / "extracted" / identity.apt_hook.relative_to("/")
         self.assertEqual(hook.stat().st_mode & 0o777, 0o755)
         self._check_package_pins(retained, arguments, identity, "expected_apt_hook_sha256")
 
@@ -541,17 +591,17 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         self.assertTrue(result["dnf5_update_hook"])
         self.assertFalse(result["package_consumer_initialization_only"])
         for relative in (identity.dnf_plugin, identity.dnf_configuration):
-            path = retained / "package/extracted" / relative.relative_to("/")
+            path = retained / "extracted" / relative.relative_to("/")
             self.assertEqual(path.stat().st_mode & 0o777, 0o644)
         arguments["expected_dnf_plugin_sha256"] = result["dnf_plugin_sha256"]
-        inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
+        inspected = json.loads((retained / "package/inspection/inspection.json").read_text())
         self.assertEqual(inspected["dnf_plugin_sha256"], result["dnf_plugin_sha256"])
         self.assertFalse(inspected["publication_eligible"])
         self._check_package_pins(retained, arguments, identity, "expected_dnf_plugin_sha256")
 
     def _check_package_pins(self, retained, arguments, identity, hook_digest):
         if arguments["package_name"] == "branespace":
-            installed = retained / "package/extracted" / identity.target.relative_to("/")
+            installed = retained / "extracted" / identity.target.relative_to("/")
             self.assertEqual(
                 (installed / "distribution.json").read_bytes(),
                 (self.app / "distribution.json").read_bytes(),
@@ -650,18 +700,9 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         )
 
     def test_native_archive_payload_mutation_is_detected_and_retained(self):
-        def corrupt(*args):
-            artifact, extracted = self.fake_build(*args)
-            (extracted / package.TARGET.relative_to("/") / "runtime/data.txt").write_bytes(
-                b"stripped"
-            )
-            return artifact, extracted
-
-        with (
-            patch.object(package, "_deb", side_effect=corrupt),
-            self.assertRaises(ReleaseValidationError),
-        ):
-            self.prepare()
+        with self.assertRaisesRegex(ReleaseValidationError, "file bytes differ"):
+            self.simulated_deb(corrupt=True)
+        self.assertTrue((self.output / "inspection/failure.json").is_file())
         self.assertTrue((self.output / "failure.json").is_file())
         self.assertFalse((self.output / "preparation.json").exists())
         self.assertEqual(inventory(self.app), self.original)
@@ -693,13 +734,15 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
     def test_timed_out_archive_step_retains_phase_without_retry(self):
         self.output.mkdir(mode=0o700)
         with (
-            patch.object(
-                package.subprocess, "run", side_effect=subprocess.TimeoutExpired("cpio", 180)
+            patch(
+                "tools.web_shell.native.commands.run_captured_process_result",
+                side_effect=ReleaseValidationError("extract timed out"),
             ) as run,
-            self.assertRaises(subprocess.TimeoutExpired),
+            self.assertRaisesRegex(ReleaseValidationError, "timed out"),
         ):
-            package._archive_command(["/usr/bin/cpio"], workspace=self.output, label="extract")
+            inspection._spool(["/usr/bin/dpkg-deb"], self.output, "extract", 4096)
         run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs["timeout_seconds"], 180)
         self.assertEqual(
             json.loads((self.output / "progress.json").read_text()),
             {"phase": "extract", "state": "failed"},
