@@ -7,9 +7,8 @@ import argparse
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 SOURCE_REPOSITORY_ROOT = REPOSITORY_ROOT
@@ -40,6 +39,8 @@ from tools.web_shell.artifact._web_shell_artifact_support import (  # noqa: E402
     capture_server_sources,
     capture_tree,
     normalize_spdx_sbom,
+    parse_strict_json,
+    payload_record,
     read_regular_file,
     runtime_module,
     safe_new_output,
@@ -146,13 +147,11 @@ def build_artifact(
         raise WebShellArtifactError("Web Shell integration-contract source is invalid")
     server_payloads = capture_server_sources(source_repository_root, source_commit)
     server_records = tuple(
-        runtime.FileRecord(path=name, size=len(contents), sha256=sha256(contents))
-        for name, contents in sorted(server_payloads.items())
+        payload_record(name, contents) for name, contents in sorted(server_payloads.items())
     )
     asset_payloads = capture_tree(spec.dist_root)
     asset_records = tuple(
-        runtime.AssetRecord(path=path, size=len(contents), sha256=sha256(contents))
-        for path, contents in sorted(asset_payloads.items())
+        payload_record(path, contents) for path, contents in sorted(asset_payloads.items())
     )
     if not asset_records or "index.html" not in asset_payloads:
         raise WebShellArtifactError("Web Shell dist must contain index.html")
@@ -164,7 +163,7 @@ def build_artifact(
         "tree_sha256": runtime.asset_tree_sha256(asset_records),
     }
 
-    qualified_receipt_bytes: bytes | None = None
+    provenance: dict[str, bytes] = {}
     qualified_receipt_value: object = None
     if spec.strict_public:
         if spec.qualified_build_receipt is None:
@@ -187,18 +186,16 @@ def build_artifact(
             label="captured build inputs",
         )
         receipt_path = "provenance/qualified-build-receipt.json"
-        qualified_receipt_value = {
-            "path": receipt_path,
-            "sha256": sha256(qualified_receipt_bytes),
-            "size": len(qualified_receipt_bytes),
-        }
+        provenance[receipt_path] = qualified_receipt_bytes
+        qualified_receipt_value = payload_record(
+            receipt_path, qualified_receipt_bytes
+        ).as_manifest_value()
     elif spec.qualified_build_receipt is not None:
         raise WebShellArtifactError("qualified-build receipts require strict-public mode")
 
-    dependency_bundle_payloads: dict[str, bytes] = {}
     dependency_bundle_value: object = None
-    dependency_license_payloads: dict[str, bytes] | None = None
-    dependency_notices: bytes | None = None
+    captured: dict[str, bytes] | None = None
+    strict_contents: dict[str, bytes] | None = None
     if spec.strict_public:
         if (
             spec.dependency_legal_bundle is None
@@ -240,19 +237,19 @@ def build_artifact(
                 "public Web Shell dependency legal bundle validation failed"
             ) from exc
         dependency_sbom = dependency_bundle.sbom
-        dependency_notices = dependency_bundle.third_party_notices
-        project_license = dependency_bundle.project_license
-        project_copyright = dependency_bundle.project_copyright
-        project_licensing = dependency_bundle.project_licensing
-        project_notice = dependency_bundle.project_notice
-        dependency_license_payloads = dict(dependency_bundle.license_texts)
-        bundle_path = "provenance/dependency-legal-bundle-manifest.json"
-        dependency_bundle_payloads[bundle_path] = dependency_bundle.manifest
-        dependency_bundle_value = {
-            "path": bundle_path,
-            "sha256": sha256(dependency_bundle.manifest),
-            "size": len(dependency_bundle.manifest),
+        strict_contents = {
+            "license": dependency_bundle.project_license,
+            "copyright": dependency_bundle.project_copyright,
+            "licensing": dependency_bundle.project_licensing,
+            "notice": dependency_bundle.project_notice,
+            "third_party_notices": dependency_bundle.third_party_notices,
         }
+        captured = dict(dependency_bundle.license_texts)
+        bundle_path = "provenance/dependency-legal-bundle-manifest.json"
+        provenance[bundle_path] = dependency_bundle.manifest
+        dependency_bundle_value = payload_record(
+            bundle_path, dependency_bundle.manifest
+        ).as_manifest_value()
     else:
         if (
             spec.dependency_legal_bundle is not None
@@ -275,47 +272,24 @@ def build_artifact(
     if set(spec.legal_files) != set(LEGAL_PATHS):
         raise WebShellArtifactError("Web Shell legal-file slots are invalid")
     for slot, archive_path in LEGAL_PATHS.items():
-        if spec.strict_public:
-            strict_contents = {
-                "license": project_license,
-                "copyright": project_copyright,
-                "licensing": project_licensing,
-                "notice": project_notice,
-                "third_party_notices": dependency_notices,
-            }
+        if strict_contents is not None:
             contents = strict_contents[slot]
             assert contents is not None
-            legal_payloads[archive_path] = contents
-            legal_values[slot] = {
-                "path": archive_path,
-                "sha256": sha256(contents),
-                "size": len(contents),
-            }
-            continue
-        source = spec.legal_files[slot]
-        if source is None:
-            legal_values[slot] = None
-            continue
-        contents = read_regular_file(source, maximum=runtime.MAX_ASSET_FILE_BYTES)
-        if spec.strict_public and not contents.strip():
-            raise WebShellArtifactError("public Web Shell legal files must not be empty")
+        else:
+            source = spec.legal_files[slot]
+            if source is None:
+                legal_values[slot] = None
+                continue
+            contents = read_regular_file(source, maximum=runtime.MAX_ASSET_FILE_BYTES)
         legal_payloads[archive_path] = contents
-        legal_values[slot] = {
-            "path": archive_path,
-            "sha256": sha256(contents),
-            "size": len(contents),
-        }
+        legal_values[slot] = payload_record(archive_path, contents).as_manifest_value()
     license_text_values: object = None
     license_text_payloads: dict[str, bytes] = {}
-    captured: dict[str, bytes] | None = None
-    if dependency_license_payloads is not None:
-        captured = dependency_license_payloads
-    elif spec.license_texts_root is not None:
+    if captured is None and spec.license_texts_root is not None:
         captured = capture_tree(spec.license_texts_root)
     if captured is not None:
         records = tuple(
-            runtime.FileRecord(path=path, size=len(contents), sha256=sha256(contents))
-            for path, contents in sorted(captured.items())
+            payload_record(path, contents) for path, contents in sorted(captured.items())
         )
         if not records:
             raise WebShellArtifactError("Web Shell license-text inventory is empty")
@@ -407,13 +381,8 @@ def build_artifact(
         **server_payloads,
         "provenance/package-lock.json": package_lock,
         "provenance/package.json": package_json,
-        **(
-            {"provenance/qualified-build-receipt.json": qualified_receipt_bytes}
-            if qualified_receipt_bytes is not None
-            else {}
-        ),
+        **provenance,
         "provenance/dependencies.spdx.json": dependency_sbom,
-        **dependency_bundle_payloads,
         **{f"dist/{path}": contents for path, contents in asset_payloads.items()},
         **legal_payloads,
         **license_text_payloads,
@@ -435,25 +404,14 @@ def build_artifact(
             os.link(temporary, output)
         except FileExistsError as exc:
             raise WebShellArtifactError("Web Shell artifact output already exists") from exc
-        return ArtifactIdentity(
-            path=output,
-            artifact_sha256=identity.artifact_sha256,
-            manifest_sha256=identity.manifest_sha256,
-            asset_tree_sha256=identity.asset_tree_sha256,
-            manifest_bytes=identity.manifest_bytes,
-        )
+        return replace(identity, path=output)
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def _strict_json_object(value: str, *, label: str) -> dict[str, str]:
     try:
-        result = json.loads(
-            value,
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_number,
-            parse_float=_reject_number,
-        )
+        result = parse_strict_json(value)
     except (ValueError, json.JSONDecodeError) as exc:
         raise argparse.ArgumentTypeError(f"{label} must be strict JSON") from exc
     if not isinstance(result, dict) or not all(
@@ -461,19 +419,6 @@ def _strict_json_object(value: str, *, label: str) -> dict[str, str]:
     ):
         raise argparse.ArgumentTypeError(f"{label} must be a string-valued JSON object")
     return result
-
-
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
-
-
-def _reject_number(value: str) -> Any:
-    raise ValueError(f"unsupported JSON number: {value}")
 
 
 def _parse_build_command(value: str) -> tuple[str, ...]:
@@ -524,11 +469,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=lambda value: _strict_json_object(value, label="browser"),
         required=True,
     )
-    parser.add_argument("--license", type=Path)
-    parser.add_argument("--copyright", type=Path)
-    parser.add_argument("--licensing", type=Path)
-    parser.add_argument("--notice", type=Path)
-    parser.add_argument("--third-party-notices", type=Path)
+    for slot in LEGAL_PATHS:
+        parser.add_argument("--" + slot.replace("_", "-"), type=Path)
     parser.add_argument("--license-texts-root", type=Path)
     parser.add_argument("--strict-public", action="store_true")
     parser.add_argument(
@@ -552,13 +494,7 @@ def main(argv: list[str] | None = None) -> int:
             server_runtime=args.server_runtime_json,
             operating_systems=tuple(args.operating_system_json),
             browsers=tuple(args.browser_json),
-            legal_files={
-                "license": args.license,
-                "copyright": args.copyright,
-                "licensing": args.licensing,
-                "notice": args.notice,
-                "third_party_notices": args.third_party_notices,
-            },
+            legal_files={slot: getattr(args, slot) for slot in LEGAL_PATHS},
             license_texts_root=args.license_texts_root,
             dependency_legal_bundle=args.dependency_legal_bundle,
             dependency_node_modules=args.dependency_node_modules,

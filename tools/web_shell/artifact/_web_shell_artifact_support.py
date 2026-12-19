@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
@@ -34,14 +34,9 @@ from tools.web_shell.artifact._web_shell_artifact_legal import (
     validate_receipt_legal_correlations,
 )
 from tools.web_shell.artifact._web_shell_artifact_primitives import (
-    reject_json_number as _reject_number,
-)
-from tools.web_shell.artifact._web_shell_artifact_primitives import (
+    parse_strict_json,
     sha256,
     stable_state,
-)
-from tools.web_shell.artifact._web_shell_artifact_primitives import (
-    unique_json_object as _unique_object,
 )
 from tools.web_shell.artifact._web_shell_artifact_source import (
     ArtifactSourceError,
@@ -157,13 +152,12 @@ def validate_artifact(
         dependency_node_modules=dependency_node_modules,
         _project_legal_policy=_project_legal_policy,
     )
-    return ArtifactIdentity(
-        path=path.resolve(),
-        artifact_sha256=identity.artifact_sha256,
-        manifest_sha256=identity.manifest_sha256,
-        asset_tree_sha256=identity.asset_tree_sha256,
-        manifest_bytes=identity.manifest_bytes,
-    )
+    return replace(identity, path=path.resolve())
+
+
+def payload_record(path: str, contents: bytes) -> Any:
+    """Bind the runtime manifest path, size and digest to one captured payload."""
+    return runtime_module().FileRecord(path=path, size=len(contents), sha256=sha256(contents))
 
 
 def validate_artifact_bytes(
@@ -260,11 +254,7 @@ def validate_artifact_bytes(
         raise WebShellArtifactError("Web Shell artifact inventory does not match its manifest")
 
     observed_records = tuple(
-        runtime.AssetRecord(
-            path=record.path,
-            size=len(payloads[f"{ARCHIVE_ROOT}/dist/{record.path}"]),
-            sha256=sha256(payloads[f"{ARCHIVE_ROOT}/dist/{record.path}"]),
-        )
+        payload_record(record.path, payloads[f"{ARCHIVE_ROOT}/dist/{record.path}"])
         for record in records
     )
     assets = manifest["assets"]
@@ -276,11 +266,7 @@ def validate_artifact_bytes(
 
     server = manifest["server"]
     observed_server_records = tuple(
-        runtime.FileRecord(
-            path=record.path,
-            size=len(payloads[f"{ARCHIVE_ROOT}/{record.path}"]),
-            sha256=sha256(payloads[f"{ARCHIVE_ROOT}/{record.path}"]),
-        )
+        payload_record(record.path, payloads[f"{ARCHIVE_ROOT}/{record.path}"])
         for record in server_records
     )
     if (
@@ -335,10 +321,8 @@ def validate_artifact_bytes(
             raise WebShellArtifactError("Web Shell legal file does not match its manifest")
     if license_texts is not None:
         observed_license_records = tuple(
-            runtime.FileRecord(
-                path=record["path"],
-                size=len(payloads[f"{ARCHIVE_ROOT}/{license_texts['root']}/{record['path']}"]),
-                sha256=sha256(payloads[f"{ARCHIVE_ROOT}/{license_texts['root']}/{record['path']}"]),
+            payload_record(
+                record["path"], payloads[f"{ARCHIVE_ROOT}/{license_texts['root']}/{record['path']}"]
             )
             for record in license_texts["files"]
         )
@@ -643,12 +627,7 @@ def temporary_output(parent: Path) -> Path:
 
 def normalize_spdx_sbom(contents: bytes) -> bytes:
     try:
-        value = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_number,
-            parse_float=_reject_number,
-        )
+        value = parse_strict_json(contents.decode("utf-8"))
     except (RecursionError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
         raise WebShellArtifactError("Web Shell dependency SBOM is not strict JSON") from exc
     if not isinstance(value, dict):
@@ -704,12 +683,7 @@ def normalize_spdx_sbom(contents: bytes) -> bytes:
 
 def validate_package_lock(contents: bytes) -> None:
     try:
-        value = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_number,
-            parse_float=_reject_number,
-        )
+        value = parse_strict_json(contents.decode("utf-8"))
     except (RecursionError, UnicodeDecodeError, ValueError, json.JSONDecodeError) as exc:
         raise WebShellArtifactError("Web Shell package lock is not strict JSON") from exc
     if (

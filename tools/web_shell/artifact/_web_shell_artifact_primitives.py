@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from typing import Any
 
@@ -34,3 +35,12 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def reject_json_number(value: str) -> Any:
     raise ValueError(f"unsupported JSON number: {value}")
+
+
+def parse_strict_json(text: str) -> object:
+    return json.loads(
+        text,
+        object_pairs_hook=unique_json_object,
+        parse_constant=reject_json_number,
+        parse_float=reject_json_number,
+    )
