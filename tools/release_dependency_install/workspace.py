@@ -20,6 +20,7 @@ from tools.release_dependency_install.environment import (
     _identity,
     core_launcher_bytes,
 )
+from tools.release_foundation.bundle_io import decode_strict_json
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.python_environment import LockedWheel, locked_wheel_scripts
 from tools.release_foundation.python_wheel import record_rows_bytes
@@ -344,20 +345,8 @@ def _validate_staged_direct_url(
     core: LockedWheel,
     staged_url: str,
 ) -> None:
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
     try:
-        value = json.loads(
-            contents.decode("utf-8"),
-            object_pairs_hook=unique_object,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
+        value = decode_strict_json(contents)
     except (RecursionError, UnicodeError, ValueError, json.JSONDecodeError) as exc:
         raise ReleaseValidationError("installed staged Core receipt is invalid") from exc
     archive = value.get("archive_info") if type(value) is dict else None

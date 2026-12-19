@@ -44,6 +44,7 @@ from tools.four_role_acceptance_support.base import (
     run_process,
     subprocess_env,
 )
+from tools.release_foundation.bundle_io import decode_strict_json
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
 from tools.release_foundation.repository import verify_exact_pinned_worktree
@@ -312,20 +313,8 @@ def safe_manifest_source_root(value: PurePosixPath) -> PurePosixPath:
 
 
 def decode_json_object(value: bytes) -> dict[str, object]:
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, item in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = item
-        return result
-
     try:
-        decoded = json.loads(
-            value.decode("utf-8"),
-            object_pairs_hook=unique_object,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
+        decoded = decode_strict_json(value)
     except (UnicodeError, ValueError, json.JSONDecodeError) as exc:
         raise FourRoleAcceptanceError("A pinned plugin manifest is invalid.") from exc
     return required_mapping(decoded, "pinned plugin manifest")

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Final
 
 from tools.four_role_acceptance_support.http_transport import request_local_http
+from tools.release_foundation.bundle_io import decode_strict_json
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
 from tools.release_foundation.source_coordinates import CORE_STEWARD_DIRECTORIES
@@ -370,20 +371,8 @@ def http_json(
     except ReleaseValidationError as exc:
         raise FourRoleAcceptanceError("A required local HTTP request failed.") from exc
 
-    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-        result: dict[str, object] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
     try:
-        decoded = json.loads(
-            response.body.decode("utf-8"),
-            object_pairs_hook=unique_object,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("constant")),
-        )
+        decoded = decode_strict_json(response.body)
     except (UnicodeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
         raise FourRoleAcceptanceError("A local HTTP response was not valid JSON.") from exc
     return HttpResult(status=response.status, body=decoded, headers=response.headers)
