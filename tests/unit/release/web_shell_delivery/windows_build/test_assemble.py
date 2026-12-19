@@ -53,6 +53,7 @@ class AssemblyInputTests(unittest.TestCase):
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
         cases = (
             [("../outside", b"data")],
+            [("missing/parent", b"data")],
             [("File", b"one"), ("file", b"two")],
             [("file", b"one"), ("file/", b"")],
             [(link, b"target")],
@@ -71,7 +72,9 @@ class AssemblyInputTests(unittest.TestCase):
                 self.assert_rejected_before_decompression(path, digest)
 
     def test_unproven_runtime_is_rejected_before_native_writes_or_execution(self):
-        prepared, prepared_sha = self.archive("runtime.zip", [("runtime/python.exe", b"MZ")])
+        prepared, prepared_sha = self.archive(
+            "runtime.zip", [("runtime/", b""), ("runtime/python.exe", b"MZ")]
+        )
         release, release_sha = self.archive(
             "release.zip", [(name, b"unproven") for name in RELEASE_FILES.values()]
         )

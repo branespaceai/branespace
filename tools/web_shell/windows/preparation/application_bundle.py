@@ -7,22 +7,18 @@ release. The caller selects the prepared runtime and authenticated release diges
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
-import re
 from pathlib import Path
 
 from branespace.app.runtime.desktop.application import APP_SCHEMA, RELEASE_FILES
 from branespace.app.runtime.desktop.files import json_bytes, write_bytes
 from branespace.app.runtime.web_shell.installed_core import (
-    capture_release_file,
     sha256,
     strict_canonical_object,
     validate_desktop_runtime_binding,
 )
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
-from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.chocolatey import verifier
 from tools.web_shell.windows.delivery.render import render_updater
@@ -89,13 +85,6 @@ def validate_prepared_contents(
             or desktop["desktop_icon_sha256"]
             != hashlib.sha256(contents["desktop/branespace.png"]).hexdigest()
             or json.loads(contents["desktop/preparation.json"]) != desktop
-            or any(
-                name in {"desktop.json", "distribution.json", "application-assembly.json"}
-                or name == "desktop/update.ps1"
-                or name == "release"
-                or name.startswith("release/")
-                for name in contents
-            )
         ):
             raise ValueError
         machine = python_input.python_target(architecture).machine
@@ -122,16 +111,11 @@ def validate_prepared_contents(
         raise ReleaseValidationError("Prepared Windows application inputs differ") from None
 
 
-def capture_release_inputs(release: Path, expected_digest: str) -> dict[str, bytes]:
-    if re.fullmatch(r"sha256:[0-9a-f]{64}", expected_digest) is None:
-        raise ReleaseValidationError("An explicit compatibility SHA-256 is required")
-    inputs = {
-        name: capture_release_file(release / name, role="Windows application release")
-        for name in RELEASE_FILES.values()
-    }
-    if inputs["shell-compatibility.json"].sha256 != expected_digest:
+def validate_release_inputs(release: dict[str, bytes | None], expected_digest: str) -> None:
+    if set(release) != set(RELEASE_FILES.values()) or not all(release.values()):
+        raise ReleaseValidationError("Assembly requires the complete closed release inventory")
+    if sha256(release["shell-compatibility.json"]) != expected_digest:
         raise ReleaseValidationError("Release input differs from the selected compatibility digest")
-    return {name: captured.contents for name, captured in inputs.items()}
 
 
 def validate_prepared_release(
@@ -216,40 +200,36 @@ def verify_application(application: Path, workspace: Path, label: str) -> None:
 
 def assemble_application(
     *,
-    prepared: Path,
-    release: Path,
+    prepared: dict[str, bytes | None],
+    release: dict[str, bytes],
     expected_digest: str,
     workspace: Path,
     output: Path,
-    distribution: dict | None = None,
+    distribution: dict,
     nuget_package: Path | None = None,
     architecture: str = "x86_64",
 ) -> dict:
     python_runtime.require_native_target(architecture)
-    _fresh_paths(workspace, output, (prepared, release))
+    _fresh_paths(workspace, output, ())
     manager_inputs = {}
-    if distribution is not None and distribution.get("installation_owner") == "chocolatey":
+    if distribution.get("installation_owner") == "chocolatey":
         if architecture != "x86_64" or nuget_package is None:
             raise ReleaseValidationError("Chocolatey assembly requires the fixed NuGet package")
         manager_inputs = verifier.capture(nuget_package)
     elif nuget_package is not None:
         raise ReleaseValidationError("NuGet belongs only to Chocolatey application assembly")
-    contents = tree.read_tree(prepared)
-    release_inputs = capture_release_inputs(release, expected_digest)
-    validate_prepared_release(contents, release_inputs, architecture=architecture)
-    contents.update(manager_inputs)
-    contents.update({"release/" + name: raw for name, raw in release_inputs.items()})
+    validate_release_inputs(release, expected_digest)
+    validate_prepared_release(prepared, release, architecture=architecture)
+    contents = prepared | manager_inputs
+    contents.update({"release/" + name: raw for name, raw in release.items()})
     contents["desktop.json"] = json_bytes(
         {"schema": APP_SCHEMA, "compatibility_sha256": expected_digest}
     )
-    tree.tree_paths(contents)
     with tree.build_workspace(workspace):
         application = workspace / "application"
         tree.write_tree(application, contents)
-        if distribution is not None:
-            write_distribution(application, distribution)
-            updater = render_updater(application).encode()
-            write_bytes(application / "desktop/update.ps1", updater)
+        write_distribution(application, distribution)
+        write_bytes(application / "desktop/update.ps1", render_updater(application).encode())
         before = tree.inventory(tree.read_tree(application))
         verify_application(application, workspace, "assembled-release")
         application.rename(output)  # Existing outputs are never replaced on Windows.
@@ -263,43 +243,7 @@ def assemble_application(
             "compatibility_sha256": expected_digest,
             "relocation_verified": True,
             "instance_created": False,
-            "update_configuration_prepared": distribution is not None,
+            "update_configuration_prepared": True,
         }
         write_bytes(output / "application-assembly.json", json_bytes(report))
         return report
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--architecture", choices=("x86_64", "arm64"), default="x86_64")
-    for name in ("prepared", "release", "workspace", "output"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--expected-compatibility-sha256", required=True)
-    parser.add_argument("--distribution", type=Path)
-    parser.add_argument("--nuget-package", type=Path)
-    args = parser.parse_args()
-    try:
-        distribution = None
-        if args.distribution is not None:
-            raw = read_regular_input(args.distribution, label="Windows update configuration")
-            if len(raw) > 8192:
-                raise ReleaseValidationError("Update configuration exceeds its bound")
-            distribution = json.loads(raw)
-        report = assemble_application(
-            prepared=args.prepared,
-            release=args.release,
-            expected_digest=args.expected_compatibility_sha256,
-            workspace=args.workspace,
-            output=args.output,
-            distribution=distribution,
-            nuget_package=args.nuget_package,
-            architecture=args.architecture,
-        )
-    except (OSError, RuntimeError, ValueError) as error:
-        parser.exit(1, f"Windows application assembly failed: {error}\n")
-    print(json.dumps(report, sort_keys=True))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

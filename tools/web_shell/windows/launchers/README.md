@@ -524,7 +524,7 @@ runtime, both launchers, shared desktop entry and all starter-plugin bytes again
 the exact release input record. Unexpected files and existing release inputs are
 refused. Only then does the bundled Core verify the complete application, before
 and after relocation. Verification must leave the unused instance path absent.
-An optional explicit distribution record prepares the existing updater.
+The assembly pipeline requires the selected distribution record to prepare the updater.
 
 The 2026-10-23 native rehearsal used Core and Shell source
 `2b9b35b046e47dea80046e7e5d3892374d0d7bda`, the prepared Windows Server runtime,

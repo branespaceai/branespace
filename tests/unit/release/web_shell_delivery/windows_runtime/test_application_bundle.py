@@ -177,17 +177,18 @@ class ApplicationAssemblyTests(unittest.TestCase):
                     contents, {**release, name: release[name] + b" "}
                 )
 
-    def test_capture_requires_the_explicit_compatibility_digest(self):
+    def test_release_requires_all_five_files_and_the_selected_digest(self):
         _, release = prepared_fixture()
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw).resolve()
-            for name, content in release.items():
-                (root / name).write_bytes(content)
-            digest = sha256(release["shell-compatibility.json"])
-            self.assertEqual(assembly.capture_release_inputs(root, digest), release)
+        digest = sha256(release["shell-compatibility.json"])
+        assembly.validate_release_inputs(release, digest)
+        for files, pin in (
+            (release, "sha256:" + "0" * 64),
+            (release | {"extra": b"x"}, digest),
+            (release | {"core.whl": b""}, digest),
+            (release | {"shell.tar.gz": None}, digest),
+        ):
             with self.assertRaises(ReleaseValidationError):
-                assembly.capture_release_inputs(root, "sha256:" + "0" * 64)
-            self.assertEqual({path.name: path.read_bytes() for path in root.iterdir()}, release)
+                assembly.validate_release_inputs(files, pin)
 
     def test_build_verifier_checks_bundle_and_release_without_desktop_identity(self):
         from branespace.app.runtime.desktop import application, selection

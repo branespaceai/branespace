@@ -13,7 +13,6 @@ import sys
 import zipfile
 from pathlib import Path
 
-from branespace.app.runtime.desktop.application import RELEASE_FILES
 from branespace.app.runtime.web_shell.runtime_support import current_host
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.windows.delivery.payload import prepare_payload
@@ -59,7 +58,8 @@ def capture_archive(path: Path, expected_sha256: str) -> dict[str, bytes | None]
                 ):
                     raise ReleaseValidationError("Assembly archive contains an invalid entry")
                 names[name] = None if directory else b""
-            tree.tree_paths(names)
+            if tree.tree_paths(names) - names.keys():
+                raise ReleaseValidationError("Assembly archive omits a parent directory")
             return {
                 entry.filename[:-1] if entry.is_dir() else entry.filename: (
                     None if entry.is_dir() else archive.read(entry)
@@ -103,13 +103,7 @@ def prepare(
         raise ReleaseValidationError("Native ARM64 assembly requires its own observed target")
     prepared = capture_archive(prepared_archive, prepared_sha256)
     release = capture_archive(release_archive, release_sha256)
-    if set(release) != set(RELEASE_FILES.values()) or any(v is None for v in release.values()):
-        raise ReleaseValidationError("Assembly requires the complete closed release inventory")
-    if (
-        "sha256:" + hashlib.sha256(release["shell-compatibility.json"]).hexdigest()
-        != compatibility_sha256
-    ):
-        raise ReleaseValidationError("Assembly release differs from its selected compatibility")
+    application_bundle.validate_release_inputs(release, compatibility_sha256)
     application_bundle.validate_prepared_release(prepared, release, architecture=architecture)
     sources, source_record = capture_inputs(
         source_archive,
@@ -162,18 +156,16 @@ def prepare(
         "signer_sha256": [selection["signer_sha256"]],
     }
     tree.write_tree(output, {})
-    for name, contents in (("prepared", prepared), ("release", release)):
-        tree.write_tree(output / name, contents)
     native_files = {"BranespaceInstaller.exe": sources["native/BranespaceInstaller.exe"]}
     nuget_package = None
     if installation_owner == "chocolatey":
         native_files[NUGET_INPUT] = sources[NUGET_INPUT]
         nuget_package = output / "native" / NUGET_INPUT
     tree.write_tree(output / "native", native_files)
-    del prepared, release, sources
+    del sources
     assembly = application_bundle.assemble_application(
-        prepared=output / "prepared",
-        release=output / "release",
+        prepared=prepared,
+        release=release,
         expected_digest=compatibility_sha256,
         workspace=output / "assembly-check",
         output=output / "application",
@@ -181,6 +173,7 @@ def prepare(
         nuget_package=nuget_package,
         architecture=architecture,
     )
+    del prepared, release
     print("ASSEMBLED_APPLICATION_AND_RELOCATION_VERIFIED", flush=True)
     payload = prepare_payload(
         application=output / "application",

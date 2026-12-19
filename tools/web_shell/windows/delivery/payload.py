@@ -34,18 +34,12 @@ def validate_application(
     contents: dict[str, bytes | None], expected_digest: str, *, architecture: str = "x86_64"
 ) -> str:
     """Bind the captured runtime and complete release to the caller's selection."""
-    if re.fullmatch(r"sha256:[0-9a-f]{64}", expected_digest) is None:
-        raise ReleaseValidationError("An explicit compatibility SHA-256 is required")
     try:
         release = {name: contents["release/" + name] for name in RELEASE_FILES.values()}
         desktop = json.loads(contents["desktop.json"])
         if desktop != {"schema": APP_SCHEMA, "compatibility_sha256": expected_digest}:
             raise ValueError
-        if (
-            "sha256:" + hashlib.sha256(release["shell-compatibility.json"]).hexdigest()
-            != expected_digest
-        ):
-            raise ValueError
+        application_bundle.validate_release_inputs(release, expected_digest)
         assembled = {
             "desktop.json",
             "application-assembly.json",
