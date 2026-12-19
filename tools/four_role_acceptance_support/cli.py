@@ -80,6 +80,10 @@ def _ollama_acceptance_connection_settings(base_url: str) -> dict[str, object]:
     return {"base_url": base_url, "temperature": 0.0}
 
 
+def _home_and_source_args(config: AcceptanceConfig) -> list[str]:
+    return ["--home", str(config.home), *source_root_args(config)]
+
+
 def initialize_live_home(
     config: AcceptanceConfig,
     *,
@@ -104,14 +108,7 @@ def initialize_live_home(
         run_cli(
             config,
             f"install {plugin_id}",
-            [
-                "plugins",
-                "install",
-                plugin_id,
-                "--home",
-                str(config.home),
-                *source_root_args(config),
-            ],
+            ["plugins", "install", plugin_id, *_home_and_source_args(config)],
         )
         run_cli(
             config,
@@ -121,14 +118,7 @@ def initialize_live_home(
         activation = run_cli(
             config,
             f"activate {plugin_id}",
-            [
-                "plugins",
-                "activate",
-                plugin_id,
-                "--home",
-                str(config.home),
-                *source_root_args(config),
-            ],
+            ["plugins", "activate", plugin_id, *_home_and_source_args(config)],
         )
         assert_activation_matches_lock(activation.stdout, expected=expected[plugin_id])
 
@@ -138,9 +128,7 @@ def initialize_live_home(
         [
             "connections",
             "onboard",
-            "--home",
-            str(config.home),
-            *source_root_args(config),
+            *_home_and_source_args(config),
             "--connection-type-id",
             OLLAMA_CONNECTION_TYPE_ID,
             "--display-name",
@@ -187,9 +175,7 @@ def grant_model_inference(config: AcceptanceConfig, *, caller_plugin_id: str) ->
             "model-inference",
             "authority",
             "grant",
-            "--home",
-            str(config.home),
-            *source_root_args(config),
+            *_home_and_source_args(config),
             "--caller-plugin-id",
             caller_plugin_id,
             "--provider-id",
@@ -208,9 +194,7 @@ def grant_model_embedding(config: AcceptanceConfig, *, model_id: str) -> None:
             "model-embedding",
             "authority",
             "grant",
-            "--home",
-            str(config.home),
-            *source_root_args(config),
+            *_home_and_source_args(config),
             "--caller-plugin-id",
             config.memory_plugin_id,
             "--provider-id",
@@ -249,9 +233,7 @@ def replace_memory_settings(
             "plugin-settings",
             "replace",
             config.memory_plugin_id,
-            "--home",
-            str(config.home),
-            *source_root_args(config),
+            *_home_and_source_args(config),
             "--settings-json-stdin",
             *revision_args,
         ],
@@ -275,9 +257,7 @@ def sequential_cli_command(config: AcceptanceConfig) -> list[str]:
         "branespace",
         "agent-runs",
         "sequential-invoke",
-        "--home",
-        str(config.home),
-        *source_root_args(config),
+        *_home_and_source_args(config),
         "--agent-provider-id",
         AGENT_PROVIDER_ID,
         "--model-provider-id",
@@ -476,46 +456,35 @@ def _settle_failed_pty_process(*, pid: int, master: int) -> None:
         raise FourRoleAcceptanceError(_PTY_CUSTODY_ERROR) from None
 
 
-def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
+def _owned_pty_leader(pid: int) -> _PtyLeaderState:
     state = _observe_pty_leader(pid, allow_reap=False)
     if state.ownership_lost or state.reaped:
-        raise RuntimeError("PTY leader ownership was lost")
+        raise RuntimeError("PTY leader ownership was lost") from None
+    return state
 
-    custody_lost = state.degraded
-    initially_terminal = state.terminal
-    graceful_opportunity = state.terminal
-    if not state.terminal and not state.degraded:
+
+def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
+    state = _owned_pty_leader(pid)
+    interrupted = False
+    # Try the leader alone only if the group signal failed and custody still holds.
+    for send in (os.killpg, os.kill):
+        if state.terminal or state.degraded:
+            break
         try:
-            os.killpg(pid, signal.SIGINT)
+            send(pid, signal.SIGINT)
         except OSError:
-            state = _observe_pty_leader(pid, allow_reap=False)
-            if state.ownership_lost or state.reaped:
-                raise RuntimeError("PTY leader ownership was lost") from None
-            custody_lost = custody_lost or state.degraded
-            if state.terminal:
-                graceful_opportunity = True
-            elif not state.degraded:
-                try:
-                    os.kill(pid, signal.SIGINT)
-                except OSError:
-                    state = _observe_pty_leader(pid, allow_reap=False)
-                    if state.ownership_lost or state.reaped:
-                        raise RuntimeError("PTY leader ownership was lost") from None
-                    custody_lost = custody_lost or state.degraded
-                    graceful_opportunity = state.terminal
-                else:
-                    graceful_opportunity = True
+            state = _owned_pty_leader(pid)
         else:
-            graceful_opportunity = True
+            interrupted = True
+            break
 
-    if graceful_opportunity and not state.terminal and not state.degraded:
+    custody_lost = state.degraded or not (state.terminal or interrupted)
+    if interrupted:
         grace_deadline = time.monotonic() + _PTY_INTERRUPT_GRACE_SECONDS
         while not state.terminal:
             if not _discard_pty_output_once(master):
                 custody_lost = True
-            state = _observe_pty_leader(pid, allow_reap=False)
-            if state.ownership_lost or state.reaped:
-                raise RuntimeError("PTY leader ownership was lost")
+            state = _owned_pty_leader(pid)
             custody_lost = custody_lost or state.degraded
             if state.terminal or state.degraded:
                 break
@@ -523,35 +492,22 @@ def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
                 break
             time.sleep(_PTY_CLEANUP_POLL_SECONDS)
 
-    if not initially_terminal and not graceful_opportunity:
-        custody_lost = True
-
     hard_fence_succeeded = False
-    hard_fence_absent = False
-    terminal_darwin_permission = False
+    require_strict_absence = False
     exact_pid_kill_needed = False
     hard_deadline = time.monotonic() + _PTY_HARD_REAP_SECONDS
     if state.ownership_lost or state.reaped:
         raise RuntimeError("PTY leader ownership was lost")
     try:
         os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        state = _observe_pty_leader(pid, allow_reap=False)
-        if state.ownership_lost or state.reaped:
-            raise RuntimeError("PTY leader ownership was lost") from None
-        custody_lost = custody_lost or state.degraded
-        if state.terminal and not state.degraded:
-            hard_fence_absent = True
-        else:
-            custody_lost = True
-            exact_pid_kill_needed = not state.terminal
-    except PermissionError:
-        state = _observe_pty_leader(pid, allow_reap=False)
-        if state.ownership_lost or state.reaped:
-            raise RuntimeError("PTY leader ownership was lost") from None
-        custody_lost = custody_lost or state.degraded
-        if state.terminal and not state.degraded and sys.platform == "darwin":
-            terminal_darwin_permission = True
+    except (ProcessLookupError, PermissionError) as exc:
+        state = _owned_pty_leader(pid)
+        if (
+            state.terminal
+            and not state.degraded
+            and (isinstance(exc, ProcessLookupError) or sys.platform == "darwin")
+        ):
+            require_strict_absence = True
         else:
             custody_lost = True
             exact_pid_kill_needed = not state.terminal
@@ -579,21 +535,15 @@ def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
             break
         time.sleep(_PTY_CLEANUP_POLL_SECONDS)
 
-    if state.terminal and not state.reaped:
+    reaped = state.reaped
+    if state.terminal and not reaped:
         try:
             _reap_pty_leader_exact(pid)
+            reaped = True
         except BaseException:
             custody_lost = True
-        else:
-            state = _PtyLeaderState(
-                terminal=True,
-                reaped=True,
-                degraded=state.degraded,
-                ownership_lost=False,
-                exit_code=state.exit_code,
-            )
 
-    if state.reaped and hard_fence_succeeded:
+    if reaped and hard_fence_succeeded:
         try:
             while _pty_group_may_remain_after_hard_fence(pid):
                 if time.monotonic() >= hard_deadline:
@@ -602,7 +552,7 @@ def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
                 time.sleep(_PTY_CLEANUP_POLL_SECONDS)
         except OSError:
             custody_lost = True
-    elif state.reaped and (hard_fence_absent or terminal_darwin_permission):
+    elif reaped and require_strict_absence:
         while not _pty_group_is_strictly_absent(pid):
             if time.monotonic() >= hard_deadline:
                 custody_lost = True
@@ -616,7 +566,6 @@ def _settle_failed_pty_process_exact(*, pid: int, master: int) -> None:
 
 
 def _observe_pty_leader(pid: int, *, allow_reap: bool) -> _PtyLeaderState:
-    waitid_degraded = False
     while True:
         try:
             result = os.waitid(
@@ -627,14 +576,10 @@ def _observe_pty_leader(pid: int, *, allow_reap: bool) -> _PtyLeaderState:
         except InterruptedError:
             continue
         except AttributeError:
-            waitid_degraded = True
             break
-        except ChildProcessError:
-            return _PtyLeaderState(False, False, False, True)
         except OSError as exc:
-            if exc.errno == errno.ECHILD:
+            if isinstance(exc, ChildProcessError) or exc.errno == errno.ECHILD:
                 return _PtyLeaderState(False, False, False, True)
-            waitid_degraded = True
             break
         if result is None:
             return _PtyLeaderState(False, False, False, False)
@@ -643,20 +588,18 @@ def _observe_pty_leader(pid: int, *, allow_reap: bool) -> _PtyLeaderState:
         exit_code = result.si_status if result.si_code == getattr(os, "CLD_EXITED", 1) else None
         return _PtyLeaderState(True, False, False, False, exit_code)
 
+    # Every fallback from waitid is degraded, even if waitpid reaps the exact PID.
     if not allow_reap:
-        return _PtyLeaderState(False, False, waitid_degraded, False)
+        return _PtyLeaderState(False, False, True, False)
 
     while True:
         try:
             waited, status = os.waitpid(pid, os.WNOHANG)
         except InterruptedError:
             continue
-        except ChildProcessError:
-            return _PtyLeaderState(False, False, waitid_degraded, True)
         except OSError as exc:
-            if exc.errno == errno.ECHILD:
-                return _PtyLeaderState(False, False, waitid_degraded, True)
-            return _PtyLeaderState(False, False, True, False)
+            lost = isinstance(exc, ChildProcessError) or exc.errno == errno.ECHILD
+            return _PtyLeaderState(False, False, True, lost)
         if waited == 0:
             return _PtyLeaderState(False, False, True, False)
         if waited == pid:
@@ -899,9 +842,7 @@ def start_revectorization(
             "memory",
             "revectorize",
             "start",
-            "--home",
-            str(config.home),
-            *source_root_args(config),
+            *_home_and_source_args(config),
             "--memory-provider-id",
             MEMORY_REVECTORIZE_PROVIDER_ID,
             "--memory-scope-id",
