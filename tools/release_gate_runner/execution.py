@@ -46,18 +46,9 @@ class DiagnosticDirectory:
     descriptor: int
 
     def require_current(self) -> None:
-        try:
-            named = self.root.lstat()
-            opened = os.fstat(self.descriptor)
-        except OSError as exc:
-            raise ReleaseValidationError("release diagnostic directory changed") from exc
-        if (
-            (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
-            or not stat.S_ISDIR(named.st_mode)
-            or named.st_uid != os.getuid()
-            or stat.S_IMODE(named.st_mode) != 0o700
-        ):
-            raise ReleaseValidationError("release diagnostic directory changed")
+        require_private_directory_current(
+            self.root, self.descriptor, label="release diagnostic directory"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,16 +81,13 @@ def private_gate_home() -> Path:
         _remove_private_home(root)
 
 
-@contextmanager
-def private_diagnostic_directory(path: Path) -> Iterator[DiagnosticDirectory]:
-    """Open one canonical current-user 0700 diagnostic directory by descriptor."""
-
+def open_private_directory(path: Path, *, label: str) -> tuple[Path, int]:
     expanded = path.expanduser()
     try:
         before = expanded.lstat()
         resolved = expanded.resolve(strict=True)
     except OSError as exc:
-        raise ReleaseValidationError("release diagnostic directory is unavailable") from exc
+        raise ReleaseValidationError(f"{label} is unavailable") from exc
     if (
         stat.S_ISLNK(before.st_mode)
         or not stat.S_ISDIR(before.st_mode)
@@ -107,7 +95,7 @@ def private_diagnostic_directory(path: Path) -> Iterator[DiagnosticDirectory]:
         or before.st_uid != os.getuid()
         or stat.S_IMODE(before.st_mode) != 0o700
     ):
-        raise ReleaseValidationError("release diagnostic directory must be canonical and private")
+        raise ReleaseValidationError(f"{label} must be canonical and private")
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = -1
@@ -117,7 +105,7 @@ def private_diagnostic_directory(path: Path) -> Iterator[DiagnosticDirectory]:
     except OSError as exc:
         if descriptor >= 0:
             os.close(descriptor)
-        raise ReleaseValidationError("release diagnostic directory is unavailable") from exc
+        raise ReleaseValidationError(f"{label} is unavailable") from exc
     if (
         (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
         or not stat.S_ISDIR(after.st_mode)
@@ -125,7 +113,30 @@ def private_diagnostic_directory(path: Path) -> Iterator[DiagnosticDirectory]:
         or stat.S_IMODE(after.st_mode) != 0o700
     ):
         os.close(descriptor)
-        raise ReleaseValidationError("release diagnostic directory changed while opening")
+        raise ReleaseValidationError(f"{label} changed while opening")
+    return resolved, descriptor
+
+
+def require_private_directory_current(root: Path, directory_descriptor: int, *, label: str) -> None:
+    try:
+        named = root.lstat()
+        opened = os.fstat(directory_descriptor)
+    except OSError as exc:
+        raise ReleaseValidationError(f"{label} changed") from exc
+    if (
+        (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
+        or not stat.S_ISDIR(named.st_mode)
+        or named.st_uid != os.getuid()
+        or stat.S_IMODE(named.st_mode) != 0o700
+    ):
+        raise ReleaseValidationError(f"{label} changed")
+
+
+@contextmanager
+def private_diagnostic_directory(path: Path) -> Iterator[DiagnosticDirectory]:
+    """Open one canonical current-user 0700 diagnostic directory by descriptor."""
+
+    resolved, descriptor = open_private_directory(path, label="release diagnostic directory")
     diagnostics = DiagnosticDirectory(resolved, descriptor)
     try:
         yield diagnostics

@@ -23,6 +23,10 @@ from tools.release_gate_runner.coordinates import (
     digest,
     required_string,
 )
+from tools.release_gate_runner.execution import (
+    open_private_directory,
+    require_private_directory_current,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     WebShellAcceptanceError,
 )
@@ -48,54 +52,13 @@ class _NamedRecord:
 
 
 def open_private_evidence_directory(path: Path) -> tuple[Path, int]:
-    expanded = path.expanduser()
-    try:
-        before = expanded.lstat()
-        resolved = expanded.resolve(strict=True)
-    except OSError as exc:
-        raise ReleaseValidationError("acceptance evidence directory is unavailable") from exc
-    if (
-        stat.S_ISLNK(before.st_mode)
-        or not stat.S_ISDIR(before.st_mode)
-        or resolved != expanded.absolute()
-        or before.st_uid != os.getuid()
-        or stat.S_IMODE(before.st_mode) != 0o700
-    ):
-        raise ReleaseValidationError("acceptance evidence directory must be canonical and private")
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = -1
-    try:
-        descriptor = os.open(resolved, flags)
-        after = os.fstat(descriptor)
-    except OSError as exc:
-        if descriptor >= 0:
-            os.close(descriptor)
-        raise ReleaseValidationError("acceptance evidence directory is unavailable") from exc
-    if (
-        (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
-        or not stat.S_ISDIR(after.st_mode)
-        or after.st_uid != os.getuid()
-        or stat.S_IMODE(after.st_mode) != 0o700
-    ):
-        os.close(descriptor)
-        raise ReleaseValidationError("acceptance evidence directory changed while opening")
-    return resolved, descriptor
+    return open_private_directory(path, label="acceptance evidence directory")
 
 
 def require_directory_current(root: Path, directory_descriptor: int) -> None:
-    try:
-        named = root.lstat()
-        opened = os.fstat(directory_descriptor)
-    except OSError as exc:
-        raise ReleaseValidationError("acceptance evidence directory changed") from exc
-    if (
-        (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
-        or not stat.S_ISDIR(named.st_mode)
-        or named.st_uid != os.getuid()
-        or stat.S_IMODE(named.st_mode) != 0o700
-    ):
-        raise ReleaseValidationError("acceptance evidence directory changed")
+    require_private_directory_current(
+        root, directory_descriptor, label="acceptance evidence directory"
+    )
 
 
 def load_final_inventory(
@@ -160,35 +123,23 @@ def recover_existing_record(
     pending_present = pending_name in names
     if not target_present and not pending_present:
         return None
-    target: _NamedRecord | None = None
-    pending: _NamedRecord | None = None
-    if target_present:
-        target = _read_named_record(
-            directory_descriptor,
-            target_name,
-            allowed_links=frozenset({1, 2}),
-        )
-        _validate_owned_contents(
-            target.contents,
+
+    def read_validated(name: str) -> _NamedRecord:
+        record = _read_named_record(directory_descriptor, name, allowed_links=frozenset({1, 2}))
+        validate_direct_contents(
+            record.contents,
             gate_id=gate_id,
             lock=lock,
             procedures=procedures,
             final_inventory=final_inventory,
         )
+        return record
+
+    target = read_validated(target_name) if target_present else None
+    pending = None
     if pending_present:
         try:
-            pending = _read_named_record(
-                directory_descriptor,
-                pending_name,
-                allowed_links=frozenset({1, 2}),
-            )
-            _validate_owned_contents(
-                pending.contents,
-                gate_id=gate_id,
-                lock=lock,
-                procedures=procedures,
-                final_inventory=final_inventory,
-            )
+            pending = read_validated(pending_name)
         except ReleaseValidationError:
             if target_present:
                 raise
@@ -216,7 +167,7 @@ def recover_existing_record(
                 raise
         else:
             _require_named_record(directory_descriptor, target_name, target, expected_links=1)
-        _validate_owned_contents(
+        validate_direct_contents(
             target.contents,
             gate_id=gate_id,
             lock=lock,
@@ -359,6 +310,16 @@ def _publish_pending(
 ) -> Path:
     """Promote one pending record, preserving a pre-existing one on failure."""
 
+    def validate_linked(names: frozenset[str]) -> None:
+        require_current(names)
+        validate_direct_contents(
+            pending.contents,
+            gate_id=gate_id,
+            lock=lock,
+            procedures=procedures,
+            final_inventory=final_inventory,
+        )
+
     linked = False
     try:
         require_current(frozenset({pending.name}))
@@ -379,25 +340,11 @@ def _publish_pending(
         linked = True
         _require_named_record(directory_descriptor, target_name, pending, expected_links=2)
         os.fsync(directory_descriptor)
-        require_current(frozenset({pending.name, target_name}))
-        _validate_owned_contents(
-            pending.contents,
-            gate_id=gate_id,
-            lock=lock,
-            procedures=procedures,
-            final_inventory=final_inventory,
-        )
+        validate_linked(frozenset({pending.name, target_name}))
         _unlink_owned_name(directory_descriptor, name=pending.name, identity=pending.identity)
         os.fsync(directory_descriptor)
         _require_named_record(directory_descriptor, target_name, pending, expected_links=1)
-        require_current(frozenset({target_name}))
-        _validate_owned_contents(
-            pending.contents,
-            gate_id=gate_id,
-            lock=lock,
-            procedures=procedures,
-            final_inventory=final_inventory,
-        )
+        validate_linked(frozenset({target_name}))
         os.fsync(directory_descriptor)
         return root / target_name
     except BaseException:
@@ -435,23 +382,6 @@ def validate_record(
         raise ReleaseValidationError("direct acceptance evidence validation failed") from exc
 
 
-def validate_direct_contents(
-    contents: bytes,
-    *,
-    gate_id: str,
-    lock: Mapping[str, object],
-    procedures: Mapping[str, object],
-    final_inventory: FinalInventory | None,
-) -> None:
-    _validate_owned_contents(
-        contents,
-        gate_id=gate_id,
-        lock=lock,
-        procedures=procedures,
-        final_inventory=final_inventory,
-    )
-
-
 def inventory_audit(records: Mapping[str, bytes]) -> Mapping[str, object]:
     return {
         "gates": {
@@ -474,7 +404,7 @@ def pending_name_for(gate_id: str) -> str:
     return f".{gate_id}.pending.json"
 
 
-def _validate_owned_contents(
+def validate_direct_contents(
     contents: bytes,
     *,
     gate_id: str,
