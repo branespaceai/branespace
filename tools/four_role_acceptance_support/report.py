@@ -33,6 +33,7 @@ from tools.four_role_acceptance_support.evidence_transaction import (
     PUBLISHED_GATE_IDS as TRANSACTION_GATE_IDS,
 )
 from tools.four_role_acceptance_support.evidence_transaction import (
+    _require_directory_current,
     begin_four_role_evidence_plan,
     commit_four_role_evidence_transaction,
     promote_four_role_evidence_plan,
@@ -201,11 +202,7 @@ def publish_four_role_evidence(
         directory_descriptor = transaction.directory_descriptor
         _require_directory_current(root, directory_descriptor)
         _require_additional_currentness(require_runtime_current)
-        _require_prepared_inputs_current(
-            prepared,
-            compatibility_lock=compatibility_lock,
-            procedure_registry=procedure_registry,
-        )
+        _require_prepared_inputs_current(prepared, compatibility_lock, procedure_registry)
         for record in prepared.records:
             staged = link_pre_staged_record(
                 pre_staged,
@@ -239,29 +236,13 @@ def publish_four_role_evidence(
                 raise FourRoleAcceptanceError(
                     "Acceptance evidence publication failed closed."
                 ) from exc
-            _require_published_record(
-                directory_descriptor,
-                stage=stage,
-                record=record,
-                expected_links=2,
-            )
+            _require_published_record(directory_descriptor, stage, record)
         _require_directory_current(root, directory_descriptor)
-        _require_prepared_inputs_current(
-            prepared,
-            compatibility_lock=compatibility_lock,
-            procedure_registry=procedure_registry,
-        )
-        _validate_published_records(
-            directory_descriptor,
-            prepared=prepared,
-            stages=stages,
-            expected_links=2,
-        )
-        _require_prepared_inputs_current(
-            prepared,
-            compatibility_lock=compatibility_lock,
-            procedure_registry=procedure_registry,
-        )
+        _require_prepared_inputs_current(prepared, compatibility_lock, procedure_registry)
+        for record in prepared.records:
+            _require_published_record(directory_descriptor, stages[record.gate_id], record)
+        _validate_records(prepared)
+        _require_prepared_inputs_current(prepared, compatibility_lock, procedure_registry)
         _require_additional_currentness(require_runtime_current)
         close_pre_staged_evidence(pre_staged)
         pre_staged = None
@@ -452,7 +433,6 @@ def _load_current_procedures(
 
 def _require_prepared_inputs_current(
     prepared: PreparedEvidence,
-    *,
     compatibility_lock: Path,
     procedure_registry: Path,
 ) -> None:
@@ -541,10 +521,8 @@ def _require_stage_current(
 
 def _require_published_record(
     directory_descriptor: int,
-    *,
     stage: _StagedEvidence,
     record: GateEvidence,
-    expected_links: int,
 ) -> None:
     name = _target_name(record.gate_id)
     descriptor = -1
@@ -565,43 +543,11 @@ def _require_published_record(
         or (before.st_dev, before.st_ino) != stage.identity
         or not stat.S_ISREG(before.st_mode)
         or stat.S_IMODE(before.st_mode) != 0o600
-        or before.st_nlink != expected_links
+        or before.st_nlink != 2
         or before.st_size != len(record.contents)
         or contents != record.contents
     ):
         raise FourRoleAcceptanceError("Published acceptance evidence changed.")
-
-
-def _validate_published_records(
-    directory_descriptor: int,
-    *,
-    prepared: PreparedEvidence,
-    stages: Mapping[str, _StagedEvidence],
-    expected_links: int,
-) -> None:
-    for record in prepared.records:
-        _require_published_record(
-            directory_descriptor,
-            stage=stages[record.gate_id],
-            record=record,
-            expected_links=expected_links,
-        )
-    _validate_records(prepared)
-
-
-def _require_directory_current(root: Path, directory_descriptor: int) -> None:
-    try:
-        named = root.lstat()
-        opened = os.fstat(directory_descriptor)
-    except OSError as exc:
-        raise FourRoleAcceptanceError("Acceptance evidence directory changed.") from exc
-    if (
-        (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
-        or not stat.S_ISDIR(named.st_mode)
-        or named.st_uid != os.getuid()
-        or stat.S_IMODE(named.st_mode) != 0o700
-    ):
-        raise FourRoleAcceptanceError("Acceptance evidence directory changed.")
 
 
 def _target_name(gate_id: str) -> str:

@@ -164,13 +164,7 @@ def promote_four_role_evidence_plan(
     _require_marker_current(transaction)
     entries: list[EvidenceTransactionEntry] = []
     for entry in transaction.entries:
-        status = _inspect_name(
-            descriptor,
-            entry.stage_name,
-            expected_size=entry.size,
-            expected_sha256=entry.sha256,
-            expected_identity=entry.identity,
-        )
+        status = _inspect_name(descriptor, entry.stage_name, entry)
         if status.st_nlink != 1:
             raise EvidenceTransactionError("Evidence transaction stage ownership is invalid.")
         entries.append(
@@ -222,12 +216,7 @@ def commit_four_role_evidence_transaction(transaction: EvidenceTransaction) -> N
         _require_directory_current(transaction.root, descriptor)
         _require_marker_current(transaction)
         for entry in transaction.entries:
-            stage, target = _inspect_publishing_entry(
-                descriptor,
-                entry,
-                require_stage=True,
-                require_target=True,
-            )
+            stage, target = _inspect_publishing_entry(descriptor, entry, require_both=True)
             if stage is None or target is None or stage.st_nlink != 2 or target.st_nlink != 2:
                 raise EvidenceTransactionError(
                     "Published evidence transaction ownership is invalid."
@@ -235,28 +224,17 @@ def commit_four_role_evidence_transaction(transaction: EvidenceTransaction) -> N
         os.fsync(descriptor)
         for entry in transaction.entries:
             assert entry.identity is not None
-            _unlink_exact_owned_name(
-                descriptor,
-                entry.stage_name,
-                expected_identity=entry.identity,
-                expected_size=entry.size,
-                expected_sha256=entry.sha256,
-            )
+            _unlink_exact_owned_name(descriptor, entry.stage_name, entry)
         for entry in transaction.entries:
-            target = _inspect_name(
-                descriptor,
-                entry.target_name,
-                expected_size=entry.size,
-                expected_sha256=entry.sha256,
-                expected_identity=entry.identity,
-            )
+            target = _inspect_name(descriptor, entry.target_name, entry)
             if target.st_nlink != 1:
                 raise EvidenceTransactionError(
                     "Committed evidence transaction ownership is invalid."
                 )
         os.fsync(descriptor)
         _require_directory_current(transaction.root, descriptor)
-        _unlink_exact_marker(transaction)
+        _require_marker_current(transaction)
+        os.unlink(MARKER_NAME, dir_fd=transaction.directory_descriptor)
         os.fsync(descriptor)
         _require_marker_free(descriptor, transaction.transaction_id)
     except BaseException:
@@ -313,22 +291,16 @@ def _recover_locked(
     if state == "plan":
         if any(_optional_lstat(descriptor, entry.target_name) is not None for entry in entries):
             raise EvidenceTransactionError("Planned evidence transaction has a public target.")
-        stages: list[tuple[EvidenceTransactionEntry, tuple[int, int]]] = []
+        stages: list[EvidenceTransactionEntry] = []
         for entry in entries:
             status = _optional_lstat(descriptor, entry.stage_name)
             if status is None:
                 continue
-            inspected = _inspect_name(
-                descriptor,
-                entry.stage_name,
-                expected_size=entry.size,
-                expected_sha256=entry.sha256,
-                expected_identity=entry.identity,
-            )
+            inspected = _inspect_name(descriptor, entry.stage_name, entry)
             if inspected.st_nlink not in {1, 2}:
                 raise EvidenceTransactionError("Planned evidence stage ownership is invalid.")
             assert entry.identity is not None
-            stages.append((entry, entry.identity))
+            stages.append(entry)
         if next_status is not None:
             next_contents = _read_owned_file(descriptor, next_name, maximum=MAX_MARKER_BYTES)[0]
             next_transaction_id, next_state, next_entries = _parse_marker(next_contents)
@@ -346,25 +318,14 @@ def _recover_locked(
                 expected_identity=(next_status.st_dev, next_status.st_ino),
                 expected_contents=next_contents,
             )
-        for entry, identity in stages:
-            _unlink_exact_owned_name(
-                descriptor,
-                entry.stage_name,
-                expected_identity=identity,
-                expected_size=entry.size,
-                expected_sha256=entry.sha256,
-            )
+        for entry in stages:
+            _unlink_exact_owned_name(descriptor, entry.stage_name, entry)
     else:
         if next_status is not None:
             raise EvidenceTransactionError("Publishing evidence marker has a stale transition.")
-        owned: list[tuple[str, EvidenceTransactionEntry, tuple[int, int]]] = []
+        owned: list[tuple[str, EvidenceTransactionEntry]] = []
         for entry in entries:
-            stage, target = _inspect_publishing_entry(
-                descriptor,
-                entry,
-                require_stage=False,
-                require_target=False,
-            )
+            stage, target = _inspect_publishing_entry(descriptor, entry, require_both=False)
             if stage is None and target is None:
                 raise EvidenceTransactionError("Publishing evidence ownership is incomplete.")
             present = int(stage is not None) + int(target is not None)
@@ -374,15 +335,9 @@ def _recover_locked(
                 if status.st_nlink != present:
                     raise EvidenceTransactionError("Publishing evidence link custody is invalid.")
                 assert entry.identity is not None
-                owned.append((name, entry, entry.identity))
-        for name, entry, identity in owned:
-            _unlink_exact_owned_name(
-                descriptor,
-                name,
-                expected_identity=identity,
-                expected_size=entry.size,
-                expected_sha256=entry.sha256,
-            )
+                owned.append((name, entry))
+        for name, entry in owned:
+            _unlink_exact_owned_name(descriptor, name, entry)
     if next_status is not None:
         _unlink_exact_marker_name(
             descriptor,
@@ -398,30 +353,18 @@ def _inspect_publishing_entry(
     descriptor: int,
     entry: EvidenceTransactionEntry,
     *,
-    require_stage: bool,
-    require_target: bool,
+    require_both: bool,
 ) -> tuple[os.stat_result | None, os.stat_result | None]:
     if entry.identity is None:
         raise EvidenceTransactionError("Publishing evidence marker omits inode ownership.")
     results: list[os.stat_result | None] = []
-    for name, required in (
-        (entry.stage_name, require_stage),
-        (entry.target_name, require_target),
-    ):
+    for name in (entry.stage_name, entry.target_name):
         if _optional_lstat(descriptor, name) is None:
-            if required:
+            if require_both:
                 raise EvidenceTransactionError("Publishing evidence material is missing.")
             results.append(None)
             continue
-        results.append(
-            _inspect_name(
-                descriptor,
-                name,
-                expected_size=entry.size,
-                expected_sha256=entry.sha256,
-                expected_identity=entry.identity,
-            )
-        )
+        results.append(_inspect_name(descriptor, name, entry))
     return results[0], results[1]
 
 
@@ -573,16 +516,13 @@ def _inspect_marker(
 def _inspect_name(
     descriptor: int,
     name: str,
-    *,
-    expected_size: int,
-    expected_sha256: str,
-    expected_identity: tuple[int, int] | None,
+    entry: EvidenceTransactionEntry,
 ) -> os.stat_result:
     contents, status = _read_owned_file(descriptor, name, maximum=MAX_RECORD_BYTES)
     if (
-        status.st_size != expected_size
-        or sha256(contents) != expected_sha256
-        or (expected_identity is not None and (status.st_dev, status.st_ino) != expected_identity)
+        status.st_size != entry.size
+        or sha256(contents) != entry.sha256
+        or (entry.identity is not None and (status.st_dev, status.st_ino) != entry.identity)
     ):
         raise EvidenceTransactionError("Evidence transaction material changed.")
     return status
@@ -622,34 +562,10 @@ def _read_owned_file(
 def _unlink_exact_owned_name(
     descriptor: int,
     name: str,
-    *,
-    expected_identity: tuple[int, int],
-    expected_size: int,
-    expected_sha256: str,
+    entry: EvidenceTransactionEntry,
 ) -> None:
-    _inspect_name(
-        descriptor,
-        name,
-        expected_size=expected_size,
-        expected_sha256=expected_sha256,
-        expected_identity=expected_identity,
-    )
+    _inspect_name(descriptor, name, entry)
     os.unlink(name, dir_fd=descriptor)
-
-
-def _unlink_exact_marker(transaction: EvidenceTransaction) -> None:
-    marker_bytes = _marker_bytes(
-        transaction_id=transaction.transaction_id,
-        state=transaction.state,
-        entries=transaction.entries,
-    )
-    _inspect_marker(
-        transaction.directory_descriptor,
-        MARKER_NAME,
-        expected_identity=transaction.marker_identity,
-        expected_contents=marker_bytes,
-    )
-    os.unlink(MARKER_NAME, dir_fd=transaction.directory_descriptor)
 
 
 def _unlink_exact_marker_name(
@@ -715,7 +631,7 @@ def _require_no_orphan_protocol_names(descriptor: int) -> None:
         raise EvidenceTransactionError("Evidence directory has an orphan transaction artifact.")
 
 
-def _open_private_directory(path: Path) -> tuple[Path, int]:
+def _private_directory_status(path: Path) -> tuple[Path, os.stat_result]:
     expanded = path.expanduser()
     try:
         before = expanded.lstat()
@@ -730,6 +646,11 @@ def _open_private_directory(path: Path) -> tuple[Path, int]:
         or stat.S_IMODE(before.st_mode) != 0o700
     ):
         raise EvidenceTransactionError("Acceptance evidence directory is not private.")
+    return root, before
+
+
+def _open_private_directory(path: Path) -> tuple[Path, int]:
+    root, before = _private_directory_status(path)
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:

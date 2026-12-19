@@ -14,6 +14,7 @@ from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
 from tools.four_role_acceptance_support.evidence_transaction import (
     MAX_RECORD_BYTES,
     PUBLISHED_GATE_IDS,
+    _private_directory_status,
 )
 
 
@@ -51,7 +52,7 @@ def pre_stage_four_role_evidence(
     """Write every complete stage outside the evidence directory before journaling."""
 
     normalized = _normalize_records(records)
-    evidence_root = _canonical_private_evidence_directory(evidence_directory)
+    evidence_root, _ = _private_directory_status(evidence_directory)
     parent = evidence_root.parent
     parent_descriptor = _open_directory(parent)
     directory_descriptor = -1
@@ -288,24 +289,6 @@ def _cleanup_partial_staging(staged: PreStagedEvidence) -> None:
             os.rmdir(staged.directory_name, dir_fd=staged.parent_descriptor)
     with suppress(OSError):
         os.close(staged.parent_descriptor)
-
-
-def _canonical_private_evidence_directory(path: Path) -> Path:
-    expanded = path.expanduser()
-    try:
-        before = expanded.lstat()
-        root = expanded.resolve(strict=True)
-    except OSError as exc:
-        raise FourRoleAcceptanceError("Acceptance evidence directory is unavailable.") from exc
-    if (
-        stat.S_ISLNK(before.st_mode)
-        or not stat.S_ISDIR(before.st_mode)
-        or root != expanded.absolute()
-        or before.st_uid != os.getuid()
-        or stat.S_IMODE(before.st_mode) != 0o700
-    ):
-        raise FourRoleAcceptanceError("Acceptance evidence directory is not private.")
-    return root
 
 
 def _open_directory(path: Path) -> int:
