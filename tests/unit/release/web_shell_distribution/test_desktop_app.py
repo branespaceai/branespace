@@ -180,6 +180,10 @@ class DesktopAppPackagingTests(unittest.TestCase):
         output = root / "Branespace.app"
 
         def compile_launcher(command, **kwargs):
+            if command[1] == "swiftc":
+                linked = [arg for arg in command if arg.endswith(".o")]
+                self.assertEqual(len(set(linked)), 20)
+                self.assertTrue(all(Path(obj).is_file() for obj in linked))
             self.assertIn(
                 command[:2],
                 (
@@ -243,15 +247,13 @@ class DesktopCommandLauncherTests(unittest.TestCase):
     def setUpClass(cls):
         from tests.unit.release.web_shell_delivery.posix.fixtures import (
             NativeApplicationGuardFixture,
+            link_test_cli,
         )
 
         # Reuse the complete native build so launcher tests link the same
         # package/control entries as the production CLI.
         NativeApplicationGuardFixture.setUpClass.__func__(cls)
         cls.binary = Path(cls.build.name) / "branespace"
-        native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-        cls.native = native
-        native_objects = sorted(map(str, Path(cls.build.name).glob("*.o")))
         # A disposable constructor pauses before production entry so a test can
         # replace the executable while the original native image is mapped.
         pause_source = Path(cls.build.name) / "pause.c"
@@ -260,34 +262,15 @@ class DesktopCommandLauncherTests(unittest.TestCase):
             "__attribute__((constructor)) static void pause_entry(void) { "
             'if (getenv("BRANE_TEST_PAUSE_ENTRY")) raise(SIGSTOP); }\n'
         )
-        pause_object = Path(cls.build.name) / "pause.o"
+        objects = sorted(cls.binary.parent.glob("*.o"))
+        pause_object = cls.binary.parent / "pause.o"
         subprocess.run(
             ["/usr/bin/xcrun", "clang", "-c", str(pause_source), "-o", str(pause_object)],
             capture_output=True,
             check=True,
             timeout=30,
         )
-        subprocess.run(
-            [
-                "/usr/bin/xcrun",
-                "swiftc",
-                "-swift-version",
-                "5",
-                "-lc++",
-                "-module-cache-path",
-                str(Path(cls.build.name) / "module-cache"),
-                "-import-objc-header",
-                str(native / "application_lease.h"),
-                *native_objects,
-                str(pause_object),
-                str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
-                "-o",
-                str(cls.binary),
-            ],
-            capture_output=True,
-            check=True,
-            timeout=60,
-        )
+        link_test_cli(cls.binary, [*objects, pause_object])
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

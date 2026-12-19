@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -184,6 +185,50 @@ def write_distribution(
         raise AppBuildError("Update distribution differs from the exact app inputs.") from None
 
 
+def compile_native_objects(
+    workspace: Path, environment: dict[str, str], *, timeout: int = 60
+) -> dict[Path, Path]:
+    """Build independent objects in parallel, preserving link order for both launchers."""
+    native = Path(__file__).resolve().parent.parent / "native"
+    sources = (
+        native / "application_lease.c",
+        native / "update_custody.c",
+        native / "application_guard.c",
+        native.parent / "package_linux/consumer_registry.c",
+        native.parent / "package_linux/consumer_command.c",
+        native.parent / "package_linux/owner_inspection.c",
+        native.parent / "package_linux/owner_update.c",
+        native.parent / "package_linux/transaction.c",
+        native.parent / "package_retirement/owners.c",
+        native.parent / "package_retirement/guard.c",
+        native.parent / "package_retirement/recovery_files.c",
+        native.parent / "package_retirement/macos.c",
+        native.parent / "linux/fingerprint.c",
+        native.parent / "package_linux/manager_session.cpp",
+        native.parent / "homebrew/native/files.cpp",
+        native.parent / "homebrew/native/authentication.cpp",
+        native.parent / "homebrew/native/replacement.cpp",
+        native.parent / "homebrew/native/handoff_store.cpp",
+        native.parent / "homebrew/native/handoff_ticket.cpp",
+        native.parent / "homebrew/native/handoff.cpp",
+    )
+
+    def compile_one(source: Path) -> tuple[Path, Path]:
+        output = workspace / (source.stem + ".o")
+        compiler = ["clang++", "-std=c++20"] if source.suffix == ".cpp" else ["clang"]
+        flags = ["-Wall", "-Wextra", "-Werror", "-O2"]
+        _run(
+            ["/usr/bin/xcrun", *compiler, *flags, "-c", str(source), "-o", str(output)],
+            cwd=workspace,
+            environment=environment,
+            timeout=timeout,
+        )
+        return source, output
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return dict(pool.map(compile_one, sources, buffersize=4))
+
+
 def build_app(
     *,
     runtime: Path,
@@ -256,49 +301,7 @@ def build_app(
             "SWIFT_MODULECACHE_PATH": str(workspace / "swift-cache"),
         }
         native = Path(__file__).resolve().parent.parent / "native"
-        native_objects = []
-        for implementation in (
-            native / "application_lease.c",
-            native / "update_custody.c",
-            native / "application_guard.c",
-            native.parent / "package_linux/consumer_registry.c",
-            native.parent / "package_linux/consumer_command.c",
-            native.parent / "package_linux/owner_inspection.c",
-            native.parent / "package_linux/owner_update.c",
-            native.parent / "package_linux/transaction.c",
-            native.parent / "package_retirement/owners.c",
-            native.parent / "package_retirement/guard.c",
-            native.parent / "package_retirement/recovery_files.c",
-            native.parent / "package_retirement/macos.c",
-            native.parent / "linux/fingerprint.c",
-            native.parent / "package_linux/manager_session.cpp",
-            native.parent / "homebrew/native/files.cpp",
-            native.parent / "homebrew/native/authentication.cpp",
-            native.parent / "homebrew/native/replacement.cpp",
-            native.parent / "homebrew/native/handoff_store.cpp",
-            native.parent / "homebrew/native/handoff_ticket.cpp",
-            native.parent / "homebrew/native/handoff.cpp",
-        ):
-            output_object = workspace / f"{implementation.stem}.o"
-            _run(
-                [
-                    "/usr/bin/xcrun",
-                    "clang++" if implementation.suffix == ".cpp" else "clang",
-                    *(["-std=c++20"] if implementation.suffix == ".cpp" else []),
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    "-O2",
-                    "-c",
-                    str(implementation),
-                    "-o",
-                    str(output_object),
-                ],
-                cwd=workspace,
-                environment=environment,
-                timeout=60,
-            )
-            native_objects.append(str(output_object))
+        native_objects = compile_native_objects(workspace, environment)
         for source, destination, framework in (
             ("DesktopApp.swift", executable, "AppKit"),
             # Distinct beyond case: default macOS volumes equate Branespace/branespace.
@@ -316,7 +319,7 @@ def build_app(
                     "-lc++",
                     "-import-objc-header",
                     str(native / "application_lease.h"),
-                    *native_objects,
+                    *map(str, native_objects.values()),
                     *(
                         ["-parse-as-library", str(native.parent / "delivery/MacOSUpdate.swift")]
                         if source == "DesktopApp.swift"

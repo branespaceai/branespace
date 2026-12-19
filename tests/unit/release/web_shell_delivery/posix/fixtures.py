@@ -484,41 +484,16 @@ def _guard_build(platform):
 def _build_macos_guard(cache_root):
     from tools.web_shell.distribution import desktop_app
 
-    native = Path(desktop_app.__file__).resolve().parent.parent / "native"
-    objects = []
-    for implementation in (
-        native / "application_lease.c",
-        native / "update_custody.c",
-        native / "application_guard.c",
-        native.parent / "package_linux/consumer_registry.c",
-        native.parent / "package_linux/consumer_command.c",
-        native.parent / "package_linux/owner_inspection.c",
-        native.parent / "package_linux/owner_update.c",
-        native.parent / "package_linux/transaction.c",
-        native.parent / "package_retirement/owners.c",
-        native.parent / "package_retirement/guard.c",
-        native.parent / "package_retirement/recovery_files.c",
-        native.parent / "package_retirement/macos.c",
-        native.parent / "linux/fingerprint.c",
-        native.parent / "package_linux/manager_session.cpp",
-        native.parent / "homebrew/native/files.cpp",
-        native.parent / "homebrew/native/authentication.cpp",
-        native.parent / "homebrew/native/replacement.cpp",
-        native.parent / "homebrew/native/handoff_store.cpp",
-        native.parent / "homebrew/native/handoff_ticket.cpp",
-        native.parent / "homebrew/native/handoff.cpp",
-    ):
-        output = cache_root / (implementation.stem + ".o")
-        compiler = ["clang++", "-std=c++20"] if implementation.suffix == ".cpp" else ["clang"]
-        flags = ["-Wall", "-Wextra", "-Werror", "-O2"]
-        subprocess.run(
-            ["/usr/bin/xcrun", *compiler, *flags, "-c", implementation, "-o", output],
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-        objects.append((output, implementation.suffix == ".c"))
+    objects = desktop_app.compile_native_objects(cache_root, dict(os.environ), timeout=30)
     binary = cache_root / "native-cli"
+    link_test_cli(binary, objects.values())
+    return binary, tuple((obj, src.suffix == ".c") for src, obj in objects.items())
+
+
+def link_test_cli(binary, objects):
+    from tools.web_shell.distribution import desktop_app
+
+    native = Path(desktop_app.__file__).resolve().parent.parent / "native"
     subprocess.run(
         [
             "/usr/bin/xcrun",
@@ -527,10 +502,10 @@ def _build_macos_guard(cache_root):
             "5",
             "-lc++",
             "-module-cache-path",
-            str(cache_root / "module-cache"),
+            str(binary.parent / "module-cache"),
             "-import-objc-header",
             str(native / "application_lease.h"),
-            *(obj for obj, _ in objects),
+            *objects,
             str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
             "-o",
             str(binary),
@@ -539,7 +514,6 @@ def _build_macos_guard(cache_root):
         check=True,
         timeout=60,
     )
-    return binary, tuple(objects)
 
 
 class NativeApplicationGuardFixture:
