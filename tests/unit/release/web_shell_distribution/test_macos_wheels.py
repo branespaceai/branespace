@@ -282,6 +282,7 @@ class MacOSODBCPreparationTests(unittest.TestCase):
             self.assertEqual(command[-1], "/SDKs/Default.sdk/SDKSettings.plist")
             return b"27.0\n"
         if command[0].endswith("/configure"):
+            self.assertFalse(Path(command[0]).is_absolute())
             self.assertIn("--with-included-ltdl", command)
             self.assertIn(
                 "--sysconfdir=" + self.reviewed[self.architecture]["configuration"], command

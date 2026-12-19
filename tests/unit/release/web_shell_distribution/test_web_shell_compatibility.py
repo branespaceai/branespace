@@ -29,7 +29,7 @@ from tools.compatibility.compatibility_primitives import (
     canonical_json_bytes,
     validate_schema_value,
 )
-from tools.web_shell.artifact.desktop_release_inputs import create_desktop_release_inputs
+from tools.web_shell.artifact import desktop_release_inputs
 from tools.web_shell.artifact.web_shell_artifact import validate_manifest_bytes
 from tools.web_shell.distribution import web_shell_compatibility as compatibility
 from tools.web_shell.distribution.web_shell_compatibility import (
@@ -113,6 +113,9 @@ class WebShellCompatibilityTests(unittest.TestCase):
         )
         for host in hosts:
             with self.subTest(host=host.operating_system, architecture=host.architecture):
+                path = desktop_release_inputs._starter_inventory(Path("prepared/runtime"), host)
+                base = "prepared" if host.operating_system == "windows" else "prepared/starter"
+                self.assertEqual(path, Path(base, "starter-plugins.json"))
                 raw, preparation, starter = _desktop_input_fixture(host)
                 record = json.loads(raw)
                 canonical_cpu = "arm64" if host.architecture in ("aarch64", "arm64") else "x86_64"
@@ -681,7 +684,7 @@ def _desktop_input_fixture(host, *, core_commit="a" * 40, prepared_architecture=
         }
     )
     return (
-        create_desktop_release_inputs(
+        desktop_release_inputs.create_desktop_release_inputs(
             core_commit=core_commit,
             core_wheel=core,
             preparation=preparation,

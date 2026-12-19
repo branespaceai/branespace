@@ -79,6 +79,11 @@ def create_desktop_release_inputs(
     return canonical_json_bytes(record)
 
 
+def _starter_inventory(runtime: Path, host: RuntimeHost) -> Path:
+    root = runtime.parent if host.operating_system == "windows" else runtime.parent / "starter"
+    return root / "starter-plugins.json"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True)
@@ -90,16 +95,17 @@ def main(argv: list[str] | None = None) -> int:
     runtime = args.runtime.resolve(strict=True)
     if runtime != Path(sys.prefix).resolve(strict=True):
         parser.error("Run this command with the selected prepared runtime's Python interpreter.")
+    host = current_host()
     paths = {
         "core_wheel": args.core_wheel,
         "preparation": runtime / "desktop-runtime.json",
-        "starter_inventory": runtime.parent / "starter-plugins.json",
+        "starter_inventory": _starter_inventory(runtime, host),
         "dependency_lock": args.dependency_lock,
     }
     captured = {name: capture_release_file(path, role=name) for name, path in paths.items()}
     raw = create_desktop_release_inputs(
         core_commit=args.core_commit,
-        observed_host=current_host(),
+        observed_host=host,
         **{name: value.contents for name, value in captured.items()},
     )
     for name, path in paths.items():

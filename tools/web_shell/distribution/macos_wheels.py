@@ -145,7 +145,8 @@ def _bundle_odbc(
     )
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", sdk):
         raise ReleaseValidationError("macOS SDK version is invalid")
-    run_step([str(source / "configure"), *options], workspace=build, label="configure", timeout=120)
+    configure = (source / "configure").relative_to(build, walk_up=True)
+    run_step([str(configure), *options], workspace=build, label="configure", timeout=120)
     run_step(["/usr/bin/make", "-j4"], workspace=build, label="make", timeout=240)
     library = wheel_tree / _ODBC_LIBRARY
     if library.exists() or library.parent.exists():
