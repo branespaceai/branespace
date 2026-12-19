@@ -3,6 +3,7 @@
 import json
 import tarfile
 import tempfile
+import threading
 import tomllib
 import unittest
 from pathlib import Path
@@ -40,13 +41,17 @@ class SelectionTests(unittest.TestCase):
         root = self.workspace()
         output = root / "output"
 
+        pair = threading.Barrier(2, timeout=5)
+
         def build(args, *, cwd, report):
             if args[0] == "git":
+                pair.wait()
                 tarfile.open(args[-2], "w").close()
             else:
                 (Path(args[-2]) / "branespace-0.1.0-py3-none-any.whl").write_bytes(b"wheel")
 
         def starter(_selection, path):
+            pair.wait()
             path.mkdir()
             (path / "windows-starter.zip").write_bytes(b"starter")
             return {"sha256": sha(b"starter")}
@@ -63,8 +68,17 @@ class SelectionTests(unittest.TestCase):
             ) as download,
             patch.object(verifier, "PACKAGE_SHA256", sha(verifier.PACKAGE_URL.encode())),
         ):
+            verify.side_effect = lambda *_: pair.wait()
             results = self.source(root, "both", 12)
-            self.assertEqual([c.args[1] for c in verify.call_args_list], [COMMIT, "b" * 40] * 2)
+            self.assertEqual(verify.call_count, 4)
+            for start, suffix in ((0, ""), (2, " after capture")):
+                self.assertCountEqual(
+                    [c.args[1:] for c in verify.call_args_list[start : start + 2]],
+                    [
+                        (COMMIT, "Core build source" + suffix),
+                        ("b" * 40, "starter build source" + suffix),
+                    ],
+                )
             self.assertEqual(command.call_count, 2)
             capture.assert_called_once()
             wheels.assert_called_once()
