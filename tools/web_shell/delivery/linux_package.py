@@ -462,16 +462,9 @@ def _deb(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     for name in (".", "DEBIAN", *system_directories):
         (payload / name).chmod(0o755)
     package = workspace / f"{identity.name}.deb"
+    builder = ["/usr/bin/dpkg-deb", "--build", "--root-owner-group", "-Zgzip", "-z1"]
     run_step(
-        [
-            "/usr/bin/dpkg-deb",
-            "--build",
-            "--root-owner-group",
-            "-Zgzip",
-            "-z1",
-            str(payload),
-            str(package),
-        ],
+        ["/usr/bin/env", "SOURCE_DATE_EPOCH=0", *builder, str(payload), str(package)],
         workspace=workspace,
         label="deb-build",
         timeout=300,

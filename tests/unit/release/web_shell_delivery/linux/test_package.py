@@ -502,6 +502,8 @@ class LinuxPackagePreparationTests(LinuxPackageFixture, unittest.TestCase):
         retained, result, arguments = self._prepare_hook_package("deb", package_name, revision)
         self.assertEqual((retained / "package").stat().st_mode & 0o777, 0o700)
         self.assertEqual((retained / "package/payload/DEBIAN").stat().st_mode & 0o777, 0o755)
+        with arguments["artifact"].open("rb") as archive:
+            self.assertEqual(int(archive.read(36)[24:36]), 0)  # First ar member timestamp.
         identity = package.package_identity(result)
         arguments["expected_apt_hook_sha256"] = result["apt_hook_sha256"]
         inspected = inspection.inspect_package(workspace=retained / "inspection", **arguments)
