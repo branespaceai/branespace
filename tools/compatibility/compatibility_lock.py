@@ -17,17 +17,9 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 if __package__ in {None, ""}:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from tools.compatibility import _compatibility_lock_procedures as _commands  # noqa: E402
 from tools.compatibility._compatibility_lock_evidence import (  # noqa: E402
     validate_evidence_details as _validate_evidence_details,
-)
-from tools.compatibility._compatibility_lock_procedures import (  # noqa: E402
-    procedure_uses_dependency_wheelhouse as _procedure_uses_dependency_wheelhouse,
-)
-from tools.compatibility._compatibility_lock_procedures import (  # noqa: E402
-    procedure_uses_installed_python as _procedure_uses_installed_python,
-)
-from tools.compatibility._compatibility_lock_procedures import (  # noqa: E402
-    validate_procedure_command as _validate_procedure_command,
 )
 from tools.compatibility.compatibility_bundle_inventory import (  # noqa: E402
     BoundPrivateTree,
@@ -202,6 +194,9 @@ REPOSITORY_VERIFIER_COMMAND = "{installed_python} -I -B scripts/verify.py --inst
 _REPOSITORY_VERIFIER_ERROR = "repository verifier acceptance procedure inventory is invalid"
 
 
+_validate_procedure_command = _commands.validate_procedure_command
+
+
 def load_compatibility_lock(path: Path) -> dict[str, object]:
     """Read, schema-check, correlate, and require exact canonical file bytes."""
 
@@ -330,14 +325,12 @@ def validate_acceptance_procedures_bytes(raw: bytes) -> dict[str, object]:
             web_shell_gates.add(gate_id)
         if procedure["evidence_source"] == "four_role_derived":
             derived_gates.add(gate_id)
-        _validate_procedure_command(procedure, release_version=registry["release_version"])
-        if (
-            procedure["details_kind"] == "generic"
-            and procedure["evidence_source"] == "direct"
-            and _procedure_uses_installed_python(procedure)
-        ):
+        installed_core, wheelhouse = _commands.validated_command_dependencies(
+            procedure, release_version=registry["release_version"]
+        )
+        if installed_core:
             installed_core_direct_gates.add(gate_id)
-        if _procedure_uses_dependency_wheelhouse(procedure):
+        if wheelhouse:
             dependency_wheelhouse_gates.add(gate_id)
         expected_verifier_role = REPOSITORY_VERIFIER_GATES.get(gate_id)
         if (

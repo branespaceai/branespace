@@ -11,11 +11,9 @@ from tools.compatibility.compatibility_primitives import CompatibilityLockError
 _ZERO_SKIP_TEST_SELECTOR_PATTERN = re.compile(r"tests(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 _ZERO_SKIP_RUNNER_TEMPLATE = "tools/core_release/release_zero_skip_unittest.py"
 _NON_LIVE_GATE = "branespace.release.gate.core_non_live_test_suite"
+_RELEASE_PYTHON = ("{runtime_python}", "-I", "-S", "-B")
 _NON_LIVE_TEST_ARGUMENTS = (
-    "{runtime_python}",
-    "-I",
-    "-S",
-    "-B",
+    *_RELEASE_PYTHON,
     "tools/core_release/release.py",
     "non-live-tests",
     "--runtime-pin",
@@ -33,10 +31,7 @@ _REPOSITORY_VERIFY_ARGUMENTS = (
     "--installed-core",
 )
 _AGENTIC_ENGINE_TEST_ARGUMENTS = (
-    "{runtime_python}",
-    "-I",
-    "-S",
-    "-B",
+    *_RELEASE_PYTHON,
     "{release_tool}",
     "agentic-engine-tests",
     "--runtime-pin",
@@ -65,10 +60,7 @@ _PLUGIN_BOUNDARY_TEST_ARGUMENTS = (
     "{spatial_local_lexical_repository}",
 )
 _WEB_SHELL_ACCEPTANCE_ARGUMENTS = (
-    "{runtime_python}",
-    "-I",
-    "-S",
-    "-B",
+    *_RELEASE_PYTHON,
     "{release_tool}",
     "web-shell-acceptance",
     "--runtime-pin",
@@ -121,15 +113,32 @@ _WEB_SHELL_ACCEPTANCE_ARGUMENTS = (
     "{web_shell_result}",
 )
 
+_FIRST_STABLE_WEB_SHELL_ARGUMENTS = tuple(
+    part
+    for part in _WEB_SHELL_ACCEPTANCE_ARGUMENTS
+    if part not in {"--accessibility-review-signature", "{accessibility_review_signature}"}
+) + (
+    "--chrome-history-row",
+    "{chrome_history_row}",
+    "--expected-chrome-history-row-sha256",
+    "{expected_chrome_history_row_sha256}",
+)
+
 
 def validate_procedure_command(
     procedure: Mapping[str, object], *, release_version: str | None = None
 ) -> None:
     """Require one shell-free command with the authority-specific Python prefix."""
 
+    _validated_command_arguments(procedure, release_version=release_version)
+
+
+def _validated_command_arguments(
+    procedure: Mapping[str, object], *, release_version: str | None
+) -> tuple[str, ...]:
     command = str(procedure["command_template"])
     try:
-        arguments = shlex.split(command, posix=True)
+        arguments = tuple(shlex.split(command, posix=True))
     except ValueError as exc:
         raise CompatibilityLockError("acceptance procedure command is malformed") from exc
     if not arguments or any(
@@ -169,7 +178,7 @@ def validate_procedure_command(
             expected += ("--scope", "first-stable-blocking")
         version = "v2" if first_stable_non_live else "v1"
         if (
-            tuple(arguments) != expected
+            arguments != expected
             or procedure["procedure_id"] != f"{_NON_LIVE_GATE}.{version}"
             or not direct_generic
             or procedure["working_directory_role"] != "core_runtime"
@@ -177,19 +186,8 @@ def validate_procedure_command(
             raise CompatibilityLockError(
                 "non-live acceptance requires its exact release scope, wheelhouse and Core artifact"
             )
-    first_stable = tuple(
-        part
-        for part in _WEB_SHELL_ACCEPTANCE_ARGUMENTS
-        if part not in {"--accessibility-review-signature", "{accessibility_review_signature}"}
-    )
-    first_stable += (
-        "--chrome-history-row",
-        "{chrome_history_row}",
-        "--expected-chrome-history-row-sha256",
-        "{expected_chrome_history_row_sha256}",
-    )
-    web_shell_command = tuple(arguments) == _WEB_SHELL_ACCEPTANCE_ARGUMENTS or (
-        release_version == "0.1.0" and tuple(arguments) == first_stable
+    web_shell_command = arguments == _WEB_SHELL_ACCEPTANCE_ARGUMENTS or (
+        release_version == "0.1.0" and arguments == _FIRST_STABLE_WEB_SHELL_ARGUMENTS
     )
     if "web-shell-acceptance" in arguments and (
         procedure["details_kind"] != "web_shell" or not web_shell_command
@@ -198,19 +196,19 @@ def validate_procedure_command(
             "Web Shell acceptance procedure requires the exact fixed internal runner"
         )
     if "agentic-engine-tests" in arguments and (
-        not direct_generic or tuple(arguments) != _AGENTIC_ENGINE_TEST_ARGUMENTS
+        not direct_generic or arguments != _AGENTIC_ENGINE_TEST_ARGUMENTS
     ):
         raise CompatibilityLockError(
             "Agentic Engine acceptance procedure requires exact provider repositories"
         )
-    plugin_boundary_command = tuple(arguments) == _PLUGIN_BOUNDARY_TEST_ARGUMENTS
+    plugin_boundary_command = arguments == _PLUGIN_BOUNDARY_TEST_ARGUMENTS
     if "plugin-boundary-tests" in arguments and (not direct_generic or not plugin_boundary_command):
         raise CompatibilityLockError(
             "plugin-boundary acceptance procedure requires exact external repositories"
         )
     if web_shell_command or plugin_boundary_command:
         pass
-    elif tuple(arguments) == _REPOSITORY_VERIFY_ARGUMENTS:
+    elif arguments == _REPOSITORY_VERIFY_ARGUMENTS:
         if not direct_generic:
             raise CompatibilityLockError(
                 "repository verifier acceptance procedure requires direct generic evidence"
@@ -227,20 +225,8 @@ def validate_procedure_command(
         if release_positions and four_role_positions:
             raise CompatibilityLockError("acceptance procedure authority command is ambiguous")
         expected_prefixes = {
-            (
-                "{runtime_python}",
-                "-I",
-                "-S",
-                "-B",
-                "tools/core_release/release.py",
-            ),
-            (
-                "{runtime_python}",
-                "-I",
-                "-S",
-                "-B",
-                "{release_tool}",
-            ),
+            (*_RELEASE_PYTHON, "tools/core_release/release.py"),
+            (*_RELEASE_PYTHON, "{release_tool}"),
         }
         positions = release_positions
         if four_role_positions:
@@ -254,7 +240,7 @@ def validate_procedure_command(
                 )
             }
             positions = four_role_positions
-        if positions != [4] or tuple(arguments[:5]) not in expected_prefixes:
+        if positions != [4] or arguments[:5] not in expected_prefixes:
             raise CompatibilityLockError(
                 "acceptance authority procedure requires exact Python -I -S -B isolation"
             )
@@ -274,6 +260,7 @@ def validate_procedure_command(
         )
     if direct_owned != ("timeout_seconds" in procedure):
         raise CompatibilityLockError("acceptance procedure timeout authority is invalid")
+    return arguments
 
 
 def _valid_zero_skip_procedure_command(
@@ -305,33 +292,22 @@ def _valid_zero_skip_procedure_command(
     )
 
 
-def procedure_uses_installed_python(procedure: Mapping[str, object]) -> bool:
-    """Return whether a procedure begins with the installed-Python coordinate."""
-
-    try:
-        arguments = shlex.split(str(procedure["command_template"]), posix=True)
-    except ValueError as exc:
-        raise CompatibilityLockError("acceptance procedure command is malformed") from exc
-    return bool(arguments) and arguments[0] == "{installed_python}"
-
-
-def procedure_uses_dependency_wheelhouse(procedure: Mapping[str, object]) -> bool:
-    """Validate and identify a procedure's dependency-wheelhouse coordinate."""
-
-    try:
-        arguments = shlex.split(str(procedure["command_template"]), posix=True)
-    except ValueError as exc:
-        raise CompatibilityLockError("acceptance procedure command is malformed") from exc
+def validated_command_dependencies(
+    procedure: Mapping[str, object], *, release_version: str
+) -> tuple[bool, bool]:
+    """Return whether the validated registry entry needs installed Core and a wheelhouse."""
+    arguments = _validated_command_arguments(procedure, release_version=release_version)
+    installed_core = (
+        procedure["details_kind"] == "generic"
+        and procedure["evidence_source"] == "direct"
+        and arguments[0] == "{installed_python}"
+    )
     flags = [index for index, token in enumerate(arguments) if token == "--dependency-wheelhouse"]
     placeholders = [
         index for index, token in enumerate(arguments) if token == "{dependency_wheelhouse}"
     ]
     if not flags and not placeholders:
-        return (
-            procedure["details_kind"] == "generic"
-            and procedure["evidence_source"] == "direct"
-            and procedure_uses_installed_python(procedure)
-        )
+        return installed_core, installed_core
     if len(flags) != 1 or placeholders != [flags[0] + 1]:
         raise CompatibilityLockError("acceptance dependency wheelhouse coordinate is invalid")
-    return True
+    return installed_core, True
