@@ -40,19 +40,15 @@ from .test_pending_recovery import PendingWindowsRecoveryFixture
 
 
 class PendingWindowsParticipantFixture(PendingWindowsRecoveryFixture):
+    COMPLETE = ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
+
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
+        self.stub(registration_update, "verify_web_shell_release")
         self.enterContext(
             patch("branespace.app.runtime.web_shell.release_custody.verify_web_shell_release")
         )
-        self.enterContext(
-            patch.object(
-                native_application,
-                "windows_update_reservation",
-                side_effect=lambda *args: nullcontext(self.pending_proof),
-            )
-        )
+        self.stub(native_application, "windows_update_reservation", side_effect=self.pending_hold)
 
     def protocol(self, commands, *, binding=None):
         digest = hashlib.sha256(self.raw_request).hexdigest().encode("ascii")
@@ -81,19 +77,22 @@ class UpdateOnlyWindowsPendingParticipantTests(PendingWindowsParticipantFixture)
     def test_pending_stopped_update_finishes_with_only_task_inspection(self):
         original = database_path(self.home).read_bytes()
         with patch.object(native_resume.WindowsPackageRecoveryCustody, "_reserve_origin") as origin:
-            status, replies = self.protocol(
-                ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
-            )
+            status, replies = self.protocol(self.COMPLETE)
         self.assertEqual((status, replies[-1]), (0, "completed"))
         self.assertEqual(database_path(self.home).read_bytes(), original)
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
-        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        self.assert_phase("completed")
+        self.assert_only_inspected()
         self.start.assert_not_called()
         self.idle.assert_not_called()
         origin.assert_not_called()
 
 
 class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
+    def assert_unavailable(self, commands, *phases, binding=None):
+        self.assertEqual(
+            self.protocol(commands, binding=binding), (1, ["inspected", *phases, "unavailable"])
+        )
+
     def test_early_idle_repair_rechecks_checkpoint_and_preserves_instance(self):
         self.phase("stopped")
         original = database_path(self.home).read_bytes()
@@ -101,7 +100,7 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
             patch.object(
                 native_application,
                 "windows_update_prepublication",
-                side_effect=lambda *args: nullcontext(self.pending_proof),
+                side_effect=self.pending_hold,
             ) as checkpoint,
             patch.object(
                 personal_backup,
@@ -109,15 +108,13 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
                 wraps=personal_backup.recover_update_backups,
             ) as recover,
         ):
-            status, responses = self.protocol(
-                ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
-            )
+            status, responses = self.protocol(self.COMPLETE)
         self.assertEqual(status, 0, responses)
         self.assertEqual(responses[-1], "completed")
         self.assertGreaterEqual(checkpoint.call_count, 4)
         recover.assert_called_once()
         self.assertEqual(database_path(self.home).read_bytes(), original)
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assert_phase("completed")
         self.admit.assert_not_called()
         self.start.assert_not_called()
 
@@ -131,8 +128,8 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
                 native_application.ApplicationCustodyError("lost"),
             ],
         ):
-            self.assertEqual(self.protocol(("prepare",)), (1, ["inspected", "unavailable"]))
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "stopped")
+            self.assert_unavailable(("prepare",))
+        self.assert_phase("stopped")
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.admit.assert_not_called()
         self.start.assert_not_called()
@@ -143,10 +140,7 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
             "stop",
             side_effect=DesktopServiceError("synthetic-private-credential"),
         ):
-            self.assertEqual(
-                self.protocol(("prepare", "stop")),
-                (1, ["inspected", "ready", "unavailable"]),
-            )
+            self.assert_unavailable(("prepare", "stop"), "ready")
         failures = tuple(self.attempt.glob("failure-*.json"))
         self.assertEqual(len(failures), 1)
         raw = failures[0].read_bytes()
@@ -157,7 +151,7 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
         self.assertEqual(record["phase"], "prepared")
         self.assertLessEqual(len(record["frames"]), 8)
         self.assertTrue(all(set(frame) == {"file", "line"} for frame in record["frames"]))
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "repairing")
+        self.assert_phase("repairing")
         self.start.assert_not_called()
         self.admit.assert_not_called()
 
@@ -175,23 +169,21 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
             patch.object(files, "write_bytes", side_effect=write),
             patch.object(native_resume.WindowsPackageRepair, "stop", side_effect=ValueError),
         ):
-            self.assertEqual(
-                self.protocol(("prepare", "stop")),
-                (1, ["inspected", "ready", "unavailable"]),
-            )
+            self.assert_unavailable(("prepare", "stop"), "ready")
         self.assertEqual(tuple(self.attempt.glob("failure-*.json")), ())
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "repairing")
+        self.assert_phase("repairing")
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
 
     def test_complete_stopped_repair_keeps_original_intent_and_database_bytes(self):
-        original = (
-            database_path(self.home).read_bytes(),
-            (self.attempt / "request").read_bytes(),
-            (self.attempt / "intent.json").read_bytes(),
-        )
-        status, responses = self.protocol(
-            ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
-        )
+        def originals():
+            return (
+                database_path(self.home).read_bytes(),
+                (self.attempt / "request").read_bytes(),
+                (self.attempt / "intent.json").read_bytes(),
+            )
+
+        original = originals()
+        status, responses = self.protocol(self.COMPLETE)
         self.assertEqual(status, 0, responses)
         self.assertEqual(
             responses,
@@ -206,47 +198,29 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
                 "completed",
             ],
         )
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assert_phase("completed")
         self.assertEqual(read_json(self.paths.selection), self.after.payload())
         self.assertEqual(registration_update._read(self.paths)["phase"], "completed")
         self.assertEqual(self.changes, 1)
-        self.assertEqual(
-            (
-                database_path(self.home).read_bytes(),
-                (self.attempt / "request").read_bytes(),
-                (self.attempt / "intent.json").read_bytes(),
-            ),
-            original,
-        )
+        self.assertEqual(originals(), original)
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.admit.assert_not_called()
         self.start.assert_not_called()
 
     def test_eof_preserves_attempt_and_releases_locks_for_separate_explicit_repair(self):
         original = (self.attempt / "intent.json").read_bytes()
-        self.assertEqual(
-            self.protocol(("prepare", "stop", "backup")),
-            (
-                1,
-                ["inspected", "ready", "stopped", "backed_up", "unavailable"],
-            ),
-        )
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "backed_up")
+        self.assert_unavailable(("prepare", "stop", "backup"), "ready", "stopped", "backed_up")
+        self.assert_phase("backed_up")
         self.assertEqual((self.attempt / "intent.json").read_bytes(), original)
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(self.changes, 0)
-        self.assertEqual(
-            self.protocol(("prepare", "stop", "backup", "admit", "select", "publish", "complete"))[
-                0
-            ],
-            0,
-        )
+        self.assertEqual(self.protocol(self.COMPLETE)[0], 0)
         self.assertEqual(self.changes, 1)
 
     def test_busy_runtime_refuses_before_private_progress_or_any_effect(self):
         original = (self.attempt / "state.json").read_bytes()
         with _acquire_installed_runtime_lock(self.home):
-            self.assertEqual(self.protocol(("prepare",)), (1, ["inspected", "unavailable"]))
+            self.assert_unavailable(("prepare",))
         self.assertEqual((self.attempt / "state.json").read_bytes(), original)
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
         self.assertEqual(self.changes, 0)
@@ -254,34 +228,16 @@ class PendingWindowsParticipantTests(PendingWindowsParticipantFixture):
         self.start.assert_not_called()
 
     def test_cancel_cannot_clear_an_earlier_pending_hold(self):
-        self.assertEqual(
-            self.protocol(("prepare", "cancel")),
-            (
-                1,
-                ["inspected", "ready", "unavailable"],
-            ),
-        )
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "repairing")
+        self.assert_unavailable(("prepare", "cancel"), "ready")
+        self.assert_phase("repairing")
         self.assertEqual(self.changes, 0)
         self.assertFalse(is_locked(self.paths.directory / "runner.lock"))
-        self.assertEqual(
-            self.protocol(("prepare", "prepare")),
-            (
-                1,
-                ["inspected", "ready", "unavailable"],
-            ),
-        )
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "repairing")
+        self.assert_unavailable(("prepare", "prepare"), "ready")
+        self.assert_phase("repairing")
 
     def test_foreign_command_binding_is_refused_before_custody_acquisition(self):
         original = (self.attempt / "state.json").read_bytes()
-        self.assertEqual(
-            self.protocol(("prepare",), binding=b"0" * 64),
-            (
-                1,
-                ["inspected", "unavailable"],
-            ),
-        )
+        self.assert_unavailable(("prepare",), binding=b"0" * 64)
         self.assertEqual((self.attempt / "state.json").read_bytes(), original)
         self.assertEqual(self.changes, 0)
 
@@ -326,9 +282,7 @@ class PendingWindowsStorageParticipantTests(PendingWindowsParticipantFixture):
         personal_backup.stage_update_backups(self.attempt, (self.plan,), (self.scope,))
 
     def finish(self):
-        result, phases = self.protocol(
-            ("prepare", "stop", "backup", "admit", "select", "publish", "complete")
-        )
+        result, phases = self.protocol(self.COMPLETE)
         self.assertEqual(result, 0, phases)
         self.assertEqual(capture_settled_binding(self.home), self.plan.storage_after)
         self.assertEqual(self.changes, 1)

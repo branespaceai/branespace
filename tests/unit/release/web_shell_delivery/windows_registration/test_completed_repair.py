@@ -59,6 +59,9 @@ from branespace.data_layer.sqlite.database.manager import database_path
 class CompletedWindowsRepairFixture(unittest.TestCase):
     update_only_workspace = False
 
+    def stub(self, target, name, **options):
+        return self.enterContext(patch.object(target, name, **options))
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.app, self.home = self.root / "application", self.root / "instance"
@@ -112,73 +115,33 @@ class CompletedWindowsRepairFixture(unittest.TestCase):
             write_bytes(self.paths.update_only, workspace_definition(self.paths, self.before))
         runner.record(self.paths, "stopped", attempts=[])
         for module in (windows_update, registrations):
-            self.enterContext(patch.object(module, "sys", SimpleNamespace(platform="win32")))
-        self.enterContext(patch.object(windows, "user_paths", return_value=(user, local)))
-        self.enterContext(patch.object(windows, "user_sid", return_value="S-1-5-21-1000"))
-        self.enterContext(patch.object(windows, "definition", return_value=b"inert native task"))
-        self.enterContext(
-            patch.object(
-                windows,
-                "task_names",
-                return_value=() if self.update_only_workspace else (self.paths.label,),
-            )
-        )
+            self.stub(module, "sys", new=SimpleNamespace(platform="win32"))
+        self.stub(windows, "user_paths", return_value=(user, local))
+        self.stub(windows, "user_sid", return_value="S-1-5-21-1000")
+        self.stub(windows, "definition", return_value=b"inert native task")
+        labels = () if self.update_only_workspace else (self.paths.label,)
+        self.stub(windows, "task_names", return_value=labels)
+        task = windows.WindowsUserTask
         if self.update_only_workspace:
-            self.scheduler = self.enterContext(
-                patch.object(
-                    windows,
-                    "_task_request",
-                    return_value={
-                        "registered": False,
-                        "enabled": False,
-                        "state": 0,
-                        "instances": 0,
-                    },
-                )
-            )
+            absent = {"registered": False, "enabled": False, "state": 0, "instances": 0}
+            self.scheduler = self.stub(windows, "_task_request", return_value=absent)
         else:
-            self.enterContext(patch.object(windows.WindowsUserTask, "require_definition"))
-        self.idle = self.enterContext(
-            patch.object(
-                windows.WindowsUserTask,
-                "require_retirement_ready",
-                autospec=True,
-                side_effect=windows.WindowsUserTask.require_retirement_ready
-                if self.update_only_workspace
-                else None,
-            )
-        )
-        self.enterContext(patch.object(InstalledRuntimeCustody, "require_windows"))
-        self.enterContext(patch.object(application, "app_spec", return_value=self.after.spec))
-        self.release = self.enterContext(patch.object(windows_update, "verify_web_shell_release"))
+            self.stub(task, "require_definition")
+        ready = task.require_retirement_ready if self.update_only_workspace else None
+        self.idle = self.stub(task, "require_retirement_ready", autospec=True, side_effect=ready)
+        self.stub(InstalledRuntimeCustody, "require_windows")
+        self.stub(application, "app_spec", return_value=self.after.spec)
+        self.release = self.stub(windows_update, "verify_web_shell_release")
         self.proof = Mock()
-        self.receipt = self.enterContext(
-            patch.object(
-                native_application,
-                "windows_update_completion",
-                side_effect=lambda *args: nullcontext(self.proof),
-            )
+        self.receipt = self.stub(
+            native_application,
+            "windows_update_completion",
+            side_effect=lambda *args: nullcontext(self.proof),
         )
-        self.enterContext(
-            patch.object(
-                registrations.SharedPackageRegistration, "for_selection", side_effect=self.shared
-            )
-        )
-        self.enterContext(
-            patch.object(
-                registrations.SharedPackageRegistration,
-                "_process_owner",
-                return_value="S-1-5-21-1000",
-            )
-        )
-        self.request = self.enterContext(
-            patch.object(
-                registrations.SharedPackageRegistration,
-                "_request",
-                autospec=True,
-                side_effect=self.native_request,
-            )
-        )
+        shared = registrations.SharedPackageRegistration
+        self.stub(shared, "for_selection", side_effect=self.shared)
+        self.stub(shared, "_process_owner", return_value="S-1-5-21-1000")
+        self.request = self.stub(shared, "_request", autospec=True, side_effect=self.native_request)
         self.public = self.shared(self.paths, self.before)._record("active")
         self.other_public = {}
         self.original_public = self.public
@@ -186,22 +149,11 @@ class CompletedWindowsRepairFixture(unittest.TestCase):
         with registrations.registered_consumers(self.paths, self.app) as snapshot:
             original_digest = snapshot.sha256
         prefix = (
-            "branespace.windows_package_preparation.v1\n"
-            + self.update_id
-            + "\n"
-            + "c" * 64
-            + "\n"
-            + "d" * 64
-            + "\n"
-            + "b" * 64
-            + "\n"
-            + str(self.app)
-            + "\n"
+            f"branespace.windows_package_preparation.v1\n{self.update_id}\n"
+            f"{'c' * 64}\n{'d' * 64}\n{'b' * 64}\n{self.app}\n"
         ).encode()
-        self.parse_records = self.enterContext(
-            patch.object(
-                registrations, "_package_owner_records", return_value=(self.paths, (self.public,))
-            )
+        self.parse_records = self.stub(
+            registrations, "_package_owner_records", return_value=(self.paths, (self.public,))
         )
         self.attempt = self.paths.directory.parent.parent / "package-updates" / self.update_id
         self.attempt.mkdir(mode=0o700, parents=True)
@@ -219,20 +171,44 @@ class CompletedWindowsRepairFixture(unittest.TestCase):
         self.phase("publishing")
         write_bytes(self.paths.selection, json_bytes(self.after.payload()), replace=True)
         self.journal("selected")
-        self.admit = self.enterContext(
-            patch.object(
-                storage,
-                "admit_selected_core_update",
-                side_effect=AssertionError("Repair must not repeat storage admission"),
-            )
+        self.admit = self.stub(
+            storage,
+            "admit_selected_core_update",
+            side_effect=AssertionError("Repair must not repeat storage admission"),
         )
-        self.start = self.enterContext(
-            patch.object(
-                windows.WindowsUserTask,
-                "start",
-                side_effect=AssertionError("Stopped repair must not start a task"),
-            )
+        self.start = self.stub(
+            task, "start", side_effect=AssertionError("Stopped repair must not start a task")
         )
+
+    def instance_bytes(self):
+        return database_path(self.home).read_bytes(), self.paths.state.read_bytes()
+
+    def assert_only_inspected(self):
+        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+
+    def assert_phase(self, expected):
+        self.assertEqual(read_json(self.attempt / "state.json")["phase"], expected)
+
+    def record_running_plan(self):
+        self.plan = replace(self.plan, was_running=True)
+        self.intent["registrations"] = [self.plan.recovery_record()]
+        write_bytes(self.attempt / "intent.json", json_bytes(self.intent), replace=True)
+
+    def other_instance(self, reference):
+        home = self.root / "other-instance"
+        initialize_selected_core(home)
+        metadata = persist_installed_runtime_metadata(
+            home,
+            InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued(),
+        )
+        other = replace(self.paths, home=home)
+        other.directory.mkdir(mode=0o700)
+        selected = replace(
+            reference,
+            spec=replace(reference.spec, app_home=other.home),
+            installation_id=metadata.installation_id,
+        )
+        return other, selected
 
     def shared(self, paths, selected):
         shared = object.__new__(registrations.SharedPackageRegistration)
@@ -290,7 +266,7 @@ class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
                 return_value=self.before.interpreter,
             )
         )
-        return self.enterContext(patch.object(application, "stop_foreground"))
+        return self.stub(application, "stop_foreground")
 
     def test_only_explicit_reviewed_ready_clears_the_personal_foreground_hold(self):
         stop = self.restore_prior_registration_without_package_transaction()
@@ -322,7 +298,7 @@ class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
             self.paths.update_only.read_bytes(), workspace_definition(self.paths, self.after)
         )
         self.assertEqual(database_path(self.home).read_bytes(), original_data)
-        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        self.assert_only_inspected()
         self.start.assert_not_called()
         opened.assert_not_called()
         stop.assert_called_once_with(self.paths)
@@ -347,24 +323,12 @@ class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
         self.assertEqual([path.read_bytes() for path in files], originals)
         self.assertEqual(self.public, self.original_public)
         self.assertEqual(self.changes, 0)
-        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        self.assert_only_inspected()
         stop.assert_not_called()
         self.start.assert_not_called()
 
     def test_native_account_inventory_requires_both_workspace_and_login_registrations(self):
-        other_home = self.root / "other-instance"
-        initialize_selected_core(other_home)
-        metadata = persist_installed_runtime_metadata(
-            other_home,
-            InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued(),
-        )
-        other = replace(self.paths, home=other_home)
-        other.directory.mkdir(mode=0o700)
-        selected = replace(
-            self.after,
-            spec=replace(self.after.spec, app_home=other_home),
-            installation_id=metadata.installation_id,
-        )
+        other, selected = self.other_instance(self.after)
         save(other, selected)
         self.scheduler.side_effect = lambda paths, operation, selection: {
             "registered": paths == other,
@@ -399,20 +363,18 @@ class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
                     {consumer.paths for consumer in snapshot.consumers}, {self.paths, other}
                 )
         self.assertEqual(self.changes, 0)
-        self.assertEqual({call.args[1] for call in self.scheduler.call_args_list}, {"inspect"})
+        self.assert_only_inspected()
 
     def test_stopped_workspace_repairs_without_starting_or_registering_a_task(self):
-        original = (database_path(self.home).read_bytes(), self.paths.state.read_bytes())
+        original = self.instance_bytes()
         with patch.object(native_resume.WindowsPackageRecoveryCustody, "_reserve_origin") as origin:
             review = self.repair()
             self.assertEqual(review["running_instances"], 0)
             result = self.repair(apply=True, expected=review["expected_update"])
         self.assertEqual((result["state"], result["restarted_instances"]), ("updated", 0))
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assert_phase("completed")
         self.assertEqual(self.changes, 1)
-        self.assertEqual(
-            (database_path(self.home).read_bytes(), self.paths.state.read_bytes()), original
-        )
+        self.assertEqual(self.instance_bytes(), original)
         self.assertEqual(
             self.paths.update_only.read_bytes(), workspace_definition(self.paths, self.after)
         )
@@ -433,7 +395,7 @@ class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
         with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
             self.repair()
         self.assertEqual(self.changes, 0)
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "publishing")
+        self.assert_phase("publishing")
         self.start.assert_not_called()
 
     def test_running_journal_cannot_restart_a_workspace_without_login(self):
@@ -480,7 +442,7 @@ class UpdateOnlyWindowsRepairTests(CompletedWindowsRepairFixture):
 
 class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):
     def test_inspect_and_apply_finish_only_registration_with_real_private_custody(self):
-        original = (database_path(self.home).read_bytes(), self.paths.state.read_bytes())
+        original = self.instance_bytes()
         inspected = self.repair()
         self.assertEqual(inspected["state"], "package_update_repair_ready")
         self.assertEqual(self.changes, 0)
@@ -489,11 +451,9 @@ class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):
         self.assertEqual(result["state"], "updated")
         self.assertEqual(result["restarted_instances"], 0)
         self.assertEqual(self.changes, 1)
-        self.assertEqual(
-            (database_path(self.home).read_bytes(), self.paths.state.read_bytes()), original
-        )
+        self.assertEqual(self.instance_bytes(), original)
         self.assertFalse(registration_update.registration_update_pending(self.paths))
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assert_phase("completed")
         self.admit.assert_not_called()
         self.start.assert_not_called()
         self.idle.assert_called()
@@ -528,7 +488,7 @@ class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):
         self.assertEqual(current["state"], "updated")
         self.repair(apply=True, expected=current["expected_update"])
         self.assertEqual(self.changes, 1)
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assert_phase("completed")
 
     def test_stale_observation_cannot_mutate(self):
         observation = self.repair()
@@ -552,12 +512,10 @@ class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):
         ):
             self.repair(apply=True, expected=observation["expected_update"])
         self.assertEqual(self.changes, 0)
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "publishing")
+        self.assert_phase("publishing")
 
     def test_completed_running_plan_is_read_back_without_starting_again(self):
-        self.plan = replace(self.plan, was_running=True)
-        self.intent["registrations"] = [self.plan.recovery_record()]
-        write_bytes(self.attempt / "intent.json", json_bytes(self.intent), replace=True)
+        self.record_running_plan()
         self.journal("completed")
         self.public = self.shared(self.paths, self.after)._record("active")
         observation = self.repair()
@@ -593,24 +551,12 @@ class CompletedWindowsRepairTests(CompletedWindowsRepairFixture):
         self.assertEqual(self.changes, 0)
 
     def test_either_home_can_finish_two_stopped_instances_from_original_account_inventory(self):
-        other_home = self.root / "other-instance"
-        initialize_selected_core(other_home)
-        metadata = persist_installed_runtime_metadata(
-            other_home,
-            InstalledRuntimeMetadata.create(shell_port=49153).mark_initial_pairing_issued(),
-        )
-        other = replace(self.paths, home=other_home)
-        other.directory.mkdir(mode=0o700)
-        before = replace(
-            self.before,
-            spec=replace(self.before.spec, app_home=other_home),
-            installation_id=metadata.installation_id,
-        )
+        other, before = self.other_instance(self.before)
         after = replace(
             before,
             spec=replace(before.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
         )
-        binding = capture_settled_binding(other_home)
+        binding = capture_settled_binding(other.home)
         other_plan = registration_update.RegistrationUpdatePlan(
             self.update_id, before, after, binding, binding, False
         )

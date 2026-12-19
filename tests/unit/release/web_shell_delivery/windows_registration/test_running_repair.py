@@ -5,18 +5,13 @@ import sys
 import time
 import unittest
 from contextlib import ExitStack, contextmanager
-from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from branespace.app.runtime.custody import direct_update, native_resume, registration_update
 from branespace.app.runtime.custody.handoff import WindowsListenerCustody
 from branespace.app.runtime.desktop import runner, windows
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
-    json_bytes,
-    read_json,
-    write_bytes,
 )
 from branespace.app.runtime.web_shell.installed_endpoints import _reserve_loopback_listener
 from branespace.bootstrap.storage import runtime
@@ -30,9 +25,7 @@ from .test_completed_repair import CompletedWindowsRepairFixture
 class RunningWindowsRepairTests(CompletedWindowsRepairFixture):
     def setUp(self):
         super().setUp()
-        self.plan = replace(self.plan, was_running=True)
-        self.intent["registrations"] = [self.plan.recovery_record()]
-        write_bytes(self.attempt / "intent.json", json_bytes(self.intent), replace=True)
+        self.record_running_plan()
         self.journal("selected")
         self.phase("completing")
         self.public = self.shared(self.paths, self.after)._record("active")
@@ -82,14 +75,12 @@ class RunningWindowsRepairTests(CompletedWindowsRepairFixture):
             self.journal("completed")
             return "completed"
 
-        self.enterContext(patch.object(runtime, "windows_storage_transfer", side_effect=transfer))
+        self.stub(runtime, "windows_storage_transfer", side_effect=transfer)
         # macOS/Linux sockets are real; only the Windows-exclusive socket probe
         # and native continuation are substituted in these coordinator tests.
-        self.enterContext(patch.object(WindowsListenerCustody, "require", new=listeners))
-        self.continue_service = self.enterContext(
-            patch.object(
-                native_resume, "_continue_windows_registered_consumer", side_effect=complete
-            )
+        self.stub(WindowsListenerCustody, "require", new=listeners)
+        self.continue_service = self.stub(
+            native_resume, "_continue_windows_registered_consumer", side_effect=complete
         )
 
     def test_explicit_repair_binds_saved_origin_and_finishes_without_database_replay(self):
@@ -98,7 +89,7 @@ class RunningWindowsRepairTests(CompletedWindowsRepairFixture):
         observed = self.repair()
         result = self.repair(apply=True, expected=observed["expected_update"])
         self.assertEqual(result["restarted_instances"], 1)
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completed")
+        self.assert_phase("completed")
         self.assertFalse(registration_update.registration_update_pending(self.paths))
         self.assertEqual(database_path(self.home).read_bytes(), before)
         self.continue_service.assert_called_once()
@@ -117,7 +108,7 @@ class RunningWindowsRepairTests(CompletedWindowsRepairFixture):
             self.assertRaises(direct_update.DirectUpdateIncomplete),
         ):
             self.repair(apply=True, expected=observed["expected_update"])
-        self.assertEqual(read_json(self.attempt / "state.json")["phase"], "completing")
+        self.assert_phase("completing")
         self.assertTrue(registration_update.registration_update_pending(self.paths))
         self.continue_service.assert_not_called()
         self.admit.assert_not_called()

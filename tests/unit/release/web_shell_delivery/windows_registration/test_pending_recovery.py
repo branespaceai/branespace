@@ -22,20 +22,19 @@ from .test_completed_repair import CompletedWindowsRepairFixture
 class PendingWindowsRecoveryFixture(CompletedWindowsRepairFixture):
     def setUp(self):
         super().setUp()
-        self.enterContext(patch.object(direct_update, "sys", SimpleNamespace(platform="win32")))
+        self.stub(direct_update, "sys", new=SimpleNamespace(platform="win32"))
         self.phase("backed_up")
         write_bytes(self.paths.selection, json_bytes(self.before.payload()), replace=True)
         (self.paths.directory / "registration-update.json").unlink()
         personal_backup.stage_update_backups(self.attempt, (self.plan,), (None,))
         self.raw_request = (self.attempt / "request").read_bytes()
         self.pending_proof = Mock()
-        self.pending_read = self.enterContext(
-            patch.object(
-                native_application,
-                "windows_update_recovery_reservation",
-                side_effect=lambda *args: nullcontext(self.pending_proof),
-            )
+        self.pending_read = self.stub(
+            native_application, "windows_update_recovery_reservation", side_effect=self.pending_hold
         )
+
+    def pending_hold(self, *args):
+        return nullcontext(self.pending_proof)
 
     def inspect(self):
         return windows_update.pending_package_recovery(
@@ -49,7 +48,7 @@ class PendingWindowsRecoveryTests(PendingWindowsRecoveryFixture):
         with patch.object(
             native_application,
             "windows_update_prepublication",
-            side_effect=lambda *args: nullcontext(self.pending_proof),
+            side_effect=self.pending_hold,
             create=True,
         ) as checkpoint:
             with self.inspect() as pending:
@@ -83,11 +82,15 @@ class PendingWindowsRecoveryTests(PendingWindowsRecoveryFixture):
 
     def test_missing_application_keeps_exact_private_inventory_without_effects(self):
         self.app.rename(self.root / "previous")
-        original = (
-            database_path(self.home).read_bytes(),
-            self.paths.selection.read_bytes(),
-            (self.attempt / "state.json").read_bytes(),
-        )
+
+        def originals():
+            return (
+                database_path(self.home).read_bytes(),
+                self.paths.selection.read_bytes(),
+                (self.attempt / "state.json").read_bytes(),
+            )
+
+        original = originals()
         with (
             self.assertRaises(FileNotFoundError),
             registrations.registered_consumers(self.paths, self.app),
@@ -101,14 +104,7 @@ class PendingWindowsRecoveryTests(PendingWindowsRecoveryFixture):
             self.assertFalse(pending.backups[0]["backup_required"])
             self.assertEqual(pending.snapshot.sha256, self.intent["private_registrations_sha256"])
             self.assertFalse(self.app.exists())
-        self.assertEqual(
-            (
-                database_path(self.home).read_bytes(),
-                self.paths.selection.read_bytes(),
-                (self.attempt / "state.json").read_bytes(),
-            ),
-            original,
-        )
+        self.assertEqual(originals(), original)
         self.start.assert_not_called()
         self.admit.assert_not_called()
         self.request.assert_not_called()
