@@ -15,9 +15,30 @@ from tests.support.architecture.paths import (
     cached_source_text,
     python_source_files,
 )
+from tests.support.architecture.python_ast import called_function_name
 from tests.support.architecture.source_references import (
     text_symbol_references,
 )
+
+
+def _sequential_references(paths, owners, calls):
+    importers = {symbol: set() for symbol in owners}
+    callers = {symbol: set() for symbol in calls}
+    for path in paths:
+        relative = str(path.relative_to(PROJECT_ROOT))
+        imported = set(imported_module_names(path))
+        for symbol, module in owners.items():
+            if f"{module}.{symbol}" in imported:
+                importers[symbol].add(relative)
+
+        source = cached_source_text(path)
+        # Python normalizes non-ASCII identifiers, so always inspect those files.
+        if source.isascii() and not any(symbol in source for symbol in callers):
+            continue
+        for node in cached_ast_walk(source):
+            if isinstance(node, ast.Call) and (name := called_function_name(node)) in callers:
+                callers[name].add(relative)
+    return importers, callers
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
@@ -59,20 +80,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     [],
                 )
 
+    def _assert_no_data_layer_imports(self, relative):
+        path = PACKAGE_ROOT / "app/services" / relative
+        self.assertEqual(
+            [
+                name
+                for name in imported_module_names(path)
+                if imports_forbidden_prefix(name, ("branespace.data_layer",))
+            ],
+            [],
+        )
+
     def test_function_tool_launch_composes_only_selected_storage_interfaces(self):
         for filename in ("persistence.py", "coordinator.py"):
             with self.subTest(filename=filename):
-                self.assertEqual(
-                    [
-                        name
-                        for name in imported_module_names(
-                            PACKAGE_ROOT
-                            / "app/services/agents/runs/function_tools/execution"
-                            / filename
-                        )
-                        if imports_forbidden_prefix(name, ("branespace.data_layer",))
-                    ],
-                    [],
+                self._assert_no_data_layer_imports(
+                    f"agents/runs/function_tools/execution/{filename}"
                 )
 
     def test_relevance_and_operational_storage_require_selected_sessions(self):
@@ -94,16 +117,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "relevance/persistence/query_reads.py",
             "relevance/runtime/planner_facts.py",
         ):
-            path = PACKAGE_ROOT / "app/services" / relative
             with self.subTest(path=relative):
-                self.assertEqual(
-                    [
-                        name
-                        for name in imported_module_names(path)
-                        if imports_forbidden_prefix(name, ("branespace.data_layer",))
-                    ],
-                    [],
-                )
+                self._assert_no_data_layer_imports(relative)
 
     def test_relevance_recovery_validation_requires_selected_storage(self):
         from inspect import Parameter, signature
@@ -129,12 +144,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 self.assertIs(parameters["storage"].default, Parameter.empty)
         for relative in ("relevance/maintenance/runtime.py", "relevance/sources/canonical.py"):
             with self.subTest(path=relative):
-                self.assertFalse(
-                    any(
-                        imports_forbidden_prefix(name, ("branespace.data_layer",))
-                        for name in imported_module_names(PACKAGE_ROOT / "app/services" / relative)
-                    )
-                )
+                self._assert_no_data_layer_imports(relative)
 
     def test_relevance_read_composition_requires_selected_storage(self):
         from inspect import Parameter, signature
@@ -222,41 +232,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         shared_minter = "_mint_sequential_agent_run_execution_from_validated_composition"
         production_guard = "_PRODUCTION_COMPOSITION_GUARD"
         fixture_guard = "_FIXTURE_COMPOSITION_GUARD"
-        protected_symbols = (
-            production_seam,
-            fixture_seam,
-            shared_minter,
-            production_guard,
-            fixture_guard,
-        )
-        source_paths = (
+        calls = (production_seam, fixture_seam, shared_minter)
+        sources = (
             *python_source_files(),
-            *tuple(
-                path
-                for path in (PROJECT_ROOT / "tests").rglob("*.py")
-                if "__pycache__" not in path.parts
-            ),
+            *(p for p in (PROJECT_ROOT / "tests").rglob("*.py") if "__pycache__" not in p.parts),
         )
-        importers = {symbol: set() for symbol in protected_symbols}
-        callers = {symbol: set() for symbol in (production_seam, fixture_seam, shared_minter)}
-
-        for path in source_paths:
-            imported_names = set(imported_module_names(path))
-            relative_path = str(path.relative_to(PROJECT_ROOT))
-            for symbol in protected_symbols:
-                if f"{preparation_module}.{symbol}" in imported_names:
-                    importers[symbol].add(relative_path)
-
-            for node in cached_ast_walk(cached_source_text(path)):
-                if not isinstance(node, ast.Call):
-                    continue
-                called_name = None
-                if isinstance(node.func, ast.Name):
-                    called_name = node.func.id
-                elif isinstance(node.func, ast.Attribute):
-                    called_name = node.func.attr
-                if called_name in callers:
-                    callers[called_name].add(relative_path)
+        importers, callers = _sequential_references(
+            sources,
+            dict.fromkeys((*calls, production_guard, fixture_guard), preparation_module),
+            calls,
+        )
 
         production_bridge = {
             "branespace/app/services/agents/runs/sequential/execution/coordinator/production_preparation.py"
@@ -290,44 +275,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams(
         self,
     ) -> None:
-        protected = {
-            "branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator": {
-                "SequentialAgentRunCoordinator",
-            },
-            (
-                "branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation"
-            ): {
-                "_claim_consumed_sequential_run_for_worker_launch",
-                "_launch_and_prepare_sequential_agent_run_execution",
-            },
-            "branespace.app.services.agents.runs.sequential.execution.lifecycle.live_cancellation": {
-                "_create_sequential_agent_live_cancellation_control_slot",
-            },
+        execution = "branespace.app.services.agents.runs.sequential.execution"
+        preparation = f"{execution}.coordinator.production_preparation"
+        owners = {
+            "SequentialAgentRunCoordinator": f"{execution}.coordinator.coordinator",
+            "_claim_consumed_sequential_run_for_worker_launch": preparation,
+            "_launch_and_prepare_sequential_agent_run_execution": preparation,
+            "_create_sequential_agent_live_cancellation_control_slot": f"{execution}.lifecycle.live_cancellation",
         }
-        importers = {
-            (module_name, symbol): set()
-            for module_name, symbols in protected.items()
-            for symbol in symbols
-        }
-        callers = {symbol: set() for symbols in protected.values() for symbol in symbols}
-
-        for path in python_source_files():
-            imported_names = set(imported_module_names(path))
-            relative_path = str(path.relative_to(PROJECT_ROOT))
-            for module_name, symbols in protected.items():
-                for symbol in symbols:
-                    if f"{module_name}.{symbol}" in imported_names:
-                        importers[(module_name, symbol)].add(relative_path)
-            for node in cached_ast_walk(cached_source_text(path)):
-                if not isinstance(node, ast.Call):
-                    continue
-                called_name = None
-                if isinstance(node.func, ast.Name):
-                    called_name = node.func.id
-                elif isinstance(node.func, ast.Attribute):
-                    called_name = node.func.attr
-                if called_name in callers:
-                    callers[called_name].add(relative_path)
+        importers, callers = _sequential_references(python_source_files(), owners, owners)
 
         facade = {
             "branespace/app/services/agents/runs/sequential/execution/foreground/execution.py"
