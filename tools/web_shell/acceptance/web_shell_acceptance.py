@@ -561,9 +561,19 @@ def _canonical_result(value: Mapping[str, object]) -> bytes:
     return canonical_json_bytes(dict(value))
 
 
-def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime-pin", required=True)
+# Order used for direct-gate command lines and Web Shell repository inputs.
+_GATE_REPOSITORIES = (
+    "ollama_provider",
+    "openai_provider",
+    "public_text_link_filter",
+    "spatial_local_lexical",
+    "agentic_engine",
+    "memory",
+    "macos_computer",
+)
+
+
+def _add_web_shell_inputs(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--compatibility-lock", required=True, type=Path)
     parser.add_argument("--core-wheel", required=True, type=Path)
     parser.add_argument("--core-artifact-directory", required=True, type=Path)
@@ -575,19 +585,55 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--npm-cli", required=True, type=Path)
     parser.add_argument("--npm-cache", required=True, type=Path)
     parser.add_argument("--integration-contract", required=True, type=Path)
+
+
+def _add_acceptance_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--accessibility-review", required=True, type=Path)
     parser.add_argument("--accessibility-review-signature", type=Path)
     parser.add_argument("--chrome-history-row", type=Path)
     parser.add_argument("--expected-chrome-history-row-sha256")
     parser.add_argument("--rollback-record", required=True, type=Path)
     parser.add_argument("--diagnostic-dir", required=True, type=Path)
-    parser.add_argument("--ollama-provider-repository", required=True, type=Path)
-    parser.add_argument("--openai-provider-repository", required=True, type=Path)
-    parser.add_argument("--public-text-link-filter-repository", required=True, type=Path)
-    parser.add_argument("--spatial-local-lexical-repository", required=True, type=Path)
-    parser.add_argument("--agentic-engine-repository", required=True, type=Path)
-    parser.add_argument("--memory-repository", required=True, type=Path)
-    parser.add_argument("--macos-computer-repository", required=True, type=Path)
+
+
+def _web_shell_inputs(args: argparse.Namespace) -> dict[str, object]:
+    return dict(
+        runtime_pin=args.runtime_pin,
+        compatibility_lock=args.compatibility_lock,
+        core_wheel=args.core_wheel,
+        core_artifact_directory=args.core_artifact_directory,
+        dependency_wheelhouse=args.dependency_wheelhouse,
+        shell_archive=args.shell_archive,
+        shell_compatibility=args.shell_compatibility,
+        expected_shell_compatibility_sha256=args.expected_shell_compatibility_sha256,
+        node_executable=args.node_executable,
+        npm_cli=args.npm_cli,
+        npm_cache=args.npm_cache,
+        integration_contract=args.integration_contract,
+        repositories={role: getattr(args, f"{role}_repository") for role in _GATE_REPOSITORIES},
+    )
+
+
+def _acceptance_inputs(args: argparse.Namespace) -> dict[str, object]:
+    return dict(
+        **_web_shell_inputs(args),
+        accessibility_review=args.accessibility_review,
+        accessibility_review_signature=args.accessibility_review_signature,
+        chrome_history_row=args.chrome_history_row,
+        expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
+        rollback_record=args.rollback_record,
+        diagnostic_directory=args.diagnostic_dir,
+        result=args.result,
+    )
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime-pin", required=True)
+    _add_web_shell_inputs(parser)
+    _add_acceptance_arguments(parser)
+    for role in _GATE_REPOSITORIES:
+        parser.add_argument(f"--{role.replace('_', '-')}-repository", required=True, type=Path)
     parser.add_argument("--result", required=True, type=Path)
     return parser.parse_args(argv)
 
@@ -595,38 +641,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
-        result = run_web_shell_acceptance(
-            WebShellAcceptanceSpec(
-                runtime_pin=args.runtime_pin,
-                compatibility_lock=args.compatibility_lock,
-                core_wheel=args.core_wheel,
-                core_artifact_directory=args.core_artifact_directory,
-                dependency_wheelhouse=args.dependency_wheelhouse,
-                shell_archive=args.shell_archive,
-                shell_compatibility=args.shell_compatibility,
-                expected_shell_compatibility_sha256=(args.expected_shell_compatibility_sha256),
-                node_executable=args.node_executable,
-                npm_cli=args.npm_cli,
-                npm_cache=args.npm_cache,
-                integration_contract=args.integration_contract,
-                accessibility_review=args.accessibility_review,
-                accessibility_review_signature=args.accessibility_review_signature,
-                chrome_history_row=args.chrome_history_row,
-                expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
-                rollback_record=args.rollback_record,
-                diagnostic_directory=args.diagnostic_dir,
-                repositories={
-                    "ollama_provider": args.ollama_provider_repository,
-                    "openai_provider": args.openai_provider_repository,
-                    "public_text_link_filter": args.public_text_link_filter_repository,
-                    "spatial_local_lexical": args.spatial_local_lexical_repository,
-                    "agentic_engine": args.agentic_engine_repository,
-                    "memory": args.memory_repository,
-                    "macos_computer": args.macos_computer_repository,
-                },
-                result=args.result,
-            )
-        )
+        result = run_web_shell_acceptance(WebShellAcceptanceSpec(**_acceptance_inputs(args)))
     except ReleaseValidationError as exc:
         print(f"Web Shell acceptance error: {exc}", file=sys.stderr)
         return 2

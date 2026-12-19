@@ -66,7 +66,12 @@ from tools.release_support.smoke import (  # noqa: E402 - direct-script path boo
     artifacts_from_directory,
 )
 from tools.web_shell.acceptance.web_shell_acceptance import (  # noqa: E402 - direct-script path bootstrap above
+    _GATE_REPOSITORIES,
     WebShellAcceptanceSpec,
+    _acceptance_inputs,
+    _add_acceptance_arguments,
+    _add_web_shell_inputs,
+    _web_shell_inputs,
     run_web_shell_acceptance,
 )
 from tools.web_shell.accessibility.web_shell_accessibility_preparation import (  # noqa: E402 - direct-script bootstrap
@@ -144,18 +149,6 @@ _EXTERNAL_REPOSITORIES = {
 }
 
 
-# Order used for direct-gate command lines and Web Shell repository inputs.
-_GATE_REPOSITORIES = (
-    "ollama_provider",
-    "openai_provider",
-    "public_text_link_filter",
-    "spatial_local_lexical",
-    "agentic_engine",
-    "memory",
-    "macos_computer",
-)
-
-
 def _add_external_repository_arguments(
     parser: argparse.ArgumentParser, *, with_pins: bool = False
 ) -> None:
@@ -179,41 +172,7 @@ def _external_repository_paths(
 
 def _add_web_shell_arguments(parser: argparse.ArgumentParser) -> None:
     _add_runtime_pin_argument(parser)
-    _add_required_paths(
-        parser,
-        "--compatibility-lock",
-        "--core-wheel",
-        "--core-artifact-directory",
-        "--dependency-wheelhouse",
-        "--shell-archive",
-        "--shell-compatibility",
-    )
-    parser.add_argument("--expected-shell-compatibility-sha256", required=True)
-    _add_required_paths(
-        parser,
-        "--node-executable",
-        "--npm-cli",
-        "--npm-cache",
-        "--integration-contract",
-    )
-
-
-def _web_shell_inputs(args: argparse.Namespace) -> dict[str, object]:
-    return dict(
-        runtime_pin=args.runtime_pin,
-        compatibility_lock=args.compatibility_lock,
-        core_wheel=args.core_wheel,
-        core_artifact_directory=args.core_artifact_directory,
-        dependency_wheelhouse=args.dependency_wheelhouse,
-        shell_archive=args.shell_archive,
-        shell_compatibility=args.shell_compatibility,
-        expected_shell_compatibility_sha256=args.expected_shell_compatibility_sha256,
-        node_executable=args.node_executable,
-        npm_cli=args.npm_cli,
-        npm_cache=args.npm_cache,
-        integration_contract=args.integration_contract,
-        repositories={role: getattr(args, f"{role}_repository") for role in _GATE_REPOSITORIES},
-    )
+    _add_web_shell_inputs(parser)
 
 
 def _add_core_legal_arguments(parser: argparse.ArgumentParser) -> None:
@@ -436,11 +395,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="run the fixed Web Shell production-acceptance procedure",
     )
     _add_web_shell_arguments(web_shell_acceptance)
-    web_shell_acceptance.add_argument("--accessibility-review", required=True, type=Path)
-    web_shell_acceptance.add_argument("--accessibility-review-signature", type=Path)
-    web_shell_acceptance.add_argument("--chrome-history-row", type=Path)
-    web_shell_acceptance.add_argument("--expected-chrome-history-row-sha256")
-    _add_required_paths(web_shell_acceptance, "--rollback-record", "--diagnostic-dir")
+    _add_acceptance_arguments(web_shell_acceptance)
     _add_external_repository_arguments(web_shell_acceptance)
     web_shell_acceptance.add_argument("--result", required=True, type=Path)
     create_audit = subparsers.add_parser(
@@ -686,18 +641,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if args.command == "web-shell-acceptance":
-            output = run_web_shell_acceptance(
-                WebShellAcceptanceSpec(
-                    **_web_shell_inputs(args),
-                    accessibility_review=args.accessibility_review,
-                    accessibility_review_signature=args.accessibility_review_signature,
-                    chrome_history_row=args.chrome_history_row,
-                    expected_chrome_history_row_sha256=args.expected_chrome_history_row_sha256,
-                    rollback_record=args.rollback_record,
-                    diagnostic_directory=args.diagnostic_dir,
-                    result=args.result,
-                )
-            )
+            output = run_web_shell_acceptance(WebShellAcceptanceSpec(**_acceptance_inputs(args)))
             print(f"Canonical Web Shell acceptance result written to {output}.")
             return 0
         if args.command == "create-audit":
