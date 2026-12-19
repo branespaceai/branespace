@@ -8,6 +8,7 @@ from unittest.mock import Mock, call, patch
 from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import (
     ordinary_safari_session,
     review_context,
+    signed_review_sessions,
     webdriver_session,
 )
 from tools.web_shell.acceptance.accessibility_fixture import (
@@ -194,15 +195,8 @@ class AccessibilityPhaseCompositionTests(unittest.TestCase):
     def test_direct_row_prepares_the_same_complete_fixture_before_probe(self) -> None:
         review = SimpleNamespace(
             signature_sha256="sha256:" + ("b" * 64),
-            signed_review_sessions=(
-                {
-                    **webdriver_session("sha256:" + ("c" * 64), reduced_motion=False),
-                    "evidence_tier": "independent_signed_review",
-                },
-                {
-                    **webdriver_session("sha256:" + ("d" * 64), reduced_motion=True),
-                    "evidence_tier": "independent_signed_review",
-                },
+            signed_review_sessions=signed_review_sessions(
+                ordinary="sha256:" + ("c" * 64), reduced="sha256:" + ("d" * 64)
             ),
             probe_evidence_sha256=(
                 "sha256:" + ("e" * 64),

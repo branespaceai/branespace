@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.web_shell.control import bind_installed_runtime_control
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import webdriver_session
 from tools.compatibility.compatibility_primitives import canonical_json_bytes, sha256_bytes
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.first_stable_review import (
@@ -201,15 +202,7 @@ class WebShellPrivacyProbeTests(unittest.TestCase):
         probe.assert_called_once_with(203, 0)
 
     def test_row_derives_required_aggregates_from_closed_scan_records(self) -> None:
-        session = {
-            "session_id_sha256": _DIGEST,
-            "fresh_w3c_session": True,
-            "origin_storage_preflight_empty": True,
-            "origin_cache_storage_preflight_empty": True,
-            "origin_storage_postcondition_empty": True,
-            "origin_cache_storage_postcondition_empty": True,
-            "reduced_motion": False,
-        }
+        session = webdriver_session(_DIGEST, reduced_motion=False)
         surface = {
             "schema_id": "branespace.web_shell_privacy_surface_scan.v1",
             "schema_version": 1,

@@ -1,10 +1,8 @@
-"""Disposable inputs for the Web Shell accessibility acceptance phase."""
+"""Disposable browser sessions and review inputs for Web Shell acceptance tests."""
 
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-
-from tools.web_shell_acceptance_phases import accessibility as phase
 
 
 def review_context(signature_sha256: str, *, lock: dict) -> SimpleNamespace:
@@ -21,6 +19,8 @@ def review_context(signature_sha256: str, *, lock: dict) -> SimpleNamespace:
 
 @contextmanager
 def ordinary_safari_session(session: dict[str, object], *, completed_scenarios: int):
+    from tools.web_shell_acceptance_phases import accessibility as phase
+
     browser = SimpleNamespace(reduced_motion=False)
     peer = Mock(base_url="http://127.0.0.1:49159")
     peer.observation.return_value = SimpleNamespace(completed_scenario_count=completed_scenarios)
@@ -55,3 +55,11 @@ def webdriver_session(identifier: str, *, reduced_motion: bool) -> dict[str, obj
         "origin_cache_storage_postcondition_empty": True,
         "reduced_motion": reduced_motion,
     }
+
+
+def signed_review_sessions(*, ordinary: str, reduced: str) -> tuple[dict[str, object], ...]:
+    tier = {"evidence_tier": "independent_signed_review"}
+    return (
+        webdriver_session(ordinary, reduced_motion=False) | tier,
+        webdriver_session(reduced, reduced_motion=True) | tier,
+    )

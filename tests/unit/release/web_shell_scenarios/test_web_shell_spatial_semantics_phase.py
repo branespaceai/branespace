@@ -5,9 +5,14 @@ import shutil
 import subprocess
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import (
+    review_context,
+    webdriver_session,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_review import (
     ValidatedAccessibilityReview,
@@ -71,18 +76,6 @@ def _observer_snapshot(
     }
 
 
-def _session(identifier: str, *, reduced_motion: bool) -> dict[str, object]:
-    return {
-        "session_id_sha256": identifier,
-        "fresh_w3c_session": True,
-        "origin_storage_preflight_empty": True,
-        "origin_cache_storage_preflight_empty": True,
-        "origin_storage_postcondition_empty": True,
-        "origin_cache_storage_postcondition_empty": True,
-        "reduced_motion": reduced_motion,
-    }
-
-
 def _review() -> ValidatedAccessibilityReview:
     transcript = {
         name: {"outcome": "pass", "observation_sha256": _DIGEST_F} for name in _REDUCED_CHECKS
@@ -98,8 +91,8 @@ def _review() -> ValidatedAccessibilityReview:
             }
         },
         signed_review_sessions=(
-            _session(_DIGEST_A, reduced_motion=False),
-            _session(_DIGEST_B, reduced_motion=True),
+            webdriver_session(_DIGEST_A, reduced_motion=False),
+            webdriver_session(_DIGEST_B, reduced_motion=True),
         ),
         probe_evidence_sha256=(_DIGEST_C, _DIGEST_D),
         signature_sha256=_DIGEST_C,
@@ -445,12 +438,8 @@ class SpatialSignedReviewBindingTests(unittest.TestCase):
 
     def test_rejects_missing_reduced_session_or_required_check(self) -> None:
         review = _review()
-        missing_session = ValidatedAccessibilityReview(
-            value=review.value,
-            signed_review_sessions=(review.signed_review_sessions[0],),
-            probe_evidence_sha256=review.probe_evidence_sha256,
-            signature_sha256=review.signature_sha256,
-            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        missing_session = replace(
+            review, signed_review_sessions=(review.signed_review_sessions[0],)
         )
         with self.assertRaisesRegex(WebShellAcceptanceError, "review is incomplete"):
             phase._reduced_review_observations(missing_session)
@@ -467,24 +456,14 @@ class SpatialSignedReviewBindingTests(unittest.TestCase):
                 }
             }
         }
-        missing_check = ValidatedAccessibilityReview(
-            value=value,
-            signed_review_sessions=review.signed_review_sessions,
-            probe_evidence_sha256=review.probe_evidence_sha256,
-            signature_sha256=review.signature_sha256,
-            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
-        )
+        missing_check = replace(review, value=value)
         with self.assertRaisesRegex(WebShellAcceptanceError, "review is incomplete"):
             phase._reduced_review_observations(missing_check)
 
     def test_rejects_probe_binding_drift_and_malformed_check_digest(self) -> None:
         review = _review()
-        drifted = ValidatedAccessibilityReview(
-            value=review.value,
-            signed_review_sessions=review.signed_review_sessions,
-            probe_evidence_sha256=(review.probe_evidence_sha256[0], _DIGEST_E),
-            signature_sha256=review.signature_sha256,
-            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        drifted = replace(
+            review, probe_evidence_sha256=(review.probe_evidence_sha256[0], _DIGEST_E)
         )
         with self.assertRaisesRegex(WebShellAcceptanceError, "binding changed"):
             phase._reduced_review_observations(drifted)
@@ -495,12 +474,8 @@ class SpatialSignedReviewBindingTests(unittest.TestCase):
             "outcome": "pass",
             "observation_sha256": "sha256:" + ("0" * 64),
         }
-        malformed = ValidatedAccessibilityReview(
-            value={"probe_runs": {"reduced_motion": {**reduced, "transcript": transcript}}},
-            signed_review_sessions=review.signed_review_sessions,
-            probe_evidence_sha256=review.probe_evidence_sha256,
-            signature_sha256=review.signature_sha256,
-            reviewer_key_fingerprint=review.reviewer_key_fingerprint,
+        malformed = replace(
+            review, value={"probe_runs": {"reduced_motion": {**reduced, "transcript": transcript}}}
         )
         with self.assertRaisesRegex(WebShellAcceptanceError, "check changed"):
             phase._reduced_review_observations(malformed)
@@ -570,16 +545,7 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         events: list[str] = []
         review = _review()
         coordinates = {"coordinate": _DIGEST_A}
-        context = SimpleNamespace(
-            lock={},
-            captures={
-                "accessibility_review": SimpleNamespace(contents=b"review"),
-                "accessibility_review_signature": SimpleNamespace(
-                    contents=b"signature",
-                    sha256=review.signature_sha256,
-                ),
-            },
-        )
+        context = review_context(review.signature_sha256, lock={})
         browser = SimpleNamespace(reduced_motion=reduced_motion)
         peer = Mock(base_url="http://127.0.0.1:1")
         peer.observation.return_value = SimpleNamespace(completed_scenario_count=8)
@@ -601,7 +567,7 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
             nullcontext(products[0]),
             nullcontext(products[1]),
         )
-        direct_session = _session(_DIGEST_E, reduced_motion=False)
+        direct_session = webdriver_session(_DIGEST_E, reduced_motion=False)
         product_uis = (Mock(), Mock())
         product_uis[0].driver = product_uis[0].browser.driver
         product_uis[0].driver.current_url.return_value = origin + "/missing.js"
@@ -743,16 +709,7 @@ class SpatialPhaseCompositionTests(unittest.TestCase):
         self.assertEqual(fixture["workspace"].launch.call_count, 1)
 
     def test_review_failure_prevents_safari_and_workspace_entry(self) -> None:
-        context = SimpleNamespace(
-            lock={},
-            captures={
-                "accessibility_review": SimpleNamespace(contents=b"review"),
-                "accessibility_review_signature": SimpleNamespace(
-                    contents=b"signature",
-                    sha256=_DIGEST_A,
-                ),
-            },
-        )
+        context = review_context(_DIGEST_A, lock={})
         safari = Mock()
         workspace = Mock()
         with (

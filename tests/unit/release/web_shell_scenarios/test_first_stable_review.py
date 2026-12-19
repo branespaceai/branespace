@@ -11,12 +11,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import webdriver_session
 from tests.unit.release.web_shell_scenarios.test_web_shell_acceptance_contract import (
     DIGEST,
     OTHER_DIGEST,
     _indexed_digest,
     _result_fixture,
-    _webdriver_session,
 )
 from tools.compatibility._compatibility_lock_procedures import validate_procedure_command
 from tools.compatibility.compatibility_primitives import (
@@ -280,7 +280,7 @@ class FirstStableSafariReviewTests(unittest.TestCase):
             if row in ("spatial_semantics", "compatibility_closeout"):
                 facts = {**facts, "independent_review_scope_sha256": SCOPE_DIGEST}
             sessions = (
-                (_webdriver_session(_indexed_digest(i + 2), reduced_motion=False),)
+                (webdriver_session(_indexed_digest(i + 2), reduced_motion=False),)
                 if row in BROWSER_PHASE_IDS
                 else ()
             )
@@ -359,14 +359,14 @@ class FirstStableSafariReviewTests(unittest.TestCase):
                     "accessibility",
                     altered,
                     webdriver_sessions=(
-                        _webdriver_session(_indexed_digest(16), reduced_motion=False),
+                        webdriver_session(_indexed_digest(16), reduced_motion=False),
                     ),
                 )
         with self.assertRaises(WebShellAcceptanceError):
             phase_evidence(
                 "accessibility",
                 observed,
-                webdriver_sessions=(_webdriver_session(_indexed_digest(16), reduced_motion=True),),
+                webdriver_sessions=(webdriver_session(_indexed_digest(16), reduced_motion=True),),
             )
         for row in ("spatial_semantics", "compatibility_closeout"):
             mixed = copy.deepcopy(records)

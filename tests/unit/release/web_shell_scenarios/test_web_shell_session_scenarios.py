@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import webdriver_session
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.acceptance.agentic_ui import AgenticUi, Transcript
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
@@ -24,15 +25,7 @@ from tools.web_shell_acceptance_phases.history_and_attachments import (
 )
 
 SESSION_ID = "11111111-1111-4111-8111-111111111111"
-SESSION_EVIDENCE = {
-    "session_id_sha256": "sha256:" + ("1" * 64),
-    "fresh_w3c_session": True,
-    "origin_storage_preflight_empty": True,
-    "origin_cache_storage_preflight_empty": True,
-    "origin_storage_postcondition_empty": True,
-    "origin_cache_storage_postcondition_empty": True,
-    "reduced_motion": False,
-}
+SESSION_EVIDENCE = webdriver_session("sha256:" + ("1" * 64), reduced_motion=False)
 
 
 def _transcript(states: tuple[str, ...]) -> Transcript:
@@ -132,8 +125,8 @@ class DurableSessionScenarioTests(unittest.TestCase):
         browser = SimpleNamespace(driver=MagicMock())
         first_ui = MagicMock()
         second_ui = MagicMock()
-        first_ui.finish_session.return_value = SESSION_EVIDENCE
-        second_ui.finish_session.return_value = SESSION_EVIDENCE
+        first_ui.finish_session.return_value = SESSION_EVIDENCE.copy()
+        second_ui.finish_session.return_value = SESSION_EVIDENCE.copy()
         product_ui = MagicMock(side_effect=[first_ui, second_ui])
 
         def exercise(_ui: AgenticUi, *, hard_restart):  # type: ignore[no-untyped-def]
@@ -254,7 +247,7 @@ class HistoryAttachmentScenarioTests(unittest.TestCase):
             workspace.launch.return_value = product
             browser = SimpleNamespace(driver=MagicMock())
             product_ui = MagicMock()
-            product_ui.finish_session.return_value = SESSION_EVIDENCE
+            product_ui.finish_session.return_value = SESSION_EVIDENCE.copy()
 
             def exercise(
                 _ui: AgenticUi,

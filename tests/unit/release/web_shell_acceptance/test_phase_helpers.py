@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import webdriver_session
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import phase_evidence
 from tools.web_shell.runtime_harness import binding_requests, browser, http, source_conformance
@@ -151,7 +152,7 @@ class StorageObservationTests(unittest.TestCase):
 
 class EvidenceAndSecretCustodyTests(unittest.TestCase):
     def test_browser_evidence_rejects_an_injected_webcrypto_claim(self) -> None:
-        session = _session_evidence()
+        session = webdriver_session(_DIGEST, reduced_motion=False)
         session["webcrypto_unavailable"] = True
         with self.assertRaisesRegex(WebShellAcceptanceError, "session evidence"):
             phase_evidence(
@@ -624,18 +625,6 @@ def _storage(record: bool, *, local_count: int = 0) -> browser.StorageObservatio
         cache_count=0,
         service_worker_count=0,
     )
-
-
-def _session_evidence() -> dict[str, object]:
-    return {
-        "session_id_sha256": _DIGEST,
-        "fresh_w3c_session": True,
-        "origin_storage_preflight_empty": True,
-        "origin_cache_storage_preflight_empty": True,
-        "origin_storage_postcondition_empty": True,
-        "origin_cache_storage_postcondition_empty": True,
-        "reduced_motion": False,
-    }
 
 
 def _proof_payload() -> dict[str, object]:

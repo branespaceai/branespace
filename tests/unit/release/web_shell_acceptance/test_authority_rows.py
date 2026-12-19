@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import webdriver_session
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.runtime_harness import http
 from tools.web_shell.runtime_harness.http import (
@@ -431,15 +432,7 @@ class _FakeBrowser:
         self.cleared += 1
 
     def evidence(self) -> dict[str, object]:
-        return {
-            "session_id_sha256": _DIGEST,
-            "fresh_w3c_session": True,
-            "origin_storage_preflight_empty": True,
-            "origin_cache_storage_preflight_empty": True,
-            "origin_storage_postcondition_empty": True,
-            "origin_cache_storage_postcondition_empty": True,
-            "reduced_motion": False,
-        }
+        return webdriver_session(_DIGEST, reduced_motion=False)
 
 
 class _FakeProduct:

@@ -4,10 +4,15 @@ import copy
 import os
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tests.unit.release.web_shell_acceptance.accessibility_phase_fixtures import (
+    signed_review_sessions,
+    webdriver_session,
+)
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.execution import private_diagnostic_directory
@@ -45,33 +50,6 @@ CORE_COMMIT = "1" * 40
 
 def _indexed_digest(value: int) -> str:
     return f"sha256:{value:064x}"
-
-
-def _webdriver_session(
-    identity: str,
-    *,
-    reduced_motion: bool,
-) -> dict[str, object]:
-    return {
-        "session_id_sha256": identity,
-        "fresh_w3c_session": True,
-        "origin_storage_preflight_empty": True,
-        "origin_cache_storage_preflight_empty": True,
-        "origin_storage_postcondition_empty": True,
-        "origin_cache_storage_postcondition_empty": True,
-        "reduced_motion": reduced_motion,
-    }
-
-
-def _signed_review_session(
-    identity: str,
-    *,
-    reduced_motion: bool,
-) -> dict[str, object]:
-    return {
-        **_webdriver_session(identity, reduced_motion=reduced_motion),
-        "evidence_tier": "independent_signed_review",
-    }
 
 
 class WebShellAcceptanceResultContractTests(unittest.TestCase):
@@ -191,15 +169,12 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             os.chmod(root, 0o700)
-            session = WebShellDiagnosticSession.open_new(root)
-            try:
+            with closing(WebShellDiagnosticSession.open_new(root)) as session:
                 session.phase_started("artifact_custody")
                 session.phase_failed(
                     "artifact_custody",
                     WebShellAcceptanceError("/private/secret token=not-recorded"),
                 )
-            finally:
-                session.close()
 
             names = sorted(path.name for path in root.iterdir())
             self.assertEqual(
@@ -219,8 +194,7 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             os.chmod(root, 0o700)
-            session = WebShellDiagnosticSession.open_new(root)
-            try:
+            with closing(WebShellDiagnosticSession.open_new(root)) as session:
                 session.phase_started("artifact_custody")
                 observed = session.phase_passed(
                     "artifact_custody",
@@ -237,8 +211,6 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
                 self.assertTrue(observed.startswith("sha256:"))
                 with self.assertRaises(WebShellAcceptanceError):
                     session.phase_started("artifact_custody")
-            finally:
-                session.close()
 
             for path in root.iterdir():
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -253,7 +225,7 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
                 "fragment_scrubbed_before_network": True,
                 "observation_record_sha256": DIGEST,
             },
-            webdriver_sessions=[_webdriver_session(DIGEST, reduced_motion=False)],
+            webdriver_sessions=[webdriver_session(DIGEST, reduced_motion=False)],
         )
         self.assertEqual(evidence["phase_id"], "initial_authority")
         self.assertEqual(evidence["skipped"], 0)
@@ -268,7 +240,7 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
         evidence = phase_evidence(
             "spatial_semantics",
             {"ordinary_spatial_passed": True},
-            webdriver_sessions=[_webdriver_session(DIGEST, reduced_motion=False)],
+            webdriver_sessions=[webdriver_session(DIGEST, reduced_motion=False)],
         )
         self.assertEqual(len(evidence["webdriver_sessions"]), 1)
         self.assertEqual(evidence["signed_review_sessions"], [])
@@ -276,15 +248,15 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
             phase_evidence(
                 "spatial_semantics",
                 {"ordinary_spatial_passed": True},
-                webdriver_sessions=[_webdriver_session(DIGEST, reduced_motion=True)],
+                webdriver_sessions=[webdriver_session(DIGEST, reduced_motion=True)],
             )
         with self.assertRaisesRegex(WebShellAcceptanceError, "ordinary-motion"):
             phase_evidence(
                 "spatial_semantics",
                 {"ordinary_spatial_passed": True},
                 webdriver_sessions=[
-                    _webdriver_session(DIGEST, reduced_motion=False),
-                    _webdriver_session(OTHER_DIGEST, reduced_motion=True),
+                    webdriver_session(DIGEST, reduced_motion=False),
+                    webdriver_session(OTHER_DIGEST, reduced_motion=True),
                 ],
             )
 
@@ -292,15 +264,14 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
             os.chmod(root, 0o700)
-            session = WebShellDiagnosticSession.open_new(root)
-            try:
+            with closing(WebShellDiagnosticSession.open_new(root)) as session:
                 session_number = 1
                 for phase_id in ROW_IDS:
                     sessions = []
                     signed_sessions = []
                     if phase_id in BROWSER_PHASE_IDS:
                         sessions.append(
-                            _webdriver_session(
+                            webdriver_session(
                                 _indexed_digest(session_number),
                                 reduced_motion=False,
                             )
@@ -308,15 +279,9 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
                         session_number += 1
                         if phase_id == "accessibility":
                             signed_sessions.extend(
-                                (
-                                    _signed_review_session(
-                                        _indexed_digest(session_number),
-                                        reduced_motion=False,
-                                    ),
-                                    _signed_review_session(
-                                        _indexed_digest(session_number + 1),
-                                        reduced_motion=True,
-                                    ),
+                                signed_review_sessions(
+                                    ordinary=_indexed_digest(session_number),
+                                    reduced=_indexed_digest(session_number + 1),
                                 )
                             )
                             session_number += 2
@@ -331,8 +296,6 @@ class WebShellAcceptanceDiagnosticTests(unittest.TestCase):
                         ),
                     )
                 summary = browser_session_summary(root)
-            finally:
-                session.close()
 
         self.assertEqual(summary["session_count"], 12)
         self.assertEqual(summary["ordinary_motion_session_count"], 11)
