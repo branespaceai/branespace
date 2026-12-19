@@ -156,6 +156,14 @@ SPATIAL_BROWSER_SCRIPTS = (
 )
 
 
+def _observation_digest(**fields: object) -> str:
+    return sha256_digest(canonical_json_bytes(fields))
+
+
+def _linear_operable(observed: dict[str, object]) -> bool:
+    return observed.get("readerOperable") is True and observed.get("composerOperable") is True
+
+
 class SpatialSemanticsProbe:
     """Bounded real-DOM checks retaining no transcript or canonical identity."""
 
@@ -207,21 +215,14 @@ class SpatialSemanticsProbe:
         if (
             observed.get("projectionState") != projection_state
             or observed.get("fullSpatial") is not False
-            or observed.get("readerOperable") is not True
-            or observed.get("composerOperable") is not True
+            or not _linear_operable(observed)
             or observed.get("related") != []
             or observed.get("readerTargets") != []
             or observed.get("semanticIdentityElementCount") != 0
         ):
             raise WebShellAcceptanceError("Spatial unavailable projection fabricated targets")
-        return sha256_digest(
-            canonical_json_bytes(
-                {
-                    "projection_state": projection_state,
-                    "semantic_target_count": 0,
-                    "linear_operable": True,
-                }
-            )
+        return _observation_digest(
+            projection_state=projection_state, semantic_target_count=0, linear_operable=True
         )
 
     def require_current_linear(self, inventory: SpatialTargetInventory) -> dict[str, object]:
@@ -230,12 +231,7 @@ class SpatialSemanticsProbe:
                 "Spatial fixture did not exceed the reader-decoration bound"
             )
         self.wait_state("current")
-        observed = self._require_inventory(
-            inventory,
-            state="current",
-            full=False,
-            navigation_enabled=True,
-        )
+        observed = self._current_inventory(inventory, full=False)
         targets = self.driver.find_css_all(_READER_OPEN)
         if not targets:
             raise WebShellAcceptanceError("Spatial Related target is unavailable")
@@ -254,18 +250,15 @@ class SpatialSemanticsProbe:
                 "indicatorVisible": True,
             }:
                 raise WebShellAcceptanceError("Spatial Related focus indicator is unavailable")
+        inventory_digest = inventory.sha256
         return {
             "ordinary_target_count": len(inventory.identities),
-            "ordinary_target_inventory_sha256": inventory.sha256,
-            "default_linear_parity_sha256": sha256_digest(
-                canonical_json_bytes(
-                    {
-                        "inventory_sha256": inventory.sha256,
-                        "target_count": len(inventory.identities),
-                        "visible_reader_decoration_count": observed["visibleReaderTargetCount"],
-                        **({} if self._ordinary_pointer else {"focus_visible": True}),
-                    }
-                )
+            "ordinary_target_inventory_sha256": inventory_digest,
+            "default_linear_parity_sha256": _observation_digest(
+                inventory_sha256=inventory_digest,
+                target_count=len(inventory.identities),
+                visible_reader_decoration_count=observed["visibleReaderTargetCount"],
+                **({} if self._ordinary_pointer else {"focus_visible": True}),
             ),
         }
 
@@ -273,59 +266,39 @@ class SpatialSemanticsProbe:
         """Require a recovered current projection before exact target navigation."""
 
         self.wait_state("current")
-        self._require_inventory(
-            inventory,
-            state="current",
-            full=False,
-            navigation_enabled=True,
-        )
+        self._current_inventory(inventory, full=False)
 
     def require_full_exit_and_acceleration_loss(
         self,
         inventory: SpatialTargetInventory,
     ) -> dict[str, str | int]:
         mode = self._available_mode()
+
+        def wait_mode(pressed: str, *, label: str) -> None:
+            self._wait(
+                lambda: self.driver.element_attribute(mode, "aria-pressed") == pressed, label=label
+            )
+
         self._activate(mode)
-        self._wait(
-            lambda: self.driver.element_attribute(mode, "aria-pressed") == "true",
-            label="full Spatial entry",
-        )
-        full = self._require_inventory(
-            inventory,
-            state="current",
-            full=True,
-            navigation_enabled=True,
-        )
+        wait_mode("true", label="full Spatial entry")
+        full = self._current_inventory(inventory, full=True)
         if full.get("readerOperable") is not False or full.get("composerOperable") is not False:
             raise WebShellAcceptanceError("Full Spatial did not suspend the linear surface")
         if self._ordinary_pointer:
             self.driver.click(mode)
         else:
             self.driver.press_key(WebDriverKey.ESCAPE)
-        self._wait(
-            lambda: self.driver.element_attribute(mode, "aria-pressed") == "false",
-            label="bounded Spatial exit",
-        )
-        restored = self._require_inventory(
-            inventory,
-            state="current",
-            full=False,
-            navigation_enabled=True,
-        )
-        if (
-            restored.get("readerOperable") is not True
-            or restored.get("composerOperable") is not True
-            or (not self._ordinary_pointer and self.driver.active_element() != mode)
+        wait_mode("false", label="bounded Spatial exit")
+        restored = self._current_inventory(inventory, full=False)
+        if not _linear_operable(restored) or (
+            not self._ordinary_pointer and self.driver.active_element() != mode
         ):
             raise WebShellAcceptanceError(
                 "Spatial exit did not restore its required native controls"
             )
 
         self._activate(mode)
-        self._wait(
-            lambda: self.driver.element_attribute(mode, "aria-pressed") == "true",
-            label="acceleration-loss setup",
-        )
+        wait_mode("true", label="acceleration-loss setup")
         lost = self.driver.execute_script(
             _LOSE_ACCELERATION_SCRIPT,
             arguments=(f"{_ROOT} canvas.spatial-three-canvas",),
@@ -334,44 +307,24 @@ class SpatialSemanticsProbe:
             raise WebShellAcceptanceError(
                 "Spatial real renderer acceleration loss could not be induced"
             )
-        self._wait(
-            lambda: self._acceleration_fallback_complete(),
-            label="acceleration-loss linear fallback",
-        )
-        fallback = self._require_inventory(
-            inventory,
-            state="current",
-            full=False,
-            navigation_enabled=True,
-        )
-        if (
-            fallback.get("readerOperable") is not True
-            or fallback.get("composerOperable") is not True
-        ):
+        self._wait(self._acceleration_fallback_complete, label="acceleration-loss linear fallback")
+        fallback = self._current_inventory(inventory, full=False)
+        if not _linear_operable(fallback):
             raise WebShellAcceptanceError("Acceleration loss did not restore linear operation")
+        inventory_digest = inventory.sha256
         return {
-            "full_spatial_parity_sha256": sha256_digest(
-                canonical_json_bytes({"inventory_sha256": inventory.sha256, "full_spatial": True})
+            "full_spatial_parity_sha256": _observation_digest(
+                inventory_sha256=inventory_digest, full_spatial=True
             ),
-            "bounded_exit_restoration_sha256": sha256_digest(
-                canonical_json_bytes(
-                    {
-                        "inventory_sha256": inventory.sha256,
-                        "reader_operable": True,
-                        "composer_operable": True,
-                        **({} if self._ordinary_pointer else {"focus_restored": True}),
-                    }
-                )
+            "bounded_exit_restoration_sha256": _observation_digest(
+                inventory_sha256=inventory_digest,
+                reader_operable=True,
+                composer_operable=True,
+                **({} if self._ordinary_pointer else {"focus_restored": True}),
             ),
             "real_acceleration_loss_count": lost,
-            "acceleration_loss_fallback_sha256": sha256_digest(
-                canonical_json_bytes(
-                    {
-                        "inventory_sha256": inventory.sha256,
-                        "lost_context_count": lost,
-                        "linear_operable": True,
-                    }
-                )
+            "acceleration_loss_fallback_sha256": _observation_digest(
+                inventory_sha256=inventory_digest, lost_context_count=lost, linear_operable=True
             ),
         }
 
@@ -395,19 +348,10 @@ class SpatialSemanticsProbe:
         self._validate_inventory(
             inventory, observed, state=state, full=False, navigation_enabled=False
         )
-        if (
-            observed.get("readerOperable") is not True
-            or observed.get("composerOperable") is not True
-        ):
+        if not _linear_operable(observed):
             raise WebShellAcceptanceError("Spatial stale state disabled the linear surface")
-        return sha256_digest(
-            canonical_json_bytes(
-                {
-                    "state": state,
-                    "inventory_sha256": inventory.sha256,
-                    "navigation_enabled": False,
-                }
-            )
+        return _observation_digest(
+            state=state, inventory_sha256=inventory.sha256, navigation_enabled=False
         )
 
     def navigate_exact_target(self, inventory: SpatialTargetInventory) -> str:
@@ -444,19 +388,12 @@ class SpatialSemanticsProbe:
             )
 
         self._wait(reached, label="exact Spatial target navigation")
-        return sha256_digest(
-            canonical_json_bytes(
-                {
-                    "message_id_sha256": sha256_digest(message_id.encode("utf-8")),
-                    "session_id_sha256": sha256_digest(session_id.encode("utf-8")),
-                    "turn_id_sha256": sha256_digest(turn_id.encode("utf-8")),
-                    (
-                        "exact_target_highlighted"
-                        if self._ordinary_pointer
-                        else "exact_target_focused"
-                    ): True,
-                }
-            )
+        outcome = "exact_target_highlighted" if self._ordinary_pointer else "exact_target_focused"
+        return _observation_digest(
+            message_id_sha256=sha256_digest(message_id.encode("utf-8")),
+            session_id_sha256=sha256_digest(session_id.encode("utf-8")),
+            turn_id_sha256=sha256_digest(turn_id.encode("utf-8")),
+            **{outcome: True},
         )
 
     def observe_provider_loss(self, initially_selected: str) -> None:
@@ -467,21 +404,16 @@ class SpatialSemanticsProbe:
         no_fabrication = self.require_no_fabrication(projection_state="unavailable")
         return no_fabrication, count
 
-    def _require_inventory(
-        self,
-        inventory: SpatialTargetInventory,
-        *,
-        state: str,
-        full: bool,
-        navigation_enabled: bool,
+    def _current_inventory(
+        self, inventory: SpatialTargetInventory, *, full: bool
     ) -> dict[str, object]:
         if full:
             self._open_related()
-        elif navigation_enabled:
+        else:
             self._reveal_reader(inventory)
         observed = self._dom_snapshot()
         self._validate_inventory(
-            inventory, observed, state=state, full=full, navigation_enabled=navigation_enabled
+            inventory, observed, state="current", full=full, navigation_enabled=True
         )
         return observed
 
@@ -556,24 +488,21 @@ class SpatialSemanticsProbe:
             lambda: self._optional(_RELATED_SUMMARY),
             label="Related summary",
         )
-        opened = self.driver.execute_script(
-            "return document.querySelector(arguments[0])?.open === true;",
-            arguments=(_RELATED,),
-        )
-        if opened is not True:
-            self._activate(summary)
-        elif not self._ordinary_pointer:
-            self._focus_by_keyboard(summary)
-        self._wait(
-            lambda: (
+
+        def opened() -> bool:
+            return (
                 self.driver.execute_script(
                     "return document.querySelector(arguments[0])?.open === true;",
                     arguments=(_RELATED,),
                 )
                 is True
-            ),
-            label="Related disclosure",
-        )
+            )
+
+        if not opened():
+            self._activate(summary)
+        elif not self._ordinary_pointer:
+            self._focus_by_keyboard(summary)
+        self._wait(opened, label="Related disclosure")
 
     def _activate(self, element: WebDriverElement) -> None:
         if self._ordinary_pointer:
@@ -606,8 +535,7 @@ class SpatialSemanticsProbe:
             observed.get("fullSpatial") is False
             and observed.get("modePressed") == "false"
             and observed.get("modeDisabled") is True
-            and observed.get("readerOperable") is True
-            and observed.get("composerOperable") is True
+            and _linear_operable(observed)
         )
 
     def _dom_snapshot(self) -> dict[str, object]:
