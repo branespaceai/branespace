@@ -17,6 +17,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType
 from unittest.mock import patch
 
@@ -25,7 +26,6 @@ from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
     materialize_artifact,
 )
-from tools.web_shell.artifact import web_shell_artifact
 from tools.web_shell.artifact._web_shell_artifact_support import REPOSITORY_ROOT, runtime_module
 
 _HTTP_RUNTIME: ModuleType | None = None
@@ -97,8 +97,15 @@ def _shell_server(artifact_root: Path, core: ThreadingHTTPServer):
 
 
 class WebShellRuntimeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with contextlib.closing(WebShellArtifactFixture()) as fixture:
+            built = fixture.build_artifact(fixture.spec("shell.tar.gz"))
+            cls.archive_bytes = built.path.read_bytes()
+            cls.addClassCleanup(delattr, cls, "archive_bytes")
+
     def _serve(self, server) -> threading.Thread:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
         thread.start()
         self.addCleanup(thread.join, timeout=2)
         self.addCleanup(server.server_close)
@@ -106,13 +113,10 @@ class WebShellRuntimeTests(unittest.TestCase):
         return thread
 
     def setUp(self) -> None:
-        self.fixture = WebShellArtifactFixture()
-        self.addCleanup(self.fixture.close)
-        self.built = web_shell_artifact.build_artifact(self.fixture.spec("shell.tar.gz"))
-        self.artifact_root = materialize_artifact(
-            self.built.path,
-            self.fixture.root / "materialized",
-        )
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.archive = root / "shell.tar.gz"
+        self.archive.write_bytes(self.archive_bytes)
+        self.artifact_root = materialize_artifact(self.archive, root / "materialized")
         self.core = ThreadingHTTPServer(("127.0.0.1", 0), _CoreHandler)
         self._serve(self.core)
         self.shell = _shell_server(self.artifact_root, self.core)
@@ -460,7 +464,7 @@ class WebShellRuntimeTests(unittest.TestCase):
         self.assertEqual(response.status, 503)
         self.assertNotIn(b"mutated", body)
 
-        second_root = materialize_artifact(self.built.path, self.fixture.root / "unsafe-root")
+        second_root = materialize_artifact(self.archive, self.archive.parent / "unsafe-root")
         unsafe = second_root / "dist/assets/app-12345678.js"
         unsafe.unlink()
         unsafe.symlink_to(second_root / "manifest.json")
@@ -612,7 +616,7 @@ class WebShellRuntimeTests(unittest.TestCase):
                 "--core-origin",
                 f"http://127.0.0.1:{self.core.server_address[1]}",
             ),
-            cwd=self.fixture.root,
+            cwd=self.archive.parent,
             env=_closed_subprocess_environment(self.artifact_root),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

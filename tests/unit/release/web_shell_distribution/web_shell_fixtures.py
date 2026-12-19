@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import gzip
 import hashlib
 import io
@@ -349,100 +350,29 @@ class WebShellArtifactFixture:
         return result.stdout.strip()
 
     def _write_qualified_build_receipt(self) -> None:
-        package_json = (self.source_repository / PACKAGE_JSON_PATH).read_bytes()
-        package_lock = (self.source_repository / PACKAGE_LOCK_PATH).read_bytes()
+        tarball = self.npm_tarball.read_bytes()
+        receipt = qualified_build_receipt(
+            node_version="24.16.0",
+            npm_version="11.13.0",
+            integrity=self.npm_integrity,
+            tarball_digest=_sha256(tarball),
+            tarball_size=len(tarball),
+        )
+        source = receipt["source"]
+        source["commit"] = self.source_commit
+        for key, path in (("package_json", PACKAGE_JSON_PATH), ("package_lock", PACKAGE_LOCK_PATH)):
+            contents = (self.source_repository / path).read_bytes()
+            source[key].update(path=path, sha256=_sha256(contents), size=len(contents))
         dist_payloads = {
             path.relative_to(self.dist).as_posix(): path.read_bytes()
             for path in sorted(self.dist.rglob("*"))
             if path.is_file()
         }
-        npm_tarball = self.npm_tarball.read_bytes()
-        cache_records: list[object] = [
-            {
-                "integrity": self.npm_integrity,
-                "lock_path": "node_modules/fixture",
-                "name": "fixture",
-                "resolved": "https://registry.npmjs.org/fixture/-/fixture-1.0.0.tgz",
-                "scope": "production",
-                "sha256": _sha256(npm_tarball),
-                "size": len(npm_tarball),
-                "version": "1.0.0",
-            }
-        ]
-        receipt = {
-            "commands": COMMANDS,
-            "offline_cache": {
-                "inventory_sha256": tarball_inventory_sha256(cache_records),
-                "protocol": "branespace.npm_cache_tarball_inventory.v1",
-                "records": cache_records,
-                "tarball_count": len(cache_records),
-                "total_size": sum(record["size"] for record in cache_records),
-            },
-            "output": {
-                "files_count": len(dist_payloads),
-                "protocol": "branespace.regular_file_tree.v1",
-                "root": "dist",
-                "total_size": sum(len(contents) for contents in dist_payloads.values()),
-                "tree_sha256": artifact_dist_tree_sha256(dist_payloads),
-            },
-            "profile_id": "branespace.web_shell.offline_locked_build.v1",
-            "schema_id": "branespace.web_shell_qualified_build_receipt.v1",
-            "schema_version": 1,
-            "source": {
-                "commit": self.source_commit,
-                "package_json": {
-                    "path": PACKAGE_JSON_PATH,
-                    "sha256": _sha256(package_json),
-                    "size": len(package_json),
-                },
-                "package_lock": {
-                    "path": PACKAGE_LOCK_PATH,
-                    "sha256": _sha256(package_lock),
-                    "size": len(package_lock),
-                },
-                "repository_id": "branespace",
-                "root": "shell/web",
-            },
-            "source_date_epoch": 0,
-            "toolchain": {
-                "architecture": "arm64",
-                "installed_lock_closure_protocol": (
-                    "branespace.npm_installed_lock_package_trees.v1"
-                ),
-                "installed_lock_closure_tree_sha256": _DIGEST,
-                "node": {
-                    "distribution_tree_sha256": _DIGEST,
-                    "executable_sha256": _DIGEST,
-                    "implementation": "node",
-                    "version": "24.16.0",
-                    "version_output_sha256": _DIGEST,
-                },
-                "npm": {
-                    "cli_path": "bin/npm-cli.js",
-                    "cli_sha256": _DIGEST,
-                    "implementation": "npm",
-                    "package_tree_sha256": _DIGEST,
-                    "version": "11.13.0",
-                    "version_output_sha256": _DIGEST,
-                },
-                "platform": "darwin",
-                "typescript": _package_tool_coordinate(
-                    entrypoint="node_modules/typescript/bin/tsc",
-                    integrity=self.npm_integrity,
-                    version="5.9.2",
-                ),
-                "vite": _package_tool_coordinate(
-                    entrypoint="node_modules/vite/bin/vite.js",
-                    integrity=self.npm_integrity,
-                    version="7.1.3",
-                ),
-                "vite_plugin_solid": {
-                    "lock_integrity": self.npm_integrity,
-                    "package_tree_sha256": _DIGEST,
-                    "version": "2.11.8",
-                },
-            },
-        }
+        receipt["output"].update(
+            files_count=len(dist_payloads),
+            total_size=sum(map(len, dist_payloads.values())),
+            tree_sha256=artifact_dist_tree_sha256(dist_payloads),
+        )
         self.qualified_build_receipt.write_bytes(canonical_receipt_json_bytes(receipt))
 
     def close(self) -> None:
@@ -479,13 +409,7 @@ class WebShellArtifactFixture:
         legal = json.loads((self.dependency_legal_bundle / "manifest.json").read_bytes())
         receipt = json.loads(self.qualified_build_receipt.read_bytes())
         cache_records = legal["inputs"]["npm_cache"]["tarballs"]
-        receipt["offline_cache"] = {
-            "inventory_sha256": tarball_inventory_sha256(cache_records),
-            "protocol": "branespace.npm_cache_tarball_inventory.v1",
-            "records": cache_records,
-            "tarball_count": len(cache_records),
-            "total_size": sum(record["size"] for record in cache_records),
-        }
+        receipt["offline_cache"] = _offline_cache(cache_records)
         receipt["toolchain"]["installed_lock_closure_tree_sha256"] = legal["inputs"][
             "node_modules"
         ]["tree_sha256"]
@@ -540,18 +464,103 @@ class WebShellArtifactFixture:
         )
 
 
-def _package_tool_coordinate(
+def qualified_build_receipt(
     *,
-    entrypoint: str,
-    integrity: str,
-    version: str,
-) -> dict[str, str]:
+    node_version: str = "24.6.0",
+    npm_version: str = "11.5.1",
+    integrity: str = "sha512-" + base64.b64encode(b"\x01" * 64).decode("ascii"),
+    tarball_digest: str = _DIGEST,
+    tarball_size: int = 100,
+) -> dict[str, object]:
+    records = [
+        {
+            "integrity": integrity,
+            "lock_path": "node_modules/fixture",
+            "name": "fixture",
+            "resolved": "https://registry.npmjs.org/fixture/-/fixture-1.0.0.tgz",
+            "scope": "production",
+            "sha256": tarball_digest,
+            "size": tarball_size,
+            "version": "1.0.0",
+        }
+    ]
+    return {
+        "commands": copy.deepcopy(COMMANDS),
+        "offline_cache": _offline_cache(records),
+        "output": {
+            "files_count": 2,
+            "protocol": "branespace.regular_file_tree.v1",
+            "root": "dist",
+            "total_size": 200,
+            "tree_sha256": _DIGEST,
+        },
+        "profile_id": "branespace.web_shell.offline_locked_build.v1",
+        "schema_id": "branespace.web_shell_qualified_build_receipt.v1",
+        "schema_version": 1,
+        "source": {
+            "commit": "a" * 40,
+            "package_json": {
+                "path": "shell/web/package.json",
+                "sha256": _DIGEST,
+                "size": 10,
+            },
+            "package_lock": {
+                "path": "shell/web/package-lock.json",
+                "sha256": _DIGEST,
+                "size": 20,
+            },
+            "repository_id": "branespace",
+            "root": "shell/web",
+        },
+        "source_date_epoch": 0,
+        "toolchain": {
+            "architecture": "arm64",
+            "installed_lock_closure_protocol": ("branespace.npm_installed_lock_package_trees.v1"),
+            "installed_lock_closure_tree_sha256": _DIGEST,
+            "node": {
+                "distribution_tree_sha256": _DIGEST,
+                "executable_sha256": _DIGEST,
+                "implementation": "node",
+                "version": node_version,
+                "version_output_sha256": _DIGEST,
+            },
+            "npm": {
+                "cli_path": "bin/npm-cli.js",
+                "cli_sha256": _DIGEST,
+                "implementation": "npm",
+                "package_tree_sha256": _DIGEST,
+                "version": npm_version,
+                "version_output_sha256": _DIGEST,
+            },
+            "platform": "darwin",
+            "typescript": _package_tool("node_modules/typescript/bin/tsc", "5.9.2", integrity),
+            "vite": _package_tool("node_modules/vite/bin/vite.js", "7.1.3", integrity),
+            "vite_plugin_solid": {
+                "lock_integrity": integrity,
+                "package_tree_sha256": _DIGEST,
+                "version": "2.11.8",
+            },
+        },
+    }
+
+
+def _package_tool(entrypoint: str, version: str, integrity: str) -> dict[str, str]:
     return {
         "entrypoint_path": entrypoint,
         "entrypoint_sha256": _DIGEST,
         "lock_integrity": integrity,
         "package_tree_sha256": _DIGEST,
         "version": version,
+    }
+
+
+def _offline_cache(records: list[dict]) -> dict:
+    return {
+        "inventory_sha256": tarball_inventory_sha256(records),
+        "protocol": "branespace.npm_cache_tarball_inventory.v1",
+        "records": records,
+        "tarball_count": len(records),
+        "total_size": sum(record["size"] for record in records),
     }
 
 
