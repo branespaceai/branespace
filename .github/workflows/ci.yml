@@ -841,29 +841,26 @@ jobs:
           import unittest
 
           assert os.geteuid() == 0 and int(os.environ["SUDO_UID"]) > 0
-          suite = unittest.defaultTestLoader.loadTestsFromNames([
-              "tests.system.package_lifecycle.test_initial_package.MacInitialPackageTests",
-              "tests.system.package_lifecycle.test_package_update.MacPackageTransactionTests",
-              "tests.system.package_lifecycle.test_package_update.MacPackageRetirementTests",
-              "tests.system.package_lifecycle.test_package_guard.MacosApplicationRemovalTests",
-          ])
+          from tests.system.package_lifecycle import test_initial_package as initial
+          from tests.system.package_lifecycle import test_package_guard as guard
+          from tests.system.package_lifecycle import test_package_update as update
+
           scope = os.environ["TEST_PACKAGE_SCOPE"]
           assert scope in {"install-update", "repair", "owner-cancel"}
-          def cases(group):
-              for item in group:
-                  if isinstance(item, unittest.TestSuite):
-                      yield from cases(item)
-                  else:
-                      yield item
-          # The two disjoint groups cover the complete native inventory. Each
-          # gets its own cold compiler/setup budget and retains every assertion.
-          suite = unittest.TestSuite(
-              case for case in cases(suite)
-              if (scope == "owner-cancel" and case.id().endswith(
-                  ".test_cancel_releases_preparation_without_changing_application"))
-              or (scope != "owner-cancel" and
-                  ("repair" in case.id().rsplit(".", 1)[-1]) == (scope == "repair"))
-          )
+          load = unittest.defaultTestLoader.loadTestsFromTestCase
+          suite = unittest.TestSuite()
+          if scope == "owner-cancel":
+              suite.addTest(update.MacPackageTransactionTests(
+                  "test_cancel_releases_preparation_without_changing_application"))
+          else:
+              repair = scope == "repair"
+              if not repair:
+                  suite.addTests(load(initial.MacInitialPackageTests))
+              suite.addTests(case for case in load(update.MacPackageTransactionTests)
+                             if ("repair" in case.id().rsplit(".", 1)[-1]) == repair)
+              if repair:
+                  suite.addTests(load(update.MacPackageRetirementTests))
+                  suite.addTests(load(guard.MacosApplicationRemovalTests))
           expected = suite.countTestCases()
           assert expected == 1 if scope == "owner-cancel" else expected > 0
           result = unittest.TextTestRunner(verbosity=2, failfast=True).run(suite)
