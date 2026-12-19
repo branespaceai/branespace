@@ -163,7 +163,8 @@ class SafariProcessCustodyTests(unittest.TestCase):
                 process_group_id = process.pid
                 runtime.terminate_process_group(process, grace_seconds=0.2)
                 self.assertEqual(process.returncode, -signal.SIGTERM)
-                self.assertFalse(_process_group_exists(process_group_id))
+                with self.assertRaises(ProcessLookupError):
+                    os.killpg(process_group_id, 0)
             finally:
                 if process is not None and process.returncode is None:
                     with suppress(OSError):
@@ -245,14 +246,6 @@ class _MonitorThread:
 
     def is_alive(self) -> bool:
         return self.alive
-
-
-def _process_group_exists(process_group_id: int) -> bool:
-    try:
-        os.killpg(process_group_id, 0)
-    except ProcessLookupError:
-        return False
-    return True
 
 
 if __name__ == "__main__":

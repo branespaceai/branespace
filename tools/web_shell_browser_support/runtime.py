@@ -328,6 +328,19 @@ def supervise_safaridriver(parent_pid_text: str, port_text: str, workspace_text:
 
 def supervise_driver_process(*, parent_pid: int, workspace: Path, arguments: Sequence[str]) -> int:
     """Retain a concrete browser driver's group until its caller or driver exits."""
+    return _supervise(parent_pid, workspace, arguments, version_probe=False)
+
+
+def _supervise_version_process(
+    *, parent_pid: int, workspace: Path, arguments: Sequence[str]
+) -> int:
+    """Only the fixed version probe inherits the caller's output stream."""
+    return _supervise(parent_pid, workspace, arguments, version_probe=True)
+
+
+def _supervise(
+    parent_pid: int, workspace: Path, arguments: Sequence[str], *, version_probe: bool
+) -> int:
     if (
         parent_pid <= 1
         or os.getppid() != parent_pid
@@ -335,14 +348,18 @@ def supervise_driver_process(*, parent_pid: int, workspace: Path, arguments: Seq
         or not valid_private_workspace(workspace)
     ):
         return 2
+    if version_probe and (
+        not arguments or any(type(value) is not str or "\0" in value for value in arguments)
+    ):
+        return 2
     try:
         process = subprocess.Popen(
-            arguments,
+            tuple(arguments) if version_probe else arguments,
             cwd=workspace,
             env=closed_environment(workspace),
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=None if version_probe else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if version_probe else subprocess.DEVNULL,
             close_fds=True,
             start_new_session=False,
             umask=0o077,
@@ -499,49 +516,6 @@ def _capture_safaridriver_version(*, timeout_seconds: float) -> bytes:
         raise WebShellBrowserError("safaridriver version output is unavailable")
     remove_private_workspace(workspace)
     return result
-
-
-def _supervise_version_process(
-    *,
-    parent_pid: int,
-    workspace: Path,
-    arguments: Sequence[str],
-) -> int:
-    """Supervise one inherited-output probe; arguments are fixed by production callers."""
-
-    if (
-        parent_pid <= 1
-        or os.getppid() != parent_pid
-        or os.getpgrp() != os.getpid()
-        or not valid_private_workspace(workspace)
-        or not arguments
-        or any(type(value) is not str or "\0" in value for value in arguments)
-    ):
-        return 2
-    try:
-        process = subprocess.Popen(
-            tuple(arguments),
-            cwd=workspace,
-            env=closed_environment(workspace),
-            stdin=subprocess.DEVNULL,
-            stderr=subprocess.STDOUT,
-            close_fds=True,
-            start_new_session=False,
-            umask=0o077,
-        )
-    except OSError:
-        return 2
-    while True:
-        return_code = process.poll()
-        if return_code is not None:
-            return return_code
-        if os.getppid() != parent_pid:
-            try:
-                os.killpg(os.getpgrp(), signal.SIGKILL)
-            except OSError:
-                os._exit(2)
-            os._exit(2)
-        time.sleep(_SUPERVISOR_POLL_SECONDS)
 
 
 def _snapshot_executable(path: Path, *, label: str) -> _ExecutableSnapshot:
