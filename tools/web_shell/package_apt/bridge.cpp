@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -457,8 +458,15 @@ bool owns(const fs::path &candidate) {
     require(!getsockopt(channel.value, SOL_SOCKET, SO_PEERCRED, &peer, &size) && size == sizeof(peer) && peer.uid == 0,
         "APT update observation peer is not its installation owner");
     char command[] = "inspect?\n", response{};
-    const auto deadline = milliseconds() + 5000;
+    auto deadline = milliseconds() + 5000;
     transfer(channel.value, command, sizeof(command) - 1, true, deadline);
+#if defined(__x86_64__) && defined(BRANE_PACKAGE_NAME) && defined(BRANE_APT_DISTRIBUTION)
+    // Before accepting this probe, the bridge may spend 10s sending a hold check and 130s awaiting its reply.
+    if constexpr (std::string_view{BRANE_PACKAGE_NAME} == "branespace" &&
+        (std::string_view{BRANE_APT_DISTRIBUTION} == "ubuntu/24.04" ||
+         std::string_view{BRANE_APT_DISTRIBUTION} == "ubuntu/26.04"))
+        deadline = milliseconds() + 145000;
+#endif
     transfer(channel.value, &response, 1, false, deadline);
     require(response == '0' || response == '1', "APT update observation is invalid");
     return response == '1';
