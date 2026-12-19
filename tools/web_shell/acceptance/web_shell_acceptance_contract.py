@@ -60,6 +60,19 @@ SOURCE_PIN_IDS = (
     "macos_computer_resource",
 )
 
+# Comparison keys and the corresponding observed build digests, in receipt order.
+_BUILD_DIGEST_FIELDS = (
+    ("package_json", "package_json_sha256"),
+    ("lock", "package_lock_sha256"),
+    ("authenticated_inventory", "authenticated_cache_inventory_sha256"),
+    ("installed_closure", "installed_lock_closure_tree_sha256"),
+    ("dist", "dist_tree_sha256"),
+    ("legal_bundle", "legal_bundle_manifest_sha256"),
+    ("build_receipt", "qualified_build_receipt_sha256"),
+    ("archive", "archive_sha256"),
+    ("manifest", "manifest_sha256"),
+)
+
 INPUT_DIGEST_IDS = (
     "compatibility_record_sha256",
     "shell_archive_sha256",
@@ -259,19 +272,7 @@ def _validate_correlations(result: Mapping[str, object]) -> None:
         raise WebShellAcceptanceError("Web Shell acceptance build records are invalid")
     compared = {
         "source": first.get("source_commit") == second.get("source_commit"),
-        "package_json": first.get("package_json_sha256") == second.get("package_json_sha256"),
-        "lock": first.get("package_lock_sha256") == second.get("package_lock_sha256"),
-        "authenticated_inventory": first.get("authenticated_cache_inventory_sha256")
-        == second.get("authenticated_cache_inventory_sha256"),
-        "installed_closure": first.get("installed_lock_closure_tree_sha256")
-        == second.get("installed_lock_closure_tree_sha256"),
-        "dist": first.get("dist_tree_sha256") == second.get("dist_tree_sha256"),
-        "legal_bundle": first.get("legal_bundle_manifest_sha256")
-        == second.get("legal_bundle_manifest_sha256"),
-        "build_receipt": first.get("qualified_build_receipt_sha256")
-        == second.get("qualified_build_receipt_sha256"),
-        "archive": first.get("archive_sha256") == second.get("archive_sha256"),
-        "manifest": first.get("manifest_sha256") == second.get("manifest_sha256"),
+        **{key: first.get(field) == second.get(field) for key, field in _BUILD_DIGEST_FIELDS},
     }
     if not all(compared.values()) or any(
         equality.get(key) is not value for key, value in compared.items()

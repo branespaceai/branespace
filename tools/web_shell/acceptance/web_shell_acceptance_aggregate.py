@@ -11,23 +11,12 @@ from tools.web_shell.acceptance.phase_contracts import (
     QualificationOutcome,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+    _BUILD_DIGEST_FIELDS,
     ROW_IDS,
     WebShellAcceptanceError,
     require_digest,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import browser_session_summary
-
-_BUILD_FIELDS = (
-    "package_json_sha256",
-    "package_lock_sha256",
-    "authenticated_cache_inventory_sha256",
-    "installed_lock_closure_tree_sha256",
-    "dist_tree_sha256",
-    "legal_bundle_manifest_sha256",
-    "qualified_build_receipt_sha256",
-    "archive_sha256",
-    "manifest_sha256",
-)
 
 
 def qualification_outcome(
@@ -42,69 +31,34 @@ def qualification_outcome(
         raise WebShellAcceptanceError("Web Shell aggregate phase inventory is incomplete")
     artifact = _phase_observations(evidence_by_phase["artifact_custody"])
     privacy = _phase_observations(evidence_by_phase["privacy_and_recovery"])
-    builds: dict[str, object] = {}
-    for build_id in ("a", "b"):
-        builds[build_id] = {
+
+    def build(build_id: str) -> dict[str, str]:
+        return {
             "source_commit": context.spec.runtime_pin,
             **{
-                name: _required_observation(
-                    artifact,
-                    f"build_{build_id}_{name}",
-                    expected_type=str,
-                )
-                for name in _BUILD_FIELDS
+                name: _digest_observation(artifact, f"build_{build_id}_{name}")
+                for _, name in _BUILD_DIGEST_FIELDS
             },
         }
-    first = builds["a"]
-    second = builds["b"]
-    assert type(first) is dict and type(second) is dict
-    equality = _build_equality(first, second)
-    builds["equality"] = equality
+
+    first, second = build("a"), build("b")
     return QualificationOutcome(
-        builds=builds,
+        builds={"a": first, "b": second, "equality": _build_equality(first, second)},
         artifact_manifest_sha256=first["manifest_sha256"],
         qualified_build_receipt_sha256=first["qualified_build_receipt_sha256"],
         row_evidence_sha256=dict(row_evidence_sha256),
         browser_session_summary=browser_session_summary(context.diagnostics.root),
-        privacy_scan_sha256=_required_observation(
-            privacy,
-            "privacy_scan_sha256",
-            expected_type=str,
-        ),
-        lifecycle_evidence_sha256=_required_observation(
-            privacy,
-            "lifecycle_evidence_sha256",
-            expected_type=str,
-        ),
-        orphan_child_count=_required_observation(
-            privacy,
-            "orphan_child_count",
-            expected_type=int,
-        ),
-        orphan_listener_count=_required_observation(
-            privacy,
-            "orphan_listener_count",
-            expected_type=int,
-        ),
+        privacy_scan_sha256=_digest_observation(privacy, "privacy_scan_sha256"),
+        lifecycle_evidence_sha256=_digest_observation(privacy, "lifecycle_evidence_sha256"),
+        orphan_child_count=_count_observation(privacy, "orphan_child_count"),
+        orphan_listener_count=_count_observation(privacy, "orphan_listener_count"),
     )
 
 
 def _build_equality(first: Mapping[str, object], second: Mapping[str, object]) -> dict[str, bool]:
     equality = {
         "source": first["source_commit"] == second["source_commit"],
-        "package_json": first["package_json_sha256"] == second["package_json_sha256"],
-        "lock": first["package_lock_sha256"] == second["package_lock_sha256"],
-        "authenticated_inventory": first["authenticated_cache_inventory_sha256"]
-        == second["authenticated_cache_inventory_sha256"],
-        "installed_closure": first["installed_lock_closure_tree_sha256"]
-        == second["installed_lock_closure_tree_sha256"],
-        "dist": first["dist_tree_sha256"] == second["dist_tree_sha256"],
-        "legal_bundle": first["legal_bundle_manifest_sha256"]
-        == second["legal_bundle_manifest_sha256"],
-        "build_receipt": first["qualified_build_receipt_sha256"]
-        == second["qualified_build_receipt_sha256"],
-        "archive": first["archive_sha256"] == second["archive_sha256"],
-        "manifest": first["manifest_sha256"] == second["manifest_sha256"],
+        **{key: first[field] == second[field] for key, field in _BUILD_DIGEST_FIELDS},
     }
     equality["all_equal"] = all(equality.values())
     return equality
@@ -179,17 +133,17 @@ def _phase_observations(evidence: Mapping[str, object]) -> dict[str, object]:
     return values
 
 
-def _required_observation(
-    observations: Mapping[str, object],
-    name: str,
-    *,
-    expected_type: type[str] | type[int],
-) -> str | int:
+def _digest_observation(observations: Mapping[str, object], name: str) -> str:
     value = observations.get(name)
-    if type(value) is not expected_type:
+    if type(value) is not str:
         raise WebShellAcceptanceError(f"Web Shell {name} observation is unavailable")
-    if expected_type is str:
-        return require_digest(value, label=name)
+    return require_digest(value, label=name)
+
+
+def _count_observation(observations: Mapping[str, object], name: str) -> int:
+    value = observations.get(name)
+    if type(value) is not int:
+        raise WebShellAcceptanceError(f"Web Shell {name} observation is unavailable")
     if value < 0:
         raise WebShellAcceptanceError(f"Web Shell {name} observation is invalid")
     return value

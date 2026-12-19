@@ -60,14 +60,7 @@ class WebShellDiagnosticSession:
         try:
             session._publish(
                 "00-run-started.json",
-                {
-                    "schema_id": DIAGNOSTIC_SCHEMA_ID,
-                    "schema_version": 1,
-                    "record_kind": "run_started",
-                    "run_id": session.run_id,
-                    "recorded_at_utc": _utc_now(),
-                    "phase_inventory": list(ROW_IDS),
-                },
+                {**session._progress("run_started"), "phase_inventory": list(ROW_IDS)},
             )
         except BaseException:
             os.close(descriptor)
@@ -103,11 +96,7 @@ class WebShellDiagnosticSession:
             raise WebShellAcceptanceError("Web Shell diagnostic phase order is invalid")
         self._publish(
             f"{sequence + 1:02d}-{phase_id}-started.json",
-            self._phase_record(
-                phase_id,
-                sequence=sequence,
-                record_kind="phase_started",
-            ),
+            self._progress("phase_started", phase_id=phase_id, sequence=sequence),
         )
         self._started.add(phase_id)
 
@@ -137,11 +126,7 @@ class WebShellDiagnosticSession:
         self._publish(
             f"{sequence + 1:02d}-{phase_id}-passed.json",
             {
-                **self._phase_record(
-                    phase_id,
-                    sequence=sequence,
-                    record_kind="phase_finished",
-                ),
+                **self._progress("phase_finished", phase_id=phase_id, sequence=sequence),
                 "outcome": "passed",
                 "evidence_sha256": evidence_digest,
             },
@@ -158,18 +143,9 @@ class WebShellDiagnosticSession:
         self._publish(
             f"{sequence + 1:02d}-{phase_id}-failed.json",
             {
-                **self._phase_record(
-                    phase_id,
-                    sequence=sequence,
-                    record_kind="phase_finished",
-                ),
+                **self._progress("phase_finished", phase_id=phase_id, sequence=sequence),
                 "outcome": "failed",
-                "classification": _failure_classification(exc),
-                "last_completed_phase": self._last_completed or "none",
-                "failure_tail": [
-                    f"phase={phase_id} state=started",
-                    f"phase={phase_id} state=failed classification={_failure_classification(exc)}",
-                ],
+                **_failure_details(exc, phase_id, self._last_completed),
             },
         )
         self._failed = True
@@ -180,18 +156,9 @@ class WebShellDiagnosticSession:
         self._publish(
             "01-preflight-failed.json",
             {
-                "schema_id": DIAGNOSTIC_SCHEMA_ID,
-                "schema_version": 1,
-                "record_kind": "preflight_failed",
-                "run_id": self.run_id,
-                "recorded_at_utc": _utc_now(),
+                **self._progress("preflight_failed"),
                 "current_phase": "preflight",
-                "last_completed_phase": "none",
-                "classification": _failure_classification(exc),
-                "failure_tail": [
-                    "phase=preflight state=started",
-                    f"phase=preflight state=failed classification={_failure_classification(exc)}",
-                ],
+                **_failure_details(exc, "preflight", None),
             },
         )
         self._failed = True
@@ -207,19 +174,9 @@ class WebShellDiagnosticSession:
             self._publish(
                 "99-postflight-failed.json",
                 {
-                    "schema_id": DIAGNOSTIC_SCHEMA_ID,
-                    "schema_version": 1,
-                    "record_kind": "postflight_failed",
-                    "run_id": self.run_id,
-                    "recorded_at_utc": _utc_now(),
+                    **self._progress("postflight_failed"),
                     "current_phase": "postflight",
-                    "last_completed_phase": self._last_completed or "none",
-                    "classification": _failure_classification(exc),
-                    "failure_tail": [
-                        "phase=postflight state=started",
-                        "phase=postflight state=failed "
-                        f"classification={_failure_classification(exc)}",
-                    ],
+                    **_failure_details(exc, "postflight", self._last_completed),
                 },
             )
             self._failed = True
@@ -237,20 +194,13 @@ class WebShellDiagnosticSession:
         self._sealed = True
         return diagnostic_tree_sha256(self.root)
 
-    def _phase_record(
-        self,
-        phase_id: str,
-        *,
-        sequence: int,
-        record_kind: str,
-    ) -> dict[str, object]:
+    def _progress(self, record_kind: str, **phase: object) -> dict[str, object]:
         return {
             "schema_id": DIAGNOSTIC_SCHEMA_ID,
             "schema_version": 1,
             "record_kind": record_kind,
             "run_id": self.run_id,
-            "phase_id": phase_id,
-            "sequence": sequence,
+            **phase,
             "recorded_at_utc": _utc_now(),
         }
 
@@ -490,6 +440,8 @@ def _validate_diagnostic_record(value: Mapping[str, object]) -> None:
 
 def _validate_progress_record(value: Mapping[str, object]) -> None:
     common = {"schema_id", "schema_version", "record_kind", "run_id", "recorded_at_utc"}
+    phase = common | {"phase_id", "sequence"}
+    failure = {"classification", "last_completed_phase", "failure_tail"}
     kind = value.get("record_kind")
     expected: set[str]
     if kind == "run_started":
@@ -497,30 +449,13 @@ def _validate_progress_record(value: Mapping[str, object]) -> None:
         if value.get("phase_inventory") != list(ROW_IDS):
             raise WebShellAcceptanceError("Web Shell diagnostic inventory is invalid")
     elif kind == "phase_started":
-        expected = common | {"phase_id", "sequence"}
+        expected = phase
     elif kind == "phase_finished" and value.get("outcome") == "passed":
-        expected = common | {
-            "phase_id",
-            "sequence",
-            "outcome",
-            "evidence_sha256",
-        }
+        expected = phase | {"outcome", "evidence_sha256"}
     elif kind == "phase_finished" and value.get("outcome") == "failed":
-        expected = common | {
-            "phase_id",
-            "sequence",
-            "outcome",
-            "classification",
-            "last_completed_phase",
-            "failure_tail",
-        }
+        expected = phase | {"outcome"} | failure
     elif kind in {"preflight_failed", "postflight_failed"}:
-        expected = common | {
-            "current_phase",
-            "last_completed_phase",
-            "classification",
-            "failure_tail",
-        }
+        expected = common | {"current_phase"} | failure
         expected_phase = "preflight" if kind == "preflight_failed" else "postflight"
         if value.get("current_phase") != expected_phase:
             raise WebShellAcceptanceError("Web Shell diagnostic failure phase is invalid")
@@ -583,12 +518,23 @@ def _reject_diagnostic_disclosure(value: object) -> None:
             raise WebShellAcceptanceError("Web Shell diagnostic record discloses content")
 
 
-def _failure_classification(exc: BaseException) -> str:
+def _failure_details(
+    exc: BaseException, phase: str, last_completed: str | None
+) -> dict[str, object]:
     if isinstance(exc, TimeoutError):
-        return "timeout"
-    if isinstance(exc, WebShellAcceptanceError):
-        return "acceptance_failed_closed"
-    return "unexpected_failure"
+        classification = "timeout"
+    elif isinstance(exc, WebShellAcceptanceError):
+        classification = "acceptance_failed_closed"
+    else:
+        classification = "unexpected_failure"
+    return {
+        "classification": classification,
+        "last_completed_phase": last_completed or "none",
+        "failure_tail": [
+            f"phase={phase} state=started",
+            f"phase={phase} state=failed classification={classification}",
+        ],
+    }
 
 
 def _safe_record_name(name: str) -> bool:
