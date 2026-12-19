@@ -37,6 +37,7 @@ AGENTIC_ENGINE_TEST_TIMEOUT_MULTIPLIER = 5
 OPENAI_PROVIDER_REPOSITORY_ENV = "BRANESPACE_OPENAI_PROVIDER_REPOSITORY"
 OLLAMA_PROVIDER_REPOSITORY_ENV = "BRANESPACE_OLLAMA_PROVIDER_REPOSITORY"
 MACOS_CORE_CATALOG_ROOT_ENV = "BRANESPACE_CORE_CATALOG_ROOT"
+_VERIFIER_SCRIPT = ("-I", "-B", "scripts/verify.py")
 _REPOSITORY_VERIFIER_GATE_TIMEOUT_SECONDS = 7_200
 _REPOSITORY_VERIFIER_ENVELOPE_SECONDS = 600
 _AGENTIC_SOURCE_VERIFIER_TIMEOUT_SECONDS = 3_300
@@ -235,6 +236,24 @@ def _installed_verifier(
                 yield qualified, installed, catalog
 
 
+@contextmanager
+def _validated_release_inputs(runtime_pin: str) -> Iterator[None]:
+    """Recheck Core inputs on every exit without masking the verifier failure."""
+    validate_release_inputs(runtime_pin=runtime_pin)
+    try:
+        yield
+    except BaseException as primary:
+        try:
+            validate_release_inputs(runtime_pin=runtime_pin)
+        except BaseException as secondary:
+            primary.add_note(
+                "final Core release input validation also failed: "
+                f"{type(secondary).__name__}: {secondary}"
+            )
+        raise
+    validate_release_inputs(runtime_pin=runtime_pin)
+
+
 def run_agentic_engine_test_suite(
     *,
     runtime_pin: str,
@@ -245,8 +264,7 @@ def run_agentic_engine_test_suite(
 ) -> None:
     """Run Agentic Engine's source and installed-Core repository verifiers."""
 
-    validate_release_inputs(runtime_pin=runtime_pin)
-    try:
+    with _validated_release_inputs(runtime_pin):
         repository = _canonical_external_repository(Path.cwd(), role="agentic_engine")
         _require_repository_verifier(repository, label="Agentic Engine")
         provider_environment = _canonical_provider_repository_environment(
@@ -269,7 +287,7 @@ def run_agentic_engine_test_suite(
             specifications=_AGENTIC_CORE_CONTRACTS,
         ) as (qualified, installed, catalog):
             # Only the source phase imports the pinned tree. Both use the installed interpreter.
-            command = (str(installed.python), "-I", "-B", "scripts/verify.py")
+            command = (str(installed.python), *_VERIFIER_SCRIPT)
             environment = _verifier_environment(
                 qualified.environment, timeout_multiplier=multiplier
             )
@@ -303,10 +321,6 @@ def run_agentic_engine_test_suite(
                 timeout_seconds=_AGENTIC_INSTALLED_VERIFIER_TIMEOUT_SECONDS,
                 require_current=current,
             )
-    except BaseException as primary:
-        _attach_final_input_validation(primary, runtime_pin=runtime_pin)
-        raise
-    validate_release_inputs(runtime_pin=runtime_pin)
 
 
 def run_macos_computer_test_suite(
@@ -317,8 +331,7 @@ def run_macos_computer_test_suite(
 ) -> None:
     """Run the macOS provider's installed-Core repository verifier."""
 
-    validate_release_inputs(runtime_pin=runtime_pin)
-    try:
+    with _validated_release_inputs(runtime_pin):
         repository = _canonical_external_repository(Path.cwd(), role="macos_computer_resource")
         _require_repository_verifier(repository, label="macOS computer")
         with _installed_verifier(
@@ -332,13 +345,7 @@ def run_macos_computer_test_suite(
             environment[MACOS_CORE_CATALOG_ROOT_ENV] = str(catalog.root)
             _run_repository_verifier_phase(
                 phase="installed_verifier",
-                command=(
-                    str(installed.python),
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
-                    "--installed-core",
-                ),
+                command=(str(installed.python), *_VERIFIER_SCRIPT, "--installed-core"),
                 repository=repository,
                 environment=environment,
                 timeout_seconds=_MACOS_INSTALLED_VERIFIER_TIMEOUT_SECONDS,
@@ -348,10 +355,6 @@ def run_macos_computer_test_suite(
                     catalog.require_current,
                 ),
             )
-    except BaseException as primary:
-        _attach_final_input_validation(primary, runtime_pin=runtime_pin)
-        raise
-    validate_release_inputs(runtime_pin=runtime_pin)
 
 
 def run_plugin_boundary_tests(
@@ -362,8 +365,7 @@ def run_plugin_boundary_tests(
 ) -> None:
     """Run Core plugin boundaries and both installed-Core plugin verifiers."""
 
-    validate_release_inputs(runtime_pin=runtime_pin)
-    try:
+    with _validated_release_inputs(runtime_pin):
         public_text = _canonical_external_repository(
             public_text_link_filter_repository,
             role="public_text_link_filter",
@@ -381,60 +383,32 @@ def run_plugin_boundary_tests(
         def require_current() -> None:
             validate_release_inputs(runtime_pin=runtime_pin)
             if (
-                _canonical_external_repository(
-                    public_text,
-                    role="public_text_link_filter",
-                )
+                _canonical_external_repository(public_text, role="public_text_link_filter")
                 != public_text
-                or _canonical_external_repository(
-                    spatial,
-                    role="spatial_local_lexical",
-                )
-                != spatial
+                or _canonical_external_repository(spatial, role="spatial_local_lexical") != spatial
             ):
                 raise ReleaseValidationError("plugin-boundary verifier repository identity changed")
             _require_repository_verifier(public_text, label="public-text link-filter")
             _require_repository_verifier(spatial, label="spatial local-lexical")
 
+        discovery = ("-s", "tests/architecture/plugins", "-t", ".", "-v")
+        verifier = (sys.executable, *_VERIFIER_SCRIPT, "--installed-core")
         phases = (
             (
                 "core_plugin_architecture",
-                (
-                    sys.executable,
-                    "-B",
-                    "-m",
-                    "unittest",
-                    "discover",
-                    "-s",
-                    "tests/architecture/plugins",
-                    "-t",
-                    ".",
-                    "-v",
-                ),
+                (sys.executable, "-B", "-m", "unittest", "discover", *discovery),
                 REPOSITORY_ROOT,
                 _PLUGIN_BOUNDARY_CORE_TIMEOUT_SECONDS,
             ),
             (
                 "public_text_link_filter_verifier",
-                (
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
-                    "--installed-core",
-                ),
+                verifier,
                 public_text,
                 _PLUGIN_BOUNDARY_PUBLIC_TEXT_TIMEOUT_SECONDS,
             ),
             (
                 "spatial_local_lexical_verifier",
-                (
-                    sys.executable,
-                    "-I",
-                    "-B",
-                    "scripts/verify.py",
-                    "--installed-core",
-                ),
+                verifier,
                 spatial,
                 _PLUGIN_BOUNDARY_SPATIAL_TIMEOUT_SECONDS,
             ),
@@ -453,10 +427,6 @@ def run_plugin_boundary_tests(
                 timeout_seconds=timeout_seconds,
                 require_current=(require_current,),
             )
-    except BaseException as primary:
-        _attach_final_input_validation(primary, runtime_pin=runtime_pin)
-        raise
-    validate_release_inputs(runtime_pin=runtime_pin)
 
 
 def _materialize_core_contract_catalog(
@@ -538,11 +508,8 @@ def _run_repository_verifier_phase(
 ) -> None:
     for current in require_current:
         current()
-    print(
-        f"branespace-release-external-phase-v1 phase={phase} state=start",
-        file=sys.stderr,
-        flush=True,
-    )
+    marker = f"branespace-release-external-phase-v1 phase={phase}"
+    print(f"{marker} state=start", file=sys.stderr, flush=True)
     try:
         run_command(
             command,
@@ -553,11 +520,7 @@ def _run_repository_verifier_phase(
             timeout_seconds=timeout_seconds,
         )
     except BaseException as primary:
-        print(
-            f"branespace-release-external-phase-v1 phase={phase} state=failed",
-            file=sys.stderr,
-            flush=True,
-        )
+        print(f"{marker} state=failed", file=sys.stderr, flush=True)
         for current in require_current:
             try:
                 current()
@@ -567,11 +530,7 @@ def _run_repository_verifier_phase(
                     f"{type(secondary).__name__}: {secondary}"
                 )
         raise
-    print(
-        f"branespace-release-external-phase-v1 phase={phase} state=passed",
-        file=sys.stderr,
-        flush=True,
-    )
+    print(f"{marker} state=passed", file=sys.stderr, flush=True)
     for current in require_current:
         current()
 
@@ -725,16 +684,6 @@ def _catalog_file_status(path: Path) -> tuple[int, ...]:
         status.st_mtime_ns,
         status.st_ctime_ns,
     )
-
-
-def _attach_final_input_validation(primary: BaseException, *, runtime_pin: str) -> None:
-    try:
-        validate_release_inputs(runtime_pin=runtime_pin)
-    except BaseException as secondary:
-        primary.add_note(
-            "final Core release input validation also failed: "
-            f"{type(secondary).__name__}: {secondary}"
-        )
 
 
 __all__ = [
