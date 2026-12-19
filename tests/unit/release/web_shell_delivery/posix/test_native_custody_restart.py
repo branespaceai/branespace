@@ -14,28 +14,39 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.custody import adoption, registration_update
+from branespace.app.runtime.custody.application_guard import (
+    ApplicationUpdateIntent,
+    NativeApplicationGuard,
+)
 from branespace.app.runtime.custody.receiver import receive_native_update_custody
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError,
+    json_bytes,
+    locked,
+    write_bytes,
+)
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
 from branespace.app.runtime.web_shell import processes, supervisor
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
     WebShellControlRequest,
     request_installed_runtime_control,
 )
-from branespace.app.runtime.web_shell.release_custody import (
-    WebShellReleaseError,
-)
+from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
+from branespace.app.runtime.web_shell.release_custody import WebShellReleaseError
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadata,
     load_installed_runtime_metadata,
     persist_installed_runtime_metadata,
 )
+from branespace.bootstrap.storage.maintenance import capture_settled_binding
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.runtime.web_shell_supervisor_fixtures import _spec
@@ -95,10 +106,7 @@ def _assert_running(case, before, owner):
 class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.TestCase):
     def setUp(self):
         from branespace.app.runtime.desktop import launchd, systemd
-        from branespace.app.runtime.desktop.files import write_bytes
-        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
         from branespace.app.runtime.storage.selection import initialize_selected_core
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
         super().setUp()
         self.home = self.root / "home"
@@ -136,16 +144,7 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         self.enterContext(patch.object(registration_update, "verify_web_shell_release"))
 
     def updating(self, *, complete_application=True):
-        from contextlib import ExitStack
-
-        from branespace.app.runtime.custody.application_guard import (
-            ApplicationUpdateIntent,
-            NativeApplicationGuard,
-        )
         from branespace.app.runtime.custody.registrations import registered_consumers
-        from branespace.app.runtime.web_shell.installed_endpoints import (
-            _acquire_installed_runtime_lock,
-        )
 
         stack = self.enterContext(ExitStack())
         self.snapshot = stack.enter_context(registered_consumers(self.paths, self.app))
@@ -183,6 +182,11 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
             | overrides,
         )
 
+    def assert_completion_refused(self, error):
+        with self.assertRaises(error):
+            self.complete()
+        self.assertTrue(registration_update.registration_update_pending(self.paths))
+
     def test_stopped_consumer_completes_without_starting_or_changing_attention(self):
         from branespace.app.runtime.desktop import runner
 
@@ -199,8 +203,6 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         self.assertFalse(registration_update.registration_update_pending(self.paths))
 
     def test_pending_application_cannot_complete_private_registration(self):
-        from branespace.app.runtime.desktop.files import DesktopServiceError
-
         self.updating(complete_application=False)
         with self.assertRaises(DesktopServiceError):
             self.complete()
@@ -208,26 +210,16 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         self.assertTrue(self.marker.exists())
 
     def test_changed_candidate_cannot_complete_private_registration(self):
-        from branespace.app.runtime.desktop.files import DesktopServiceError
-
         self.updating()
         (self.resources / "candidate-version.txt").write_text("changed")
-        with self.assertRaises(DesktopServiceError):
-            self.complete()
-        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assert_completion_refused(DesktopServiceError)
 
     def test_running_consumer_must_complete_through_its_native_service(self):
-        from branespace.app.runtime.desktop.files import DesktopServiceError
-
         self.plan = replace(self.plan, was_running=True)
         self.updating()
-        with self.assertRaises(DesktopServiceError):
-            self.complete()
-        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assert_completion_refused(DesktopServiceError)
 
     def test_runner_custody_blocks_completion(self):
-        from branespace.app.runtime.desktop.files import DesktopServiceError, locked
-
         self.updating()
         with locked(self.paths.directory / "runner.lock"), self.assertRaises(DesktopServiceError):
             self.complete()
@@ -236,20 +228,14 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
     def test_released_runtime_custody_cannot_complete(self):
         self.updating()
         self.runtime.close()
-        with self.assertRaises(processes.WebShellLaunchError):
-            self.complete()
-        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assert_completion_refused(processes.WebShellLaunchError)
 
     def test_released_storage_custody_cannot_complete(self):
         self.updating()
         self.storage_scope.close()
-        with self.assertRaises(CoreStorageUnavailable):
-            self.complete()
-        self.assertTrue(registration_update.registration_update_pending(self.paths))
+        self.assert_completion_refused(CoreStorageUnavailable)
 
     def test_changed_selected_database_cannot_complete(self):
-        from branespace.app.runtime.desktop.files import DesktopServiceError
-
         self.updating()
         with (
             patch.object(
@@ -263,10 +249,6 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         self.assertTrue(registration_update.registration_update_pending(self.paths))
 
     def test_another_homes_exclusive_runtime_handle_is_not_authority(self):
-        from branespace.app.runtime.web_shell.installed_endpoints import (
-            _acquire_installed_runtime_lock,
-        )
-
         self.updating()
         with (
             _acquire_installed_runtime_lock(self.root / "other-home") as other,
@@ -276,8 +258,6 @@ class NativeStoppedRegistrationTests(NativeApplicationGuardFixture, unittest.Tes
         self.assertTrue(registration_update.registration_update_pending(self.paths))
 
     def test_lost_journal_acknowledgement_is_only_read_back(self):
-        from branespace.app.runtime.desktop.files import write_bytes
-
         self.updating()
 
         def lose_acknowledgement(*args, **kwargs):
@@ -317,9 +297,6 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
 
     def setUp(self):
         from branespace.app.runtime.desktop import management, runner, systemd
-        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-        from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, save
-        from branespace.bootstrap.storage.maintenance import capture_settled_binding
 
         super().setUp()
         self.metadata = _paired(self.home, self.addresses[1][1])
@@ -358,11 +335,6 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         )
 
     def complete_application(self):
-        from branespace.app.runtime.custody.application_guard import (
-            ApplicationUpdateIntent,
-            NativeApplicationGuard,
-        )
-
         intent = ApplicationUpdateIntent(
             **{
                 key: Path(value) if key == "application" else value
@@ -386,7 +358,8 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
-    def completion(self, custody):
+    def resume_and_wait(self, custody):
+        custody.resume_service(self.observation, self.intent)
         deadline = time.monotonic() + 45
         while True:
             state = custody.inspect_takeover(timeout_seconds=0.2)
@@ -410,8 +383,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         before = (self.home / "config/installed-runtime.sock").stat()
         self.complete_application()
         with receive_native_update_custody(self.observation) as custody:
-            custody.resume_service(self.observation, self.intent)
-            state = self.completion(custody)
+            state = self.resume_and_wait(custody)
             self.assertEqual(
                 state,
                 "service_running",
@@ -440,29 +412,26 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
         self.settle()
         self.assertEqual(self.holder.returncode, 0)
 
+    def assert_resume_failed(self):
+        with receive_native_update_custody(self.observation) as custody:
+            self.assertEqual(self.resume_and_wait(custody), "resume_failed")
+            self.assert_excluded()
+
     def test_unfinished_application_cannot_resume_or_release_custody(self):
         self.start_guard()
-        with receive_native_update_custody(self.observation) as custody:
-            custody.resume_service(self.observation, self.intent)
-            self.assertEqual(self.completion(custody), "resume_failed")
-            self.assert_excluded()
+        self.assert_resume_failed()
         self.assertTrue(registration_update.registration_update_pending(self.paths))
         self.assertFalse((self.root / "resume-process.json").exists())
 
     def test_resumed_service_settles_back_into_native_holder_for_its_next_update(self):
         import fcntl
 
-        from branespace.app.runtime.custody.application_guard import (
-            ApplicationUpdateIntent,
-            NativeApplicationGuard,
-        )
         from branespace.app.runtime.custody.handoff import InstanceUpdateGroup
         from branespace.app.runtime.desktop import bundles
 
         self.complete_application()
         with receive_native_update_custody(self.observation) as custody:
-            custody.resume_service(self.observation, self.intent)
-            self.assertEqual(self.completion(custody), "service_running")
+            self.assertEqual(self.resume_and_wait(custody), "service_running")
         intent = ApplicationUpdateIntent(
             self.app, "direct", str(uuid4()), bundles.fingerprint(self.app), "e" * 64, "c" * 64
         )
@@ -490,15 +459,10 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
     def test_changed_candidate_cannot_resume_even_with_a_completion_receipt(self):
         self.complete_application()
         (self.app / self.version_path).write_text("different")
-        with receive_native_update_custody(self.observation) as custody:
-            custody.resume_service(self.observation, self.intent)
-            self.assertEqual(self.completion(custody), "resume_failed")
-            self.assert_excluded()
+        self.assert_resume_failed()
         self.assertFalse((self.root / "resume-process.json").exists())
 
     def complete_with_changed_journal(self, **changes):
-        from branespace.app.runtime.desktop.files import json_bytes, write_bytes
-
         self.complete_application()
         evidence = registration_update._read(self.paths)
         write_bytes(
@@ -510,8 +474,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
     def test_changed_registration_fails_closed_without_completion_or_pairing(self):
         self.complete_with_changed_journal(after_sha256="b" * 64)
         with receive_native_update_custody(self.observation) as custody:
-            custody.resume_service(self.observation, self.intent)
-            self.assertEqual(self.completion(custody), "unconfirmed")
+            self.assertEqual(self.resume_and_wait(custody), "unconfirmed")
             self.assertEqual(self.holder.wait(timeout=5), 0)
             self.assertTrue(registration_update.registration_update_pending(self.paths))
             self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
@@ -525,8 +488,7 @@ class NativeServiceResumeTests(NativeHolderFixture, unittest.TestCase):
     def refuse_changed_journal(self, **changes):
         self.complete_with_changed_journal(**changes)
         with receive_native_update_custody(self.observation) as custody:
-            custody.resume_service(self.observation, self.intent)
-            self.assertEqual(self.completion(custody), "unconfirmed")
+            self.assertEqual(self.resume_and_wait(custody), "unconfirmed")
         self.assertTrue(registration_update.registration_update_pending(self.paths))
         self.assertEqual(load_installed_runtime_metadata(self.home), self.metadata)
 
@@ -567,6 +529,10 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
             trusted_launch_sink=self.launches.append,
         )
 
+    def take_over_and_wait(self, custody):
+        custody.take_over(self.observation)
+        self.assertEqual(self.holder.wait(timeout=5), 0)
+
     def test_takeover_restarts_real_core_and_shell_at_unchanged_origins_without_pairing(self):
         prepare_restart_release(self)
         path = self.home / "config" / "installed-runtime.sock"
@@ -575,8 +541,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
             with self.assertRaises(supervisor.WebShellLaunchError):
                 self.start(custody)
             self.assert_excluded()
-            custody.take_over(self.observation)
-            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.take_over_and_wait(custody)
             with self.start(custody) as session:
                 self.assertEqual(session._core_listener.getsockname(), self.addresses[0])
                 self.assertEqual(session._shell_listener.getsockname(), self.addresses[1])
@@ -591,8 +556,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
 
     def test_rejected_release_does_not_consume_takeover_resources(self):
         with receive_native_update_custody(self.observation) as custody:
-            custody.take_over(self.observation)
-            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.take_over_and_wait(custody)
             with (
                 patch.object(
                     supervisor,
@@ -625,8 +589,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
     def test_failed_start_closes_adopted_handles_without_rewriting_identity(self):
         prepare_restart_release(self)
         with receive_native_update_custody(self.observation) as custody:
-            custody.take_over(self.observation)
-            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.take_over_and_wait(custody)
             with (
                 patch.object(
                     supervisor, "_spawn_core", side_effect=supervisor.WebShellLaunchError("fixture")
@@ -673,8 +636,7 @@ class NativeCustodyRestartTests(NativeHolderFixture, unittest.TestCase):
             receive_native_update_custody(self.observation) as custody,
             tempfile.TemporaryFile() as file,
         ):
-            custody.take_over(self.observation)
-            self.assertEqual(self.holder.wait(timeout=5), 0)
+            self.take_over_and_wait(custody)
             handles = list(custody.descriptors)
             os.close(handles[role])
             handles[role] = os.dup(file.fileno())
