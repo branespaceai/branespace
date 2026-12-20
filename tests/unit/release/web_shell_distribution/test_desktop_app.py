@@ -850,7 +850,7 @@ class DesktopWindowLocationTests(unittest.TestCase):
         )
         if compiled.returncode:
             raise RuntimeError(compiled.stderr.decode())
-        # Exercise the actual location check and reopen delegate without starting AppKit.
+        # Exercise location, reopening and update messages without starting AppKit.
         probe = root / "location.swift"
         probe.write_text(
             source.read_text().split("final class DesktopApp:", 1)[0]
@@ -862,6 +862,12 @@ final class DesktopApp {
     var fronts = 0, opens = 0
     func makeKeyAndOrderFront(_ sender: Any?) { fronts += 1 }
     func openBranespace() { opens += 1 }
+}
+if CommandLine.arguments[1] == "message" {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    let value = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    print(desktopUpdateCheckMessage(value, installationOwner: CommandLine.arguments[2]))
+    exit(0)
 }
 if CommandLine.arguments[1] == "reopen" {
     let app = DesktopApp()
@@ -931,3 +937,55 @@ if CommandLine.arguments[1] == "reopen" {
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.observation(path), b"installer")
+
+    def message(self, installation_owner="direct", **changes):
+        value = {
+            "state": "update_check",
+            "status": "available",
+            "installed_version": "1.0.0",
+            "installed_revision": 1,
+            "available_version": "1.1.0",
+            "available_revision": 2,
+            "checked_at": 1792540000,
+            "proposal_sha256": "a" * 64,
+            **changes,
+        }
+        result = subprocess.run(
+            [str(self.probe), "message", installation_owner],
+            input=json.dumps(value).encode(),
+            capture_output=True,
+            check=True,
+            timeout=5,
+        )
+        self.assertEqual(result.stderr, b"")
+        return result.stdout.decode()
+
+    def test_available_no_newer_and_unconfigured_results_are_distinct(self):
+        message = self.message()
+        self.assertIn("1.1.0 (build 2) is available", message)
+        self.assertIn("Installed: 1.0.0 (build 1)", message)
+        self.assertIn("Checked:", message)
+        command = "brew upgrade --cask branespaceai/tap/branespace"
+        self.assertNotIn(command, message)
+        self.assertIn(command, self.message("homebrew"))
+        self.assertNotIn(command, self.message("homebrew", status="none"))
+        self.assertNotIn(command, self.message("homebrew", available_version="invalid"))
+        self.assertIn("No newer compatible version is listed", self.message(status="none"))
+        self.assertIn("not configured", self.message(status="not_configured"))
+        self.assertIn("does not support", self.message(status="unsupported"))
+
+    def test_invalid_or_failed_checks_never_display_up_to_date_or_arbitrary_text(self):
+        for changes in (
+            {"status": "failed"},
+            {"status": []},
+            {"checked_at": True},
+            {"available_version": "private/path"},
+            {"available_version": "1.0.0\n"},
+            {"available_revision": 0},
+            {"installed_revision": 1.2},
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(
+                    self.message(**changes).strip(),
+                    "The update check could not finish. Check your connection and try again.",
+                )
