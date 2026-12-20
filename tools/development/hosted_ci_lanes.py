@@ -31,6 +31,7 @@ from tools.release_foundation.python_wheel import (
     QUALIFIED_PIP_WHEEL_SHA256,
 )
 from tools.release_gate_runner.nonlive_tests import worker_environment
+from tools.repository import test_tiers
 from tools.repository.repository_paths import REPOSITORY_ROOT
 from tools.web_shell.linux.python_archive import extract_runtime
 from tools.web_shell.linux.python_input import PYTHON_VERSION, input_for_architecture
@@ -60,7 +61,9 @@ DARWIN_FAST_TARGETS = (
     "tests.unit.app.inspection.test_legacy_workspace",
     "tests.unit.connections.test_oauth_writer_owner",
     "tests.unit.release.web_shell_delivery.posix.test_native_application_guard",
-    "tests.unit.release.web_shell_delivery.posix.test_native_custody_restart.NativeServiceResumeTests.test_same_pid_resumes_real_core_shell_and_completes_exact_registration",
+    "tests.unit.release.web_shell_delivery.posix.test_native_custody_restart",
+    "tests.unit.app.desktop.test_replacement.NormalDirectUpdateTests.test_running_core_and_shell_update_at_the_same_origin_and_pid",
+    "tests.integration.substrate.restore.sqlite.test_registration_update.HomebrewStorageAdmissionTests",
     "tests.unit.release.web_shell_delivery.posix.test_homebrew_handoff.AttachmentWorkflowTests",
     "tests.unit.release.web_shell_distribution.test_desktop_app",
     "tests.unit.substrate.storage.recovery.test_sqlserver_media.SQLServerSharedMediaTests.test_acl_grant_cannot_override_the_configured_private_group",
@@ -427,18 +430,6 @@ class _DarwinFastResult(unittest.TextTestResult):
         self.skipped_ids.append(test.id())
 
 
-def _flatten_suite_ids(suite: unittest.TestSuite) -> list[str]:
-    discovered: list[str] = []
-    for item in suite:
-        if item is None:
-            continue
-        if isinstance(item, unittest.TestSuite):
-            discovered.extend(_flatten_suite_ids(item))
-        else:
-            discovered.append(item.id())
-    return discovered
-
-
 def _darwin_fast_record_valid(record: dict[str, object], targets: Sequence[str]) -> bool:
     if not REQUIRED_DARWIN_FAST_SELECTORS.issubset(targets) or record.get("targets") != list(
         targets
@@ -490,7 +481,7 @@ def execute_darwin_fast_targets(
     for selector in targets:
         loader = unittest.TestLoader()
         suite = loader.loadTestsFromName(selector)
-        if loader.errors or not (selector_ids := _flatten_suite_ids(suite)):
+        if loader.errors or not (selector_ids := list(test_tiers._test_ids(suite))):
             return 1
         discovered_ids.extend(selector_ids)
         combined.addTest(suite)

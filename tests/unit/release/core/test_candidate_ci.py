@@ -28,6 +28,7 @@ from tools.release_foundation.python_wheel import (
     QUALIFIED_PIP_VERSION,
     QUALIFIED_PIP_WHEEL_SHA256,
 )
+from tools.repository import test_tiers
 
 _ROOT = candidate_ci.REPOSITORY_ROOT
 
@@ -452,7 +453,7 @@ class HostedCILanesTests(unittest.TestCase):
 
         def dup_omit(suite: unittest.TestSuite):
             res = hosted_ci_lanes._DarwinFastResult(io.StringIO(), True, 1)
-            flat = hosted_ci_lanes._flatten_suite_ids(suite)
+            flat = list(test_tiers._test_ids(suite))
             res.testsRun, doubled = len(flat), [flat[0], flat[0], *flat[2:]]
             res.started_ids.extend(doubled)
             res.succeeded_ids.extend(doubled)
