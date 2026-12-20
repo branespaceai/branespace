@@ -60,6 +60,8 @@ DARWIN_FAST_TARGETS = (
     "tests.unit.app.inspection.test_legacy_workspace",
     "tests.unit.connections.test_oauth_writer_owner",
     "tests.unit.release.web_shell_delivery.posix.test_native_application_guard",
+    "tests.unit.release.web_shell_delivery.posix.test_native_custody_restart.NativeServiceResumeTests.test_same_pid_resumes_real_core_shell_and_completes_exact_registration",
+    "tests.unit.release.web_shell_delivery.posix.test_homebrew_handoff.AttachmentWorkflowTests",
     "tests.unit.release.web_shell_distribution.test_desktop_app",
     "tests.unit.substrate.storage.recovery.test_sqlserver_media.SQLServerSharedMediaTests.test_acl_grant_cannot_override_the_configured_private_group",
     "tests.integration.extensions.runtime_core.test_plugin_runtime_artifacts",

@@ -256,42 +256,42 @@ def _restart_archive():
         return artifact.manifest_bytes, payloads
 
 
-def prepare_restart_release(test):
-    from branespace.app.runtime.web_shell import processes, supervisor
+def _restart_release(manifest, payloads):
     from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
 
-    manifest, payloads = _restart_archive()
-    release = VerifiedWebShellRelease(
-        Mock(),
-        Mock(),
-        Mock(),
-        Mock(),
-        Mock(),
-        dict(payloads),
-        json.loads(manifest),
-        "0.1.0rc1",
+    return VerifiedWebShellRelease(
+        Mock(), Mock(), Mock(), Mock(), Mock(), payloads, manifest, "0.1.0rc1"
     )
-    test.enterContext(patch.object(supervisor, "verify_web_shell_release", return_value=release))
+
+
+def _core_from_source(python, script):
+    """Run this checkout's Core child without changing other child launches."""
+    from branespace.app.runtime.web_shell import processes
+
     spawn = processes._popen
-    source = Path(__file__).resolve().parents[5]
 
     def from_source(command, **kwargs):
-        # Exercise the actual changed source, not the development venv's
-        # separately installed package. Child isolation/custody stay intact.
         if "--core-child" in command:
-            command = [
-                sys.executable,
-                "-I",
-                "-B",
-                "-c",
-                f"import sys;sys.path.insert(0,{str(source)!r});"
-                "from branespace.app.runtime.web_shell.core_child import _core_child_main;"
-                "sys.exit(_core_child_main(sys.argv[1:]))",
-                *command[command.index("--core-child") + 1 :],
-            ]
+            arguments = command[command.index("--core-child") + 1 :]
+            command = [python, "-I", "-B", "-c", script, *arguments]
         return spawn(command, **kwargs)
 
-    test.enterContext(patch.object(processes, "_popen", side_effect=from_source))
+    return patch.object(processes, "_popen", side_effect=from_source)
+
+
+def prepare_restart_release(test):
+    from branespace.app.runtime.web_shell import supervisor
+
+    manifest, payloads = _restart_archive()
+    release = _restart_release(json.loads(manifest), dict(payloads))
+    test.enterContext(patch.object(supervisor, "verify_web_shell_release", return_value=release))
+    source = Path(__file__).resolve().parents[5]
+    script = (
+        f"import sys;sys.path.insert(0,{str(source)!r});"
+        "from branespace.app.runtime.web_shell.core_child import _core_child_main;"
+        "sys.exit(_core_child_main(sys.argv[1:]))"
+    )
+    test.enterContext(_core_from_source(sys.executable, script))
     return release
 
 
@@ -353,21 +353,18 @@ def native_resume_fixture(root_path, real_python, bootstrap):
     from branespace.app.runtime.desktop import runner, systemd
     from branespace.app.runtime.desktop.selection import ServicePaths
     from branespace.app.runtime.web_shell import processes, supervisor
-    from branespace.app.runtime.web_shell.release_custody import VerifiedWebShellRelease
 
     root = Path(root_path)
     settings = json.loads((root / "fixture-release.json").read_text())
-    release = VerifiedWebShellRelease(
-        Mock(),
-        Mock(),
-        Mock(),
-        Mock(),
-        Mock(),
-        {key: base64.b64decode(value) for key, value in settings["payloads"].items()},
+    release = _restart_release(
         settings["manifest"],
-        "0.1.0rc1",
+        {key: base64.b64decode(value) for key, value in settings["payloads"].items()},
     )
-    spawn = processes._popen
+    script = (
+        f"{bootstrap}"
+        "from tests.unit.release.web_shell_delivery.posix.fixtures import native_core_fixture;"
+        "sys.exit(native_core_fixture(sys.argv[1:]))"
+    )
     resume = native_resume.resume
     start = runner.start_web_shell
     wrap_child = processes._child
@@ -402,20 +399,6 @@ def native_resume_fixture(root_path, real_python, bootstrap):
                 sys.stderr.write(child.output.private_tail().decode(errors="replace"))
             raise
 
-    def from_source(command, **kwargs):
-        if "--core-child" in command:
-            command = [
-                real_python,
-                "-I",
-                "-B",
-                "-c",
-                f"{bootstrap}"
-                "from tests.unit.release.web_shell_delivery.posix.fixtures import native_core_fixture;"
-                "sys.exit(native_core_fixture(sys.argv[1:]))",
-                *command[command.index("--core-child") + 1 :],
-            ]
-        return spawn(command, **kwargs)
-
     def login_readback(_service, program, *arguments):
         if (program, arguments) != (
             "/usr/bin/loginctl",
@@ -437,7 +420,7 @@ def native_resume_fixture(root_path, real_python, bootstrap):
             return_value=ServicePaths(root / "home", root / "user", sys.platform),
         ),
         patch.object(supervisor, "verify_web_shell_release", return_value=release),
-        patch.object(processes, "_popen", side_effect=from_source),
+        _core_from_source(real_python, script),
         patch.object(processes, "_child", side_effect=observed_child),
         patch.object(native_resume, "resume", side_effect=observed_resume),
         patch.object(runner, "start_web_shell", side_effect=observed_start),
