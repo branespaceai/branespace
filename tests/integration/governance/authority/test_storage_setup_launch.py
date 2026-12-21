@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import selected_core_binding
 from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
 from branespace.app.runtime.storage_setup.native_control import storage_setup_control
 from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
@@ -186,7 +186,7 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.assertGreaterEqual(self.listener.fileno(), 0)
         self.assert_reusable_listener()
         with personal_storage_maintenance(self.home):
-            select_core_storage(self.home)
+            selected_core_binding(self.home)
 
     @unittest.skipUnless(os.name == "nt", "Windows private directory ACLs")
     def test_first_use_rejects_an_inherited_data_folder_before_publishing_locks(self):
