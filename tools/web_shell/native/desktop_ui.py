@@ -245,8 +245,9 @@ class Preferences:
 
 
 class DesktopWindow:
+    _INITIALIZING = {"loading", "starting", "setting_up", "reviewing_storage"}
     enabling = awaiting_pairing = polling_pairing = rebinding_origin = False
-    stopping_foreground = report_failure = False
+    stopping_foreground = report_failure = setup_launch = False
     after_stop = None
     update_info = ""
 
@@ -261,12 +262,9 @@ class DesktopWindow:
         self.dialogs, self.files = messagebox, filedialog
         self.results = queue.Queue()
         self.busy = self.polling = self.closing = self.checking_updates = False
-        self.opening = self.enabling = self.awaiting_pairing = self.polling_pairing = False
+        self.opening = self.reviewing = False
         self.first_observation = True
-        self.foreground = self.after_stop = self.pending_update = self.expected_update = None
-        self.stopping_foreground = self.reviewing = self.rebinding_origin = self.report_failure = (
-            False
-        )
+        self.foreground = self.pending_update = self.expected_update = None
         self.start_at_login = self.background_registered = False
         self.epoch = 0
         self.state, self.reason = "loading", ""
@@ -300,36 +298,32 @@ class DesktopWindow:
 
     def render(self):
         pending = self.busy or self.closing
-        initializing = self.state in {"loading", "starting", "setting_up", "reviewing_storage"}
+        initializing = self.state in self._INITIALIZING
         ready = self.state in {"foreground", "prepared"}
-        interrupted = self.reason in {
+        blocked = self.reason in {
+            "setup_host",
+            "setup_release",
             "update_incomplete",
             "invalid_update_registration",
             "homebrew_repair_required",
         }
+        can_manage = not (
+            self.enabling or initializing or blocked or self.state == "app_update_required"
+        )
         allowed = {
-            "open": not self.opening
-            and not self.enabling
-            and not initializing
-            and not interrupted
-            and self.state not in {"app_update_required", "update_review_required"}
+            "open": can_manage
+            and not self.opening
+            and self.state != "update_review_required"
             and self.reason
             not in {"package_registration_incomplete", "package_registration_retiring"},
             "enable": ready and not self.enabling,
-            "disable": self.background_registered
-            and not self.enabling
-            and not initializing
-            and not interrupted
-            and self.state != "app_update_required",
+            "disable": self.background_registered and can_manage,
             "pair": self.state in {"running", "foreground", "prepared"}
             or (self.awaiting_pairing and self.foreground is not None and self.state != "starting"),
             "stop": self.state in {"running", "foreground", "starting"}
             or self.foreground is not None,
             "choose": self.foreground is None and not self.enabling,
-            "storage": not self.enabling
-            and not initializing
-            and not interrupted
-            and self.state != "app_update_required",
+            "storage": can_manage,
             "update": not self.enabling
             and (
                 self.package_repair_available()
@@ -405,6 +399,9 @@ class DesktopWindow:
             heading, detail = "Background startup needs attention", MESSAGES[self.reason]
         elif self.reason == "package_registration_incomplete":
             heading, detail = "Finish enabling background startup", MESSAGES[self.reason]
+        elif self.setup_launch and self.report_failure and self.state == "setup_required":
+            heading, detail = _TEXT["setup_failed"]
+            detail = MESSAGES.get(self.reason, detail)
         if self.opening:
             heading, detail = "Opening Branespace…", "Your workspace will open in your browser."
         elif self.enabling:
@@ -628,10 +625,17 @@ class DesktopWindow:
                     self.state = "starting"
             if self.state != "starting":
                 self.opening = False
-            if self.report_failure and self.state != "needs_attention":
-                message = MESSAGES.get(self.reason, GENERIC_ERROR)
-                self.dialogs.showerror("Branespace could not open", message, parent=self.root)
-            self.report_failure = False
+            if self.setup_launch and self.state in {"foreground", "running"}:
+                self.setup_launch = self.report_failure = False
+            keep_setup = self.setup_launch and (
+                self.state == "setup_required" or self.reason == "operation_unverified"
+            )
+            if self.report_failure and not keep_setup:
+                self.report_failure = False
+                if self.state != "needs_attention":
+                    self.render()
+                    message = MESSAGES.get(self.reason, GENERIC_ERROR)
+                    self.dialogs.showerror("Branespace could not open", message, parent=self.root)
             reopen = (
                 self.first_observation
                 and self.start_at_login
@@ -692,6 +696,8 @@ class DesktopWindow:
             return
         try:
             self.epoch += 1
+            self.report_failure = False
+            self.setup_launch = action == "open" and self.state == "setup_required"
             self.foreground = self.commands.spawn(
                 action,
                 self.home,
@@ -712,15 +718,8 @@ class DesktopWindow:
             self.opening
             or self.busy
             or self.closing
-            or self.state
-            in {
-                "loading",
-                "starting",
-                "setting_up",
-                "reviewing_storage",
-                "app_update_required",
-                "update_review_required",
-            }
+            or self.state in self._INITIALIZING
+            or self.state in {"app_update_required", "update_review_required"}
         ):
             return
         self.opening = True
@@ -880,7 +879,7 @@ class DesktopWindow:
         except OSError, ValueError:
             self.dialogs.showerror(*_TEXT["dialogs"]["save_failed"], parent=self.root)
             return
-        self.home, self.state = home, "loading"
+        self.home, self.state, self.report_failure = home, "loading", False
         self.epoch += 1
         self.first_observation = False
         self.render()

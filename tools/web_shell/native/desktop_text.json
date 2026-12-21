@@ -1,5 +1,7 @@
 {
   "messages": {
+    "setup_host": "This version of Branespace is incompatible with this PC. Intel and AMD PCs require Windows 11 23H2 (build 22631) or later. Check your OS build and processor under Settings → System → About.",
+    "setup_release": "Branespace couldn’t verify the installed app. Check that you installed the complete Windows package from the official download.",
     "package_owner_repair_required": "Use the original installation method to restore or repair this app, then check for updates. Your workspace is retained.",
     "storage_review_required": "Choose Review storage to check the existing database before opening this workspace.",
     "foreground_runtime_active": "After your work finishes, choose Stop for the open workspace and try again.",
@@ -45,6 +47,10 @@
     "interrupted_start": "Background startup was interrupted. Choose Open Branespace to start this instance again.",
     "plugin_preparation_failed": "Plugin setup could not finish. Check the plugin's activation status before trying again."
   },
+  "setup_failed": [
+    "Setup stopped",
+    "Choose Set up Branespace to try again. If setup keeps stopping, leave the workspace as it is and report your system version and Branespace build."
+  ],
   "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained.",
   "update_handoff": {
     "unconfirmed": ["Windows installer opened", "Branespace could not confirm the handoff. The installer window will show the result."],
@@ -92,8 +98,8 @@
       "You can close this window. Your workspace will keep running in the background."
     ],
     "setting_up": [
-      "Complete setup in your browser",
-      "Keep this window open while you choose your database and pair your browser."
+      "Setting up Branespace",
+      "Keep this window open. When your browser opens, choose your database and finish pairing."
     ],
     "reviewing_storage": [
       "Review storage in your browser",

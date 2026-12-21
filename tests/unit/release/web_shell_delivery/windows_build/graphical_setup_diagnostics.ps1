@@ -10,6 +10,23 @@ try {
     & (Join-Path $runtime 'csc.exe') /nologo /target:library /warnaserror+ /out:diagnostics-test.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs Recovery.cs protected.cs staging.cs
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
     $type = [Reflection.Assembly]::LoadFile($library).GetType('Branespace.Setup')
+    $supports = $type.GetMethod('SupportsWindows', [Reflection.BindingFlags]'Static,NonPublic')
+    foreach ($case in @(
+        @('10.0.19045.6466',1,$false), @('10.0.22630.0',1,$false), @('10.0.22631.0',1,$true),
+        @('10.0.26100.0',1,$true), @('10.0.26100.0',3,$false), @('11.0.0.0',1,$false)
+    )) {
+        if ($supports.Invoke($null, @([version]$case[0],[byte]$case[1])) -ne $case[2]) {
+            throw 'Unexpected Windows compatibility decision'
+        }
+    }
+    $os = Get-CimInstance Win32_OperatingSystem -Property BuildNumber,ProductType,Version
+    $expected = $os.ProductType -eq 1 -and $os.Version.StartsWith('10.0.') -and [int]$os.BuildNumber -ge 22631
+    try {
+        $null = $type.GetMethod('CheckWindows', [Reflection.BindingFlags]'Static,NonPublic').Invoke($null, @())
+        if (-not $expected) { throw 'Setup accepted an unsupported Windows host' }
+    } catch {
+        if ($expected -or $_.Exception.GetBaseException().Message -notlike 'This release requires Windows 11*') { throw }
+    }
     $describe = $type.GetMethod('UpgradeFailure', [Reflection.BindingFlags]'Static,NonPublic')
     $request = '11111111-2222-4333-8444-555555555555'
     $native = "Native installer exit 75: Branespace installation did not complete: request=$request phase=publication."

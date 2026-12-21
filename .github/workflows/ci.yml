@@ -669,6 +669,7 @@ jobs:
           tests.unit.release.web_shell_distribution.test_starter_plugins.CatalogImportBoundaryTests
           tests.unit.app.inspection.test_application_updates
           tests.unit.release.web_shell_delivery.windows.test_windows_desktop
+          tests.unit.release.web_shell_delivery.windows_build.test_graphical_setup
 
       - name: Check deep package resources for every database provider
         if: ${{ inputs.focused_check != 'windows-media' && inputs.focused_check != 'windows-listeners' }}
@@ -692,6 +693,9 @@ jobs:
           tests.unit.app.desktop.test_windows.WindowsOperationalNativeTests
           tests.unit.app.desktop.test_windows.WindowsTaskLogicTests
           tests.unit.app.desktop.test_inputs
+          tests.integration.governance.authority.test_storage_setup_launch.StorageSetupLaunchTests
+          tests.integration.governance.authority.test_storage_setup_launch.StorageSetupRoutingTests.test_launcher_files_do_not_mask_storage_or_interrupted_setup
+          tests.integration.governance.authority.test_storage_setup_launch.StorageSetupRoutingTests.test_windows_inherited_lock_acl_does_not_qualify_as_launcher_custody
           tests.unit.governance.secrets.test_windows_data_protection
           tests.integration.governance.secrets.test_windows_vault
           tests.integration.extensions.runtime_agents.test_sequential_agent_worker_windows

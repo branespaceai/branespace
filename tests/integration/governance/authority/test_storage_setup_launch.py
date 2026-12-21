@@ -26,6 +26,7 @@ from branespace.app.runtime.web_shell.control import (
     request_installed_runtime_control,
 )
 from branespace.app.runtime.web_shell.supervisor import (
+    WebShellLaunchError,
     WebShellRuntimeAlreadyActiveError,
     _acquire_installed_runtime_lock,
 )
@@ -186,6 +187,17 @@ class StorageSetupLaunchTests(unittest.TestCase):
         self.assert_reusable_listener()
         with personal_storage_maintenance(self.home):
             select_core_storage(self.home)
+
+    @unittest.skipUnless(os.name == "nt", "Windows private directory ACLs")
+    def test_first_use_rejects_an_inherited_data_folder_before_publishing_locks(self):
+        from branespace.bootstrap.windows.custody import ensure_private_home
+
+        ensure_private_home(self.home, ("config",))
+        (self.home / "data").mkdir()
+        with self.assertRaisesRegex(WebShellLaunchError, "runtime lock is unavailable"):
+            _acquire_installed_runtime_lock(self.home).close()
+        self.assertEqual(list((self.home / "config").iterdir()), [])
+        self.assertEqual(list((self.home / "data").iterdir()), [])
 
     def test_private_shutdown_closes_setup_without_database_or_runtime_authority(self):
         self.start(native_control=True)

@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path
 
 from branespace.app.runtime.inspection.chocolatey_version import package_version
+from branespace.app.runtime.web_shell import runtime_support
 from tools.web_shell.windows.chocolatey.verifier import FILES as VERIFIER_FILES
 
 
@@ -25,14 +26,36 @@ def _verify_report(path: Path, fields: dict) -> None:
         raise ValueError(f"{path.parent.name} package verification differs from the selected input")
 
 
-def _label(path: Path):
+def _entry(path: Path, name: str, maximum: int) -> bytes:
     with zipfile.ZipFile(path) as archive:
-        (entry,) = [
-            info for info in archive.infolist() if info.filename.casefold() == "distribution.json"
-        ]
-        if entry.filename != "distribution.json" or not 0 < entry.file_size <= 8192:
-            raise ValueError("Invalid distribution label size")
-        raw = archive.read(entry)
+        (entry,) = [info for info in archive.infolist() if info.filename.casefold() == name]
+        if entry.filename != name or not 0 < entry.file_size <= maximum:
+            raise ValueError(f"Invalid Windows payload entry {name}")
+        return archive.read(entry)
+
+
+def _windows_bounds(path: Path, digest: str) -> tuple[str, str]:
+    raw = _entry(path, "release/shell-compatibility.json", 65536)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Windows compatibility record differs from the selected input")
+    profile = runtime_support.validate_profile(json.loads(raw)["envelope"]["support_profile"])
+    system = profile["operating_system"]
+    if (
+        profile["architecture"] != "x86_64"
+        or system["name"] != "windows"
+        or system["kind"] != "client"
+    ):
+        raise ValueError("Setup requires a Windows x64 client profile")
+    low, high = (
+        runtime_support.version(system["versions"][key]) for key in ("minimum", "maximum_exclusive")
+    )
+    if low[3] or high[3]:
+        raise ValueError("Windows Setup requires support bounds at build precision")
+    return ".".join(map(str, low)), ".".join(map(str, high))
+
+
+def _label(path: Path):
+    raw = _entry(path, "distribution.json", 8192)
     record = json.loads(raw)
     if (
         record["schema"] != "branespace.application_distribution.v1"
@@ -154,12 +177,18 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
             allowed_signer_sha256=[publisher],
         ),
     )
+    bounds = _windows_bounds(direct / "payload/application.zip", compatibility)
+    if _windows_bounds(chocolatey / "payload/application.zip", compatibility) != bounds:
+        raise ValueError("The Windows installers require different operating systems")
+    windows_min, windows_max = bounds
     directory = Path(__file__).parent
     text = (directory / "Program.cs").read_text()
     recovery = (directory / "Recovery.cs").read_text()
     verifier_bytes, verifier_sha = VERIFIER_FILES["desktop/nuget.exe"]
     pins.update(
         {
+            "WINDOWS_MIN": windows_min,
+            "WINDOWS_MAX": windows_max,
             "PACKAGE_VERSION": package,
             "DIRECT_ORIGIN": f"https://branespace.ai/downloads/windows/production/{version}/x86_64/{revision}",
             "PACKAGE_SHA256": recipe_sha,

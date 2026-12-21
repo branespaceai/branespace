@@ -91,6 +91,32 @@ def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> boo
     return not update_only(paths, selected)
 
 
+def _windows_setup_problem(spec: WebShellLaunchSpec) -> str:
+    """Preview only the packaged host requirements. Launch still verifies the full release."""
+    from branespace.app.runtime.web_shell import installed_core, runtime_support
+
+    try:
+        captured = installed_core.capture_release_file(
+            spec.compatibility_record_path, role="Web Shell compatibility record"
+        )
+        if captured.sha256 != spec.expected_compatibility_record_sha256:
+            return "setup_release"
+        record = installed_core.strict_canonical_object(
+            captured.contents, label="Web Shell compatibility"
+        )
+        if record.get("schema_id") != "branespace.web_shell_compatibility.v2":
+            return ""  # Older records have no support profile.
+        envelope = installed_core.mapping(record.get("envelope"), label="runtime envelope")
+        profile = runtime_support.validate_profile(envelope.get("support_profile"))
+    except installed_core.WebShellReleaseError, runtime_support.SupportProfileError:
+        return "setup_release"
+    try:
+        runtime_support.require_supported_host(profile, runtime_support.current_host())
+    except runtime_support.SupportProfileError:
+        return "setup_host"
+    return ""
+
+
 def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """Status never initializes storage or opens the selected database."""
     from branespace.app.runtime.custody.homebrew.checkpoint import handoff_pending
@@ -175,9 +201,14 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         state = "prepared"
     else:
         state = "setup_required"
+    reason = (
+        _windows_setup_problem(spec)
+        if state == "setup_required" and sys.platform == "win32"
+        else ""
+    )
     return {
-        "state": state,
-        "reason": "",
+        "state": "needs_attention" if reason else state,
+        "reason": reason,
         "start_at_login": False,
         "background_registered": False,
     }

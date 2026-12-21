@@ -44,25 +44,66 @@ class DesktopProtocolTests(unittest.TestCase):
         window.home = Path("/disposable-instance")
         window.state = "prepared" if phase == "incomplete" else "needs_attention"
         window.reason = "package_registration_" + phase
-        window.buttons = {
-            name: Mock()
-            for name in (
-                "open",
-                "enable",
-                "disable",
-                "pair",
-                "stop",
-                "choose",
-                "storage",
-                "update",
-                "refresh",
-                "check",
-            )
-        }
+        names = "open enable disable pair stop choose storage update refresh check"
+        window.buttons = {name: Mock() for name in names.split()}
         window.heading, window.detail, window.location = Mock(), Mock(), Mock()
         window.view = Mock()
         window.perform, window.confirm = Mock(), Mock(return_value=True)
+        window.epoch, window.results = 0, queue.SimpleQueue()
+        window.commands, window.root, window.dialogs = Mock(), Mock(), Mock()
+        window.commands.spawn.return_value.poll.return_value = None
+        window.first_observation = window.polling = False
+        window.next_refresh = float("inf")
         return window
+
+    def test_unsupported_windows_shows_the_requirement_without_offering_setup_or_storage(self):
+        window = self.recovery_window("incomplete")
+        window.results.put(
+            ("status", window.epoch, {"state": "needs_attention", "reason": "setup_host"})
+        )
+        window.tick()
+        window.detail.configure.assert_called_with(text=ui.MESSAGES["setup_host"])
+        for name in ("open", "storage"):
+            window.buttons[name].state.assert_called_with(["disabled"])
+        window.commands.spawn.assert_not_called()
+
+    def test_failed_first_use_restores_setup_without_a_modal_or_automatic_retry(self):
+        window = self.recovery_window("incomplete")
+        window.state, window.reason, window.background_registered = "setup_required", "", False
+        window._request = Mock()
+
+        def observe(state="setup_required", reason=""):
+            window.results.put(("status", window.epoch, {"state": state, "reason": reason}))
+            window.tick()
+
+        def fail_child(state="setup_required", reason=""):
+            window.foreground.poll.return_value = window.foreground.returncode = 1
+            window.tick()
+            observe(state, reason)
+
+        window.open()
+        observe()
+        self.assertEqual(window.state, "setting_up")
+        fail_child()
+        observe()
+        window.heading.configure.assert_called_with(text="Setup stopped")
+        window.buttons["open"].configure.assert_called_with(text="Set up Branespace")
+        window.buttons["open"].state.assert_called_with(["!disabled"])
+        window.commands.spawn.assert_called_once()
+        observe("foreground")
+        observe()
+        window.dialogs.showerror.assert_not_called()
+        window.heading.configure.assert_called_with(text="Welcome to Branespace")
+        window.open()
+        fail_child("needs_attention", "operation_unverified")
+        observe()
+        window.heading.configure.assert_called_with(text="Setup stopped")
+        window.dialogs.showerror.assert_not_called()
+        for action, state in (("open", "prepared"), ("storage-review", "setup_required")):
+            window.launch(action)
+            fail_child(state)
+            window.dialogs.showerror.assert_called_once()
+            window.dialogs.showerror.reset_mock()
 
     def test_interrupted_update_offers_reviewed_repair_on_linux_and_windows(self):
         for platform in ("linux", "win32"):
@@ -387,14 +428,6 @@ class DesktopProtocolTests(unittest.TestCase):
                 window = self.recovery_window("retiring")
                 window.reason = reason
                 window.start_at_login = window.background_registered = login
-                window.enabling = window.awaiting_pairing = window.rebinding_origin = False
-                window.report_failure = False
-                window.epoch, window.results = 0, queue.SimpleQueue()
-                window.commands, window.root, window.dialogs = Mock(), Mock(), Mock()
-                window.commands.spawn.return_value.poll.return_value = None
-                window.first_observation = window.polling = False
-                window.next_refresh = float("inf")
-                window.confirm.return_value = True
                 window.update()
                 window.commands.spawn.assert_called_once_with(
                     "origin-rebind",

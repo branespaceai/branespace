@@ -7,6 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import windows_edge_profile
 from tools.web_shell.windows.setup import prepare
 
 
@@ -15,7 +16,12 @@ class GraphicalSetupTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.direct, self.managed = self.root / "direct", self.root / "chocolatey"
         self.publisher = "a" * 64
-        self.compatibility = "b" * 64
+        profile = windows_edge_profile()
+        profile["operating_system"].update(
+            kind="client", versions={"minimum": "10.0.22631", "maximum_exclusive": "11.0"}
+        )
+        self.record = json.dumps({"envelope": {"support_profile": profile}}).encode()
+        self.compatibility = hashlib.sha256(self.record).hexdigest()
         self.script = b"fixture signed script"
         self.recipe = b"fixture signed recipe"
         self.previous = []
@@ -28,6 +34,8 @@ class GraphicalSetupTests(unittest.TestCase):
                     (old / "payload").mkdir(parents=True)
                 path = (old / "payload" if revision == 8 else payload) / "application.zip"
                 with zipfile.ZipFile(path, "x") as archive:
+                    if revision == 9:
+                        archive.writestr("release/shell-compatibility.json", self.record)
                     archive.writestr(
                         "distribution.json",
                         json.dumps(
@@ -117,14 +125,24 @@ class GraphicalSetupTests(unittest.TestCase):
             owners, [[owner, f"0.1.0.{r}"] for owner in ("direct", "chocolatey") for r in (8, 9)]
         )
         self.assertEqual((output / "install.ps1").read_bytes(), self.script)
-        self.assertIn(
-            'BootstrapStagingV3.SupportedHost("x86_64")', (output / "Program.cs").read_text()
+        program = (output / "Program.cs").read_text()
+        self.assertIn('BootstrapStagingV3.SupportedHost("x86_64")', program)
+        self.assertIn(hashlib.sha256(self.recipe).hexdigest(), program)
+        self.assertIn('new System.Version("10.0.22631.0")', program)
+        self.assertIn('new System.Version("11.0.0.0")', program)
+        self.assertLess(
+            program.index("if (recovery == null) CheckWindows();"),
+            program.index("using (var stage ="),
         )
-        self.assertIn(hashlib.sha256(self.recipe).hexdigest(), (output / "Program.cs").read_text())
         recovery = (output / "Recovery.cs").read_text()
         for name in ("application.zip", "BranespaceInstaller.exe", "payload.json", "payload.cat"):
             self.assertIn(prepare._digest(self.managed / "payload" / name), recovery)
             self.assertNotIn(prepare._digest(self.direct / "payload" / name), recovery)
+
+    def test_setup_refuses_unbound_host_requirements(self):
+        for owner in (self.direct, self.managed):
+            with self.subTest(owner=owner), self.assertRaisesRegex(ValueError, "compatibility"):
+                prepare._windows_bounds(owner / "payload/application.zip", "0" * 64)
 
     def test_changed_recipe_or_script_or_payload_is_rejected_before_output(self):
         for path in (

@@ -548,6 +548,46 @@ class DesktopApplicationTests(unittest.TestCase):
                 self.assertEqual(fresh.exists(), create)
                 self.assertFalse((fresh / "config").exists())
 
+    def test_windows_version_is_checked_before_first_setup_without_creating_a_home(self):
+        from branespace.app.runtime.web_shell import installed_core, runtime_support
+        from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
+            windows_edge_profile,
+        )
+
+        paths, selected = self.unregistered()
+        paths = ServicePaths(paths.home.parent / "fresh", paths.user_home)
+        profile = windows_edge_profile()
+        profile["operating_system"].update(
+            kind="client", versions={"minimum": "10.0.22631", "maximum_exclusive": "11.0"}
+        )
+        raw = installed_core.canonical_json_bytes(
+            {
+                "schema_id": "branespace.web_shell_compatibility.v2",
+                "envelope": {"support_profile": profile},
+            }
+        )
+        record = paths.home.parent / "windows-test.json"
+        record.write_bytes(raw)
+        spec = replace(
+            selected.spec,
+            app_home=paths.home,
+            compatibility_record_path=record,
+            expected_compatibility_record_sha256=installed_core.sha256(raw),
+        )
+        host = runtime_support.RuntimeHost(
+            "windows", "10.0.19045.6466", "AMD64", "CPython", "3.14.8", windows_kind="client"
+        )
+        with (
+            patch.object(application, "sys", SimpleNamespace(platform="win32")),
+            patch.object(runtime_support, "current_host", return_value=host) as current,
+        ):
+            self.assertEqual(application.observation(paths, spec)["reason"], "setup_host")
+            current.return_value = replace(host, os_version="10.0.22631")
+            self.assertEqual(application.observation(paths, spec)["state"], "setup_required")
+            record.write_bytes(b"{}")
+            self.assertEqual(application.observation(paths, spec)["reason"], "setup_release")
+        self.assertFalse(paths.home.exists())
+
     def test_app_bundle_rejects_external_virtualenv_and_unknown_manifest_fields(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp"))).resolve()
         runtime = root / "runtime"
