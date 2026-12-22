@@ -94,7 +94,7 @@ def native_notices(versions: dict[str, str]) -> bytes:
     path = Path(__file__).resolve().parents[3] / "docs/release/licenses/Linux.txt"
     raw = read_regular_input(path, label="Linux native notices")
     if not NOTICE_VERSIONS.items() <= versions.items() or hashlib.sha256(raw).hexdigest() != (
-        "69c6787e9bee24bf0b43ea68e4b77fefa5c639ccc8edcf3fa10655321ab19390"
+        "2761c027b715064d4e7c97830fe13f9a0dda670641bab7840e214e8e3874912f"
     ):
         raise ReleaseValidationError("Linux native dependency notices require review")
     return raw

@@ -268,9 +268,12 @@ def write_file_at(root: Path, relative: str, contents: bytes) -> None:
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         with target.open("xb") as stream:
+            if os.name == "posix":
+                os.fchmod(stream.fileno(), 0o600)
             stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(target, 0o600, follow_symlinks=False)
+        if os.name != "posix":
+            os.chmod(target, 0o600, follow_symlinks=False)
     except OSError as exc:
         raise ReleaseValidationError("release bundle file staging failed") from exc

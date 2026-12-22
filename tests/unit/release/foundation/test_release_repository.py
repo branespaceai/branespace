@@ -10,8 +10,8 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tools.release_foundation import bundle_io, trusted_tools
 from tools.release_foundation import repository as repository_support
-from tools.release_foundation import trusted_tools
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.execution import sanitized_environment
@@ -21,6 +21,19 @@ from tools.release_support import archives, external_tests, identity, inputs
 from tools.release_support import audit as release_audit
 
 _GIT = "/usr/bin/git"
+
+
+class BundleStagingTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX private files")
+    def test_exclusive_write_without_path_chmod(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("os.chmod", side_effect=NotImplementedError):
+                bundle_io.write_file(root, "notice", b"first")
+                with self.assertRaises(ReleaseValidationError):
+                    bundle_io.write_file(root, "notice", b"second")
+            self.assertEqual((root / "notice").read_bytes(), b"first")
+            self.assertEqual(stat.S_IMODE((root / "notice").stat().st_mode), 0o600)
 
 
 class TrustedGitPlatformTests(unittest.TestCase):
