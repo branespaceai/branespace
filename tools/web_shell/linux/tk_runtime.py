@@ -16,7 +16,7 @@ import platform
 import tarfile
 from pathlib import Path, PurePosixPath
 
-from tools.release_foundation.bundle_io import read_regular_input
+from tools.release_foundation.bundle_io import read_regular_input, write_file
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.linux import native, python_input
 
@@ -26,6 +26,16 @@ SOURCES = {
     "tk": "d7a146d2917eb8b5cc95276dbf0e3d03c7464d2b19c1675357857c989301dbb4",
 }
 LIBRARY = "lib/libtcl9tk9.0.so"
+NOTICE_PATHS = {
+    "tcl": (
+        "license.terms",
+        "pkgs/itcl4.3.8/license.terms",
+        "pkgs/thread3.0.6/license.terms",
+        "libtommath/LICENSE",
+        "compat/zlib/LICENSE",
+    ),
+    "tk": ("license.terms",),
+}
 SYSTEM_LIBRARIES = {
     "libXft.so.2",
     "libfontconfig.so.1",
@@ -142,6 +152,14 @@ def install_tk(
     work = workspace / "tk-xft"
     work.mkdir(mode=0o700)
     trees = {name: _extract(raw, name, work / (name + "-source")) for name, raw in contents.items()}
+    sections = []
+    for name, tree in trees.items():
+        for path in NOTICE_PATHS[name]:
+            raw = read_regular_input(tree / path, label="Tcl/Tk notice")
+            if not raw.strip() or len(raw) > 64 * 1024:
+                raise ReleaseValidationError("Tcl/Tk notice is unavailable")
+            sections.append(f"{name}{VERSION}/{path}\n\n".encode() + raw)
+    notices = {"TCL-TK.txt": b"\n\n".join(sections)}
     builds = {name: work / (name + "-build") for name in sources}
     for directory in builds.values():
         directory.mkdir(mode=0o700)
@@ -190,14 +208,6 @@ def install_tk(
         raise ReleaseValidationError("Tk library changed after inspection")
     if read_regular_input(library, label="base Tk library") != original:
         raise ReleaseValidationError("Base Tk changed while preparing its replacement")
-    notices = {
-        name + "-xft-license.terms": read_regular_input(
-            tree / "license.terms", label=name + " notice"
-        )
-        for name, tree in trees.items()
-    }
-    if any(not raw or len(raw) > 64 * 1024 for raw in notices.values()):
-        raise ReleaseValidationError("Tcl/Tk notice is unavailable")
     recipe = {
         "mode": "R&D Tk Xft preparation",
         "release_qualified": False,
@@ -230,9 +240,7 @@ def install_tk(
     if any((provenance / name).exists() or (provenance / name).is_symlink() for name in notices):
         raise ReleaseValidationError("Tk preparation would overwrite provenance")
     for name, raw in notices.items():
-        path = provenance / name
-        path.write_bytes(raw)
-        path.chmod(0o600)
+        write_file(provenance, name, raw)
     library.write_bytes(replacement)
     library.chmod(0o600)
     return recipe

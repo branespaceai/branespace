@@ -82,19 +82,20 @@ def rpm_scripts(identity: PackageCoordinates = RND_COORDINATES) -> str:
     return "postinstall scriptlet (using /bin/sh):\n" + rpm_postinstall(identity)
 
 
+def _release_input(path: Path) -> tuple[bytes, dict]:
+    raw = read_regular_input(path, label="package release input")
+    return raw, json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
+
+
 def coordinates(
     app: Path, *, package_name: str = "branespace-rd", package_revision: int | None = None
 ) -> dict:
     """Project the already selected v2 Linux requirements without widening them."""
 
-    def read(name):
-        raw = read_regular_input(app / name, label="package release input")
-        return raw, json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
-
     try:
-        raw, record = read("release/shell-compatibility.json")
-        lock_bytes, lock = read("release/compatibility-lock.json")
-        _, manifest = read("desktop.json")
+        raw, record = _release_input(app / "release/shell-compatibility.json")
+        lock_bytes, lock = _release_input(app / "release/compatibility-lock.json")
+        _, manifest = _release_input(app / "desktop.json")
         profile = validate_profile(record["envelope"]["support_profile"])
         validate_observations(
             profile=profile, envelope=record["envelope"], host=release_observed_host(lock)
@@ -147,7 +148,9 @@ def native_coordinates(app: Path, package_format: str, facts: dict) -> PackageCo
     return identity
 
 
-def rpm_spec(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
+def rpm_spec(
+    facts: dict, native_requires: tuple[str, ...] = (), *, payload: Path | None = None
+) -> str:
     identity = package_identity(facts)
     arch = dnf4.RPM_ARCH[facts["architecture"]]
     helper_header = ""
@@ -155,9 +158,21 @@ def rpm_spec(facts: dict, native_requires: tuple[str, ...] = ()) -> str:
     if dnf4.selected(facts):
         requirements = (dnf4.dependency(facts),)
         helper = dnf4.build.PACKAGE
+        # Only builds have a payload. Reinspection derives requirements for older RPMs too.
+        source = ""
+        if payload is not None:
+            try:
+                _, lock = _release_input(payload / "release/compatibility-lock.json")
+                pin = lock["source_pins"]["core"]
+                commit = pin["commit"]
+                if pin["repository_id"] != "branespace" or not re.fullmatch("[0-9a-f]{40}", commit):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError) as error:
+                raise ReleaseValidationError("DNF4 helper needs a pinned Core source") from error
+            source = f"URL: https://github.com/branespaceai/branespace/tree/{commit}\n"
         helper_header = (
             f"%package -n {helper}\nSummary: Transaction coordinator for Branespace on DNF4\n"
-            "AutoReqProv: no\n"
+            f"License: AGPL-3.0-only\n{source}AutoReqProv: no\n"
             + "".join(f"Requires: {row}\n" for row in dnf4.helper_requirements(native_requires))
             + f"\n%description -n {helper}\nCoordinates the selected Branespace DNF4 transaction.\n"
         )
@@ -275,7 +290,9 @@ def _rpm(app: Path, workspace: Path, facts: dict, selected: dict) -> tuple[Path,
     if not 0 < plugin.stat().st_size <= dnf_build.MAX_PLUGIN_BYTES:
         raise ReleaseValidationError("DNF integration exceeds its native package bound")
     spec = workspace / f"SPECS/{identity.name}.spec"
-    _write(spec, rpm_spec(facts, dnf_build.rpm_requirements(plugin, workspace=native)))
+    _write(
+        spec, rpm_spec(facts, dnf_build.rpm_requirements(plugin, workspace=native), payload=payload)
+    )
     run_step(
         ["/usr/bin/rpmbuild", "-bb", "--define", f"_topdir {workspace}", str(spec)],
         workspace=workspace,

@@ -47,9 +47,13 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
         for machine, isa in (("arm64", "aarch-64"), ("x86_64", "x86-64")):
             facts = package.coordinates(self.app, package_name="branespace", package_revision=1)
             facts.update(architecture=machine, dnf_distribution="centos/10")
-            spec = package.rpm_spec(facts, ("librpm.so.10()(64bit)",))
+            spec = package.rpm_spec(facts, ("librpm.so.10()(64bit)",), payload=self.app)
             main, helper = spec.split("%package -n branespace-dnf4-transaction\n")
             self.assertIn(f"Requires: branespace-dnf4-transaction({isa}) = 0.1.0~rc1-1\n", main)
+            self.assertIn("License: AGPL-3.0-only\n", helper)
+            self.assertIn(
+                "URL: https://github.com/branespaceai/branespace/tree/" + "a" * 40 + "\n", helper
+            )
             self.assertNotIn("dnf5", spec)
             self.assertNotIn("librpm.so.10", main)
             self.assertIn("Requires: librpm.so.10()(64bit)\n", helper)
@@ -114,6 +118,14 @@ class Dnf4PackageTests(LinuxPackageFixture, unittest.TestCase):
                         with self.assertRaises(ReleaseValidationError):
                             dnf4.select_distribution(facts)
                         self.assertNotIn("dnf_distribution", facts)
+
+    def test_helper_rejects_an_unsafe_source_pin(self):
+        lock = (self.app / "release/compatibility-lock.json").read_bytes()
+        self.write_lock(lock.replace(b"a" * 40, b"%post" + b"a" * 35))
+        facts = package.coordinates(self.app, package_name="branespace", package_revision=1)
+        facts["dnf_distribution"] = "centos/10"
+        with self.assertRaisesRegex(ReleaseValidationError, "pinned Core source"):
+            package.rpm_spec(facts, payload=self.app)
 
     @unittest.skipUnless(
         os.environ.get("BRANESPACE_DISPOSABLE_PACKAGE_TEST") == "1"

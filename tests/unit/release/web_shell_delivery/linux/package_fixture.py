@@ -30,7 +30,13 @@ class LinuxPackageFixture:
             "python_implementation": "CPython",
             "python_version": "3.14.8",
         }
-        lock = json.dumps({"qualified_host": host, "release": {"version": "0.1.0rc1"}}).encode()
+        lock = json.dumps(
+            {
+                "qualified_host": host,
+                "release": {"version": "0.1.0rc1"},
+                "source_pins": {"core": {"repository_id": "branespace", "commit": "a" * 40}},
+            }
+        ).encode()
         self.record = {
             "schema_id": "branespace.web_shell_compatibility.v2",
             "schema_version": 2,

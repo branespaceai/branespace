@@ -69,6 +69,18 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
             self.record,
         )
 
+    def test_native_notices_require_the_reviewed_dependency_versions_and_texts(self):
+        versions = dict(app.NOTICE_VERSIONS)
+        raw = app.native_notices(versions)
+        self.assertGreater(len(raw), 52000)
+        with self.assertRaises(ReleaseValidationError):
+            app.native_notices(versions | {"cryptography": "0"})
+        with (
+            patch.object(app, "read_regular_input", return_value=b"changed"),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            app.native_notices(versions)
+
     def test_x64_interpreter_and_shared_library_require_their_distinct_elf_types(self):
         (self.runtime / "python").unlink()
         (self.runtime / "bin").mkdir()

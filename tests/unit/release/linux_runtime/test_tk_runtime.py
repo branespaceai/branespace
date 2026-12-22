@@ -13,10 +13,11 @@ from tools.web_shell.linux import tk_runtime as tk
 def source_archive(name, *, entries=None):
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode="w:gz") as archive:
-        for member, raw in entries or (
-            (tarfile.TarInfo(f"{name}{tk.VERSION}/license.terms"), b"Exact upstream notice"),
-            (tarfile.TarInfo(f"{name}{tk.VERSION}/unix/configure"), b"inert configure fixture"),
-        ):
+        paths = (*tk.NOTICE_PATHS[name], "unix/configure")
+        for member, raw in entries or [
+            (tarfile.TarInfo(f"{name}{tk.VERSION}/{key}"), f"fixture {name}/{key}".encode())
+            for key in paths
+        ]:
             member.size = len(raw)
             archive.addfile(member, io.BytesIO(raw))
     return output.getvalue()
@@ -88,9 +89,12 @@ class TkRuntimePreparationTests(unittest.TestCase):
         self.assertFalse(result["release_qualified"])
         self.assertEqual(result["font_renderer"], "xft")
         self.assertEqual(result["input_library_sha256"], hashlib.sha256(b"Original Tk").hexdigest())
-        self.assertEqual(
-            (self.provenance / "tk-xft-license.terms").read_bytes(), b"Exact upstream notice"
-        )
+        raw = (self.provenance / "TCL-TK.txt").read_bytes()
+        self.assertEqual(result["notices"], {"TCL-TK.txt": hashlib.sha256(raw).hexdigest()})
+        self.assertEqual(raw.count(b"fixture "), 6)
+        for name, paths in tk.NOTICE_PATHS.items():
+            for path in paths:
+                self.assertIn(f"fixture {name}/{path}".encode(), raw)
         self.assertTrue(any("--enable-xft" in call for call in self.calls))
         self.assertTrue(
             any("LD_SEARCH_FLAGS=" in call and "CC_SEARCH_FLAGS=" in call for call in self.calls)
@@ -108,21 +112,31 @@ class TkRuntimePreparationTests(unittest.TestCase):
         with self.assertRaises(ReleaseValidationError):
             tk._require_library({**self.facts, "versions": ["GLIBC_2.28"]}, architecture="x86_64")
 
-    def test_wrong_source_pin_never_runs_a_build_or_replaces_the_library(self):
-        self.inputs["tk"].write_bytes(b"tampered source")
+    def rejected(self, expected=b"Original Tk"):
         with self.assertRaises(ReleaseValidationError):
             self.install()
-        self.assertEqual(self.calls, [])
-        self.assertEqual(self.library.read_bytes(), b"Original Tk")
+        self.assertEqual(self.library.read_bytes(), expected)
+        self.assertEqual(list(self.provenance.iterdir()), [])
+
+    def test_missing_addon_notice_stops_before_compiling(self):
+        raw = source_archive(
+            "tcl", entries=[(tarfile.TarInfo(f"tcl{tk.VERSION}/license.terms"), b"terms")]
+        )
+        self.inputs["tcl"].write_bytes(raw)
+        tk.SOURCES["tcl"] = hashlib.sha256(raw).hexdigest()
+        self.rejected()
+        self.assertFalse(self.calls)
+
+    def test_wrong_source_pin_never_runs_a_build_or_replaces_the_library(self):
+        self.inputs["tk"].write_bytes(b"tampered source")
+        self.rejected()
+        self.assertFalse(self.calls)
         self.assertFalse((self.work / "tk-xft").exists())
 
     def test_wrong_platform_fails_before_building(self):
-        with (
-            patch.object(tk.platform, "machine", return_value="x86_64"),
-            self.assertRaises(ReleaseValidationError),
-        ):
-            self.install()
-        self.assertEqual(self.calls, [])
+        with patch.object(tk.platform, "machine", return_value="x86_64"):
+            self.rejected()
+        self.assertFalse(self.calls)
 
     def test_source_links_and_escaping_members_are_rejected(self):
         for name in ("../outside", "/absolute", f"tk{tk.VERSION}/../outside"):
@@ -148,24 +162,15 @@ class TkRuntimePreparationTests(unittest.TestCase):
 
     def test_compile_failure_preserves_base_and_provenance(self):
         self.fault = "compile-failed"
-        with self.assertRaises(ReleaseValidationError):
-            self.install()
-        self.assertEqual(self.library.read_bytes(), b"Original Tk")
-        self.assertEqual(list(self.provenance.iterdir()), [])
+        self.rejected()
 
     def test_output_drift_prevents_replacement(self):
         self.facts["sha256"] = "0" * 64
-        with self.assertRaises(ReleaseValidationError):
-            self.install()
-        self.assertEqual(self.library.read_bytes(), b"Original Tk")
-        self.assertEqual(list(self.provenance.iterdir()), [])
+        self.rejected()
 
     def test_changed_base_during_build_is_preserved(self):
         self.fault = "base-changed"
-        with self.assertRaises(ReleaseValidationError):
-            self.install()
-        self.assertEqual(self.library.read_bytes(), b"Other base")
-        self.assertEqual(list(self.provenance.iterdir()), [])
+        self.rejected(b"Other base")
 
     def test_existing_provenance_is_not_overwritten(self):
         path = self.provenance / "tk-xft-build.json"

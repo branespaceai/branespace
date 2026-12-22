@@ -20,7 +20,7 @@ import shutil
 from pathlib import Path
 
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
-from tools.release_foundation.bundle_io import read_regular_input
+from tools.release_foundation.bundle_io import read_regular_input, write_file
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.python_wheel import inspect_locked_wheelhouse
 from tools.web_shell.distribution.desktop_dependencies import (
@@ -79,6 +79,27 @@ print(json.dumps({'python':platform.python_version(),'prefix':sys.prefix,
 """
 
 
+NOTICE_VERSIONS = {
+    "cryptography": "46.0.7",
+    "numkong": "7.8.7",
+    "numpy": "2.5.2",
+    "pillow": "12.3.0",
+    "psycopg-binary": "3.3.6",
+    "pydantic-core": "2.46.4",
+    "pyodbc": "5.3.0",
+}
+
+
+def native_notices(versions: dict[str, str]) -> bytes:
+    path = Path(__file__).resolve().parents[3] / "docs/release/licenses/Linux.txt"
+    raw = read_regular_input(path, label="Linux native notices")
+    if not NOTICE_VERSIONS.items() <= versions.items() or hashlib.sha256(raw).hexdigest() != (
+        "69c6787e9bee24bf0b43ea68e4b77fefa5c639ccc8edcf3fa10655321ab19390"
+    ):
+        raise ReleaseValidationError("Linux native dependency notices require review")
+    return raw
+
+
 def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
     path.chmod(0o600)
@@ -116,8 +137,7 @@ def copy_python_base(
             != record["files" if directory == "runtime" else "provenance_files"]
         ):
             raise ReleaseValidationError("Python base changed while being copied")
-    (payload / "python-base-preparation.json").write_bytes(raw)
-    (payload / "python-base-preparation.json").chmod(0o600)
+    write_file(payload, "python-base-preparation.json", raw)
     return record
 
 
@@ -235,6 +255,8 @@ def prepare_runtime(
         raise ReleaseValidationError("Application workspace and output must be separate")
     lock = read_regular_input(dependency_lock, label="Linux application wheel lock")
     wheels = inspect_locked_wheelhouse(wheelhouse, lock)
+    versions = {name: wheel.version for name, wheel in wheels.items()}
+    notices = native_notices(versions)
     workspace.mkdir(mode=0o700)
     payload = workspace / "payload"
     payload.mkdir(mode=0o700)
@@ -242,6 +264,7 @@ def prepare_runtime(
         base_record = copy_python_base(
             python_base, expected_python_preparation_sha256, payload, architecture=architecture
         )
+        write_file(payload / "provenance", "Linux.txt", notices)
         starter = payload / "starter"
         starter.mkdir(mode=0o700)
         capture_starter_plugins(plugin_sources, starter)
@@ -340,7 +363,7 @@ def prepare_runtime(
                     label=label,
                 )
             )
-            if probe["packages"] != {name: w.version for name, w in wheels.items()}:
+            if probe["packages"] != versions:
                 raise ReleaseValidationError("Runtime probe found a different package closure")
             launcher.probe_launcher(
                 payload, workspace=workspace, label=label, version=wheels["branespace"].version
