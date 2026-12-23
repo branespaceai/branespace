@@ -245,6 +245,8 @@ def abort_process(process: subprocess.Popen[bytes], *, label: str) -> None:
     try:
         os.killpg(_process_pid(process, label=label), signal.SIGKILL)
     except ProcessLookupError, PermissionError:
+        # The retained child may have exited between waitid and killpg.
+        leader = leader or observe_leader(process, label=label)
         if leader is None:
             signal_failure = ReleaseValidationError(f"{label} process group custody was lost")
             _kill_retained_leader_exact(process, label=label)

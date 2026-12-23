@@ -110,6 +110,28 @@ class RetainedLeaderOrderingTests(unittest.TestCase):
         )
         self.assertEqual(events[-1], ("reap", 0))
 
+    def test_exit_during_group_signal_still_requires_exact_inventory_before_reap(self) -> None:
+        for error in (ProcessLookupError, PermissionError):
+            child = SimpleNamespace(pid=911_008, returncode=None)
+            with (
+                self.subTest(error=error),
+                patch.object(process_custody.os, "waitid", side_effect=(None, _exited(child.pid))),
+                patch.object(process_custody.os, "killpg", side_effect=error) as group,
+                patch.object(process_custody.os, "kill") as exact,
+                patch.object(
+                    process_custody,
+                    "_retained_process_group_members",
+                    return_value=(_member(child.pid),),
+                ) as members,
+                patch.object(process_custody.os, "waitpid", return_value=(child.pid, 0)) as reap,
+            ):
+                process_custody.abort_process(child, label="exit race")
+                group.assert_called_once_with(child.pid, signal.SIGKILL)
+                exact.assert_not_called()
+                members.assert_called_once_with(child.pid, label="exit race")
+                reap.assert_called_once_with(child.pid, 0)
+                self.assertEqual(child.returncode, 0)
+
     def test_terminal_esrch_requires_exact_zombie_only_inventory_before_reap(self) -> None:
         process = SimpleNamespace(pid=911_003, returncode=None)
         terminal = _exited(process.pid)
