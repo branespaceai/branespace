@@ -244,17 +244,26 @@ test("connection approval shows the host-reviewed tools and signs the broader ch
 test.each([
   ["Allow once", undefined],
   ["Allow for this request", "request"],
+  ["Allow all for this request", "request_connection"],
   ["Always allow for this conversation", "conversation"],
   ["Remember for this Profile", "profile"],
 ] as const)("%s sends only the explicitly selected consent scope", async (label, scope) => {
   const { operations, controls, button } = render();
   operations.observeInitial.mockResolvedValueOnce(running());
-  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: { ...toolReview("tool-review"), rememberScopes: ["request", "conversation", "profile"] } });
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: {
+    ...toolReview("tool-review"), rememberScopes: ["request", "request_connection", "conversation", "profile"],
+  } });
   controls.start("turn");
-  await vi.waitFor(() => expect(button(label).hidden).toBe(false));
+  await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
+  expect(button("Approval details").getAttribute("aria-expanded")).toBe("false");
+  if (scope === "profile") {
+    expect(button(label).closest(".ui-approval__details")).not.toBeNull();
+    button("Approval details").click();
+  } else {
+    expect(button(label).closest(".ui-approval__actions")).not.toBeNull();
+  }
+  expect(button(label).closest("[hidden]")).toBeNull();
   expect(operations.decideOperation).not.toHaveBeenCalled();
-  if (scope === "conversation" || scope === "profile") button("Approval details").click();
-  if (scope === "request") expect(button(label).closest<HTMLElement>(".agentic-tool-consent__actions")?.hidden).toBe(false);
   button(label).click(); button(label).click();
   expect(operations.decideOperation).toHaveBeenCalledTimes(1);
   const request = operations.decideOperation.mock.calls[0][0];
@@ -272,9 +281,12 @@ test("conversation consent explains future writes and exposes only the advertise
   await vi.waitFor(() => expect(button("Always allow for this conversation").hidden).toBe(false));
   expect(button("Allow once").hidden).toBe(false);
   expect(button("Remember for this Profile").hidden).toBe(true);
-  expect(controls.root.textContent).toContain("future arguments to this exact tool and source");
-  expect(controls.root.textContent).toContain("including changes or deletions the tool supports");
-  expect(controls.root.textContent).toContain("only here with this Profile");
+  expect(button("Allow all for this request").hidden).toBe(true);
+  expect(button("Allow for this request").hidden).toBe(true);
+  const notice = controls.root.querySelector(".ui-approval__description")?.textContent;
+  expect(notice).toContain("only this tool and source in this conversation with this Profile");
+  expect(notice).toContain("different arguments");
+  expect(notice).toContain("changes or deletions");
   expect(controls.root.textContent).toContain("Revoke remembered approval in this Profile’s Permissions");
   expect(controls.root.textContent).not.toContain("other conversations using this Profile");
   expect(operations.decideOperation).not.toHaveBeenCalled();

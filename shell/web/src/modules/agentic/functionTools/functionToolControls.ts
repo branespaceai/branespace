@@ -17,6 +17,8 @@ import { UiApprovalDetails, UiApprovalPanel } from "../../../host/ui/UiPrimitive
 import { queryError } from "../workspace/feedback";
 import type { WorkspaceElements } from "../workspace/view";
 
+type RememberScope = NonNullable<FunctionToolConsentReview["rememberScopes"]>[number];
+
 /** Disposable rendering and observation; only Core can settle a turn or effect. */
 export class FunctionToolRunControls {
   readonly root = document.createElement("section");
@@ -30,9 +32,7 @@ export class FunctionToolRunControls {
   readonly #request = document.createElement("pre");
   readonly #status = document.createElement("p");
   readonly #approve = document.createElement("button");
-  readonly #forRequest = document.createElement("button");
-  readonly #conversation = document.createElement("button");
-  readonly #profile = document.createElement("button");
+  readonly #choices = new Map<RememberScope, HTMLButtonElement>();
   readonly #deny = document.createElement("button");
   readonly #refresh = document.createElement("button");
   readonly #stopApproving = document.createElement("button");
@@ -92,11 +92,12 @@ export class FunctionToolRunControls {
     actions.className = "agentic-tool-consent__actions";
     const additionalActions = document.createElement("div");
     additionalActions.className = "agentic-tool-consent__actions";
-    for (const [button, text] of [
+    for (const [button, text, scope] of [
       [this.#approve, "Approve"],
-      [this.#forRequest, "Allow for this request"],
-      [this.#conversation, "Always allow for this conversation"],
-      [this.#profile, "Remember for this Profile"],
+      [document.createElement("button"), "Allow for this request", "request"],
+      [document.createElement("button"), "Allow all for this request", "request_connection"],
+      [document.createElement("button"), "Always allow for this conversation", "conversation"],
+      [document.createElement("button"), "Remember for this Profile", "profile"],
       [this.#deny, "Deny"],
       [this.#refresh, "Refresh status"],
       [this.#stopApproving, "Stop approving tools"],
@@ -107,14 +108,14 @@ export class FunctionToolRunControls {
       button.dataset.variant = button === this.#approve ? "primary" : "secondary";
       button.dataset.size = "small";
       button.textContent = text;
-      ([this.#conversation, this.#profile, this.#stopApproving].includes(button) ? additionalActions : actions).append(button);
+      if (scope) {
+        this.#choices.set(scope, button);
+        button.hidden = true;
+        button.addEventListener("click", () => void this.decide("approve", scope));
+      }
+      (scope === "profile" || button === this.#stopApproving ? additionalActions : actions).append(button);
     }
     this.#approve.addEventListener("click", () => void this.decide("approve"));
-    this.#forRequest.hidden = this.#conversation.hidden = this.#profile.hidden = true;
-    this.#forRequest.addEventListener("click", () => void this.decide("approve",
-      this.#review?.value.rememberScopes?.includes("request_connection") ? "request_connection" : "request"));
-    this.#conversation.addEventListener("click", () => void this.decide("approve", "conversation"));
-    this.#profile.addEventListener("click", () => void this.decide("approve", "profile"));
     this.#deny.addEventListener("click", () => void this.decide("deny"));
     this.#refresh.addEventListener("click", () => this.resume());
     this.#stopApproving.hidden = this.#close.hidden = true;
@@ -425,23 +426,22 @@ export class FunctionToolRunControls {
     this.#review = { stage, value };
     this.#title.textContent =
       stage === "initial" ? "Allow this Run?" : "Allow this tool request?";
-    this.#copy.textContent =
-      stage === "initial"
-        ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
-        : value.rememberScopes?.includes("request_connection")
-          ? "Allow once for this call, or allow the listed tools on this connection until this prompt finishes. Review which tools may make changes below."
-        : value.rememberScopes?.includes("request")
-          ? "Allow once for these arguments, or allow this tool to use other arguments until this prompt finishes. This includes changes the tool can make."
-          : "Review the complete request and destination. Allow once applies only to these exact arguments.";
+    const scopes = stage === "operation" ? value.rememberScopes ?? [] : [];
+    this.#copy.textContent = stage === "initial"
+      ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
+      : scopes.length === 0
+        ? "Review the complete request and destination. Allow once applies only to these exact arguments."
+        : [
+            scopes.includes("request") && "Allow for this request covers this tool until the prompt ends.",
+            scopes.includes("request_connection") && "Allow all covers the listed tools on this connection for this prompt.",
+            scopes.includes("conversation") && "Conversation approval covers only this tool and source in this conversation with this Profile.",
+            "Repeat calls can use different arguments and may include changes or deletions.",
+          ].filter(Boolean).join(" ");
     this.#copy.append(approvalDeadline(value.expiresAt));
-    this.#rememberCopy.hidden = stage !== "operation" || !value.rememberScopes?.length;
+    this.#rememberCopy.hidden = !scopes.includes("conversation") && !scopes.includes("profile");
     this.#rememberCopy.textContent =
-      stage === "operation" && value.rememberScopes?.length
-          ? "Remembered approval permits future arguments to this exact tool and source, including changes or deletions the tool supports. " +
-            (value.rememberScopes.includes("conversation") ? "Conversation approval applies only here with this Profile. " : "") +
-            (value.rememberScopes.includes("profile") ? "Profile approval also applies in other conversations using this Profile. " : "") +
-            "Revoke remembered approval in this Profile’s Permissions."
-          : "";
+      (scopes.includes("profile") ? "Profile approval covers this tool and source in other conversations using this Profile. " : "") +
+      "Revoke remembered approval in this Profile’s Permissions.";
     this.#fingerprint.textContent = `Fingerprint ${value.fingerprint} · Expires ${value.expiresAt}`;
     this.#request.textContent = value.rendering;
     this.#request.hidden = false;
@@ -451,12 +451,9 @@ export class FunctionToolRunControls {
     this.#approve.hidden = this.#deny.hidden = false;
     this.#approve.disabled = this.#deny.disabled = false;
     this.#approve.textContent = stage === "operation" ? "Allow once" : "Approve";
-    const connection = value.rememberScopes?.includes("request_connection");
-    this.#forRequest.textContent = connection ? "Allow all for this request" : "Allow for this request";
-    this.#forRequest.hidden = stage !== "operation" || (!connection && !value.rememberScopes?.includes("request"));
-    this.#conversation.hidden = stage !== "operation" || !value.rememberScopes?.includes("conversation");
-    this.#profile.hidden = stage !== "operation" || !value.rememberScopes?.includes("profile");
-    this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = false;
+    for (const [scope, button] of this.#choices) {
+      button.hidden = button.disabled = !scopes.includes(scope);
+    }
     this.#refresh.hidden = true;
     this.#refresh.disabled = false;
     this.#stopApproving.hidden = stage !== "operation";
@@ -476,7 +473,7 @@ export class FunctionToolRunControls {
     );
   }
 
-  private async decide(decision: "approve" | "deny", rememberScope?: "request" | "request_connection" | "conversation" | "profile"): Promise<void> {
+  private async decide(decision: "approve" | "deny", rememberScope?: RememberScope): Promise<void> {
     const review = this.#review;
     if (
       !review ||
@@ -494,7 +491,7 @@ export class FunctionToolRunControls {
     this.setToolAttention(false);
     this.#decisionReviewId = review.value.reviewId;
     this.#approve.disabled = this.#deny.disabled = true;
-    this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = true;
+    for (const button of this.#choices.values()) button.disabled = true;
     this.#stopApproving.disabled = true;
     this.#status.textContent = "Submitting your decision…";
     clearTimeout(this.#expiry);
@@ -663,8 +660,7 @@ export class FunctionToolRunControls {
     this.#details.hidden = true;
     this.#rememberCopy.hidden = true;
     this.#approve.disabled = this.#deny.disabled = true;
-    this.#forRequest.hidden = this.#conversation.hidden = this.#profile.hidden = true;
-    this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = true;
+    for (const button of this.#choices.values()) button.hidden = button.disabled = true;
     this.setToolAttention(false);
   }
   private setToolAttention(pending: boolean): void {

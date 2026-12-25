@@ -94,8 +94,11 @@ listings and local file reads. Edits and sending file contents to a model each
 require independent approval. Both request choices expire with the prompt.
 Computer commands and working directories stay
 visible. A bounded scroll area shows tool arguments and the destination.
-The Kobalte **Approval details** disclosure holds fingerprints, expiry, and
-longer-lived conversation and Profile choices with their scope explanation. Opening it grants nothing. Status-read failures identify the affected
+Show **Always allow for this conversation** alongside the request choices when
+Core offers it. Explain the single tool, source and Profile limit and the risk
+of future writes beside the action. Keep the broader Profile choice, fingerprint
+and expiry in **Approval details**. Opening it grants nothing.
+Status-read failures identify the affected
 check and offer read-only recovery; they are not additional approval requests.
 Retire setup observation after verified handoff to operation observers, and keep
 independent pending reviews and uncertain decisions truthful.

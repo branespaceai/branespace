@@ -157,17 +157,22 @@ its saved permissions without a separate **Allow this Run?** dialog. Each tool
 still needs its own action approval or a matching remembered choice. Finite
 typed-read allowances and response filters retain their initial review.
 
-The first tool-operation review offers:
+Choose how long the approval should last. The review shows only eligible choices.
 
 | Choice | What later calls may do |
 | --- | --- |
 | Allow once | Execute this exact reviewed call. |
+| Allow for this request | Reuse this tool and source until the current prompt finishes. |
+| Allow all for this request | Use the listed MCP tools on this connection until the current prompt finishes. |
 | Always allow for this conversation | Use this exact eligible tool again in this conversation and Profile. |
-| Remember for this Profile | Use this exact MCP tool and connection in other conversations that select this Profile. |
+| Approval details → Remember for this Profile | Use this exact MCP tool and connection in other conversations that select this Profile. |
 | Deny | Refuse this call without dispatching it. |
 
-MCP tools offer both remembered choices. SDK execution-context typed tools with
-v2 bindings and no connection authentication offer the conversation choice only.
+For repeated work with one tool across messages, choose **Always allow for this
+conversation** on its first review. A second tool on the same connection needs
+its own conversation approval. MCP tools also offer Profile approval. SDK
+execution-context typed tools with v2 bindings and no connection authentication
+support request and conversation approval.
 Other typed tools retain individual approval or their finite read allowance.
 Remembered choices cover future validated arguments, including updates or
 deletions the tool permits. For example, five updates through the same CRM tool
