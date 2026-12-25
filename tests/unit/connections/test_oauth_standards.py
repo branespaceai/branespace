@@ -135,68 +135,36 @@ class OAuthStandardsTests(unittest.TestCase):
                 },
             }
         )
-        for allow, expected in (
-            (False, ["operation.write", "previous.read"]),
-            (True, ["offline_access", "operation.write", "previous.read"]),
-        ):
-            self.assertEqual(
-                ceremony_requested_scopes(
-                    registration=registration,
-                    proof=proof,
-                    resource=resource.payload,
-                    allow_refresh=allow,
-                ),
-                expected,
-            )
-        self.assertEqual(
-            ceremony_requested_scopes(
+
+        def requested(allow_refresh, previous_scopes=()):
+            return ceremony_requested_scopes(
                 registration=registration,
                 proof=proof,
                 resource=resource.payload,
-                allow_refresh=False,
-                previous_scopes=["earlier.write"],
-            ),
+                allow_refresh=allow_refresh,
+                previous_scopes=previous_scopes,
+            )
+
+        self.assertEqual(requested(False), ["operation.write", "previous.read"])
+        self.assertEqual(requested(True), ["offline_access", "operation.write", "previous.read"])
+        self.assertEqual(
+            requested(False, ["earlier.write"]),
             ["earlier.write", "operation.write", "previous.read"],
         )
         for previous in ("earlier.write", ["repeated", "repeated"], ["bad scope"], [None]):
             with self.subTest(previous=previous), self.assertRaises(ValueError):
-                ceremony_requested_scopes(
-                    registration=registration,
-                    proof=proof,
-                    resource=resource.payload,
-                    allow_refresh=False,
-                    previous_scopes=previous,
-                )
+                requested(False, previous)
         registration.payload["default_scopes"] = []
+        self.assertEqual(requested(True), [])
         self.assertEqual(
-            ceremony_requested_scopes(
-                registration=registration,
-                proof=proof,
-                resource=resource.payload,
-                allow_refresh=True,
-            ),
-            [],
-        )
-        self.assertEqual(
-            ceremony_requested_scopes(
-                registration=registration,
-                proof=proof,
-                resource=resource.payload,
-                allow_refresh=True,
-                previous_scopes=["earlier.write"],
-            ),
+            requested(True, ["earlier.write"]),
             ["earlier.write", "offline_access", "operation.write"],
         )
         proof.payload["protected_resource_metadata_digest"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
-            ceremony_requested_scopes(
-                registration=registration,
-                proof=proof,
-                resource=resource.payload,
-                allow_refresh=True,
-            )
+            requested(True)
 
-    def test_actual_resource_probe_uses_only_fixed_public_bytes_and_retains_bearer_challenge(self):
+    def _probe_challenge(self, *fields):
         import time
         from unittest.mock import patch
 
@@ -216,16 +184,7 @@ class OAuthStandardsTests(unittest.TestCase):
         sent = OAuthMetadataReadRequest(
             request() | {"deadline_epoch_ms": time.time_ns() // 1000000 + 30000}
         )
-        wire = FakeTlsSocket(
-            response(
-                b"",
-                status=401,
-                fields=(
-                    (b"WWW-Authenticate", b'Basic realm="ignored"'),
-                    (b"WWW-Authenticate", b'Bearer scope="read"'),
-                ),
-            )
-        )
+        wire = FakeTlsSocket(response(b"", status=401, fields=fields))
         transport = _ProbeTransport(
             request=sent,
             source_uri="https://mcp.example",
@@ -238,55 +197,25 @@ class OAuthStandardsTests(unittest.TestCase):
         ):
             status, body, header = transport.probe_once()
         self.assertEqual((status, body), (401, b""))
-        self.assertEqual(parse_bearer_challenge(header), {"scopes": ["read"]})
         raw = b"".join(wire.sent)
         self.assertTrue(raw.startswith(b"POST / HTTP/1.1\r\n"))
         self.assertTrue(raw.endswith(MCP_DISCOVERY_BODY))
         self.assertNotIn(b"Authorization:", raw)
         self.assertNotIn(b"Cookie:", raw)
+        return parse_bearer_challenge(header)
+
+    def test_actual_resource_probe_uses_only_fixed_public_bytes_and_retains_bearer_challenge(self):
+        challenge = self._probe_challenge(
+            (b"WWW-Authenticate", b'Basic realm="ignored"'),
+            (b"WWW-Authenticate", b'Bearer scope="read"'),
+        )
+        self.assertEqual(challenge, {"scopes": ["read"]})
 
     def test_resource_probe_discards_repeated_edge_cookies_unread(self):
-        # Shaped like HubSpot's CDN edge, which sets two cookies on every POST.
-        import time
-        from unittest.mock import patch
-
-        from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
-        from branespace.app.runtime.oauth.metadata_http import OAuthPublicDnsResolver
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthMetadataReadRequest,
-        )
-        from branespace.plugin_api.runtime.connection_authorization_v1.discovery import (
-            parse_bearer_challenge,
-        )
-        from tests.contract.authorization.protocol.test_oauth_contracts import request
-        from tests.support.extensions.mcp_gateway import public_dns
-        from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
-
         metadata = "https://mcp.example/.well-known/oauth-protected-resource"
-        wire = FakeTlsSocket(
-            response(
-                b"",
-                status=401,
-                fields=(
-                    (b"set-cookie", b"__cf_bm=edge; path=/; HttpOnly; Secure"),
-                    (b"set-cookie", b"_cfuvid=edge; path=/; HttpOnly; Secure"),
-                    (b"WWW-Authenticate", b'Bearer resource_metadata="' + metadata.encode() + b'"'),
-                ),
-            )
+        challenge = self._probe_challenge(
+            (b"set-cookie", b"__cf_bm=edge; path=/; HttpOnly; Secure"),
+            (b"set-cookie", b"_cfuvid=edge; path=/; HttpOnly; Secure"),
+            (b"WWW-Authenticate", b'Bearer resource_metadata="' + metadata.encode() + b'"'),
         )
-        transport = _ProbeTransport(
-            request=OAuthMetadataReadRequest(
-                request() | {"deadline_epoch_ms": time.time_ns() // 1000000 + 30000}
-            ),
-            source_uri="https://mcp.example",
-            resolver=OAuthPublicDnsResolver(),
-            require_authorized_dispatch=lambda *_: None,
-        )
-        with (
-            patch("socket.getaddrinfo", side_effect=public_dns),
-            patch.object(transport, "_open_connection", return_value=wire),
-        ):
-            status, body, header = transport.probe_once()
-        self.assertEqual((status, body), (401, b""))
-        self.assertEqual(parse_bearer_challenge(header), {"resource_metadata": metadata})
-        self.assertNotIn(b"Cookie:", b"".join(wire.sent))
+        self.assertEqual(challenge, {"resource_metadata": metadata})
