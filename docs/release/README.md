@@ -1,10 +1,10 @@
 # Release Operations
 
-Use the [0.1.0 release operations guide](runbooks/0.1.0-release-operations.md)
-for the stable build. The [support envelope](runbooks/0.1.0-support-envelope.md)
-defines the Core and Safari test environment. The [first stable verification guide](qualification/0.1.0-corrected-verification.md)
-explains how to verify the published binaries and read the results of the
-[qualification procedures](qualification/0.1.0-acceptance-procedures.json).
+[Stable operations](runbooks/0.1.0-release-operations.md) · [Core and Safari support](runbooks/0.1.0-support-envelope.md) · [Verify published binaries](qualification/0.1.0-corrected-verification.md) · [Qualification procedures](qualification/0.1.0-acceptance-procedures.json)
+
+Run common checks once for matching inputs, scope and environment. Qualify every [affected installer](qualification/0.1.0-production-release-convergence.md), including those that pick up shared Core or Shell changes. Keep the existing automated checks for signatures, integrity, browsers, installation, upgrades, data retention and removal.
+
+The release owner checks the graphical path manually on the final signed delivery. Launch normally, complete setup, pair the browser and reopen the same workspace. Record the outcome, OS, CPU, installation owner, delivery SHA-256 and timing with the existing results. Keep missing checks open. A completed manual check needs no unattended replay.
 
 ## Historical 0.1.0rc1 records
 
