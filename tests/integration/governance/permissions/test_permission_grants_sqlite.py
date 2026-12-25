@@ -33,6 +33,12 @@ from branespace.kernel.services.capabilities.registry import (
 )
 from branespace.kernel.services.permissions.broker import PermissionBroker
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.integration.governance.permissions.grant_fixture import (
+    CHAT_WRITE,
+    grant_permission,
+    grant_session,
+    seed_filter_grants,
+)
 
 
 class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
@@ -40,12 +46,7 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir))
             initialize_database(app_home)
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, **CHAT_WRITE)
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute("DELETE FROM permission_grants")
                 connection.commit()
@@ -401,24 +402,7 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_database(app_home)
 
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.agent",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
+            seed_filter_grants(app_home)
 
             first_chat_grant = read_permission_grants(
                 database_path(app_home),
@@ -444,18 +428,11 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_database(app_home)
 
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.active",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
-            grant_and_revoke_permission(
-                app_home,
-                caller_plugin_id="core.revoked",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, "core.active", "filesystem.read", RiskClass.LOW)
+            with grant_session(app_home) as (service, _, _):
+                key = dict(CHAT_WRITE, caller_plugin_id="core.revoked")
+                service.grant(**key, actor_id="system")
+                service.revoke(**key, actor_id="system")
 
             active_records = read_permission_grants(
                 database_path(app_home),
@@ -472,53 +449,6 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
             ["core.revoked"],
         )
         self.assertIs(revoked_records[0].status, PermissionGrantStatus.REVOKED)
-
-
-def grant_permission(
-    app_home: Path,
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass,
-) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
-        PermissionGrantService(
-            grants=SQLitePermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).grant(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
-
-
-def grant_and_revoke_permission(
-    app_home: Path,
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass,
-) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
-        service = PermissionGrantService(
-            grants=SQLitePermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        )
-        service.grant(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
-        service.revoke(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
 
 
 class _CurrentPermissionReaderContract:

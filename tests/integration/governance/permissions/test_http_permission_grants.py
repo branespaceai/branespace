@@ -16,16 +16,19 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import (
     PERMISSION_EVENT_SOURCE,
     PERMISSION_GRANTED_EVENT_TYPE,
     PermissionGrantRecord,
     RiskClass,
 )
-from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.integration.governance.permissions.grant_fixture import (
+    CHAT_WRITE,
+    grant_permission,
+    revoke_chat_write,
+    seed_filter_grants,
+)
 from tests.support.substrate.home import initialized_home
 
 
@@ -35,24 +38,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            expected = grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.agent",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
+            expected = seed_filter_grants(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/permission-grants",
@@ -126,18 +112,8 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            revoke_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, **CHAT_WRITE)
+            revoke_chat_write(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/permission-grants",
@@ -153,18 +129,8 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_app_server_permission_grant_audit_reader_projects_query_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant = grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            revoke_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant = grant_permission(app_home, **CHAT_WRITE)
+            revoke_chat_write(app_home)
 
             result = AppPermissionGrantAuditReader(app_home=app_home).list_audit_entries(
                 after_sequence=0,
@@ -197,24 +163,9 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            revoke_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, **CHAT_WRITE)
+            revoke_chat_write(app_home)
+            grant_permission(app_home, **CHAT_WRITE)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/permission-grants/audit"
@@ -246,18 +197,8 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            mail_grant = grant_permission(
-                app_home,
-                caller_plugin_id="core.mail",
-                capability_name="network.send",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, **CHAT_WRITE)
+            mail_grant = grant_permission(app_home, "core.mail", "network.send", RiskClass.HIGH)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/permission-grants/audit",
@@ -420,12 +361,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, **CHAT_WRITE)
             before_event_ids = event_ids(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
@@ -442,12 +378,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(app_home, **CHAT_WRITE)
             before_event_ids = event_ids(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
@@ -532,46 +463,6 @@ def insert_malformed_permission_grant_audit_row(app_home: Path) -> tuple[int, st
 def event_ids(app_home: Path) -> tuple[str, ...]:
     with closing(connect_database(database_path(app_home))) as connection:
         return tuple(event.id for event in SQLiteEventStore(connection).list_events())
-
-
-def grant_permission(
-    app_home: Path,
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass,
-) -> PermissionGrantRecord:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return PermissionGrantService(
-            grants=SQLitePermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).grant(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
-
-
-def revoke_permission(
-    app_home: Path,
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass,
-) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
-        PermissionGrantService(
-            grants=SQLitePermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).revoke(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
 
 
 def grant_response(grant: PermissionGrantRecord) -> dict[str, object]:

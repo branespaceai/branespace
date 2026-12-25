@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,17 +15,15 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
-from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.integration.governance.permissions.grant_fixture import (
+    CHAT_WRITE,
+    grant_permission,
+    seed_filter_grants,
+)
 from tests.support.capabilities.admission import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
@@ -66,24 +64,7 @@ class PermissionGrantQueryTests(unittest.TestCase):
     def test_list_permission_grants_returns_bounded_filtered_grants(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
-            grant_permission(
-                app_home,
-                caller_plugin_id="core.agent",
-                capability_name="filesystem.read",
-                risk_class=RiskClass.LOW,
-            )
+            seed_filter_grants(app_home)
 
             result = list_permission_grants(
                 home=app_home,
@@ -131,12 +112,7 @@ class PermissionGrantQueryTests(unittest.TestCase):
             root = Path(tmpdir)
             selected_home = initialized_home(root / "selected")
             local_home = root / "local"
-            grant_permission(
-                selected_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-            )
+            grant_permission(selected_home, **CHAT_WRITE)
             base = sqlite_storage_provider(selected_home)
             with base.session(readonly=True) as session, session.read_snapshot():
                 history = session.history.current()
@@ -159,16 +135,13 @@ class PermissionGrantQueryTests(unittest.TestCase):
                 install_enable_activate_plugin(app_home, plugin_id)
             for index in range(101):
                 grant_permission(
-                    app_home,
-                    caller_plugin_id=f"aaa.unrelated_{index:03d}",
-                    capability_name="filesystem.write",
-                    risk_class=RiskClass.HIGH,
+                    app_home, f"aaa.unrelated_{index:03d}", "filesystem.write", RiskClass.HIGH
                 )
             grant_permission(
                 app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                risk_class=RiskClass.HIGH,
+                PERMISSION_GATE_CALLER_PLUGIN_ID,
+                PERMISSION_GATE_CAPABILITY_NAME,
+                RiskClass.HIGH,
             )
             result = inspect_capability_admission(
                 home=app_home,
@@ -190,9 +163,9 @@ class PermissionGrantQueryTests(unittest.TestCase):
                 install_enable_activate_plugin(app_home, plugin_id)
             grant_permission(
                 app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                risk_class=RiskClass.HIGH,
+                PERMISSION_GATE_CALLER_PLUGIN_ID,
+                PERMISSION_GATE_CAPABILITY_NAME,
+                RiskClass.HIGH,
             )
             with load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
@@ -229,26 +202,6 @@ class PermissionGrantQueryTests(unittest.TestCase):
                 result.grant_read_error,
                 "Permission grants contradict canonical authority or are unavailable.",
             )
-
-
-def grant_permission(
-    app_home: Path,
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass,
-) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
-        PermissionGrantService(
-            grants=SQLitePermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).grant(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
 
 
 if __name__ == "__main__":
