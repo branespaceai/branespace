@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from contextlib import closing
@@ -35,112 +36,115 @@ from tests.support.substrate.home import initialized_home
 
 
 class HttpPermissionGrantSurfaceTests(unittest.TestCase):
-    def test_permission_grants_endpoint_returns_bounded_filtered_grants(self) -> None:
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def _client(self, home: Path, *, raise_server_exceptions: bool = True) -> TestClient:
         from branespace.app.server.application.main import create_server_app
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            expected = seed_filter_grants(app_home)
+        app = create_server_app(app_home=home)
+        # Release the mounted storage without starting background services.
+        lifespan = app.state.services.lifespan_startup_service
+        self.addCleanup(lambda: asyncio.run(lifespan.stop()))
+        return self.enterContext(
+            closing(TestClient(app, raise_server_exceptions=raise_server_exceptions))
+        )
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants",
-                params={
-                    "caller_plugin_id": "core.chat",
-                    "limit": 1,
-                },
-            )
+    def _inspection_client(self, home: Path) -> TestClient:
+        from tests.support.http.local_server import create_permission_inspection_app
 
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.json(),
-                {
-                    "app_home": str(app_home),
-                    "database_error": None,
-                    "caller_plugin_id": "core.chat",
-                    "capability_name": None,
-                    "limit": 1,
-                    "returned_count": 1,
-                    "grants": [grant_response(expected)],
-                },
-            )
+        app = create_permission_inspection_app(app_home=home)
+        return self.enterContext(closing(TestClient(app)))
+
+    def test_permission_grants_endpoint_returns_bounded_filtered_grants(self) -> None:
+        app_home = initialized_home(self.root)
+        expected = seed_filter_grants(app_home)
+
+        response = self._client(app_home).get(
+            "/api/v1/permission-grants",
+            params={
+                "caller_plugin_id": "core.chat",
+                "limit": 1,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "app_home": str(app_home),
+                "database_error": None,
+                "caller_plugin_id": "core.chat",
+                "capability_name": None,
+                "limit": 1,
+                "returned_count": 1,
+                "grants": [grant_response(expected)],
+            },
+        )
 
     def test_permission_grants_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from tests.support.http.local_server import (
-            create_permission_inspection_app as create_server_app,
+        app_home = ensure_home(self.root / ".branespace")
+
+        response = self._inspection_client(app_home).get(
+            "/api/v1/permission-grants",
+            params={"capability_name": "filesystem.read"},
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants",
-                params={"capability_name": "filesystem.read"},
-            )
-
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.json(),
-                {
-                    "app_home": str(app_home),
-                    "database_error": "Permission persistence is unavailable.",
-                    "caller_plugin_id": None,
-                    "capability_name": "filesystem.read",
-                    "limit": 50,
-                    "returned_count": 0,
-                    "grants": [],
-                },
-            )
-            self.assertFalse(database_path(app_home).exists())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "app_home": str(app_home),
+                "database_error": "Permission persistence is unavailable.",
+                "caller_plugin_id": None,
+                "capability_name": "filesystem.read",
+                "limit": 50,
+                "returned_count": 0,
+                "grants": [],
+            },
+        )
+        self.assertFalse(database_path(app_home).exists())
 
     def test_permission_grants_endpoint_rejects_invalid_limit(self) -> None:
-        from tests.support.http.local_server import (
-            create_permission_inspection_app as create_server_app,
+        app_home = ensure_home(self.root / ".branespace")
+
+        response = self._inspection_client(app_home).get(
+            "/api/v1/permission-grants",
+            params={"limit": 0},
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants",
-                params={"limit": 0},
-            )
-
-            self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.status_code, 422)
 
     def test_permission_grants_endpoint_returns_revoked_lifecycle_fields(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        grant_permission(app_home, **CHAT_WRITE)
+        revoke_chat_write(app_home)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            grant_permission(app_home, **CHAT_WRITE)
-            revoke_chat_write(app_home)
+        response = self._client(app_home).get(
+            "/api/v1/permission-grants",
+            params={"caller_plugin_id": "core.chat"},
+        )
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants",
-                params={"caller_plugin_id": "core.chat"},
-            )
-
-            self.assertEqual(response.status_code, 200)
-            grant = response.json()["grants"][0]
-            self.assertEqual(grant["status"], "revoked")
-            self.assertEqual(grant["revoked_by"], "system")
-            self.assertIsNotNone(grant["revoked_at"])
+        self.assertEqual(response.status_code, 200)
+        grant = response.json()["grants"][0]
+        self.assertEqual(grant["status"], "revoked")
+        self.assertEqual(grant["revoked_by"], "system")
+        self.assertIsNotNone(grant["revoked_at"])
 
     def test_app_server_permission_grant_audit_reader_projects_query_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            grant = grant_permission(app_home, **CHAT_WRITE)
-            revoke_chat_write(app_home)
+        app_home = initialized_home(self.root)
+        grant = grant_permission(app_home, **CHAT_WRITE)
+        revoke_chat_write(app_home)
 
-            result = AppPermissionGrantAuditReader(app_home=app_home).list_audit_entries(
-                after_sequence=0,
-                limit=50,
-                caller_plugin_id=None,
-                capability_name=None,
-            )
-            expected_grant_event_id = grant_event_id(app_home, grant)
+        result = AppPermissionGrantAuditReader(app_home=app_home).list_audit_entries(
+            after_sequence=0,
+            limit=50,
+            caller_plugin_id=None,
+            capability_name=None,
+        )
+        expected_grant_event_id = grant_event_id(app_home, grant)
 
         self.assertEqual(result.app_home, str(app_home))
         self.assertEqual(result.database_error, None)
@@ -161,18 +165,13 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         self.assertEqual(result.entries[0].event_id, expected_grant_event_id)
 
     def test_permission_grant_audit_endpoint_returns_typed_history_response(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        grant_permission(app_home, **CHAT_WRITE)
+        revoke_chat_write(app_home)
+        grant_permission(app_home, **CHAT_WRITE)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            grant_permission(app_home, **CHAT_WRITE)
-            revoke_chat_write(app_home)
-            grant_permission(app_home, **CHAT_WRITE)
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit"
-            )
-            body = response.json()
+        response = self._client(app_home).get("/api/v1/permission-grants/audit")
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["app_home"], str(app_home))
@@ -195,22 +194,19 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         self.assertEqual(body["entries"][0]["risk_class"], "high")
 
     def test_permission_grant_audit_endpoint_filters_and_paginates(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        grant_permission(app_home, **CHAT_WRITE)
+        mail_grant = grant_permission(app_home, "core.mail", "network.send", RiskClass.HIGH)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            grant_permission(app_home, **CHAT_WRITE)
-            mail_grant = grant_permission(app_home, "core.mail", "network.send", RiskClass.HIGH)
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit",
-                params={
-                    "caller_plugin_id": "core.mail",
-                    "capability_name": "network.send",
-                    "limit": 1,
-                },
-            )
-            body = response.json()
+        response = self._client(app_home).get(
+            "/api/v1/permission-grants/audit",
+            params={
+                "caller_plugin_id": "core.mail",
+                "capability_name": "network.send",
+                "limit": 1,
+            },
+        )
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["caller_plugin_id"], "core.mail")
@@ -224,17 +220,10 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_permission_grant_audit_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from tests.support.http.local_server import (
-            create_permission_inspection_app as create_server_app,
-        )
+        app_home = self.root / ".branespace"
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit"
-            )
-            body = response.json()
+        response = self._inspection_client(app_home).get("/api/v1/permission-grants/audit")
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["database_error"], "Permission persistence is unavailable.")
@@ -248,47 +237,40 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_permission_grant_audit_endpoint_rejects_invalid_query_parameters(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        client = self._client(app_home)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            client = TestClient(create_server_app(app_home=app_home))
-
-            invalid_params = (
-                {"after_sequence": -1},
-                {"limit": 0},
-                {"limit": 101},
-                {"caller_plugin_id": ""},
-                {"caller_plugin_id": " core.chat"},
-                {"capability_name": ""},
-                {"capability_name": "filesystem.write "},
-            )
-            for params in invalid_params:
-                with self.subTest(params=params):
-                    self.assertEqual(
-                        client.get(
-                            "/api/v1/permission-grants/audit",
-                            params=params,
-                        ).status_code,
-                        422,
-                    )
+        invalid_params = (
+            {"after_sequence": -1},
+            {"limit": 0},
+            {"limit": 101},
+            {"caller_plugin_id": ""},
+            {"caller_plugin_id": " core.chat"},
+            {"capability_name": ""},
+            {"capability_name": "filesystem.write "},
+        )
+        for params in invalid_params:
+            with self.subTest(params=params):
+                self.assertEqual(
+                    client.get(
+                        "/api/v1/permission-grants/audit",
+                        params=params,
+                    ).status_code,
+                    422,
+                )
 
     def test_permission_grant_audit_endpoint_translates_reader_validation_errors(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        client = self._client(app_home, raise_server_exceptions=False)
+        app = client.app
+        app.state.services = replace(
+            app.state.services,
+            permission_grant_audit_reader=FailingPermissionGrantAuditReader(),
+        )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            app = create_server_app(app_home=app_home)
-            app.state.services = replace(
-                app.state.services,
-                permission_grant_audit_reader=FailingPermissionGrantAuditReader(),
-            )
-
-            response = TestClient(app, raise_server_exceptions=False).get(
-                "/api/v1/permission-grants/audit"
-            )
+        response = client.get("/api/v1/permission-grants/audit")
 
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json(), {"detail": "invalid audit query"})
@@ -296,16 +278,11 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_permission_grant_audit_endpoint_reports_invalid_payload_without_raw_payload(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        event = append_invalid_permission_grant_audit_event(app_home)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            event = append_invalid_permission_grant_audit_event(app_home)
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit"
-            )
-            body = response.json()
+        response = self._client(app_home).get("/api/v1/permission-grants/audit")
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["returned_count"], 1)
@@ -329,20 +306,15 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_permission_grant_audit_endpoint_reports_malformed_row_without_raw_payload(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            with closing(connect_database(database_path(app_home))) as connection:
-                row = insert_malformed_audit_row(
-                    connection, event_id="malformed-permission-grant-audit-row", actor_id="system"
-                )
-                append_audit_marker(connection)
-
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit"
+        app_home = initialized_home(self.root)
+        with closing(connect_database(database_path(app_home))) as connection:
+            row = insert_malformed_audit_row(
+                connection, event_id="malformed-permission-grant-audit-row", actor_id="system"
             )
-            body = response.json()
+            append_audit_marker(connection)
+
+        response = self._client(app_home).get("/api/v1/permission-grants/audit")
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["returned_count"], 1)
@@ -363,40 +335,32 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         self.assertNotIn("Traceback", repr(body))
 
     def test_permission_grant_audit_endpoint_does_not_append_events(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        grant_permission(app_home, **CHAT_WRITE)
+        before_event_ids = event_ids(app_home)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            grant_permission(app_home, **CHAT_WRITE)
-            before_event_ids = event_ids(app_home)
+        response = self._client(app_home).get("/api/v1/permission-grants/audit")
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit"
-            )
-
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(event_ids(app_home), before_event_ids)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(event_ids(app_home), before_event_ids)
 
     def test_permission_grant_audit_endpoint_ignores_plugin_source_root_query_parameter(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.root)
+        grant_permission(app_home, **CHAT_WRITE)
+        before_event_ids = event_ids(app_home)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            grant_permission(app_home, **CHAT_WRITE)
-            before_event_ids = event_ids(app_home)
+        response = self._client(app_home).get(
+            "/api/v1/permission-grants/audit",
+            params={"plugin_source_root": "plugins"},
+        )
+        body = response.json()
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/permission-grants/audit",
-                params={"plugin_source_root": "plugins"},
-            )
-            body = response.json()
-
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(body["returned_count"], 1)
-            self.assertNotIn("plugin_source_root", repr(body))
-            self.assertEqual(event_ids(app_home), before_event_ids)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["returned_count"], 1)
+        self.assertNotIn("plugin_source_root", repr(body))
+        self.assertEqual(event_ids(app_home), before_event_ids)
 
 
 def grant_event_id(app_home: Path, grant: PermissionGrantRecord) -> str:
