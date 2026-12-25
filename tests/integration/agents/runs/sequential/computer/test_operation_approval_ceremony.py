@@ -302,6 +302,20 @@ class _Preparation:
         )
 
 
+def _insert_competing_reservation(competitor, operation_id: str) -> None:
+    competitor.execute(
+        """
+        INSERT INTO computer_execution_physical_resource_reservations (
+            physical_resource_lock_id,
+            operation_schema_id,
+            operation_id,
+            reserved_at
+        ) VALUES (?, 'computer.execute.operation_record.v1', ?, ?)
+        """,
+        (_DIGEST_1, operation_id, "2026-07-26T12:00:30Z"),
+    )
+
+
 def _approval_inputs(
     delegation: SequentialRunDelegation,
     *,
@@ -577,17 +591,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
     ) -> None:
         competitor = connect_existing_database(database_path(self.app_home))
         try:
-            competitor.execute(
-                """
-                INSERT INTO computer_execution_physical_resource_reservations (
-                    physical_resource_lock_id,
-                    operation_schema_id,
-                    operation_id,
-                    reserved_at
-                ) VALUES (?, 'computer.execute.operation_record.v1', ?, ?)
-                """,
-                (_DIGEST_1, _id(301), "2026-07-26T12:00:30Z"),
-            )
+            _insert_competing_reservation(competitor, _id(301))
             gate = _ProcessGate(quarantined=False)
             with self.assertRaises(SequentialComputerOperationApprovalUnavailable):
                 self._ceremony(
@@ -619,17 +623,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             fixture_session._connection.execute("PRAGMA busy_timeout = 1")
         competitor.execute("BEGIN IMMEDIATE")
         try:
-            competitor.execute(
-                """
-                INSERT INTO computer_execution_physical_resource_reservations (
-                    physical_resource_lock_id,
-                    operation_schema_id,
-                    operation_id,
-                    reserved_at
-                ) VALUES (?, 'computer.execute.operation_record.v1', ?, ?)
-                """,
-                (_DIGEST_1, _id(302), "2026-07-26T12:00:30Z"),
-            )
+            _insert_competing_reservation(competitor, _id(302))
             with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
                 self._ceremony(
                     presenter=_Presenter(True),

@@ -153,13 +153,7 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
         ):
             self.approvals.create_prepared(scope=scope, approval=competing)
 
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
+        approved = _approve_packet(packet, prepared)
         with self.transactions.transaction() as scope:
             self.assertEqual(
                 self.approvals.compare_and_set(
@@ -173,11 +167,7 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
             self.transactions.transaction() as scope,
             self.assertRaises(SequentialComputerOperationApprovalCompareAndSetError),
         ):
-            self.approvals.compare_and_set(
-                scope=scope,
-                expected=prepared,
-                replacement=approved,
-            )
+            self.approvals.compare_and_set(scope=scope, expected=prepared, replacement=approved)
 
         with self.transactions.transaction() as scope:
             invalidated = self.approvals.invalidate_for_cancellation_in_current_transaction(
@@ -246,20 +236,10 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
 
     def test_t1_consumption_and_delegation_reservation_share_one_transaction(self) -> None:
         packet, prepared = _prepared(self.active, ordinal=1)
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
+        approved = _approve_packet(packet, prepared)
         with self.transactions.transaction() as scope:
             self.approvals.create_prepared(scope=scope, approval=prepared)
-            self.approvals.compare_and_set(
-                scope=scope,
-                expected=prepared,
-                replacement=approved,
-            )
+            self.approvals.compare_and_set(scope=scope, expected=prepared, replacement=approved)
         reserved = reserve_sequential_run_delegation_operation(
             self.active,
             expected_revision=1,
@@ -271,34 +251,16 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "prove rollback"),
             self.transactions.transaction() as scope,
         ):
-            self.approvals.consume_in_current_transaction(
-                scope=scope,
-                expected=approved,
-                transitioned_at="2026-07-26T12:03:00Z",
-            )
-            self.delegations.compare_and_set(
-                scope=scope,
-                expected_revision=1,
-                expected_state=SequentialRunDelegationState.ACTIVE,
-                replacement=reserved,
-            )
+            self._consume(scope, approved)
+            self._persist_reservation(scope, reserved)
             raise RuntimeError("prove rollback")
 
         self.assertEqual(self.approvals.get_by_id(approved.approval_id), approved)
         self.assertEqual(self.delegations.get(self.active.delegation_id), self.active)
 
         with self.transactions.transaction() as scope:
-            consumed = self.approvals.consume_in_current_transaction(
-                scope=scope,
-                expected=approved,
-                transitioned_at="2026-07-26T12:03:00Z",
-            )
-            persisted_delegation = self.delegations.compare_and_set(
-                scope=scope,
-                expected_revision=1,
-                expected_state=SequentialRunDelegationState.ACTIVE,
-                replacement=reserved,
-            )
+            consumed = self._consume(scope, approved)
+            persisted_delegation = self._persist_reservation(scope, reserved)
         self.assertIs(consumed.state, SequentialComputerOperationApprovalState.CONSUMED)
         self.assertEqual(persisted_delegation, reserved)
         self.assertIsNone(self.approvals.get_nonterminal_for_run(self.active.scope.run_id))
@@ -312,12 +274,7 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
             transitioned_at="2026-07-26T12:01:00Z",
         )
         with self.transactions.transaction() as scope:
-            self.delegations.compare_and_set(
-                scope=scope,
-                expected_revision=1,
-                expected_state=SequentialRunDelegationState.ACTIVE,
-                replacement=reserved,
-            )
+            self._persist_reservation(scope, reserved)
         with (
             self.transactions.transaction() as scope,
             self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
@@ -396,41 +353,22 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
 
     def test_t1_rejects_an_approved_record_after_delegation_revision_changes(self) -> None:
         packet, prepared = _prepared(self.active, ordinal=1)
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
+        approved = _approve_packet(packet, prepared)
         with self.transactions.transaction() as scope:
             self.approvals.create_prepared(scope=scope, approval=prepared)
-            self.approvals.compare_and_set(
-                scope=scope,
-                expected=prepared,
-                replacement=approved,
-            )
+            self.approvals.compare_and_set(scope=scope, expected=prepared, replacement=approved)
             reserved = reserve_sequential_run_delegation_operation(
                 self.active,
                 expected_revision=1,
                 operation_id=_id(151),
                 transitioned_at="2026-07-26T12:02:30Z",
             )
-            self.delegations.compare_and_set(
-                scope=scope,
-                expected_revision=1,
-                expected_state=SequentialRunDelegationState.ACTIVE,
-                replacement=reserved,
-            )
+            self._persist_reservation(scope, reserved)
         with (
             self.transactions.transaction() as scope,
             self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
         ):
-            self.approvals.consume_in_current_transaction(
-                scope=scope,
-                expected=approved,
-                transitioned_at="2026-07-26T12:03:00Z",
-            )
+            self._consume(scope, approved)
         self.assertEqual(self.approvals.get_by_id(approved.approval_id), approved)
 
     def test_sql_trigger_rejects_presenter_denial_at_or_after_expiry(self) -> None:
@@ -452,6 +390,21 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
                 (prepared.approval_id,),
             )
         self.assertEqual(self.approvals.get_by_id(prepared.approval_id), prepared)
+
+    def _consume(self, scope, approved):
+        return self.approvals.consume_in_current_transaction(
+            scope=scope,
+            expected=approved,
+            transitioned_at="2026-07-26T12:03:00Z",
+        )
+
+    def _persist_reservation(self, scope, reserved):
+        return self.delegations.compare_and_set(
+            scope=scope,
+            expected_revision=1,
+            expected_state=SequentialRunDelegationState.ACTIVE,
+            replacement=reserved,
+        )
 
     def _open_database(self) -> None:
         self.connection = connect_existing_database(database_path(self.app_home))
@@ -542,6 +495,16 @@ class SequentialComputerOperationApprovalCanonicalQuarantineTests(
 def _delegation(*, physical_resource_lock_id: str = _DIGEST_1) -> SequentialRunDelegation:
     return approval_delegation(
         command_origin="local.cli", physical_resource_lock_id=physical_resource_lock_id
+    )
+
+
+def _approve_packet(packet, prepared):
+    return approve_sequential_computer_operation_approval(
+        prepared,
+        approval_id=prepared.approval_id,
+        approval_plan_commitment=packet.approval_plan_commitment,
+        presenter_nonce=packet.plan.payload["presenter_nonce"],
+        transitioned_at="2026-07-26T12:02:00Z",
     )
 
 
