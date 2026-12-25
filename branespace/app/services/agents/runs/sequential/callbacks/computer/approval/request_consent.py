@@ -104,6 +104,9 @@ class RequestCommandConsents:
         path = reviewed_listing_folder(packet.plan.payload["request"]) if self._folders else None
         return self.folder_for(path, presenter=presenter) if path else None
 
+    def has_folder_for_read(self, path):
+        return any(root != path and folder_contains(root, path) for root in self._folders)
+
     def folder_for(self, path, *, presenter):
         return next(
             (

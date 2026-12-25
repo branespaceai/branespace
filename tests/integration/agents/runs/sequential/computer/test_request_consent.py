@@ -79,6 +79,16 @@ class RequestCommandConsentTests(unittest.TestCase):
             finally:
                 timeout.cancel()
 
+    def refresh_presenter(self):
+        root = self.web.context.session
+        self.web.session = self.web.registry.reissue_from_active_session(
+            presenter_session_id=self.web.session.presenter_session_id,
+            shell_origin=root.shell_origin,
+            actor_id=root.actor_id,
+            authority_scope=root.authority_scope,
+            host_generation_id=root.host_generation_id,
+        )
+
     def decide(self, *, remember=False, tamper=False, folder=False):
         packet = self.web._wait_for_packet(self.presenter)
         once = self.web._command(packet, Decision.APPROVE)
@@ -121,6 +131,21 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.assertNotIn("Desktop", repr(events))
 
     def test_folder_choice_covers_nested_listings_and_checks_exact_source_for_reads(self):
+        self.check_folder_choice(refresh=False)
+
+    def test_folder_choice_signed_after_refresh_applies_only_to_that_successor(self):
+        self.check_folder_choice(refresh=True)
+
+    def test_missing_folder_consent_does_not_resolve_presenter(self):
+        source = "sha256:" + "a" * 64
+        self.presenter.bind_folder_source(source)
+        with patch.object(type(self.web.registry), "resolve_active_successor") as resolve:
+            self.assertIsNone(self.presenter.folder_read_consent("/tmp/file", source))
+            self.presenter.close()
+            self.assertIsNone(self.presenter.folder_read_consent("/tmp/file", source))
+            resolve.assert_not_called()
+
+    def check_folder_choice(self, *, refresh):
         source = "sha256:" + "a" * 64
         self.presenter.bind_folder_source(source)
 
@@ -131,6 +156,13 @@ class RequestCommandConsentTests(unittest.TestCase):
             return self.command(arguments=payload["arguments"])
 
         root = "/Users/example/Desktop"
+        if refresh:
+            self.refresh_presenter()
+            child = self.web.registry.issue_tool_operation_session(
+                parent=self.presenter._current_session(),
+                job_id=self.presenter.job_id,
+                expires_at=self.web.delegation.scope.expires_at,
+            )
         self.review = lambda: self.decide(folder=True)
         first = self.propose(1, listing(root))
         self.web._consume_and_release(first, listing(root))
@@ -140,9 +172,21 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.assertIsNone(self.presenter.folder_read_consent(root, source))
         self.assertIsNone(self.presenter.folder_read_consent(root + "-elsewhere/p.png", source))
         self.assertIsNone(self.presenter.folder_read_consent(root + "/../p.png", source))
-        consent = self.presenter.folder_read_consent(root + "/images/p.png", source)
+        path = root + "/images/p.png"
+        self.assertIsNone(self.presenter.folder_read_consent(path, "sha256:" + "b" * 64))
+        consent = self.presenter.folder_read_consent(path, source)
         self.assertIsNotNone(consent)
+        self.assertEqual(
+            consent.event.payload["presenter_session_id"], self.web.session.presenter_session_id
+        )
         identity = self.presenter._identity
+        read = dict(
+            consent=consent,
+            source=source,
+            run_id=identity.run_id,
+            job_id=identity.job_id,
+            worker_generation=identity.worker_generation_id,
+        )
         with (
             self.web.run_storage.write("artifact_approval_prepare") as phase,
             patch.object(
@@ -151,16 +195,24 @@ class RequestCommandConsentTests(unittest.TestCase):
                 wraps=self.web.registry.resolve_active_successor,
             ) as resolve,
         ):
-            self.presenter.require_folder_read(
-                phase.session,
-                root + "/images/p.png",
-                consent=consent,
-                source=source,
-                run_id=identity.run_id,
-                job_id=identity.job_id,
-                worker_generation=identity.worker_generation_id,
-            )
+            self.presenter.require_folder_read(phase.session, path, **read)
             self.assertIs(resolve.call_args.kwargs["storage_session"], phase.session)
+        if refresh:
+
+            def active_child():
+                return self.web.registry.resolve_tool_operation_session(
+                    job_id=self.presenter.job_id, presenter_session_id=child.presenter_session_id
+                )
+
+            self.assertIsNotNone(active_child())
+            self.refresh_presenter()
+            self.assertIsNone(active_child())
+            self.assertIsNone(self.presenter.folder_read_consent(path, source))
+            with (
+                self.web.run_storage.write("artifact_approval_prepare") as phase,
+                self.assertRaisesRegex(ValueError, "Folder authorization changed"),
+            ):
+                self.presenter.require_folder_read(phase.session, path, **read)
         self.presenter.close()
         self.assertIsNone(self.presenter.folder_read_consent(root + "/file", source))
 

@@ -110,7 +110,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             history = reader.observe_current().history
         self.run_storage = self.enterContext(closing(RunStorage(provider, history)))
         self.utc = _MutableUtc("2026-07-26T12:00:00Z")
-        presenter_session_ids = iter((_id(14), _id(15), _id(16)))
+        presenter_session_ids = iter((_id(14), _id(15), _id(16), _id(17)))
         self.registry = InMemoryWebShellPresenterRegistry(
             host_generation_id=_id(4),
             shell_origin=_ORIGIN,
@@ -850,7 +850,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     durable.payload["presenter_session_id"],
-                    self.session.presenter_session_id,
+                    self.context.session.presenter_session_id,
                 )
                 return result.packet
             wait.wait(0.005)

@@ -218,16 +218,16 @@ class SequentialWebComputerOperationApprovalPresenter:
                 self._closed
                 or self._inspection_uncertainty_recorded
                 or source != self._folder_source
+                or not self._command_consents.has_folder_for_read(path)
             ):
                 return None
-            choice = self._command_consents.folder_for(path, presenter=self._context.session)
-        if (
-            choice is not None
-            and choice.folder != path
-            and self._current_session(storage_session=storage_session) == choice.presenter
-        ):
-            return choice
-        return None
+        # A successor may have signed for the original Run. Resolve it outside the lock.
+        current = self._current_session(storage_session=storage_session)
+        with self._condition:
+            if current is None or self._closed or self._inspection_uncertainty_recorded:
+                return None
+            choice = self._command_consents.folder_for(path, presenter=current)
+            return choice if choice is not None and choice.folder != path else None
 
     def require_folder_read(
         self, storage, path, *, consent, source, run_id, job_id, worker_generation
@@ -242,6 +242,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         if (
             event.payload.get("target_kind") != FOLDER_TARGET
             or event.payload["decision"] != "remember"
+            or event.payload["presenter_session_id"] != consent.presenter.presenter_session_id
             or storage.events.get_event(event.id) != event
             or record is None
             or record.state is not SequentialComputerOperationApprovalState.CONSUMED
@@ -258,7 +259,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 job_id,
                 run_id,
                 worker_generation,
-                consent.presenter.presenter_session_id,
+                self.presenter_session_id,
                 self.delegation_id,
             )
         ):
