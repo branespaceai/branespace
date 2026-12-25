@@ -1,68 +1,40 @@
 import "./spatialSurfaceFixtures";
 import {
   describe,
-  beforeEach,
   expect,
   test,
   vi,
 } from "vitest";
-import * as spatialDom from "../presentation/dom";
 import { type AgenticSpatialSurfaceV3, type SpatialSemanticNeighborhood } from "../../../contracts/relevance/spatial";
 import {
-  fakeCanvasContext,
   flushMicrotasks,
   installSpatialRasterPipeline,
-  mediaQuery,
   mountNeighborhoodSurface,
   neighborhoodWithRelatedTargets,
-  setupSpatialSurfaceFixtures,
   sizedRasterMedia,
   spatialFileDescriptor,
   validNeighborhood,
 } from "./spatialSurfaceFixtures";
+import {
+  mountRelatedMedia,
+  setupSpatialMediaFixtures,
+  stubImageDecode,
+  stubReducedMotion,
+  stubThumbnailCanvas,
+} from "./spatialMediaFixtures";
 
 describe("Spatial semantic surface interaction", () => {
-  setupSpatialSurfaceFixtures();
-  beforeEach(() => {
-    // Preview admission follows layout; decoding retains its own fake timers.
-    vi.spyOn(spatialDom, "requestFrame").mockImplementation(callback => {
-      queueMicrotask(() => callback(performance.now()));
-      return 1;
-    });
-  });
+  setupSpatialMediaFixtures();
 
   test("keeps higher-priority thumbnails when a lower-priority target reaches the live bound", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     let objectUrlSequence = 0;
     vi.spyOn(URL, "createObjectURL").mockImplementation(
       () => `blob:priority-${++objectUrlSequence}`,
     );
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
-      64,
-    );
-    vi.spyOn(
-      HTMLImageElement.prototype,
-      "naturalHeight",
-      "get",
-    ).mockReturnValue(64);
-    const previousDecode = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: vi.fn(async () => {}),
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
-    );
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
-    );
+    stubThumbnailCanvas(64, 64);
+    const restoreDecode = stubImageDecode(vi.fn(async () => {}));
     try {
       const base = validNeighborhood();
       const relatedNodes = Array.from({ length: 13 }, (_, index) => ({
@@ -126,15 +98,7 @@ describe("Spatial semantic surface interaction", () => {
         ),
       ).toBeNull();
     } finally {
-      if (previousDecode === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(
-          HTMLImageElement.prototype,
-          "decode",
-          previousDecode,
-        );
-      }
+      restoreDecode();
     }
   });
 
@@ -142,25 +106,17 @@ describe("Spatial semantic surface interaction", () => {
     ["an oversized edge", 8_193, 1],
     ["an oversized pixel area", 8_192, 4_097],
   ])("rejects source media with %s", async (_case, width, height) => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const raster = installSpatialRasterPipeline(
       "rejected-source",
       { width, height },
       { width: 1, height: 1 },
     );
     const media = sizedRasterMedia("rejected-version");
-    const { container } = await mountNeighborhoodSurface(
-      validNeighborhood(),
-      "brane-current",
-      undefined,
-      async () => ({
-        files: [spatialFileDescriptor(media)],
-        media: [media],
-      }),
-    );
+    const { container } = await mountRelatedMedia(async () => ({
+      files: [spatialFileDescriptor(media)],
+      media: [media],
+    }));
 
     await vi.waitFor(() =>
       expect(raster.revokeObjectUrl).toHaveBeenCalledWith(
@@ -174,25 +130,17 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("admits the exact intrinsic bounds and downscales the display bitmap to 512 pixels", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const raster = installSpatialRasterPipeline(
       "bounded-source",
       { width: 8_192, height: 4_096 },
       { width: 512, height: 256 },
     );
     const media = sizedRasterMedia("bounded-version");
-    const { container } = await mountNeighborhoodSurface(
-      validNeighborhood(),
-      "brane-current",
-      undefined,
-      async () => ({
-        files: [spatialFileDescriptor(media)],
-        media: [media],
-      }),
-    );
+    const { container } = await mountRelatedMedia(async () => ({
+      files: [spatialFileDescriptor(media)],
+      media: [media],
+    }));
 
     await vi.waitFor(() =>
       expect(
@@ -209,34 +157,19 @@ describe("Spatial semantic surface interaction", () => {
 
   test("releases the source URL when native image decode reaches its deadline", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const createObjectUrl = vi
       .spyOn(URL, "createObjectURL")
       .mockReturnValue("blob:decode-timeout");
     const revokeObjectUrl = vi
       .spyOn(URL, "revokeObjectURL")
       .mockImplementation(() => {});
-    const previousDecode = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: vi.fn(() => new Promise<void>(() => {})),
-    });
+    const restoreDecode = stubImageDecode(vi.fn(() => new Promise<void>(() => {})));
     try {
-      await mountNeighborhoodSurface(
-        validNeighborhood(),
-        "brane-current",
-        undefined,
-        async () => {
-          const media = sizedRasterMedia("timeout-version");
-          return { files: [spatialFileDescriptor(media)], media: [media] };
-        },
-      );
+      await mountRelatedMedia(async () => {
+        const media = sizedRasterMedia("timeout-version");
+        return { files: [spatialFileDescriptor(media)], media: [media] };
+      });
       await flushMicrotasks();
       expect(createObjectUrl).toHaveBeenCalledOnce();
 
@@ -245,51 +178,28 @@ describe("Spatial semantic surface interaction", () => {
 
       expect(revokeObjectUrl).toHaveBeenCalledWith("blob:decode-timeout");
     } finally {
-      if (previousDecode === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(
-          HTMLImageElement.prototype,
-          "decode",
-          previousDecode,
-        );
-      }
+      restoreDecode();
       vi.useRealTimers();
     }
   });
 
   test("aborts pending native image decode and releases its source URL on invalidation", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:decode-abort");
     const revokeObjectUrl = vi
       .spyOn(URL, "revokeObjectURL")
       .mockImplementation(() => {});
-    const previousDecode = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: vi.fn(() => new Promise<void>(() => {})),
-    });
+    const restoreDecode = stubImageDecode(vi.fn(() => new Promise<void>(() => {})));
     let requestSignal: AbortSignal | undefined;
     try {
-      const { setFreshness } = await mountNeighborhoodSurface(
-        validNeighborhood(),
-        "brane-current",
-        undefined,
-        async (query) => {
-          requestSignal = query.signal;
-          const media = sizedRasterMedia("abort-version");
-          return {
-            files: [spatialFileDescriptor(media)],
-            media: [media],
-          };
-        },
-      );
+      const { setFreshness } = await mountRelatedMedia(async (query) => {
+        requestSignal = query.signal;
+        const media = sizedRasterMedia("abort-version");
+        return {
+          files: [spatialFileDescriptor(media)],
+          media: [media],
+        };
+      });
       await flushMicrotasks();
 
       setFreshness("degraded");
@@ -299,23 +209,12 @@ describe("Spatial semantic surface interaction", () => {
       );
       expect(requestSignal?.aborted).toBe(true);
     } finally {
-      if (previousDecode === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(
-          HTMLImageElement.prototype,
-          "decode",
-          previousDecode,
-        );
-      }
+      restoreDecode();
     }
   });
 
   test("caps aggregate encoded media at 48 MiB and revokes an evicted thumbnail URL", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const raster = installSpatialRasterPipeline(
       "aggregate",
       { width: 64, height: 64 },
@@ -391,10 +290,7 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("revokes thumbnail URLs on exact projection replacement and view disposal", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const raster = installSpatialRasterPipeline(
       "lifecycle",
       { width: 64, height: 64 },
@@ -404,12 +300,7 @@ describe("Spatial semantic surface interaction", () => {
       const media = sizedRasterMedia("lifecycle-version");
       return { files: [spatialFileDescriptor(media)], media: [media] };
     });
-    const mounted = await mountNeighborhoodSurface(
-      validNeighborhood(),
-      "brane-current",
-      undefined,
-      resolveMessagePresentation,
-    );
+    const mounted = await mountRelatedMedia(resolveMessagePresentation);
     await vi.waitFor(() =>
       expect(
         mounted.container.querySelector<HTMLImageElement>(

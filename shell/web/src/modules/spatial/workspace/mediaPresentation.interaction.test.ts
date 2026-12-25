@@ -1,37 +1,31 @@
 import "./spatialSurfaceFixtures";
 import {
   describe,
-  beforeEach,
   expect,
   test,
   vi,
 } from "vitest";
-import * as spatialDom from "../presentation/dom";
 import { type AgenticSpatialSurfaceV3, type SpatialSemanticMessagePresentation } from "../../../contracts/relevance/spatial";
 import {
   emptyNeighborhood,
-  fakeCanvasContext,
   flushMicrotasks,
   malformedPresentationFiles,
-  mediaQuery,
   mountNeighborhoodSurface,
   rendererTransitionState,
-  setupSpatialSurfaceFixtures,
   sizedRasterMedia,
   spatialFileDescriptor,
-  validNeighborhood,
   validPresentationFile,
 } from "./spatialSurfaceFixtures";
+import {
+  mountRelatedMedia,
+  setupSpatialMediaFixtures,
+  stubImageDecode,
+  stubReducedMotion,
+  stubThumbnailCanvas,
+} from "./spatialMediaFixtures";
 
 describe("Spatial semantic surface interaction", () => {
-  setupSpatialSurfaceFixtures();
-  beforeEach(() => {
-    // Exercise the controller's layout admission even when GPU frames are frozen.
-    vi.spyOn(spatialDom, "requestFrame").mockImplementation(callback => {
-      queueMicrotask(() => callback(performance.now()));
-      return 1;
-    });
-  });
+  setupSpatialMediaFixtures();
 
   test("previews related images and files separately from text navigation and releases stale media", async () => {
     vi.stubGlobal("WebGLRenderingContext", class {});
@@ -40,10 +34,7 @@ describe("Spatial semantic surface interaction", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
       () => null,
     );
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const createObjectUrl = vi
       .spyOn(URL, "createObjectURL")
       .mockReturnValueOnce("blob:spatial-related-source")
@@ -51,32 +42,16 @@ describe("Spatial semantic surface interaction", () => {
     const revokeObjectUrl = vi
       .spyOn(URL, "revokeObjectURL")
       .mockImplementation(() => {});
-    const naturalWidth = vi
-      .spyOn(HTMLImageElement.prototype, "naturalWidth", "get")
-      .mockReturnValue(96);
-    const naturalHeight = vi
-      .spyOn(HTMLImageElement.prototype, "naturalHeight", "get")
-      .mockReturnValue(64);
-    const previousDecode = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
+    const { naturalWidth, naturalHeight } = stubThumbnailCanvas(96, 64);
     let finishSourceDecode: (() => void) | undefined;
     const pendingSourceDecode = new Promise<void>((resolve) => {
       finishSourceDecode = resolve;
     });
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: vi
+    const restoreDecode = stubImageDecode(
+      vi
         .fn()
         .mockImplementationOnce(() => pendingSourceDecode)
         .mockResolvedValue(undefined),
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
-    );
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
     );
     try {
       const content = new Blob(["png"], { type: "image/png" });
@@ -98,12 +73,7 @@ describe("Spatial semantic surface interaction", () => {
         content,
       }] }));
       const { container, navigateToTarget, setFreshness, surface } =
-        await mountNeighborhoodSurface(
-          validNeighborhood(),
-          "brane-current",
-          undefined,
-          resolveMessagePresentation,
-        );
+        await mountRelatedMedia(resolveMessagePresentation);
       const previewArtifact = vi.fn(async () => true);
       surface.previewArtifact = previewArtifact;
       await vi.waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(1));
@@ -210,15 +180,7 @@ describe("Spatial semantic surface interaction", () => {
     } finally {
       naturalWidth.mockRestore();
       naturalHeight.mockRestore();
-      if (previousDecode === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(
-          HTMLImageElement.prototype,
-          "decode",
-          previousDecode,
-        );
-      }
+      restoreDecode();
     }
   });
 
@@ -230,9 +192,7 @@ describe("Spatial semantic surface interaction", () => {
     ];
     const readPresentation = vi.fn(async () => ({ files, media: [] }));
     const createObjectUrl = vi.spyOn(URL, "createObjectURL");
-    const { container, surface, navigateToTarget, setFreshness } = await mountNeighborhoodSurface(
-      validNeighborhood(), "brane-current", undefined, readPresentation,
-    );
+    const { container, surface, navigateToTarget, setFreshness } = await mountRelatedMedia(readPresentation);
     const previewArtifact = vi.fn(async () => true);
     surface.previewArtifact = previewArtifact;
     const card = container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
@@ -263,9 +223,7 @@ describe("Spatial semantic surface interaction", () => {
     const files = ["first", "second"].map(versionId => ({
       versionId, displayName: `${versionId}.pdf`, mediaType: "application/pdf",
     }));
-    const mounted = await mountNeighborhoodSurface(
-      validNeighborhood(), "brane-current", undefined, async () => ({ files, media: [] }),
-    );
+    const mounted = await mountRelatedMedia(async () => ({ files, media: [] }));
     const pending: Array<{ signal: AbortSignal; finish: (shown: boolean) => void }> = [];
     mounted.surface.previewArtifact = (query) => new Promise(resolve => {
       pending.push({ signal: query.signal!, finish: resolve });
@@ -288,10 +246,7 @@ describe("Spatial semantic surface interaction", () => {
   });
 
   test("bounds six-preview decoding to two pipelines and revokes every URL when stale", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const createdUrls: string[] = [];
     let sourceSequence = 0;
     let thumbnailSequence = 0;
@@ -305,26 +260,12 @@ describe("Spatial semantic surface interaction", () => {
     const revokeObjectUrl = vi
       .spyOn(URL, "revokeObjectURL")
       .mockImplementation(() => {});
-    vi.spyOn(
-      HTMLImageElement.prototype,
-      "naturalWidth",
-      "get",
-    ).mockReturnValue(96);
-    vi.spyOn(
-      HTMLImageElement.prototype,
-      "naturalHeight",
-      "get",
-    ).mockReturnValue(64);
+    stubThumbnailCanvas(96, 64);
     const pendingDecodes: Array<() => void> = [];
     let activeDecodes = 0;
     let peakActiveDecodes = 0;
-    const previousDecodeDescriptor = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: vi.fn(() => {
+    const restoreDecode = stubImageDecode(
+      vi.fn(() => {
         activeDecodes += 1;
         peakActiveDecodes = Math.max(peakActiveDecodes, activeDecodes);
         return new Promise<void>((resolve) => {
@@ -334,12 +275,6 @@ describe("Spatial semantic surface interaction", () => {
           });
         });
       }),
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
-    );
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
     );
     try {
       const media = Array.from({ length: 6 }, (_, index) =>
@@ -349,12 +284,7 @@ describe("Spatial semantic surface interaction", () => {
         files: media.map(spatialFileDescriptor),
         media,
       }));
-      const mounted = await mountNeighborhoodSurface(
-        validNeighborhood(),
-        "brane-current",
-        undefined,
-        resolveMessagePresentation,
-      );
+      const mounted = await mountRelatedMedia(resolveMessagePresentation);
 
       await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
       expect(peakActiveDecodes).toBe(2);
@@ -418,22 +348,13 @@ describe("Spatial semantic surface interaction", () => {
         ).toHaveLength(1);
       }
     } finally {
-      if (previousDecodeDescriptor === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(HTMLImageElement.prototype, "decode", {
-          ...previousDecodeDescriptor,
-        });
-      }
+      restoreDecode();
     }
   });
 
   test("poisons the media lane when browser-native decodes exceed their deadline", async () => {
     vi.useFakeTimers();
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const createdUrls: string[] = [];
     vi.spyOn(URL, "createObjectURL").mockImplementation(() => {
       const url = `blob:hung-source-${createdUrls.length + 1}`;
@@ -443,28 +364,16 @@ describe("Spatial semantic surface interaction", () => {
     const revokeObjectUrl = vi
       .spyOn(URL, "revokeObjectURL")
       .mockImplementation(() => {});
-    const previousDecodeDescriptor = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
     const decode = vi.fn(() => new Promise<void>(() => {}));
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: decode,
-    });
+    const restoreDecode = stubImageDecode(decode);
     try {
       const media = Array.from({ length: 6 }, (_, index) =>
         sizedRasterMedia(`hung-version-${index + 1}`)
       );
-      const mounted = await mountNeighborhoodSurface(
-        validNeighborhood(),
-        "brane-current",
-        undefined,
-        async () => ({
-          files: media.map(spatialFileDescriptor),
-          media,
-        }),
-      );
+      const mounted = await mountRelatedMedia(async () => ({
+        files: media.map(spatialFileDescriptor),
+        media,
+      }));
       await flushMicrotasks();
 
       expect(decode).toHaveBeenCalledTimes(2);
@@ -489,15 +398,7 @@ describe("Spatial semantic surface interaction", () => {
         ),
       ).toHaveLength(0);
     } finally {
-      if (previousDecodeDescriptor === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(
-          HTMLImageElement.prototype,
-          "decode",
-          previousDecodeDescriptor,
-        );
-      }
+      restoreDecode();
       vi.useRealTimers();
     }
   });
@@ -506,34 +407,13 @@ describe("Spatial semantic surface interaction", () => {
     vi.stubGlobal("WebGLRenderingContext", class {});
     vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     vi.spyOn(URL, "createObjectURL")
       .mockReturnValueOnce("blob:spatial-current-source")
       .mockReturnValueOnce("blob:spatial-current-image");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    const naturalWidth = vi
-      .spyOn(HTMLImageElement.prototype, "naturalWidth", "get")
-      .mockReturnValue(120);
-    const naturalHeight = vi
-      .spyOn(HTMLImageElement.prototype, "naturalHeight", "get")
-      .mockReturnValue(90);
-    const previousDecode = Object.getOwnPropertyDescriptor(
-      HTMLImageElement.prototype,
-      "decode",
-    );
-    Object.defineProperty(HTMLImageElement.prototype, "decode", {
-      configurable: true,
-      value: vi.fn(async () => {}),
-    });
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
-      fakeCanvasContext() as unknown as CanvasRenderingContext2D,
-    );
-    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(
-      (callback) => callback(new Blob(["thumb"], { type: "image/webp" })),
-    );
+    const { naturalWidth, naturalHeight } = stubThumbnailCanvas(120, 90);
+    const restoreDecode = stubImageDecode(vi.fn(async () => {}));
     try {
       const content = new Blob(["jpeg"], { type: "image/jpeg" });
       const resolveMessagePresentation = vi.fn(async (
@@ -612,23 +492,12 @@ describe("Spatial semantic surface interaction", () => {
     } finally {
       naturalWidth.mockRestore();
       naturalHeight.mockRestore();
-      if (previousDecode === undefined) {
-        Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
-      } else {
-        Object.defineProperty(
-          HTMLImageElement.prototype,
-          "decode",
-          previousDecode,
-        );
-      }
+      restoreDecode();
     }
   });
 
   test("rejects a media surface result that exceeds the per-message item bound", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const createObjectUrl = vi.spyOn(URL, "createObjectURL");
     const content = new Blob(["png"], { type: "image/png" });
     const resolveMessagePresentation = vi.fn(async () => ({
@@ -645,12 +514,7 @@ describe("Spatial semantic surface interaction", () => {
         content,
       })),
     }));
-    const { container } = await mountNeighborhoodSurface(
-      validNeighborhood(),
-      "brane-current",
-      undefined,
-      resolveMessagePresentation,
-    );
+    const { container } = await mountRelatedMedia(resolveMessagePresentation);
 
     await vi.waitFor(() =>
       expect(resolveMessagePresentation).toHaveBeenCalledOnce()
@@ -665,22 +529,14 @@ describe("Spatial semantic surface interaction", () => {
   test.each(malformedPresentationFiles)(
     "rejects a message presentation with %s",
     async (_label, files) => {
-      vi.stubGlobal(
-        "matchMedia",
-        vi.fn((query: string) => mediaQuery(query, true)),
-      );
+      stubReducedMotion();
       const createObjectUrl = vi.spyOn(URL, "createObjectURL");
       const resolveMessagePresentation = vi.fn(async () => ({
         files,
         media: [],
       }) as unknown as SpatialSemanticMessagePresentation);
 
-      await mountNeighborhoodSurface(
-        validNeighborhood(),
-        "brane-current",
-        undefined,
-        resolveMessagePresentation,
-      );
+      await mountRelatedMedia(resolveMessagePresentation);
 
       await vi.waitFor(() =>
         expect(resolveMessagePresentation).toHaveBeenCalledOnce()
@@ -700,10 +556,7 @@ describe("Spatial semantic surface interaction", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
       () => null,
     );
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn((query: string) => mediaQuery(query, true)),
-    );
+    stubReducedMotion();
     const resolveMessagePresentation = vi.fn(async () => ({
       files: [{
         ...validPresentationFile,
@@ -715,12 +568,7 @@ describe("Spatial semantic surface interaction", () => {
       media: [],
     }) as unknown as SpatialSemanticMessagePresentation);
 
-    await mountNeighborhoodSurface(
-      validNeighborhood(),
-      "brane-current",
-      undefined,
-      resolveMessagePresentation,
-    );
+    await mountRelatedMedia(resolveMessagePresentation);
 
     await vi.waitFor(() => {
       const related = rendererTransitionState.projections.at(-1)?.satellites
