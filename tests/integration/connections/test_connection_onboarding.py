@@ -6,18 +6,12 @@ import tempfile
 import traceback
 import unittest
 from collections.abc import Mapping, Sequence
-from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
 from branespace.app.services.governance.connections import (
     ConnectionCommandError,
+    ConnectionOnboardingResult,
     create_connection,
     delete_connection,
     get_connection,
@@ -33,11 +27,6 @@ from branespace.app.services.governance.connections.lifecycle.secret_cleanup imp
 from branespace.app.services.governance.secrets import (
     SecretCommandError,
     SecretStoragePreconditionUnavailable,
-)
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import (
@@ -60,13 +49,17 @@ from branespace.kernel.ports.substrate.secrets import (
     SecretBackendUnavailable,
 )
 from branespace.kernel.services.secrets.service import SecretService
+from tests.support.connections.fixtures import (
+    LOCAL_HTTP_EVENT_ORIGIN,
+    OPENAI_CONNECTION_TYPE_ID,
+    active_openai_home,
+    read_events,
+    read_events_after,
+)
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 from tests.support.substrate.home import sqlite_storage_provider
 
-OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
-OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 RAW_SECRET = "onboard-secret-value"
-LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
 class ConnectionOnboardingTests(unittest.TestCase):
@@ -111,9 +104,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_onboard_connection_accepts_local_http_and_records_local_http_origins(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault()
 
@@ -151,9 +142,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_delete_generated_os_secret_connection_cleans_owned_secret_after_tombstone(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
@@ -209,9 +198,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     ) -> None:
         cases = ("os:openai.personal", "env:OPENAI_API_KEY")
         for explicit_ref in cases:
-            with self.subTest(explicit_ref=explicit_ref), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(Path(tmpdir))
-                activate_openai_plugin(app_home)
+            with self.subTest(explicit_ref=explicit_ref), active_openai_home() as app_home:
                 vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
                 onboarded = onboard_connection(
@@ -250,9 +237,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     ) -> None:
         connection_id = "conn_0123456789abcdef0123456789abcdef"
         explicit_ref = f"os:{connection_id}.api_key"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
             with patch(
@@ -290,24 +275,10 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_repeated_delete_retries_owned_secret_cleanup_without_secret_event_duplication(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
-            onboarded = onboard_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI personal",
-                settings={},
-                secret_values={"api_key": RAW_SECRET},
-                explicit_secret_refs={},
-                set_default=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            onboarded = _onboard_personal_connection(app_home, vault)
             first = delete_connection(
                 storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
@@ -339,24 +310,10 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self,
     ) -> None:
         raw_failure_detail = "vault failed for /private/keychain/sk-leaked"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             onboard_vault = RecordingSecretVault()
 
-            onboarded = onboard_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI personal",
-                settings={},
-                secret_values={"api_key": RAW_SECRET},
-                explicit_secret_refs={},
-                set_default=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=onboard_vault,
-            )
+            onboarded = _onboard_personal_connection(app_home, onboard_vault)
             before_delete_sequence = last_event_sequence(app_home)
             failing_vault = FailingDeleteSecretVault(raw_failure_detail)
 
@@ -390,24 +347,10 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self,
     ) -> None:
         raw_failure_detail = "vault failed for /private/keychain/sk-leaked"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             onboard_vault = RecordingSecretVault()
 
-            onboarded = onboard_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI personal",
-                settings={},
-                secret_values={"api_key": RAW_SECRET},
-                explicit_secret_refs={},
-                set_default=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=onboard_vault,
-            )
+            onboarded = _onboard_personal_connection(app_home, onboard_vault)
             with self.assertRaises(ConnectionCommandError):
                 delete_connection(
                     storage_provider=sqlite_storage_provider(app_home),
@@ -434,24 +377,10 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self,
     ) -> None:
         raw_failure_detail = "delete metadata failed for sk-delete-metadata"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
-            onboarded = onboard_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI personal",
-                settings={},
-                secret_values={"api_key": RAW_SECRET},
-                explicit_secret_refs={},
-                set_default=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            onboarded = _onboard_personal_connection(app_home, vault)
             before_delete_sequence = last_event_sequence(app_home)
 
             original_append = SQLiteEventStore.append
@@ -522,9 +451,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_generated_os_secret_onboarding_stores_secret_events_connection_and_default(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault()
 
@@ -578,9 +505,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_explicit_existing_env_ref_without_value_creates_connection_without_secret_event(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault(existing_refs=("env:OPENAI_API_KEY",))
 
@@ -608,9 +533,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_explicit_read_only_ref_with_value_rejects_before_mutation(self) -> None:
         cases = ("env:OPENAI_API_KEY", "dotenv:OPENAI_API_KEY")
         for explicit_ref in cases:
-            with self.subTest(explicit_ref=explicit_ref), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(Path(tmpdir))
-                activate_openai_plugin(app_home)
+            with self.subTest(explicit_ref=explicit_ref), active_openai_home() as app_home:
                 before_sequence = last_event_sequence(app_home)
                 vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
@@ -642,9 +565,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             "unknown_explicit_ref_requirement",
         )
         for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(Path(tmpdir))
-                activate_openai_plugin(app_home)
+            with self.subTest(case=case), active_openai_home() as app_home:
                 before_sequence = last_event_sequence(app_home)
                 vault = RecordingSecretVault()
                 secret_values = {}
@@ -682,9 +603,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self,
     ) -> None:
         raw_ref = "os:sk-live-not-for-output"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault()
 
@@ -712,9 +631,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self,
     ) -> None:
         raw_value = "event-failure-onboard-secret"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault()
 
@@ -840,29 +757,21 @@ class FailingDeleteSecretVault:
         raise SecretBackendUnavailable(self.raw_failure_detail)
 
 
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
-
-
-def activate_openai_plugin(app_home: Path) -> None:
-    install_plugin(
+def _onboard_personal_connection(
+    app_home: Path, vault: RecordingSecretVault
+) -> ConnectionOnboardingResult:
+    return onboard_connection(
+        storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
-        plugin_id=OPENAI_PLUGIN_ID,
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        display_name="OpenAI personal",
+        settings={},
+        secret_values={"api_key": RAW_SECRET},
+        explicit_secret_refs={},
+        set_default=False,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=OPENAI_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=OPENAI_PLUGIN_ID,
-        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=vault,
     )
 
 
@@ -871,15 +780,6 @@ def last_event_sequence(app_home: Path) -> int:
     if not events:
         return 0
     return events[-1].sequence
-
-
-def read_events_after(app_home: Path, sequence: int):
-    return tuple(event for event in read_events(app_home) if event.sequence > sequence)
-
-
-def read_events(app_home: Path):
-    with closing(connect_database(database_path(app_home))) as connection:
-        return SQLiteEventStore(connection).list_events()
 
 
 def plain_json(value: object) -> object:

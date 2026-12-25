@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from contextlib import closing
+import tempfile
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -88,6 +90,14 @@ def activate_openai_plugin(app_home: Path) -> None:
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+@contextmanager
+def active_openai_home() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = initialized_home(tmpdir)
+        activate_openai_plugin(home)
+        yield home
 
 
 class RecordingSecretVault:

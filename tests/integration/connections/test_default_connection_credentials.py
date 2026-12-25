@@ -4,7 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,12 +40,11 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable, SecretNotFound
+from tests.support.connections.fixtures import OPENAI_CONNECTION_TYPE_ID, active_openai_home
 from tests.support.extensions.plugin_activation import connection_manifest_data
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
-OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
-OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 REQUIREMENT_NAME = "api_key"
 
 
@@ -495,16 +494,6 @@ class MemorySecretVault:
 
     def reveal(self, raw_ref: str) -> str:
         return self._values[raw_ref].reveal()
-
-
-@contextmanager
-def active_openai_home():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        home = initialized_home(Path(tmpdir))
-        activate_plugin_contract(
-            app_home=home, plugin_id=OPENAI_PLUGIN_ID, plugin_source_roots=PLUGIN_SOURCE_ROOTS
-        )
-        yield home
 
 
 def credential_args(

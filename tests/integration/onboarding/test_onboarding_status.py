@@ -495,10 +495,10 @@ class OnboardingObservationTests(unittest.TestCase):
     def test_default_contract_validation_and_next_operation_currentness(self):
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
         from branespace.app.services.governance.connections import onboard_connection
-        from tests.integration.connections.test_connection_onboarding import (
+        from tests.integration.connections.test_connection_onboarding import RecordingSecretVault
+        from tests.support.connections.fixtures import (
             OPENAI_CONNECTION_TYPE_ID,
             OPENAI_PLUGIN_ID,
-            RecordingSecretVault,
             activate_openai_plugin,
         )
 
@@ -592,7 +592,7 @@ class OnboardingObservationTests(unittest.TestCase):
         self.assertEqual(acquire_onboarding_observation(provider).connections, ())
 
     def test_corrupt_activation_is_reported_without_inventing_empty_configuration(self):
-        from tests.integration.connections.test_connection_onboarding import activate_openai_plugin
+        from tests.support.connections.fixtures import activate_openai_plugin
 
         activate_openai_plugin(self.home)
         provider = self.provider

@@ -52,7 +52,7 @@ class PluginCatalogMetadataTests(unittest.TestCase):
 
     def test_list_uses_one_detached_snapshot_for_list_and_reconciliation(self):
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-        from tests.integration.connections.test_connection_onboarding import (
+        from tests.support.connections.fixtures import (
             OPENAI_PLUGIN_ID,
             activate_openai_plugin,
         )
