@@ -7,6 +7,10 @@ from branespace.kernel.services.extensions.plugins.connection_type_catalog impor
     DeclaredPluginConnectionTypeCatalog,
     connection_type_digest,
 )
+from tests.support.extensions.plugin_activation import (
+    connection_manifest_data,
+    valid_connection_type,
+)
 
 
 class DeclaredPluginConnectionTypeCatalogTests(unittest.TestCase):
@@ -74,50 +78,33 @@ class DeclaredPluginConnectionTypeCatalogTests(unittest.TestCase):
         )
 
     def test_connection_type_digest_changes_when_declaration_changes(self) -> None:
-        original = PluginManifest.from_source_mapping(
-            manifest_data(
-                "ai.branespace.provider.openai",
-                connection_types=[valid_connection_type()],
-            )
+        plugin_id = "ai.branespace.provider.openai"
+        reordered = {
+            "default_recommended": True,
+            "advertised_roles": ["model.infer"],
+            "secret_requirements": {
+                "api_key": {
+                    "display_name": "API key",
+                    "required": True,
+                    "kind": "api_key",
+                }
+            },
+            "settings_schema": {
+                "required": [],
+                "properties": {"organization_id": {"type": "string"}},
+                "additionalProperties": False,
+                "type": "object",
+            },
+            "aliases": ["openai"],
+            "display_name": "OpenAI",
+            "id": "ai.branespace.provider.openai.connection.account",
+        }
+        extra_role = {**valid_connection_type(), "advertised_roles": ["model.infer", "model.embed"]}
+        original = plugin_manifest(
+            plugin_id, connection_types=(valid_connection_type(),)
         ).connection_types[0]
-        equivalent = PluginManifest.from_source_mapping(
-            manifest_data(
-                "ai.branespace.provider.openai",
-                connection_types=[
-                    {
-                        "default_recommended": True,
-                        "advertised_roles": ["model.infer"],
-                        "secret_requirements": {
-                            "api_key": {
-                                "display_name": "API key",
-                                "required": True,
-                                "kind": "api_key",
-                            }
-                        },
-                        "settings_schema": {
-                            "required": [],
-                            "properties": {"organization_id": {"type": "string"}},
-                            "additionalProperties": False,
-                            "type": "object",
-                        },
-                        "aliases": ["openai"],
-                        "display_name": "OpenAI",
-                        "id": "ai.branespace.provider.openai.connection.account",
-                    }
-                ],
-            )
-        ).connection_types[0]
-        changed = PluginManifest.from_source_mapping(
-            manifest_data(
-                "ai.branespace.provider.openai",
-                connection_types=[
-                    {
-                        **valid_connection_type(),
-                        "advertised_roles": ["model.infer", "model.embed"],
-                    }
-                ],
-            )
-        ).connection_types[0]
+        equivalent = plugin_manifest(plugin_id, connection_types=(reordered,)).connection_types[0]
+        changed = plugin_manifest(plugin_id, connection_types=(extra_role,)).connection_types[0]
 
         self.assertEqual(connection_type_digest(original), connection_type_digest(equivalent))
         self.assertNotEqual(connection_type_digest(original), connection_type_digest(changed))
@@ -129,54 +116,8 @@ def plugin_manifest(
     connection_types: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
     return PluginManifest.from_source_mapping(
-        manifest_data(plugin_id, connection_types=list(connection_types))
+        connection_manifest_data(plugin_id, name=plugin_id, connection_types=list(connection_types))
     )
-
-
-def manifest_data(
-    plugin_id: str,
-    *,
-    connection_types: list[dict[str, object]],
-) -> dict[str, object]:
-    return {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": "provider",
-        "entrypoints": {},
-        "capabilities": {"provides": [], "requires": []},
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-        "connection_types": connection_types,
-    }
-
-
-def valid_connection_type() -> dict[str, object]:
-    return {
-        "id": "ai.branespace.provider.openai.connection.account",
-        "display_name": "OpenAI",
-        "aliases": ["openai"],
-        "settings_schema": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {"organization_id": {"type": "string"}},
-            "required": [],
-        },
-        "secret_requirements": {
-            "api_key": {
-                "kind": "api_key",
-                "required": True,
-                "display_name": "API key",
-            }
-        },
-        "advertised_roles": ["model.infer"],
-        "default_recommended": True,
-    }
 
 
 if __name__ == "__main__":

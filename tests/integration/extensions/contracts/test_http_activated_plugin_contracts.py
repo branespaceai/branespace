@@ -27,6 +27,7 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.integration.substrate.operational import test_notifications_http as http
+from tests.support.extensions.plugin_activation import valid_connection_type
 
 
 class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
@@ -49,7 +50,7 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
                     "type": "object",
                     "properties": {"model": {"type": "string"}},
                 },
-                connection_types=(valid_connection_type(),),
+                connection_types=(valid_connection_type(organization_setting=False),),
             )
             write_manifest(
                 plugin_source_root / "fixture.source-only" / "plugin.json",
@@ -225,29 +226,6 @@ def append_activation_success(
             "manifest_digest": manifest_contract_digest(manifest),
         },
     )
-
-
-def valid_connection_type() -> dict[str, object]:
-    return {
-        "id": "ai.branespace.provider.openai.connection.account",
-        "display_name": "OpenAI",
-        "aliases": ["openai"],
-        "settings_schema": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {},
-            "required": [],
-        },
-        "secret_requirements": {
-            "api_key": {
-                "kind": "api_key",
-                "required": True,
-                "display_name": "API key",
-            }
-        },
-        "advertised_roles": ["model.infer"],
-        "default_recommended": True,
-    }
 
 
 if __name__ == "__main__":

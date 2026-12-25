@@ -32,10 +32,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthProtectedResourceCompatibility,
 )
 from tests.contract.authorization.registrations.test_client_registrations import declaration_payload
-from tests.contract.extensions.catalogs.manifests.test_plugin_connection_types_manifest import (
+from tests.support.extensions import contract_sidecars as fixture
+from tests.support.extensions.plugin_activation import (
     valid_connection_type,
 )
-from tests.support.extensions import contract_sidecars as fixture
 
 
 def typed_fixture_data(contract_digest):

@@ -8,6 +8,7 @@ from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
+from tests.support.extensions.plugin_activation import valid_connection_type
 
 
 class DeclaredPluginContractCatalogTests(unittest.TestCase):
@@ -106,7 +107,7 @@ class DeclaredPluginContractCatalogTests(unittest.TestCase):
     def test_catalog_keeps_connection_types_out_of_named_contracts(self) -> None:
         manifest = plugin_manifest(
             "ai.branespace.provider.openai",
-            connection_types=(valid_connection_type(),),
+            connection_types=(valid_connection_type(organization_setting=False),),
         )
 
         catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
@@ -179,29 +180,6 @@ def plugin_manifest(
             "connection_types": list(connection_types),
         }
     )
-
-
-def valid_connection_type() -> dict[str, object]:
-    return {
-        "id": "ai.branespace.provider.openai.connection.account",
-        "display_name": "OpenAI",
-        "aliases": ["openai"],
-        "settings_schema": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {},
-            "required": [],
-        },
-        "secret_requirements": {
-            "api_key": {
-                "kind": "api_key",
-                "required": True,
-                "display_name": "API key",
-            }
-        },
-        "advertised_roles": ["model.infer"],
-        "default_recommended": True,
-    }
 
 
 if __name__ == "__main__":

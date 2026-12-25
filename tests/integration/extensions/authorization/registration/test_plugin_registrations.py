@@ -54,8 +54,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
 )
 from tests.contract.authorization.registrations.test_client_registrations import declaration_payload
-from tests.contract.extensions.catalogs.manifests.test_plugin_connection_types_manifest import (
-    manifest_data,
+from tests.support.extensions.plugin_activation import (
+    connection_manifest_data,
     valid_connection_type,
 )
 from tests.support.substrate.home import sqlite_session
@@ -70,7 +70,7 @@ def fixture_manifest():
         "properties": {"endpoint_url": {"type": "string", "maxLength": 2048}},
         "required": ["endpoint_url"],
     }
-    data = manifest_data(connection_types=[connection_type])
+    data = connection_manifest_data(connection_types=[connection_type])
     data["entrypoints"] = {}
     manifest = PluginManifest.from_mapping(data)
     declaration = {

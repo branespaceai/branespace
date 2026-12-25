@@ -398,7 +398,33 @@ def valid_metadata_facet_schema() -> dict[str, object]:
     }
 
 
-def valid_connection_type() -> dict[str, object]:
+def connection_manifest_data(
+    plugin_id: str = "ai.branespace.provider.openai",
+    *,
+    name: str = "OpenAI Provider",
+    connection_types: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    data: dict[str, object] = {
+        "id": plugin_id,
+        "name": name,
+        "version": "0.1.0",
+        "type": "provider",
+        "entrypoints": {},
+        "capabilities": {"provides": [], "requires": []},
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+    if connection_types is not None:
+        data["connection_types"] = connection_types
+    return data
+
+
+def valid_connection_type(*, organization_setting: bool = True) -> dict[str, object]:
     return {
         "id": "ai.branespace.provider.openai.connection.account",
         "display_name": "OpenAI",
@@ -406,7 +432,7 @@ def valid_connection_type() -> dict[str, object]:
         "settings_schema": {
             "type": "object",
             "additionalProperties": False,
-            "properties": {"organization_id": {"type": "string"}},
+            "properties": {"organization_id": {"type": "string"}} if organization_setting else {},
             "required": [],
         },
         "secret_requirements": {
