@@ -48,7 +48,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
@@ -65,10 +64,12 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
     SequentialComputerOperationApprovalPacket,
     SequentialComputerOperationApprovalState,
 )
+from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
+    insert_run_root,
+)
 from tests.integration.agents.runs.sequential.computer.web_operation_fixtures import (
     _HANDOFF,
     _ORIGIN,
-    _PLAN_COMMITMENT,
     _SCOPE,
     _TOKEN,
     _delegation,
@@ -209,13 +210,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
 
         decision_thread = Thread(target=decide)
         decision_thread.start()
-        custody = self._ceremony(presenter).approve_operation(
-            delegation=self.delegation,
-            preparation=self._preparation(_id(101)),
-            request=_request(),
-            callback_ordinal=1,
-            predicate_ordinal=1,
-        )
+        custody = self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(101)))
         self._join(decision_thread)
         self.assertEqual(
             results,
@@ -293,13 +288,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         decision_thread = Thread(target=decide)
         with patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", ObservedGate()):
             decision_thread.start()
-            custody = self._ceremony(presenter).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(118)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            custody = self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(118)))
             self._join(decision_thread)
         self.assertTrue(observed["requested"])
         self.assertTrue(observed["registry_available"])
@@ -347,13 +336,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
 
         thread = Thread(target=refresh_and_approve)
         thread.start()
-        custody = self._ceremony(presenter).approve_operation(
-            delegation=self.delegation,
-            preparation=self._preparation(_id(115)),
-            request=_request(),
-            callback_ordinal=1,
-            predicate_ordinal=1,
-        )
+        custody = self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(115)))
         self._join(thread)
 
         self.assertEqual(observations["packet_session_id"], self.session.presenter_session_id)
@@ -425,13 +408,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         thread = Thread(target=deny)
         thread.start()
         with self.assertRaises(SequentialComputerOperationApprovalDenied):
-            self._ceremony(presenter).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(102)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(102)))
         self._join(thread)
         self.assertEqual(
             states,
@@ -483,13 +460,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         thread = Thread(target=challenge)
         thread.start()
         with self.assertRaises(SequentialComputerOperationApprovalDenied):
-            self._ceremony(presenter).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(103)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(103)))
         self._join(thread)
         self.assertEqual(
             invalid_states,
@@ -512,13 +483,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
                     "2026-07-26T12:01:00Z",
                     "2026-07-26T12:06:00Z",
                 ),
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(104)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**self._approval_inputs(_id(104)))
         self._assert_no_t1_facts()
 
     def test_cancellation_readback_wakes_owner_without_denial(self) -> None:
@@ -575,13 +540,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
                 self._ceremony(
                     presenter,
                     timestamps=_TimestampSequence("2026-07-26T12:01:00Z", "2026-07-26T12:01:30Z"),
-                ).approve_operation(
-                    delegation=self.delegation,
-                    preparation=self._preparation(_id(105)),
-                    request=_request(),
-                    callback_ordinal=1,
-                    predicate_ordinal=1,
-                )
+                ).approve_operation(**self._approval_inputs(_id(105)))
         finally:
             release_writer.set()
         self._join(thread)
@@ -615,13 +574,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
 
         thread = Thread(target=dispatch)
         thread.start()
-        custody = self._ceremony(presenter).approve_operation(
-            delegation=self.delegation,
-            preparation=self._preparation(_id(106)),
-            request=_request(),
-            callback_ordinal=1,
-            predicate_ordinal=1,
-        )
+        custody = self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(106)))
         self._join(thread)
         self.assertCountEqual(
             states,
@@ -660,11 +613,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         first_thread = Thread(target=approve_first)
         first_thread.start()
         first = self._ceremony(presenter, approval_id=_id(200)).approve_operation(
-            delegation=self.delegation,
-            preparation=self._preparation(_id(106)),
-            request=_request(),
-            callback_ordinal=1,
-            predicate_ordinal=1,
+            **self._approval_inputs(_id(106))
         )
         self._join(first_thread)
         self._consume_and_release(first, _request())
@@ -693,13 +642,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             presenter,
             approval_id=_id(201),
             timestamps=_TimestampSequence("2026-07-26T12:03:00Z"),
-        ).approve_operation(
-            delegation=self.delegation,
-            preparation=self._preparation(_id(107)),
-            request=_request(),
-            callback_ordinal=2,
-            predicate_ordinal=1,
-        )
+        ).approve_operation(**self._approval_inputs(_id(107), callback_ordinal=2))
         self._join(second_thread)
         self.assertEqual(observed, [SequentialHttpOperationApprovalQueryState.PENDING])
         self.assertEqual(second.approval_id, _id(201))
@@ -720,13 +663,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         thread = Thread(target=close)
         thread.start()
         with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
-            self._ceremony(presenter).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(107)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(107)))
         self._join(thread)
         self.assertEqual(observed, [SequentialHttpOperationApprovalQueryState.UNAVAILABLE])
         prepared = self._read_approval(_id(200))
@@ -761,13 +698,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         thread = Thread(target=lose_generation)
         thread.start()
         with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
-            self._ceremony(presenter).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(108)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(108)))
         self._join(thread)
         self.assertEqual(observed, [SequentialHttpOperationApprovalQueryState.UNAVAILABLE])
         self._assert_no_t1_facts()
@@ -793,13 +724,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         thread = Thread(target=fail_approval)
         thread.start()
         with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
-            self._ceremony(presenter).approve_operation(
-                delegation=self.delegation,
-                preparation=self._preparation(_id(117)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(117)))
         self._join(thread)
         self.assertEqual(decisions, [SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN])
 
@@ -893,6 +818,15 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             nonce_entropy=lambda count: bytes((int(approval_id[-3:]) % 256,)) * count,
         )
 
+    def _approval_inputs(self, operation_id: str, *, callback_ordinal: int = 1):
+        return {
+            "delegation": self.delegation,
+            "preparation": self._preparation(operation_id),
+            "request": _request(),
+            "callback_ordinal": callback_ordinal,
+            "predicate_ordinal": 1,
+        }
+
     def _preparation(self, operation_id: str) -> _WebPreparation:
         return _WebPreparation(
             operation_id=operation_id, context=self.context, limits=self.operation_limits
@@ -972,24 +906,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             self.assertEqual(current, self.delegation)
 
     def _insert_run_root(self) -> None:
-        job_payload = {
-            "schema_id": "agent.run.sequential.job_metadata.v1",
-            "invocation_id": self.delegation.scope.invocation_id,
-            "delegation_id": self.delegation.delegation_id,
-            "delegation_scope_digest": self.delegation.delegation_scope_digest,
-            "plan_commitment": _PLAN_COMMITMENT,
-        }
-        with self.transactions.transaction() as scope:
-            self.connection.execute(
-                "INSERT INTO jobs (id, job_type, state, payload_json) "
-                "VALUES (?, 'agent.run.v1', 'running', ?)",
-                (self.delegation.scope.job_id, encode_canonical_json(job_payload)),
-            )
-            self.connection.execute(
-                "INSERT INTO runs (id, job_id, state) VALUES (?, ?, 'running')",
-                (self.delegation.scope.run_id, self.delegation.scope.job_id),
-            )
-            self.delegations.create(scope=scope, delegation=self.delegation)
+        insert_run_root(self.connection, self.transactions, self.delegations, self.delegation)
 
     def _join(self, thread: Thread) -> None:
         thread.join(10.0)

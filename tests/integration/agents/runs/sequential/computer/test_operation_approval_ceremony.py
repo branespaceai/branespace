@@ -31,19 +31,14 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegation,
-    SequentialRunDelegationScope,
     SequentialRunDelegationState,
-    new_active_sequential_run_delegation,
     reserve_sequential_run_delegation_operation,
     revoke_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     sequential_run_computer_operation_request_commitment,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
@@ -66,17 +61,16 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
 )
+from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
+    _DIGEST_1,
+    _TOKEN,
+    _id,
+    approval_delegation,
+    insert_run_root,
+)
 
-_TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
-_DIGEST_1 = "sha256:" + ("1" * 64)
-_DIGEST_2 = "sha256:" + ("2" * 64)
 _PRIVATE_EXECUTABLE = "/private/t0-live-executable"
 _PRIVATE_ARGUMENT = "operation-private-argument-sentinel"
-
-
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
 
 
 class _Clock:
@@ -308,6 +302,21 @@ class _Preparation:
         )
 
 
+def _approval_inputs(
+    delegation: SequentialRunDelegation,
+    *,
+    preparation: _Preparation | None = None,
+    callback_ordinal: int = 1,
+):
+    return {
+        "delegation": delegation,
+        "preparation": _Preparation(_id(101)) if preparation is None else preparation,
+        "request": _request(),
+        "callback_ordinal": callback_ordinal,
+        "predicate_ordinal": 1,
+    }
+
+
 class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -315,29 +324,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         initialize_selected_core(self.app_home)
         self._open_database()
         self.delegation = _delegation()
-        job_payload = {
-            "schema_id": "agent.run.sequential.job_metadata.v1",
-            "invocation_id": self.delegation.scope.invocation_id,
-            "delegation_id": self.delegation.delegation_id,
-            "delegation_scope_digest": self.delegation.delegation_scope_digest,
-            "plan_commitment": _PLAN_COMMITMENT,
-        }
-        with self.transactions.transaction() as scope:
-            self.connection.execute(
-                """
-                INSERT INTO jobs (id, job_type, state, payload_json)
-                VALUES (?, 'agent.run.v1', 'running', ?)
-                """,
-                (
-                    self.delegation.scope.job_id,
-                    encode_canonical_json(job_payload),
-                ),
-            )
-            self.connection.execute(
-                "INSERT INTO runs (id, job_id, state) VALUES (?, ?, 'running')",
-                (self.delegation.scope.run_id, self.delegation.scope.job_id),
-            )
-            self.delegations.create(scope=scope, delegation=self.delegation)
+        insert_run_root(self.connection, self.transactions, self.delegations, self.delegation)
         selected = self.enterContext(select_core_storage(self.app_home))
         provider = selected.conversation_storage()
         with closing(provider.preparation_reader()) as reader:
@@ -376,13 +363,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         custody = self._ceremony(
             presenter=presenter,
             clock=_Clock("2026-07-26T12:01:00Z", "2026-07-26T12:02:00Z"),
-        ).approve_operation(
-            delegation=self.delegation,
-            preparation=preparation,
-            request=_request(),
-            callback_ordinal=1,
-            predicate_ordinal=1,
-        )
+        ).approve_operation(**_approval_inputs(self.delegation, preparation=preparation))
 
         approved = self._read_approval(custody.approval_id)
         self.assertIsNotNone(approved)
@@ -447,13 +428,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 presenter=_Presenter(False),
                 clock=_Clock("2026-07-26T12:01:00Z", "2026-07-26T12:02:00Z"),
                 approval_id=_id(201),
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
         denied = self._read_approval(_id(201))
         self.assertIsNotNone(denied)
         assert denied is not None
@@ -467,11 +442,9 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 clock=_Clock("2026-07-26T12:03:00Z", "2026-07-26T12:08:00Z"),
                 approval_id=_id(202),
             ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(102)),
-                request=_request(),
-                callback_ordinal=2,
-                predicate_ordinal=1,
+                **_approval_inputs(
+                    self.delegation, preparation=_Preparation(_id(102)), callback_ordinal=2
+                )
             )
         expired = self._read_approval(_id(202))
         self.assertIsNotNone(expired)
@@ -485,13 +458,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 presenter=None,
                 clock=_Clock("2026-07-26T12:01:00Z"),
                 allow_absent_presenter=True,
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
         self.assertEqual(self._count("agent_run_sequential_computer_operation_approvals"), 0)
         self._assert_no_t1_facts()
 
@@ -499,13 +466,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         custody = self._ceremony(
             presenter=_Presenter(True),
             clock=_Clock("2026-07-26T12:01:00Z", "2026-07-26T12:02:00Z"),
-        ).approve_operation(
-            delegation=self.delegation,
-            preparation=_Preparation(_id(101)),
-            request=_request(),
-            callback_ordinal=1,
-            predicate_ordinal=1,
-        )
+        ).approve_operation(**_approval_inputs(self.delegation))
         with self.assertRaises(SequentialComputerOperationApprovalExpired):
             custody.invalidate_before_t1(
                 invalidation_code=(
@@ -546,13 +507,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self._ceremony(
                 presenter=_Presenter(True, on_present=cancel),
                 clock=_Clock("2026-07-26T12:01:00Z", "2026-07-26T12:02:00Z"),
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
         approval = self._read_approval(_id(200))
         self.assertIsNotNone(approval)
         assert approval is not None
@@ -578,13 +533,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self._ceremony(
                 presenter=_Presenter(False, on_present=incomplete_cancellation),
                 clock=_Clock("2026-07-26T12:01:00Z", "2026-07-26T12:01:30Z"),
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
         self._assert_no_t1_facts()
 
     def test_presenter_loss_and_restart_never_reconstruct_packet_or_execute(self) -> None:
@@ -592,13 +541,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self._ceremony(
                 presenter=_UnavailablePresenter(),
                 clock=_Clock("2026-07-26T12:01:00Z"),
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
         prepared = self._read_approval(_id(200))
         self.assertIsNotNone(prepared)
         assert prepared is not None
@@ -624,13 +567,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 presenter=_Presenter(True),
                 clock=_Clock("2026-07-26T12:01:00Z"),
                 gate=gate,
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
         self.assertEqual(gate.inspections, 1)
         self.assertIsNone(self._read_approval(_id(200)))
         self._assert_no_t1_facts()
@@ -657,13 +594,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                     presenter=_Presenter(True),
                     clock=_Clock("2026-07-26T12:01:00Z"),
                     gate=gate,
-                ).approve_operation(
-                    delegation=self.delegation,
-                    preparation=_Preparation(_id(101)),
-                    request=_request(),
-                    callback_ordinal=1,
-                    predicate_ordinal=1,
-                )
+                ).approve_operation(**_approval_inputs(self.delegation))
         finally:
             competitor.close()
 
@@ -703,13 +634,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
                 self._ceremony(
                     presenter=_Presenter(True),
                     clock=_Clock("2026-07-26T12:01:00Z"),
-                ).approve_operation(
-                    delegation=self.delegation,
-                    preparation=_Preparation(_id(101)),
-                    request=_request(),
-                    callback_ordinal=1,
-                    predicate_ordinal=1,
-                )
+                ).approve_operation(**_approval_inputs(self.delegation))
         finally:
             competitor.execute("ROLLBACK")
             competitor.close()
@@ -731,11 +656,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self.assertRaises(SequentialComputerOperationDelegationExpired),
         ):
             self._ceremony(presenter=presenter, clock=clock).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
+                **_approval_inputs(self.delegation)
             )
 
         self.assertEqual(clock.calls, 1)
@@ -763,13 +684,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             self._ceremony(
                 presenter=_Presenter(True),
                 clock=clock,
-            ).approve_operation(
-                delegation=self.delegation,
-                preparation=_Preparation(_id(101)),
-                request=_request(),
-                callback_ordinal=1,
-                predicate_ordinal=1,
-            )
+            ).approve_operation(**_approval_inputs(self.delegation))
 
         self.assertEqual(clock.calls, 2)
         expired = self._read_approval(_id(200))
@@ -856,38 +771,7 @@ def _request() -> ComputerExecutionRequest:
 
 
 def _delegation() -> SequentialRunDelegation:
-    return new_active_sequential_run_delegation(
-        SequentialRunDelegationScope(
-            {
-                "schema_id": "computer.execute.run_delegation_scope.v1",
-                "schema_version": 1,
-                "delegation_id": _id(11),
-                "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
-                "command_origin": "local.cli",
-                "authority_scope": "app_home:/tmp/brane",
-                "challenge_id": _id(1),
-                "invocation_id": _id(15),
-                "job_id": _id(20),
-                "run_id": _id(21),
-                "execution_profile": "agent.run.sequential.trusted_host.v1",
-                "agent_binding_digest": _DIGEST_1,
-                "computer_binding_digest": _DIGEST_2,
-                "physical_resource_lock_id": _DIGEST_1,
-                "principal_digest": _DIGEST_2,
-                "policy_digest": _DIGEST_1,
-                "limits_digest": _DIGEST_2,
-                "predicate_count": 2,
-                "plan_commitment": _PLAN_COMMITMENT,
-                "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-                "allowance_total": 2,
-                "concurrency": 1,
-                "issued_at": "2026-07-26T12:00:00Z",
-                "approved_at": "2026-07-26T12:00:01Z",
-                "consumed_at": "2026-07-26T12:00:02Z",
-                "expires_at": "2026-07-26T12:10:02Z",
-            }
-        )
-    )
+    return approval_delegation(command_origin="local.cli")
 
 
 if __name__ == "__main__":

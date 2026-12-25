@@ -15,18 +15,13 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegation,
-    SequentialRunDelegationScope,
     SequentialRunDelegationState,
-    new_active_sequential_run_delegation,
     reserve_sequential_run_delegation_operation,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     sequential_run_computer_operation_request_commitment,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
@@ -47,6 +42,16 @@ from branespace.kernel.ports.agents.sequential_computer_operation_approvals impo
     SequentialComputerOperationApprovalCompareAndSetError,
     SequentialComputerOperationApprovalPersistenceError,
 )
+from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
+    _DIGEST_1,
+    _TOKEN,
+    _id,
+    approval_delegation,
+    insert_run_root,
+)
+from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
+    _PLAN_COMMITMENT as _PLAN_COMMITMENT,
+)
 from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,
     _ComputerExecutionSQLiteFixtureMixin,
@@ -54,10 +59,6 @@ from tests.support.computer.persistence.sqlite import (
     _uuid,
 )
 
-_TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
-_DIGEST_1 = "sha256:" + ("1" * 64)
-_DIGEST_2 = "sha256:" + ("2" * 64)
 _APPROVAL_COLUMNS = {
     "schema_id",
     "schema_version",
@@ -91,10 +92,6 @@ _APPROVAL_COLUMNS = {
 }
 
 
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
 class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
@@ -102,29 +99,7 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
         initialize_database(self.app_home)
         self._open_database()
         self.active = _delegation()
-        job_payload = {
-            "schema_id": "agent.run.sequential.job_metadata.v1",
-            "invocation_id": self.active.scope.invocation_id,
-            "delegation_id": self.active.delegation_id,
-            "delegation_scope_digest": self.active.delegation_scope_digest,
-            "plan_commitment": _PLAN_COMMITMENT,
-        }
-        with self.transactions.transaction() as scope:
-            self.connection.execute(
-                """
-                INSERT INTO jobs (id, job_type, state, payload_json)
-                VALUES (?, 'agent.run.v1', 'running', ?)
-                """,
-                (
-                    self.active.scope.job_id,
-                    encode_canonical_json(job_payload),
-                ),
-            )
-            self.connection.execute(
-                "INSERT INTO runs (id, job_id, state) VALUES (?, ?, 'running')",
-                (self.active.scope.run_id, self.active.scope.job_id),
-            )
-            self.delegations.create(scope=scope, delegation=self.active)
+        insert_run_root(self.connection, self.transactions, self.delegations, self.active)
 
     def tearDown(self) -> None:
         self.connection.close()
@@ -532,13 +507,6 @@ class SequentialComputerOperationApprovalCanonicalQuarantineTests(
         self.connection.execute("PRAGMA foreign_keys = ON")
 
         active = _delegation(physical_resource_lock_id=direct.physical_resource_lock_id)
-        job_payload = {
-            "schema_id": "agent.run.sequential.job_metadata.v1",
-            "invocation_id": active.scope.invocation_id,
-            "delegation_id": active.delegation_id,
-            "delegation_scope_digest": active.delegation_scope_digest,
-            "plan_commitment": _PLAN_COMMITMENT,
-        }
         delegations = SQLiteSequentialRunDelegationStore(
             self.connection,
             transactions=self.transactions,
@@ -547,19 +515,7 @@ class SequentialComputerOperationApprovalCanonicalQuarantineTests(
             self.connection,
             transactions=self.transactions,
         )
-        with self.transactions.transaction() as scope:
-            self.connection.execute(
-                """
-                INSERT INTO jobs (id, job_type, state, payload_json)
-                VALUES (?, 'agent.run.v1', 'running', ?)
-                """,
-                (active.scope.job_id, encode_canonical_json(job_payload)),
-            )
-            self.connection.execute(
-                "INSERT INTO runs (id, job_id, state) VALUES (?, ?, 'running')",
-                (active.scope.run_id, active.scope.job_id),
-            )
-            delegations.create(scope=scope, delegation=active)
+        insert_run_root(self.connection, self.transactions, delegations, active)
 
         _, prepared = _prepared(active, ordinal=1)
         with (
@@ -584,37 +540,8 @@ class SequentialComputerOperationApprovalCanonicalQuarantineTests(
 
 
 def _delegation(*, physical_resource_lock_id: str = _DIGEST_1) -> SequentialRunDelegation:
-    return new_active_sequential_run_delegation(
-        SequentialRunDelegationScope(
-            {
-                "schema_id": "computer.execute.run_delegation_scope.v1",
-                "schema_version": 1,
-                "delegation_id": _id(11),
-                "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
-                "command_origin": "local.cli",
-                "authority_scope": "app_home:/tmp/brane",
-                "challenge_id": _id(1),
-                "invocation_id": _id(15),
-                "job_id": _id(20),
-                "run_id": _id(21),
-                "execution_profile": "agent.run.sequential.trusted_host.v1",
-                "agent_binding_digest": _DIGEST_1,
-                "computer_binding_digest": _DIGEST_2,
-                "physical_resource_lock_id": physical_resource_lock_id,
-                "principal_digest": _DIGEST_2,
-                "policy_digest": _DIGEST_1,
-                "limits_digest": _DIGEST_2,
-                "predicate_count": 2,
-                "plan_commitment": _PLAN_COMMITMENT,
-                "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-                "allowance_total": 2,
-                "concurrency": 1,
-                "issued_at": "2026-07-26T12:00:00Z",
-                "approved_at": "2026-07-26T12:00:01Z",
-                "consumed_at": "2026-07-26T12:00:02Z",
-                "expires_at": "2026-07-26T12:10:02Z",
-            }
-        )
+    return approval_delegation(
+        command_origin="local.cli", physical_resource_lock_id=physical_resource_lock_id
     )
 
 

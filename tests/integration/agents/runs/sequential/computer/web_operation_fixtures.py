@@ -22,8 +22,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunDelegation,
-    SequentialRunDelegationScope,
-    new_active_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
@@ -51,31 +49,17 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
 )
+from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
+    _DIGEST_1,
+    _SCOPE,
+    _TOKEN,
+    _id,
+    approval_delegation,
+)
 from tests.support.computer.service.fixtures import _resource_values
 
-_TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-
-
 _HANDOFF = base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
-
-
-_PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
-
-
-_DIGEST_1 = "sha256:" + ("1" * 64)
-
-
-_DIGEST_2 = "sha256:" + ("2" * 64)
-
-
 _ORIGIN = "http://127.0.0.1:8766"
-
-
-_SCOPE = "app_home:/tmp/brane"
-
-
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
 
 
 class _MutableUtc:
@@ -327,35 +311,4 @@ def _identity(
 
 
 def _delegation() -> SequentialRunDelegation:
-    return new_active_sequential_run_delegation(
-        SequentialRunDelegationScope(
-            {
-                "schema_id": "computer.execute.run_delegation_scope.v1",
-                "schema_version": 1,
-                "delegation_id": _id(11),
-                "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
-                "command_origin": "local.http",
-                "authority_scope": _SCOPE,
-                "challenge_id": _id(1),
-                "invocation_id": _id(15),
-                "job_id": _id(20),
-                "run_id": _id(21),
-                "execution_profile": "agent.run.sequential.trusted_host.v1",
-                "agent_binding_digest": _DIGEST_1,
-                "computer_binding_digest": _DIGEST_2,
-                "physical_resource_lock_id": _DIGEST_1,
-                "principal_digest": _DIGEST_2,
-                "policy_digest": _DIGEST_1,
-                "limits_digest": _DIGEST_2,
-                "predicate_count": 2,
-                "plan_commitment": _PLAN_COMMITMENT,
-                "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-                "allowance_total": 2,
-                "concurrency": 1,
-                "issued_at": "2026-07-26T12:00:00Z",
-                "approved_at": "2026-07-26T12:00:01Z",
-                "consumed_at": "2026-07-26T12:00:02Z",
-                "expires_at": "2026-07-26T12:10:02Z",
-            }
-        )
-    )
+    return approval_delegation(command_origin="local.http")
