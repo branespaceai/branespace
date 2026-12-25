@@ -29,6 +29,7 @@ from branespace.app.services.governance.connections.lifecycle import queries as 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 from tests.integration.connections.test_runtime_connection_context import (
     RecordingReadableVault,
@@ -282,16 +283,26 @@ class ConnectionSourceObservationTests(unittest.TestCase):
         with patch.object(contracts, "currently_activated_plugin_manifests", capture):
             expected = self.resolved_type()
         activated = captured[0]
-        self.assertEqual(
-            contracts._resolve_connection_type_from_activated(activated, OPENAI_CONNECTION_TYPE_ID),
-            expected,
+        resolve = contracts._resolve_connection_type_from_activated
+        self.assertEqual(resolve(activated, OPENAI_CONNECTION_TYPE_ID), expected)
+
+        (owner,) = activated
+        manifest = replace(owner.manifest, id="fixture.other")
+        other = replace(
+            owner,
+            plugin_id=manifest.id,
+            manifest=manifest,
+            manifest_digest=manifest_contract_digest(manifest),
         )
-        for rows in ((), activated + activated):
+        self.assertEqual(
+            resolve((other,), OPENAI_CONNECTION_TYPE_ID), replace(expected, plugin_id=manifest.id)
+        )
+        for rows in ((), activated + activated, (owner, other), (other, owner)):
             with (
-                self.subTest(records=len(rows)),
+                self.subTest(owners=[row.plugin_id for row in rows]),
                 self.assertRaises(contracts.ConnectionContractResolutionError),
             ):
-                contracts._resolve_connection_type_from_activated(rows, OPENAI_CONNECTION_TYPE_ID)
+                resolve(rows, OPENAI_CONNECTION_TYPE_ID)
 
 
 class MountedConnectionReadinessTests(unittest.TestCase):

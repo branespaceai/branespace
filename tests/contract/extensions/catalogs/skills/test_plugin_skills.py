@@ -12,6 +12,7 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_payload
 from tests.contract.extensions.catalogs.manifests.test_plugin_manifests import valid_manifest_data
+from tests.support.extensions.plugin_activation import valid_connection_type
 
 
 class PluginSkillsTests(unittest.TestCase):
@@ -40,6 +41,22 @@ class PluginSkillsTests(unittest.TestCase):
         manifest["capabilities"]["provides"] = [{"name": "review.perform", "risk_class": "low"}]
         with self.assertRaises(PluginManifestValidationError):
             PluginManifest.from_mapping(manifest)
+
+    def test_discovery_of_a_skill_and_connection_does_not_authorize_activation(self):
+        content = new_skill_document(name="review", description="Review", instructions="Review it.")
+        data, _ = wrap_skill_files({"SKILL.md": content}, plugin_id="local.review")
+        data["connection_types"] = [valid_connection_type()]
+
+        source = PluginManifest.from_source_mapping(data)
+        self.assertEqual(source.skills[0].name, "review")
+        self.assertIn("api_key", source.connection_types[0].secret_requirements)
+        with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints must not be empty"):
+            PluginManifest.from_mapping(data)
+
+        data["entrypoints"] = {"python": "fixture:register"}
+        plugin = PluginManifest.from_mapping(data)
+        self.assertEqual(plugin.skills, source.skills)
+        self.assertEqual(plugin.connection_types, source.connection_types)
 
     def test_invalid_resource_paths_names_and_yaml_are_rejected(self):
         good = new_skill_document(name="review", description="Review", instructions="Review it.")
