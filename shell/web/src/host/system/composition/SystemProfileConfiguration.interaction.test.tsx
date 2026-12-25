@@ -3,6 +3,7 @@ import {
   describe,
   expect,
   test,
+  type Mock,
   vi,
 } from "vitest";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
@@ -32,8 +33,31 @@ import {
 describe("SystemSurface Core projection boundary", () => {
   setupSystemSurfaceFixtures();
 
-  test("creates an Agentic profile and preserves a failed post-create refresh", async () => {
+  async function openNewProfile(commands: {
+    listCompositionPresets: Mock<OnboardingOperations["listCompositionPresets"]>;
+    createCompositionPreset: OnboardingOperations["createCompositionPreset"];
+    setDefaultCompositionPreset?: OnboardingOperations["setDefaultCompositionPreset"];
+  }) {
     const onRunProfilesChanged = vi.fn();
+    const operations = onboardingOperations({
+      ...commands,
+      listEmbeddingTargetPresets: vi
+        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
+        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    });
+    const { host } = renderSystem(undefined, undefined, operations, undefined, undefined, onRunProfilesChanged);
+    clickButton(host, "Profiles");
+    await waitFor(() => commands.listCompositionPresets.mock.calls.length === 1);
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    clickButton(host, "Create profile");
+    await waitForRunProviderSelection(host);
+    const modelInput = await waitForElement<HTMLInputElement>(host, 'input[aria-label="Inference model ID"]');
+    setInputValue(modelInput, "gpt-5.5");
+    const nameInput = await waitForElement<HTMLInputElement>(host, 'input[aria-label="Profile name"]');
+    return { host, nameInput, onRunProfilesChanged };
+  }
+
+  test("creates an Agentic profile and preserves a failed post-create refresh", async () => {
     const refreshMessage =
       "Change saved, but profiles could not be refreshed. Refresh profiles to inspect the saved state.";
     const listCompositionPresets = vi
@@ -46,37 +70,11 @@ describe("SystemSurface Core projection boundary", () => {
     const setDefaultCompositionPreset = vi
       .fn<OnboardingOperations["setDefaultCompositionPreset"]>()
       .mockResolvedValue(undefined);
-    const operations = onboardingOperations({
+    const { host, nameInput, onRunProfilesChanged } = await openNewProfile({
       listCompositionPresets,
       createCompositionPreset,
       setDefaultCompositionPreset,
-      listEmbeddingTargetPresets: vi
-        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
-        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
     });
-    const { host } = renderSystem(
-      undefined,
-      undefined,
-      operations,
-      undefined,
-      undefined,
-      onRunProfilesChanged,
-    );
-
-    clickButton(host, "Profiles");
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
-    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
-    clickButton(host, "Create profile");
-    await waitForRunProviderSelection(host);
-    const modelInput = await waitForElement<HTMLInputElement>(
-      host,
-      'input[aria-label="Inference model ID"]',
-    );
-    setInputValue(modelInput, "gpt-5.5");
-    const nameInput = await waitForElement<HTMLInputElement>(
-      host,
-      'input[aria-label="Profile name"]',
-    );
     const familyPicker = await waitForElement<HTMLFieldSetElement>(
       host,
       ".profile-type-cards",
@@ -123,7 +121,6 @@ describe("SystemSurface Core projection boundary", () => {
   });
 
   test("keeps a run-profile validation failure inside its open editor dialog", async () => {
-    const onRunProfilesChanged = vi.fn();
     const validationMessage = "That profile name is already in use.";
     const listCompositionPresets = vi
       .fn<OnboardingOperations["listCompositionPresets"]>()
@@ -133,41 +130,11 @@ describe("SystemSurface Core projection boundary", () => {
       .mockRejectedValueOnce(
         new ApiClientError(validationMessage, "http", 422),
       );
-    const operations = onboardingOperations({
+    const { host, nameInput, onRunProfilesChanged } = await openNewProfile({
       listCompositionPresets,
       createCompositionPreset,
-      listEmbeddingTargetPresets: vi
-        .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
-        .mockResolvedValue({ defaultPresetId: null, presets: [] }),
     });
-    const { host } = renderSystem(
-      undefined,
-      undefined,
-      operations,
-      undefined,
-      undefined,
-      onRunProfilesChanged,
-    );
-
-    clickButton(host, "Profiles");
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
-    await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
-    clickButton(host, "Create profile");
-    await waitForRunProviderSelection(host);
-    setInputValue(
-      await waitForElement<HTMLInputElement>(
-        host,
-        'input[aria-label="Inference model ID"]',
-      ),
-      "gpt-5.5",
-    );
-    setInputValue(
-      await waitForElement<HTMLInputElement>(
-        host,
-        'input[aria-label="Profile name"]',
-      ),
-      "Duplicate profile",
-    );
+    setInputValue(nameInput, "Duplicate profile");
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
     finishProfileWizard(editor).click();
 
@@ -198,7 +165,6 @@ describe("SystemSurface Core projection boundary", () => {
   ] as const)(
     "invalidates a confirmed Agentic creation after its %s default-write failure",
     async (_outcome, status, failureMessage) => {
-      const onRunProfilesChanged = vi.fn();
       const created = compositionPreset();
       const reconciliationPending = deferred<
         Awaited<ReturnType<OnboardingOperations["listCompositionPresets"]>>
@@ -215,37 +181,11 @@ describe("SystemSurface Core projection boundary", () => {
         .mockRejectedValueOnce(
           new ApiClientError(failureMessage, "http", status),
         );
-      const operations = onboardingOperations({
+      const { host, nameInput, onRunProfilesChanged } = await openNewProfile({
         listCompositionPresets,
         createCompositionPreset,
         setDefaultCompositionPreset,
-        listEmbeddingTargetPresets: vi
-          .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
-          .mockResolvedValue({ defaultPresetId: null, presets: [] }),
       });
-      const { host } = renderSystem(
-        undefined,
-        undefined,
-        operations,
-        undefined,
-        undefined,
-        onRunProfilesChanged,
-      );
-
-      clickButton(host, "Profiles");
-      await waitFor(() => listCompositionPresets.mock.calls.length === 1);
-      await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
-      clickButton(host, "Create profile");
-      await waitForRunProviderSelection(host);
-      const modelInput = await waitForElement<HTMLInputElement>(
-        host,
-        'input[aria-label="Inference model ID"]',
-      );
-      setInputValue(modelInput, "gpt-5.5");
-      const nameInput = await waitForElement<HTMLInputElement>(
-        host,
-        'input[aria-label="Profile name"]',
-      );
       setInputValue(nameInput, "OpenAI research");
       const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
       finishProfileWizard(editor).click();
