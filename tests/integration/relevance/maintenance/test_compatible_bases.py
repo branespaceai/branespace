@@ -225,7 +225,8 @@ class SQLiteCompatibleProjectionBaseTests(unittest.TestCase):
                 self.subTest(field=field),
                 self.assertRaises(RelevanceHostProjectionValidationError),
             ):
-                self._create(metadata(2, base=replace(base, **{field: digest("f")})), target=1)
+                forged = digest("e" if getattr(base, field) == digest("f") else "f")
+                self._create(metadata(2, base=replace(base, **{field: forged})), target=1)
         with self.assertRaises(RelevanceHostProjectionValidationError):
             self._create(metadata(2, base=base), target=0)
         self.assertEqual(self.store.get(old.job_id), old)
