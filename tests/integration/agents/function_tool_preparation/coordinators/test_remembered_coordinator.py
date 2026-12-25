@@ -48,6 +48,15 @@ def two_requests(responses):
     responses.insert(1, second)
 
 
+def remembered_operations(events):
+    return [
+        event.payload["record"]
+        for event in events
+        if event.event_type == "kernel.agent_tool.operation_approval.transitioned"
+        and event.payload["record"]["schema_id"] == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+    ]
+
+
 class RememberedCliCoordinatorTests(unittest.TestCase):
     setUp = fixture.FunctionToolCoordinatorTests.setUp
     execute = fixture.FunctionToolCoordinatorTests.execute
@@ -142,12 +151,7 @@ class RememberedCliCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(consent), 1)
         self.assertEqual(consent[0]["scope"], "conversation")
         self.assertIsNotNone(consent[0]["conversation_id"])
-        derived = [
-            event.payload["record"]
-            for event in events
-            if event.event_type == "kernel.agent_tool.operation_approval.transitioned"
-            and event.payload["record"]["schema_id"] == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
-        ]
+        derived = remembered_operations(events)
         self.assertEqual([item["state"] for item in derived], ["approved", "consumed"])
         self.assertEqual(derived[0]["remembered_approval_id"], consent[0]["consent_id"])
         self.assertIsNone(derived[0]["presenter_decision_proof_digest"])
@@ -157,17 +161,26 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
     setUp = fixture.FunctionToolWebCoordinatorTests.setUp
     execute = fixture.FunctionToolWebCoordinatorTests.execute
 
+    def _consents(self):
+        return [
+            event.payload["record"]
+            for event in self.h.events.list_events()
+            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
+        ]
+
+    def _second_tool_proposal(self):
+        bindings = self.f.prepared.profile.record.document.function_tool_bindings.bindings
+        other = deepcopy(self.responses[0])
+        other["proposal"]["tool_alias"] = bindings[1].definition.payload["tool_alias"]
+        return bindings, other
+
     def test_profile_choice_is_authenticated_and_allows_second_request(self):
         two_requests(self.responses)
         result, seen, receipt = self.execute(remember_scope="profile")
         self.assertEqual(result.state.value, "completed")
         self.assertEqual(receipt.state, "approved")
         self.assertEqual(len(seen), 2)
-        consent = [
-            event.payload["record"]
-            for event in self.h.events.list_events()
-            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
-        ]
+        consent = self._consents()
         self.assertEqual(len(consent), 1)
         self.assertEqual(consent[0]["scope"], "profile")
         self.assertIsNone(consent[0]["conversation_id"])
@@ -180,11 +193,7 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(receipt.state, "approved")
         self.assertEqual(len(seen), 2)
-        (consent,) = [
-            event.payload["record"]
-            for event in self.h.events.list_events()
-            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
-        ]
+        (consent,) = self._consents()
         self.assertEqual(consent["scope"], "request")
         self.assertEqual(consent["conversation_id"], self.turn.conversation_id)
         self.assertEqual(consent["source_approval"]["run_id"], self.turn.run_id)
@@ -195,44 +204,32 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(standing["approvals"], [])
 
     def test_connection_choice_uses_one_signed_review_for_both_selected_tools(self):
-        bindings = self.f.prepared.profile.record.document.function_tool_bindings.bindings
-        other = deepcopy(self.responses[0])
-        other["proposal"]["tool_alias"] = bindings[1].definition.payload["tool_alias"]
+        bindings, other = self._second_tool_proposal()
         self.responses.insert(1, other)
         result, seen, receipt = self.execute(remember_scope="request_connection")
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(receipt.state, "approved")
         self.assertEqual(len(seen), 2)
-        (consent,) = [
-            e.payload["record"]
-            for e in self.h.events.list_events()
-            if e.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
-        ]
+        (consent,) = self._consents()
         self.assertEqual(set(consent["members"]), {item.digest for item in bindings})
         self.assertEqual(consent["scope"], "request")
 
     def test_second_tool_on_same_mcp_connection_gets_its_own_review(self):
-        bindings = self.f.prepared.profile.record.document.function_tool_bindings.bindings
-        other = deepcopy(self.responses[0])
-        other["proposal"]["tool_alias"] = bindings[1].definition.payload["tool_alias"]
+        bindings, other = self._second_tool_proposal()
         self.responses.insert(1, other)
         result, seen, _ = self.execute(
             remember_scope="request", additional_decisions=(("approve", "request"),)
         )
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(len(seen), 2)
-        consents = [
-            event.payload["record"]
-            for event in self.h.events.list_events()
-            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
-        ]
+        consents = self._consents()
         self.assertEqual(
             {c["tool_name"] for c in consents}, {b.payload["remote_tool_id"] for b in bindings}
         )
         self.assertEqual(len({c["source_id"] for c in consents}), 1)
         self.assertEqual([c["scope"] for c in consents], ["request", "request"])
 
-    def test_followup_in_same_conversation_prompts_again_and_can_be_denied(self):
+    def _prepare_followup(self, remember_scope):
         from branespace.app.services.agents.runs.function_tools.preparation.owner import (
             prepare_function_tool_web_initial_run,
         )
@@ -244,9 +241,9 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         )
 
         responses = deepcopy(self.responses)
-        first, _, _ = self.execute(remember_scope="request")
+        first, _, receipt = self.execute(remember_scope=remember_scope)
         self.assertEqual(first.state.value, "completed")
-        conversation = self.turn.conversation_id
+        self.assertEqual(receipt.state, "approved")
         roles, _ = self.f.f.web_roles()
         self.f.session = self.f.f.web_session
         _, turn = self.f.f.submit_web(roles, idempotency_key=str(uuid4()))
@@ -262,11 +259,44 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         self.initialized = self.f.owner.decide_web_and_consume(**self.f.inputs())
         self.addCleanup(self.initialized.custody.close)
         self.turn = self.initialized.custody._turn
-        self.assertEqual(self.turn.conversation_id, conversation)
+        self.assertEqual(self.turn.conversation_id, first.conversation_id)
+        self.assertNotEqual(self.turn.run_id, first.run_id)
         self.responses = responses
+
+    def test_followup_in_same_conversation_prompts_again_and_can_be_denied(self):
+        self._prepare_followup("request")
         _, calls, receipt = self.execute(decision="deny")
         self.assertEqual(receipt.state, "denied")
         self.assertEqual(calls, [])
+
+    def test_conversation_choice_covers_only_the_same_tool_in_a_new_run(self):
+        self._prepare_followup("conversation")
+        self.responses[0]["proposal"]["arguments_json"] = '{"message":"follow-up"}'
+        bindings, other = self._second_tool_proposal()
+
+        def after_first_call(body, _):
+            # A spurious first review must fail the test without waiting for a second decision.
+            if body["params"]["name"] == bindings[0].payload["remote_tool_id"]:
+                self.responses.insert(0, other)
+            return reply(body, {"content": [{"type": "text", "text": "first result"}]})
+
+        result, calls, receipt = self.execute(decision="deny", behavior=after_first_call)
+        self.assertEqual(result.state.value, "completed", result.reason_code)
+        self.assertEqual(receipt.state, "denied")
+        self.assertEqual(len(calls), 1)
+        _, _, body = calls[0]
+        self.assertEqual(body["params"]["name"], bindings[0].payload["remote_tool_id"])
+        self.assertEqual(body["params"]["arguments"], {"message": "follow-up"})
+        (consent,) = self._consents()
+        self.assertEqual(consent["scope"], "conversation")
+        self.assertEqual(consent["conversation_id"], self.turn.conversation_id)
+        self.assertIsNotNone(consent["source_approval"]["presenter_decision_proof_digest"])
+        derived = remembered_operations(self.h.events.list_events())
+        self.assertEqual([item["state"] for item in derived], ["approved", "consumed"])
+        for item in derived:
+            self.assertEqual(item["run_id"], self.turn.run_id)
+            self.assertEqual(item["remembered_approval_id"], consent["consent_id"])
+            self.assertIsNone(item["presenter_decision_proof_digest"])
 
     def _revoke_through_http(self, record):
         from dataclasses import replace
