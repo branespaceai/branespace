@@ -12,6 +12,7 @@ import {
   useOnboardingWizardTestSetup,
   activeDisposers,
   agenticHost,
+  appliedOnboardingSnapshot,
   buttonByLabel,
   deferred,
   onboardingOperations,
@@ -72,11 +73,10 @@ describe("OnboardingWizard permission review", () => {
       if (options.grantFails) throw new Error("response lost");
       return authority("grant", "active", selection.modelId, selection.executionProfile);
     });
+    const inspectOnboarding = vi.fn().mockResolvedValue(appliedOnboardingSnapshot());
+    if (!options.savedSetup) inspectOnboarding.mockResolvedValueOnce(onboardingSnapshot());
     const operations = onboardingOperations({
-      inspectOnboarding: vi.fn().mockResolvedValue(options.savedSetup ? {
-        ...onboardingSnapshot(), state: "configured", readinessState: "ready",
-        hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
-      } : onboardingSnapshot()),
+      inspectOnboarding,
       applyOnboarding: vi.fn().mockResolvedValue({ state: "configured", completedSteps: [], inferencePresetId: "preset", embeddingPresetId: "embedding", restartRequired: false }),
     });
     const changed = vi.fn();

@@ -1,13 +1,32 @@
 import { basicProfileAuthoritySelection, completeBasicAuthority } from "../../../modules/agentic/profiles/basicAuthority";
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
 import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../../contracts/agents/agentic";
-import type { OnboardingDefaultSelection, OnboardingProviderStatus } from "../../../contracts/onboarding/onboarding";
+import type { OnboardingApplyResult, OnboardingDefaultSelection, OnboardingProviderStatus, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
+import type { ProviderSelection } from "../providers/providerSelection";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import { onboardingFailureMessage } from "../../../bridge/onboarding/onboardingProjections";
 import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../modules/agentic/profiles/catalog";
 import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../../modules/agentic/profiles/presentation";
 import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
+
+export type PendingDefaults = "defaults" | "review" | OnboardingApplyResult;
+
+/** A read can confirm the current defaults, but cannot prove a connection or extra profile was saved. */
+export function savedDefaultsMatch(
+  saved: OnboardingSnapshot, pending: PendingDefaults, inference: ProviderSelection, embedding: ProviderSelection,
+): boolean {
+  if (pending === "review" || saved.state !== "configured" || saved.readinessState !== "ready" ||
+      saved.restartRequired || saved.readinessBlockers.length || !saved.hasDefaultPreset || !saved.hasDefaultEmbeddingPreset) return false;
+  if (pending !== "defaults" && (saved.defaultInference?.presetId !== pending.inferencePresetId ||
+      saved.defaultEmbedding?.presetId !== pending.embeddingPresetId)) return false;
+  function matches(role: ProviderSelection, current: OnboardingDefaultSelection | null) {
+    const key = role.defaultKey(), provider = role.provider(key);
+    return provider?.runtimeLoaded === true && provider.defaultConnectionAvailable && !role.unresolvedSaved() &&
+      current?.providerKey === key && current.modelId === role.draft(key).modelId.trim();
+  }
+  return matches(inference, saved.defaultInference) && matches(embedding, saved.defaultEmbedding);
+}
 
 export function discoveryRoleForStep(
   step: OnboardingStepIndex,

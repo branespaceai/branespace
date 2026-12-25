@@ -43,8 +43,8 @@ export interface OnboardingWizardViewModel {
   readonly chatOnly: Accessor<boolean>;
   readonly chooseChatOnly: () => void;
   readonly chooseStandard: () => void;
-  readonly unconfirmedChat: Accessor<boolean>;
-  readonly checkChatSetup: () => Promise<void>;
+  readonly checkLabel: Accessor<string | undefined>;
+  readonly checkSavedSetup: () => Promise<void>;
   readonly operationsAvailable: Accessor<boolean>;
   readonly runtimeSetup?: RuntimeSetupOperations;
   readonly prepareOllamaSetup: (signal: AbortSignal) => Promise<boolean>;
@@ -169,7 +169,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 />
               )}
             </Show>
-            <Show when={!model.operationsAvailable()}>
+            <Show when={!model.operationsAvailable() && !model.checkLabel()}>
               <UiAlert severity="error" class="onboarding__notice">
                 Trusted command authority is required to run onboarding.
               </UiAlert>
@@ -472,7 +472,7 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
         <Button variant="secondary"
           class="shell-button"
           type="button"
-          disabled={model.busy() || model.activeStep() === 0 || model.unconfirmedChat()}
+          disabled={model.busy() || model.activeStep() === 0 || !!model.checkLabel()}
           onClick={model.goBack}
         >
           Back
@@ -495,10 +495,10 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
           <UiAsyncButton variant="primary"
             class="system-action shell-button shell-button--primary"
             type="button"
-            disabled={model.busy() || (!model.unconfirmedChat() && model.stepIssue(3) !== undefined)}
-            onClick={() => model.unconfirmedChat() ? model.checkChatSetup() : model.finish()}
+            disabled={model.busy() || !model.operationsAvailable() || (!model.checkLabel() && model.stepIssue(3) !== undefined)}
+            onClick={() => model.checkLabel() ? model.checkSavedSetup() : model.finish()}
           >
-            {model.unconfirmedChat() ? "Check saved chat profile" : "Save and review permissions"}
+            {model.checkLabel() ?? "Save and review permissions"}
           </UiAsyncButton>
         </Show>
       </div>

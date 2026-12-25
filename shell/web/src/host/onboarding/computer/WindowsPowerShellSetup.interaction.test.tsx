@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { createOnboardingOperations } from "../../../bridge/onboarding/onboardingClient";
 import type { TrustedRouteClient } from "../../../bridge/transport/trustedRouteClient";
 import { OnboardingWizard } from "../wizard/OnboardingWizard";
-import { activeDisposers, buttonByLabel, onboardingOperations, onboardingSnapshot, registryOperations,
+import { activeDisposers, appliedOnboardingSnapshot, buttonByLabel, onboardingOperations, onboardingSnapshot, registryOperations,
   useOnboardingWizardTestSetup, waitFor } from "../wizard/onboarding.test.fixture";
 import { WindowsPowerShellSetup } from "./WindowsPowerShellSetup";
 
@@ -101,10 +101,8 @@ describe("reviewed Windows PowerShell setup", () => {
   test.each([false, true])("fresh Standard setup waits for Apply and offers the optional shell (filtered=%s)", async filtered => {
     const f = fixture(), snapshot = onboardingSnapshot();
     let mounted = false;
-    const inspect = vi.fn(async () => ({ ...snapshot, state: mounted ? "configured" as const : "needs_setup" as const,
-      readinessState: mounted ? "ready" as const : "indeterminate" as const,
+    const inspect = vi.fn(async () => ({ ...(mounted ? appliedOnboardingSnapshot(snapshot) : snapshot),
       chatOnlyState: filtered ? "available" as const : "unavailable" as const, windowsSetupChoice: filtered,
-      hasDefaultPreset: mounted, hasDefaultEmbeddingPreset: mounted,
       foundations: [...snapshot.foundations, { ...snapshot.foundations[0], required: true, activated: mounted,
         runtimeLoaded: mounted, pluginId: "ai.branespace.provider.computer.local_windows" }] }));
     const apply = vi.fn(async () => { mounted = true; return { state: "configured" as const, completedSteps: [],

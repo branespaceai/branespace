@@ -11,6 +11,7 @@ import {
   useOnboardingWizardTestSetup,
   activeDisposers,
   agenticHost,
+  appliedOnboardingSnapshot,
   advanceWizard,
   buttonByLabel,
   deferred,
@@ -25,6 +26,7 @@ import {
   waitFor,
 } from "./onboarding.test.fixture";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import type {
   OnboardingApplyResult,
@@ -247,7 +249,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(finishButton.disabled).toBe(true);
     expect(finishButton.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
     expect(document.body.querySelector(".onboarding__activity")).toBeNull();
-    reinspection.resolve(onboardingSnapshot());
+    reinspection.resolve(appliedOnboardingSnapshot(onboardingSnapshot(), applyResult.inferencePresetId, applyResult.embeddingPresetId));
     await waitFor(() => document.querySelector("#onboarding-step-permissions")?.textContent === "Review permissions");
     expect(document.body.querySelector(".onboarding__activity")).toBeNull();
     await waitFor(() => onConfigured.mock.calls.length === 1);
@@ -416,6 +418,109 @@ describe("OnboardingWizard mixed-provider composition", () => {
       },
     };
   }
+
+  test.each(["changed model", "replaced preset", "repair", "restart", "missing embedding"] as const)(
+    "keeps permissions closed when the first read after a successful save shows %s", async state => {
+      const saved = savedSnapshot();
+      const missing = state === "missing embedding";
+      const inspectOnboarding = vi.fn<OnboardingOperations["inspectOnboarding"]>()
+        .mockResolvedValueOnce(onboardingSnapshot())
+        .mockResolvedValueOnce({
+          ...saved, state: missing ? "needs_setup" : "configured",
+          defaultInference: { ...saved.defaultInference!, modelId: state === "changed model" ? "gpt-5.5" : "gpt-5.6" },
+          defaultEmbedding: missing ? null : saved.defaultEmbedding, hasDefaultEmbeddingPreset: !missing,
+          readinessState: missing ? "indeterminate" : state === "repair" ? "repair_required" : "ready",
+          restartRequired: state === "restart",
+        });
+      const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>().mockResolvedValue({
+        state: "configured", completedSteps: [], restartRequired: false,
+        inferencePresetId: saved.defaultInference!.presetId,
+        embeddingPresetId: state === "replaced preset" ? "embed_preset_00000000000000000000000000000002" : saved.defaultEmbedding!.presetId,
+      });
+      const page = mountWizard({ operations: onboardingOperations({ inspectOnboarding, applyOnboarding }) });
+      await waitFor(() => page.textContent?.includes("Embedding provider"));
+      advanceWizard(page);
+      buttonByLabel(page, "Save and review permissions").click();
+      await waitFor(() => inspectOnboarding.mock.calls.length === 2 && !buttonByLabel(page, "Close").disabled);
+      expect(document.querySelector("#onboarding-step-permissions")).toBeNull();
+      expect(page.textContent).toContain(state === "repair" ? "Setup needs attention" : "could not confirm all your changes");
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+    },
+  );
+
+  test.each([
+    "ready", "changed", "wrong plugin", "missing preset", "restart", "partial", "not applied", "unknown",
+    "offline", "replaced", "swapped", "unauthorized", "connection", "read lost", "preset replaced", "stale read",
+  ] as const)(
+    "checks saved setup after an interrupted or rejected Ollama save (%s)", async state => {
+      const base = onboardingSnapshot();
+      const ollama = base.providers.find(item => item.providerKey === "ollama")!;
+      const initial = { ...base, suggestedInferenceProviderKey: "ollama", providers: [{
+        ...ollama, defaultConnectionAvailable: state !== "connection",
+        suggestedModelIds: ["qwen3:0.6b"], suggestedEmbeddingModelIds: ["nomic-embed-text:v1.5"],
+      }] };
+      const saved = savedSnapshot();
+      const acknowledged = state === "read lost" || state === "preset replaced" || state === "stale read";
+      const [session, reconnect] = createSignal<OnboardingOperations>();
+      const read = vi.fn<OnboardingOperations["inspectOnboarding"]>(async () => {
+        if (state === "offline") throw new ApiClientError("Disconnected", "network");
+        if (state === "not applied") return initial;
+        if (state === "replaced") reconnect(undefined);
+        if (state === "swapped") reconnect(onboardingOperations());
+        return {
+          ...initial, state: "configured", readinessState: state === "partial" ? "repair_required" : "ready",
+          hasDefaultPreset: true, hasDefaultEmbeddingPreset: state !== "missing preset", restartRequired: state === "restart",
+          defaultInference: { ...saved.defaultInference!, providerKey: "ollama", providerId: ollama.modelProviderId!,
+            providerPluginId: state === "wrong plugin" ? "example.other" : ollama.pluginId, modelId: "qwen3:0.6b" },
+          defaultEmbedding: { ...saved.defaultEmbedding!, modelId: state === "changed" ? "other" : "nomic-embed-text:v1.5",
+            presetId: state === "preset replaced" ? "embed_preset_00000000000000000000000000000002" : saved.defaultEmbedding!.presetId },
+        };
+      });
+      const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>(async () => {
+        if (acknowledged) return { state: "configured", completedSteps: [], restartRequired: false,
+          inferencePresetId: saved.defaultInference!.presetId, embeddingPresetId: saved.defaultEmbedding!.presetId };
+        if (state === "unknown") throw new ApiClientError("Unknown", "http", 503);
+        reconnect(undefined);
+        if (state === "unauthorized") throw new ApiClientError("Unauthorized", "http", 401);
+        throw state === "ready" ? new ApiClientError("Gateway error", "http", 502) : new ApiClientError("Disconnected", "network");
+      });
+      const inspect = vi.fn<OnboardingOperations["inspectOnboarding"]>().mockResolvedValueOnce(initial)
+        .mockImplementation(async () => {
+          reconnect(undefined);
+          if (state === "stale read") return saved;
+          throw new ApiClientError("Disconnected", "network");
+        });
+      reconnect(onboardingOperations({ inspectOnboarding: inspect, applyOnboarding }));
+      const onConfigured = vi.fn();
+      const page = mountWizard({ get operations() { return session(); }, onConfigured });
+      await waitFor(() => page.textContent?.includes("Embedding provider"));
+      advanceWizard(page);
+      buttonByLabel(page, "Save and review permissions").click();
+      await waitFor(() => page.textContent?.includes("Setup could not continue"));
+      expect(document.querySelector("#onboarding-step-permissions")).toBeNull();
+      const notice = state === "unknown" ? "outcome is unknown" : state === "unauthorized" ? "authority expired" : "connection was interrupted";
+      expect(page.textContent).toContain(acknowledged ? "Setup was saved" : notice);
+      expect(page.textContent).not.toContain("Save and review permissions");
+      expect(buttonByLabel(page, "Check saved setup").disabled).toBe(true);
+      if (state === "unknown") expect(inspect).toHaveBeenCalledTimes(2);
+      reconnect(onboardingOperations({ inspectOnboarding: read, applyOnboarding }));
+      buttonByLabel(page, "Check saved setup").click();
+      await waitFor(() => read.mock.calls.length === 1 && !buttonByLabel(page, "Close").disabled);
+      expect(document.querySelector("#onboarding-step-permissions") !== null).toBe(state === "ready" || (acknowledged && state !== "preset replaced"));
+      if (state === "ready") expect(page.textContent).toContain("Both saved models match");
+      if (state === "unauthorized" || state === "unknown" || state === "not applied") {
+        expect(page.textContent).toContain("could not confirm all your changes");
+        expect(buttonByLabel(page, "Save and review permissions").disabled).toBe(false);
+      }
+      if (state === "offline") expect(buttonByLabel(page, "Check saved setup").disabled).toBe(false);
+      if (state === "replaced") expect(buttonByLabel(page, "Check saved setup").disabled).toBe(true);
+      if (state === "swapped") expect(buttonByLabel(page, "Check saved setup").disabled).toBe(false);
+      if (state === "changed") expect(page.textContent).toContain("nomic-embed-text:v1.5");
+      if (state === "partial") expect(page.textContent).toContain("Setup needs attention");
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+      expect(onConfigured).toHaveBeenCalledTimes(acknowledged ? 1 : 0);
+    },
+  );
 
   test("restores both durable default model selections after a fresh mount", async () => {
     const configured = savedSnapshot();

@@ -25,6 +25,7 @@ import type { ManagedContextOperations } from "../../../contracts/onboarding/man
 import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../../contracts/relevance/relevanceAuthorizations";
 import type { RegistryContinueAction } from "../../system/plugins/registries/registryManagerController";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {
   OnboardingWizardView,
@@ -36,7 +37,7 @@ import {
 
 import { createProviderSelection, type ProviderSelection } from "../providers/providerSelection";
 import { applyProviderSetup, ProviderPreparationNeedsRestart } from "../providers/applyProviderSetup";
-import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, message, messageWithoutSecrets } from "./onboardingHelpers";
+import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, message, messageWithoutSecrets, type PendingDefaults, savedDefaultsMatch } from "./onboardingHelpers";
 import { createOnboardingPermissionReview } from "./onboardingPermissionReview";
 
 interface OnboardingWizardProps {
@@ -56,6 +57,7 @@ interface OnboardingWizardProps {
 const LOADING_ONBOARDING_MESSAGE = "Core onboarding state is still loading.";
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
+  const inspectionOperations = createMemo(() => props.operations);
   const [snapshot, setSnapshot] = createSignal<OnboardingSnapshot>();
   const [inspecting, setInspecting] = createSignal(false);
   const [snapshotFresh, setSnapshotFresh] = createSignal(false);
@@ -78,7 +80,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
   });
   const [setupChoice, setSetupChoice] = createSignal<"standard" | "chat">();
-  const [unconfirmedChat, setUnconfirmedChat] = createSignal(false);
+  const [pendingCheck, setPendingCheck] = createSignal<"chat" | PendingDefaults>();
   const savedChat = () => snapshot()?.chatOnlyState === "profile_configured";
   const chatOnly = () => savedChat()
     ? !(setupChoice() === "standard" && snapshot()?.windowsSetupChoice)
@@ -162,10 +164,16 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     setSnapshot(undefined);
     setInspecting(false);
     setRepairPluginIds([]);
-    setUnconfirmedChat(false);
+    setPendingCheck(undefined);
   }
 
   onMount(() => { if (props.openRequest === undefined) void refresh(); });
+  createEffect(() => {
+    if (pendingCheck() && inspecting() && !inspectionOperations()) {
+      inspectionController?.abort();
+      setError("The connection was interrupted. Check the saved setup after reconnecting.");
+    }
+  });
   onCleanup(() => {
     controller?.abort();
     inspectionController?.abort();
@@ -233,7 +241,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       preserveSelections?: boolean;
     } = {},
   ): Promise<OnboardingSnapshot | undefined> {
-    const operations = props.operations;
+    const operations = inspectionOperations();
     if (operations === undefined) return;
     inspectionController?.abort();
     const current = new AbortController();
@@ -252,6 +260,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     try {
       const next = await operations.inspectOnboarding({ signal: current.signal });
       if (current.signal.aborted || inspectionController !== current) return undefined;
+      if (pendingCheck() && operations !== inspectionOperations()) {
+        setError("The connection changed. Check the saved setup again.");
+        return;
+      }
       batch(() => {
         if (
           !options.preserveExpanded &&
@@ -273,8 +285,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         if (!options.preserveSelections) {
           clearAutomaticDiscoveryKeys();
           hydrateSelections(next);
-          if (unconfirmedChat()) {
-            setUnconfirmedChat(false);
+          if (pendingCheck() === "chat") {
+            setPendingCheck(undefined);
             if (next.chatOnlyState !== "profile_configured") { setSetupChoice(undefined); setActiveStep(0); }
           }
         } else {
@@ -307,7 +319,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           embedding.reset();
           setSnapshot(undefined);
         }
-        setError(message(caught));
+        setError(pendingCheck() ? "Could not read the saved setup. Check again after reconnecting." : message(caught));
       });
       return undefined;
     } finally {
@@ -670,13 +682,30 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     setExpanded(false);
   }
 
-  async function checkChatSetup() {
-    if (busy() || !unconfirmedChat()) return;
+  async function checkSavedDefaults(pending: PendingDefaults) {
+    const saved = await refresh({ preserveExpanded: true, preserveSelections: true });
+    if (pendingCheck() !== pending) return;
+    if (!saved) {
+      if (typeof pending !== "string") setError("Setup was saved. Check the saved setup after reconnecting to review permissions.");
+      return;
+    }
+    setPendingCheck(undefined);
+    if (!chatOnly() && savedDefaultsMatch(saved, pending, inference, embedding)) {
+      setProgress("Both saved models match. Review their current permissions.");
+      setActiveStep(4);
+    } else if (saved.state !== "configured" || saved.readinessState === "ready") {
+      setError("Core could not confirm all your changes. Review the saved providers and defaults before saving again.");
+    }
+  }
+
+  async function checkSavedSetup() {
+    const pending = pendingCheck();
+    if (busy() || !pending || !props.operations) return;
     setBusy(true);
     try {
+      if (pending !== "chat") return await checkSavedDefaults(pending);
       const current = await refresh({ preserveExpanded: true });
       if (!current) return;
-      setUnconfirmedChat(false);
       if (current.chatOnlyState === "profile_configured" && current.defaultInference) {
         setActiveStep(4);
         props.onConfigured?.({ state: "profile_configured", inferencePresetId: current.defaultInference.presetId });
@@ -697,7 +726,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       operations === undefined ||
       current === undefined ||
       provider === undefined ||
-      (!chatOnly() && embeddingProvider === undefined) || unconfirmedChat() ||
+      (!chatOnly() && embeddingProvider === undefined) || pendingCheck() ||
       busy()
     ) {
       return;
@@ -713,6 +742,8 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }));
     const inferenceInputs = roleInputs(inference);
     const embeddingInputs = chatOnly() ? [] : roleInputs(embedding);
+    // Saving confirms even a suggested model. Keep it through a failed readback.
+    if (!chatOnly()) for (const role of [inference, embedding]) role.patch(role.defaultKey(), { modelEdited: true });
     clearSecretDrafts();
     setBusy(true);
     setError(undefined);
@@ -766,8 +797,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           ? "Setup is saved, but the selected providers could not be loaded. Restart Branespace, then review setup before continuing."
           : undefined,
       );
-      await refresh({ preserveExpanded: true });
-      if (!result.restartRequired) setActiveStep(4);
+      if (result.restartRequired) {
+        await refresh({ preserveExpanded: true, preserveSelections: true });
+      } else {
+        setPendingCheck(result);
+        await checkSavedDefaults(result);
+      }
       props.onConfigured?.(result);
     } catch (caught) {
       if (!chatOnly() && caught instanceof OnboardingCommandRejectedError) {
@@ -789,6 +824,17 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         ...[...inferenceInputs, ...embeddingInputs].flatMap((row) => Object.values(row.secretValues)),
       ], "apply");
       setProgress(undefined);
+      if (!chatOnly() && caught instanceof ApiClientError && (caught.status === 502 || caught.kind === "network")) {
+        // The connection or additional profiles cannot be verified from the two defaults.
+        const defaultsOnly = provider.defaultConnectionAvailable && embeddingProvider?.defaultConnectionAvailable &&
+          inferenceInputs.length === 1 && embeddingInputs.length === 1 &&
+          [...inferenceInputs, ...embeddingInputs].every(row => !Object.keys(row.settings).length && !Object.keys(row.secretValues).length);
+        setPendingCheck(defaultsOnly ? "defaults" : "review");
+        setError(defaultsApplied
+          ? "Initial defaults were saved. The connection was interrupted while saving additional profiles. Check the saved setup."
+          : "The connection was interrupted. Check the saved setup before making another change.");
+        return;
+      }
       const observed = await refresh({ preserveExpanded: true, preserveSelections: true });
       setExpanded(true);
       if (chatSubmitted && !(caught instanceof OnboardingCommandRejectedError)) {
@@ -799,11 +845,12 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
           props.onConfigured?.({ state: "profile_configured", inferencePresetId: actual.presetId });
           return;
         }
-        setUnconfirmedChat(true);
+        setPendingCheck("chat");
         setActiveStep(3);
         setError("The chat setup change could not be confirmed. Check the saved profile before continuing.");
         return;
       }
+      if (!observed && !chatOnly()) setPendingCheck("review");
       if (caught instanceof OnboardingCommandRejectedError) setRepairPluginIds(caught.repairPluginIds);
       setError(defaultsApplied
         ? `Initial defaults were saved, but an additional provider profile could not be saved. ${failure} Review the selected providers before trying again.`
@@ -841,7 +888,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   const viewModel = {
-    snapshot, snapshotFresh: () => snapshotFresh() && snapshot() !== undefined, chatOnly, chooseChatOnly, chooseStandard, unconfirmedChat, checkChatSetup,
+    snapshot, snapshotFresh: () => snapshotFresh() && snapshot() !== undefined, chatOnly, chooseChatOnly, chooseStandard,
+    checkLabel: () => pendingCheck() === "chat" ? "Check saved chat profile" : pendingCheck() ? "Check saved setup" : undefined,
+    checkSavedSetup,
     operationsAvailable: () => props.operations !== undefined,
     get runtimeSetup() { return chatOnly() ? undefined : props.operations?.runtimeSetup; },
     prepareOllamaSetup: async (signal: AbortSignal) => {

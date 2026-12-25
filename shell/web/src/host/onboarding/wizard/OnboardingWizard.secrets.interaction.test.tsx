@@ -10,6 +10,7 @@ import { ProviderSetupTable } from "../providers/ProviderSetupTable";
 import { createProviderSelection } from "../providers/providerSelection";
 import {
   agenticHost,
+  appliedOnboardingSnapshot,
   labeledControl,
   onboardingOperations,
   onboardingPlugin,
@@ -191,7 +192,8 @@ describe("OnboardingWizard transient secret custody", () => {
       state: "configured", completedSteps: [], inferencePresetId: "inference", embeddingPresetId: "embedding", restartRequired: false,
     });
     const dispose = render(() => <OnboardingWizard operations={operations({
-      inspectOnboarding: vi.fn(async () => value()), prepareProvider, applyOnboarding,
+      inspectOnboarding: vi.fn(async () => applyOnboarding.mock.calls.length ? appliedOnboardingSnapshot(value(), "inference") : value()),
+      prepareProvider, applyOnboarding,
     })} agenticHost={agenticHost({})} registryOperations={registries()} />, document.body);
     try {
       await openInferenceStep(document.body);

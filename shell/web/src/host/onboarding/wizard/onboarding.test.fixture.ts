@@ -226,6 +226,25 @@ export function onboardingSnapshot(
   };
 }
 
+/** Core's readback after saving the suggested OpenAI and Ollama defaults. */
+export function appliedOnboardingSnapshot(
+  base = onboardingSnapshot(), inferencePresetId = "preset", embeddingPresetId = "embedding",
+): OnboardingSnapshot {
+  const inference = base.providers.find(item => item.providerKey === "openai")!;
+  const embedding = base.providers.find(item => item.providerKey === "ollama")!;
+  return {
+    ...base, state: "configured", readinessState: "ready", hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
+    defaultInference: {
+      presetId: inferencePresetId, providerKey: inference.providerKey, providerId: inference.modelProviderId!,
+      providerPluginId: inference.pluginId, modelId: inference.suggestedModelIds[0]!,
+    },
+    defaultEmbedding: {
+      presetId: embeddingPresetId, providerKey: embedding.providerKey, providerId: embedding.embeddingProviderId!,
+      providerPluginId: embedding.pluginId, modelId: embedding.suggestedEmbeddingModelIds[0]!,
+    },
+  };
+}
+
 export function labeledValue(root: ParentNode, label: string): string {
   return labeledControl(root, label).value;
 }
