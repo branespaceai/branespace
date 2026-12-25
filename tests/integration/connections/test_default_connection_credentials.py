@@ -4,11 +4,10 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -28,7 +27,6 @@ from branespace.app.services.governance.local_access.http_secrets import (
     configure_default_connection_credential_from_local_http,
 )
 from branespace.app.services.governance.local_access.http_setup import setup_request_digest
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -42,8 +40,9 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable, SecretNotFound
+from tests.support.extensions.plugin_activation import connection_manifest_data
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
@@ -54,51 +53,13 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
     def test_create_inspect_and_rotate_keep_secret_refs_out_of_results(self) -> None:
         first_secret = "first-test-credential"
         second_secret = "second-test-credential"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
 
-            before = inspect_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                vault=vault,
-            )
-            created = configure_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                secret_value=first_secret,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=vault,
-            )
-            after_create = inspect_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                vault=vault,
-            )
-            rotated = configure_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                secret_value=second_secret,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            before = inspect_default_connection_credential(**credential_args(app_home, vault))
+            created = configure_openai(app_home, vault, first_secret)
+            after_create = inspect_default_connection_credential(**credential_args(app_home, vault))
+            rotated = configure_openai(app_home, vault, second_secret)
             connections = list_connections(
                 storage_provider=sqlite_storage_provider(app_home), home=app_home
             ).connections
@@ -126,58 +87,13 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
     def test_configured_requires_the_bound_secret_to_exist_without_reading_it(self) -> None:
         missing_ref = "os:openai.missing"
         restored_secret = "restored-test-credential"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
-            connection = create_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI missing credential",
-                settings={},
-                secret_refs={REQUIREMENT_NAME: missing_ref},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            set_global_default_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                connection_id=connection.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            set_default_ref(app_home, "OpenAI missing credential", missing_ref)
 
-            before = inspect_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                vault=vault,
-            )
-            restored = configure_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                secret_value=restored_secret,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=vault,
-            )
-            after = inspect_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                vault=vault,
-            )
+            before = inspect_default_connection_credential(**credential_args(app_home, vault))
+            restored = configure_openai(app_home, vault, restored_secret)
+            after = inspect_default_connection_credential(**credential_args(app_home, vault))
 
         self.assertFalse(before.configured)
         self.assertEqual(vault.read_calls, 0)
@@ -189,47 +105,16 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
         self,
     ) -> None:
         raw_secret = "backend-unavailable-test-credential"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
-            configure_default_connection_credential(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
-                secret_value=raw_secret,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            configure_openai(app_home, vault, raw_secret)
             writes_before_unavailability = tuple(vault.write_calls)
             vault.has_secret_unavailable = True
 
             with self.assertRaises(DefaultConnectionCredentialUnavailable) as status_context:
-                inspect_default_connection_credential(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    requirement_name=REQUIREMENT_NAME,
-                    vault=vault,
-                )
+                inspect_default_connection_credential(**credential_args(app_home, vault))
             with self.assertRaises(DefaultConnectionCredentialUnavailable) as configure_context:
-                configure_default_connection_credential(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    requirement_name=REQUIREMENT_NAME,
-                    secret_value="must-not-be-written",
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    vault=vault,
-                )
+                configure_openai(app_home, vault, "must-not-be-written")
 
         self.assertEqual(
             str(status_context.exception),
@@ -247,13 +132,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
         self.assertEqual(tuple(vault.write_calls), writes_before_unavailability)
 
     def test_connection_query_failures_are_typed_and_sanitized_as_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
             with patch(
                 "branespace.app.services.governance.connections.lifecycle.default_credentials."
@@ -261,25 +140,9 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 side_effect=ConnectionQueryError("private database detail"),
             ):
                 with self.assertRaises(DefaultConnectionCredentialUnavailable) as status_context:
-                    inspect_default_connection_credential(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                        requirement_name=REQUIREMENT_NAME,
-                        vault=vault,
-                    )
+                    inspect_default_connection_credential(**credential_args(app_home, vault))
                 with self.assertRaises(DefaultConnectionCredentialUnavailable) as configure_context:
-                    configure_default_connection_credential(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                        requirement_name=REQUIREMENT_NAME,
-                        secret_value="query-failure-private-sentinel",
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        vault=vault,
-                    )
+                    configure_openai(app_home, vault, "query-failure-private-sentinel")
 
         self.assertEqual(
             str(status_context.exception),
@@ -296,52 +159,14 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
     def test_read_only_default_secret_ref_is_inspectable_but_not_rotated(self) -> None:
         for namespace in ("env", "dotenv"):
-            with self.subTest(namespace=namespace), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(Path(tmpdir))
-                activate_plugin_contract(
-                    app_home=app_home,
-                    plugin_id=OPENAI_PLUGIN_ID,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                )
+            with self.subTest(namespace=namespace), active_openai_home() as app_home:
                 raw_ref = f"{namespace}:OPENAI_API_KEY"
                 vault = MemorySecretVault({raw_ref: "existing-test-credential"})
-                connection = create_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    display_name="OpenAI environment",
-                    settings={},
-                    secret_refs={REQUIREMENT_NAME: raw_ref},
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-                set_global_default_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    connection_id=connection.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                set_default_ref(app_home, "OpenAI environment", raw_ref)
 
-                status = inspect_default_connection_credential(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    requirement_name=REQUIREMENT_NAME,
-                    vault=vault,
-                )
+                status = inspect_default_connection_credential(**credential_args(app_home, vault))
                 with self.assertRaises(DefaultConnectionCredentialError) as context:
-                    configure_default_connection_credential(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                        requirement_name=REQUIREMENT_NAME,
-                        secret_value="replacement-test-credential",
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        vault=vault,
-                    )
+                    configure_openai(app_home, vault, "replacement-test-credential")
 
                 self.assertTrue(status.configured)
                 self.assertEqual(vault.write_calls, [])
@@ -349,16 +174,40 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 self.assertNotIn("replacement-test-credential", str(context.exception))
 
     def test_automatic_creation_fails_closed_when_non_secret_settings_are_required(self) -> None:
-        plugin_id = "ai.branespace.fixture.required_settings"
+        self.assert_automatic_creation_refused(
+            plugin_id="ai.branespace.fixture.required_settings",
+            required_settings=["endpoint"],
+            required_secrets={REQUIREMENT_NAME: "API key"},
+            reason="explicit non-secret settings",
+        )
+
+    def test_automatic_creation_fails_closed_when_two_secrets_are_required(self) -> None:
+        self.assert_automatic_creation_refused(
+            plugin_id="ai.branespace.fixture.two_secrets",
+            required_settings=[],
+            required_secrets={REQUIREMENT_NAME: "API key", "account_token": "Account token"},
+            reason="additional credentials",
+        )
+
+    def assert_automatic_creation_refused(
+        self,
+        *,
+        plugin_id: str,
+        required_settings: list[str],
+        required_secrets: dict[str, str],
+        reason: str,
+    ) -> None:
         connection_type_id = f"{plugin_id}.connection.account"
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "catalog"
-            write_required_settings_plugin(
+            write_connection_plugin(
                 plugin_source_root=plugin_source_root,
                 plugin_id=plugin_id,
                 connection_type_id=connection_type_id,
+                required_settings=required_settings,
+                required_secrets=required_secrets,
             )
             roots = (plugin_source_root,)
             activate_plugin_contract(
@@ -384,37 +233,27 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 storage_provider=sqlite_storage_provider(app_home), home=app_home
             ).connections
 
-        self.assertIn("explicit non-secret settings", str(context.exception))
+        self.assertIn(reason, str(context.exception))
         self.assertEqual(vault.write_calls, [])
         self.assertEqual(connections, ())
 
     def test_local_http_idempotency_does_not_repeat_the_vault_effect(self) -> None:
         first_secret = "idempotent-first-test-credential"
         second_secret = "idempotent-second-test-credential"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
             authority_scope = f"app_home:{app_home}"
-            kwargs = {
-                "home": app_home,
-                "storage_provider": sqlite_storage_provider(app_home),
-                "authority_scope": authority_scope,
-                "idempotency_key": "default-credential-create-1",
-                "plugin_source_roots": PLUGIN_SOURCE_ROOTS,
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "requirement_name": REQUIREMENT_NAME,
-                "secret_value": first_secret,
-                "vault": vault,
-            }
+            kwargs = dict(
+                **credential_args(app_home, vault),
+                authority_scope=authority_scope,
+                idempotency_key="default-credential-create-1",
+            )
 
-            first = configure_default_connection_credential_from_local_http(**kwargs)
+            first = configure_default_connection_credential_from_local_http(
+                **kwargs, secret_value=first_secret
+            )
             duplicate = configure_default_connection_credential_from_local_http(
-                **{**kwargs, "secret_value": second_secret}
+                **kwargs, secret_value=second_secret
             )
             with closing(connect_database(database_path(app_home))) as connection:
                 row = connection.execute(
@@ -475,13 +314,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             ("private.selector.sentinel", REQUIREMENT_NAME),
             (OPENAI_CONNECTION_TYPE_ID, "private_requirement_sentinel"),
         )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
 
             for index, (connection_type_id, requirement_name) in enumerate(selector_sentinels):
@@ -491,15 +324,15 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 ):
                     with self.assertRaises(DefaultConnectionCredentialError) as context:
                         configure_default_connection_credential_from_local_http(
-                            storage_provider=sqlite_storage_provider(app_home),
-                            home=app_home,
+                            **credential_args(
+                                app_home,
+                                vault,
+                                connection_type_id=connection_type_id,
+                                requirement_name=requirement_name,
+                            ),
                             authority_scope=f"app_home:{app_home}",
                             idempotency_key=f"invalid-selector-{index}",
-                            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                            connection_type_id=connection_type_id,
-                            requirement_name=requirement_name,
                             secret_value="request-body-private-sentinel",
-                            vault=vault,
                         )
                     self.assertNotIn(connection_type_id, str(context.exception))
                     self.assertNotIn(requirement_name, str(context.exception))
@@ -508,28 +341,14 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                         str(context.exception),
                     )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                record_count = connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM command_idempotency
-                    WHERE command_name = ?
-                    """,
-                    ("kernel.connections.default_credential.configure",),
-                ).fetchone()[0]
+            record_count = reservation_count(app_home)
 
         self.assertEqual(record_count, 0)
         self.assertEqual(vault.write_calls, [])
 
     def test_activation_contract_read_failure_is_unavailable_before_reservation(self) -> None:
         raw_secret = "activation-read-private-sentinel"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
 
             with (
@@ -541,25 +360,12 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 self.assertRaises(DefaultConnectionCredentialUnavailable) as context,
             ):
                 configure_default_connection_credential_from_local_http(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
+                    **credential_args(app_home, vault),
                     authority_scope=f"app_home:{app_home}",
                     idempotency_key="activation-read-unavailable-1",
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    requirement_name=REQUIREMENT_NAME,
                     secret_value=raw_secret,
-                    vault=vault,
                 )
-            with closing(connect_database(database_path(app_home))) as connection:
-                record_count = connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM command_idempotency
-                    WHERE command_name = ?
-                    """,
-                    ("kernel.connections.default_credential.configure",),
-                ).fetchone()[0]
+            record_count = reservation_count(app_home)
 
         self.assertEqual(
             str(context.exception),
@@ -576,50 +382,34 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
         initial_secret = "initial-post-effect-test-credential"
         rotated_secret = "rotated-post-effect-test-credential"
         replay_secret = "replay-must-not-run-test-credential"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_plugin_contract(
-                app_home=app_home,
-                plugin_id=OPENAI_PLUGIN_ID,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        with active_openai_home() as app_home:
             vault = MemorySecretVault()
             configure_default_connection_credential_from_local_http(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
+                **credential_args(app_home, vault),
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="default-credential-initial-1",
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                requirement_name=REQUIREMENT_NAME,
                 secret_value=initial_secret,
-                vault=vault,
             )
             connection = list_connections(
                 storage_provider=sqlite_storage_provider(app_home), home=app_home
             ).connections[0]
             raw_ref = connection.secret_refs[REQUIREMENT_NAME]
             vault.write_calls.clear()
-            kwargs = {
-                "home": app_home,
-                "storage_provider": sqlite_storage_provider(app_home),
-                "authority_scope": f"app_home:{app_home}",
-                "idempotency_key": "default-credential-uncertain-1",
-                "plugin_source_roots": PLUGIN_SOURCE_ROOTS,
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "requirement_name": REQUIREMENT_NAME,
-                "vault": vault,
-            }
+            kwargs = dict(
+                **credential_args(app_home, vault),
+                authority_scope=f"app_home:{app_home}",
+                idempotency_key="default-credential-uncertain-1",
+            )
 
             with patch(
                 "branespace.app.services.governance.secrets.commands._append_secret_lifecycle_event",
                 side_effect=sqlite3.OperationalError("metadata write failed"),
             ):
                 uncertain = configure_default_connection_credential_from_local_http(
-                    **{**kwargs, "secret_value": rotated_secret}
+                    **kwargs, secret_value=rotated_secret
                 )
             replay = configure_default_connection_credential_from_local_http(
-                **{**kwargs, "secret_value": replay_secret}
+                **kwargs, secret_value=replay_secret
             )
             with closing(connect_database(database_path(app_home))) as connection_db:
                 row = connection_db.execute(
@@ -707,10 +497,67 @@ class MemorySecretVault:
         return self._values[raw_ref].reveal()
 
 
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
+@contextmanager
+def active_openai_home():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = initialized_home(Path(tmpdir))
+        activate_plugin_contract(
+            app_home=home, plugin_id=OPENAI_PLUGIN_ID, plugin_source_roots=PLUGIN_SOURCE_ROOTS
+        )
+        yield home
+
+
+def credential_args(
+    home: Path,
+    vault: MemorySecretVault,
+    *,
+    connection_type_id: str = OPENAI_CONNECTION_TYPE_ID,
+    requirement_name: str = REQUIREMENT_NAME,
+):
+    return dict(
+        storage_provider=sqlite_storage_provider(home),
+        home=home,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        connection_type_id=connection_type_id,
+        requirement_name=requirement_name,
+        vault=vault,
+    )
+
+
+def configure_openai(home: Path, vault: MemorySecretVault, value: str):
+    return configure_default_connection_credential(
+        **credential_args(home, vault),
+        secret_value=value,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+    )
+
+
+def set_default_ref(home: Path, display_name: str, raw_ref: str) -> None:
+    connection = create_connection(
+        storage_provider=sqlite_storage_provider(home),
+        home=home,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        display_name=display_name,
+        settings={},
+        secret_refs={REQUIREMENT_NAME: raw_ref},
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    set_global_default_connection(
+        storage_provider=sqlite_storage_provider(home),
+        home=home,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        connection_id=connection.connection_id,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def reservation_count(home: Path) -> int:
+    with closing(connect_database(database_path(home))) as connection:
+        return connection.execute(
+            "SELECT COUNT(*) FROM command_idempotency WHERE command_name = ?",
+            ("kernel.connections.default_credential.configure",),
+        ).fetchone()[0]
 
 
 def activate_plugin_contract(
@@ -738,29 +585,20 @@ def activate_plugin_contract(
     )
 
 
-def write_required_settings_plugin(
+def write_connection_plugin(
     *,
     plugin_source_root: Path,
     plugin_id: str,
     connection_type_id: str,
+    required_settings: list[str],
+    required_secrets: dict[str, str],
 ) -> None:
     plugin_directory = plugin_source_root / "required-settings"
     plugin_directory.mkdir(parents=True)
-    manifest = {
-        "id": plugin_id,
-        "name": "Required Settings Fixture",
-        "version": "0.1.0",
-        "type": "provider",
-        "entrypoints": {},
-        "capabilities": {"provides": [], "requires": []},
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-        "connection_types": [
+    manifest = connection_manifest_data(
+        plugin_id,
+        name="Required Settings Fixture",
+        connection_types=[
             {
                 "id": connection_type_id,
                 "display_name": "Required Settings",
@@ -769,20 +607,17 @@ def write_required_settings_plugin(
                     "type": "object",
                     "additionalProperties": False,
                     "properties": {"endpoint": {"type": "string"}},
-                    "required": ["endpoint"],
+                    "required": required_settings,
                 },
                 "secret_requirements": {
-                    REQUIREMENT_NAME: {
-                        "kind": "api_key",
-                        "required": True,
-                        "display_name": "API key",
-                    }
+                    name: {"kind": "api_key", "required": True, "display_name": label}
+                    for name, label in required_secrets.items()
                 },
                 "advertised_roles": ["web.search"],
                 "default_recommended": True,
             }
         ],
-    }
+    )
     (plugin_directory / "plugin.json").write_text(
         json.dumps(manifest, sort_keys=True),
         encoding="utf-8",
