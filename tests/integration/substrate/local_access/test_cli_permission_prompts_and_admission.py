@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -19,34 +21,38 @@ from tests.support.substrate.cli import (
 )
 
 
-def _prompt_args(action: str, home: Path, source: Path, *options: str) -> list[str]:
+def _prompt_args(action: str, home: Path, *options: str) -> list[str]:
     return [
         "permission-prompts",
         action,
         "--home",
         str(home),
         "--plugin-source-root",
-        str(source),
+        str(CONFORMANCE_PLUGIN_SOURCE_ROOT),
         *options,
     ]
 
 
+def _gate_args(home: Path, action: str) -> list[str]:
+    return permission_change_args(
+        home, action, PERMISSION_GATE_CALLER_PLUGIN_ID, PERMISSION_GATE_CAPABILITY_NAME, "high"
+    )
+
+
 class BranespaceCliTests(LocalCliTestCase):
+    @contextmanager
+    def _gate_home(self) -> Iterator[Path]:
+        with self.initialized_cli_home() as home:
+            self.install_enable_activate_permission_gate_plugins(
+                home, CONFORMANCE_PLUGIN_SOURCE_ROOT
+            )
+            yield home
+
     def test_permission_prompts_inspect_system_gate_reports_promptable_before_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
-            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
-
-            code, stdout, stderr = self.run_cli(
-                _prompt_args("inspect-system-gate", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+        with self._gate_home() as app_home:
+            stdout = self.assert_cli_success(_prompt_args("inspect-system-gate", app_home))
             self.assertIn("Permission promptability: promptable", stdout)
             self.assertIn(
                 "reason: permission grant required for selected high-risk provider",
@@ -64,32 +70,15 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("selected_risk_class: high", stdout)
             self.assertIn("effective_grant_state: absent", stdout)
             self.assertIn("missing_subject_facts: none", stdout)
-            self.assertNotIn(str(plugin_source_root), stdout)
+            self.assertNotIn(str(CONFORMANCE_PLUGIN_SOURCE_ROOT), stdout)
 
     def test_permission_prompts_inspect_system_gate_reports_not_promptable_after_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
-            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
-            self.run_cli(
-                permission_change_args(
-                    app_home,
-                    "grant",
-                    "ai.branespace.system.permission_gate_probe_caller",
-                    "system.permission_gate_probe.observe",
-                    "high",
-                )
-            )
+        with self._gate_home() as app_home:
+            self.run_cli(_gate_args(app_home, "grant"))
 
-            code, stdout, stderr = self.run_cli(
-                _prompt_args("inspect-system-gate", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+            stdout = self.assert_cli_success(_prompt_args("inspect-system-gate", app_home))
             self.assertIn("Permission promptability: not_promptable", stdout)
             self.assertIn("reason: permission already admitted", stdout)
             self.assertIn("effective_grant_state: active", stdout)
@@ -98,24 +87,15 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_prompts_recover_system_gate_recovers_before_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
-            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+        with self._gate_home() as app_home:
             before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
                 app_home
             )
             self.assertEqual(before_recovery_grants, ())
 
-            code, stdout, stderr = self.run_cli(
-                _prompt_args(
-                    "recover-system-gate", app_home, plugin_source_root, "--actor-id", "local-user"
-                )
+            stdout = self.assert_cli_success(
+                _prompt_args("recover-system-gate", app_home, "--actor-id", "local-user")
             )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
             self.assertIn("Permission recovery: recovered", stdout)
             self.assertIn(
                 "reason: fixed system permission gate promptability recovered",
@@ -137,7 +117,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("granted_by: local-user", stdout)
             self.assertIn("already_granted: no", stdout)
             self.assertIn("reactivated: no", stdout)
-            self.assertNotIn(str(plugin_source_root), stdout)
+            self.assertNotIn(str(CONFORMANCE_PLUGIN_SOURCE_ROOT), stdout)
             self.assertNotIn(str(app_home), stdout)
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(len(grants), 1)
@@ -154,20 +134,8 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_prompts_recover_system_gate_refuses_after_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
-            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
-            self.run_cli(
-                permission_change_args(
-                    app_home,
-                    "grant",
-                    PERMISSION_GATE_CALLER_PLUGIN_ID,
-                    PERMISSION_GATE_CAPABILITY_NAME,
-                    "high",
-                )
-            )
+        with self._gate_home() as app_home:
+            self.run_cli(_gate_args(app_home, "grant"))
             before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
                 app_home
             )
@@ -175,9 +143,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(before_recovery_grants[0].status.value, "active")
             self.assertEqual(before_recovery_grants[0].risk_class, RiskClass.HIGH)
 
-            code, stdout, stderr = self.run_cli(
-                _prompt_args("recover-system-gate", app_home, plugin_source_root)
-            )
+            code, stdout, stderr = self.run_cli(_prompt_args("recover-system-gate", app_home))
 
             self.assertEqual(code, 1)
             self.assertEqual(stderr, "")
@@ -186,7 +152,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("promptability_reason: permission already admitted", stdout)
             self.assertIn("effective_grant_state_before: active", stdout)
             self.assertIn("grant_status: none", stdout)
-            self.assertNotIn(str(plugin_source_root), stdout)
+            self.assertNotIn(str(CONFORMANCE_PLUGIN_SOURCE_ROOT), stdout)
             self.assertNotIn(str(app_home), stdout)
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(len(grants), 1)
@@ -199,43 +165,19 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_permission_prompts_recover_system_gate_reactivates_revoked_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
-            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
-            grant_command = permission_change_args(
-                app_home,
-                "grant",
-                PERMISSION_GATE_CALLER_PLUGIN_ID,
-                PERMISSION_GATE_CAPABILITY_NAME,
-                "high",
-            )
-            self.run_cli(grant_command)
-            self.run_cli(
-                permission_change_args(
-                    app_home,
-                    "revoke",
-                    PERMISSION_GATE_CALLER_PLUGIN_ID,
-                    PERMISSION_GATE_CAPABILITY_NAME,
-                    "high",
-                )
-            )
+        with self._gate_home() as app_home:
+            self.run_cli(_gate_args(app_home, "grant"))
+            self.run_cli(_gate_args(app_home, "revoke"))
             before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
                 app_home
             )
 
-            code, stdout, stderr = self.run_cli(
-                _prompt_args("recover-system-gate", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+            stdout = self.assert_cli_success(_prompt_args("recover-system-gate", app_home))
             self.assertIn("Permission recovery: recovered", stdout)
             self.assertIn("effective_grant_state_before: revoked", stdout)
             self.assertIn("grant_status: active", stdout)
             self.assertIn("reactivated: yes", stdout)
-            self.assertNotIn(str(plugin_source_root), stdout)
+            self.assertNotIn(str(CONFORMANCE_PLUGIN_SOURCE_ROOT), stdout)
             self.assertNotIn(str(app_home), stdout)
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(len(before_recovery_grants), 1)
@@ -280,18 +222,13 @@ class BranespaceCliTests(LocalCliTestCase):
                 self.assertIn(flag, stderr)
 
     def test_capability_admissions_inspect_reports_admitted_probe_request(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+        with self.initialized_cli_home() as app_home:
             plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
             self.install_probe_plugins(app_home, plugin_source_root)
 
-            code, stdout, stderr = self.run_cli(
+            stdout = self.assert_cli_success(
                 probe_args("capability-admissions", "inspect", app_home, plugin_source_root)
             )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
             self.assertIn("Capability admission: admitted", stdout)
             self.assertIn("reason: declared low-risk capability allowed.", stdout)
             self.assertIn("route_state: selected", stdout)
@@ -364,40 +301,16 @@ class BranespaceCliTests(LocalCliTestCase):
         self._assert_missing_storage_recovery("capability-admissions", "inspect")
 
     def test_capability_admissions_inspect_rejects_invalid_input(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "capability-admissions",
-                    "inspect",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    " padded ",
-                    "--capability-name",
-                    "system.provider_probe.observe",
-                ]
-            )
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, "")
-            self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
-            self.assertFalse(app_home.exists())
+        self.assert_padded_caller_rejected("capability-admissions", "inspect")
 
     def test_capability_invocations_preflight_reports_ready_probe_request(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+        with self.initialized_cli_home() as app_home:
             plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.init_cli_home(app_home)
             self.install_probe_plugins(app_home, plugin_source_root)
 
-            code, stdout, stderr = self.run_cli(
+            stdout = self.assert_cli_success(
                 probe_args("capability-invocations", "preflight", app_home, plugin_source_root)
             )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
             self.assertIn("Capability invocation preflight: ready", stdout)
             self.assertIn("reason: declared low-risk capability allowed.", stdout)
             self.assertIn(
@@ -430,7 +343,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.install_enable_activate(app_home, provider_plugin_id, plugin_source_root)
             self.install_enable_activate(app_home, caller_plugin_id, plugin_source_root)
 
-            code, stdout, stderr = self.run_cli(
+            stdout = self.assert_cli_success(
                 [
                     "capability-invocations",
                     "preflight",
@@ -444,9 +357,6 @@ class BranespaceCliTests(LocalCliTestCase):
                     str(plugin_source_root),
                 ]
             )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
             self.assertIn("Capability invocation preflight: handler_missing", stdout)
             self.assertIn("reason: selected provider has no registered handler.", stdout)
             self.assertIn(f"selected_provider_id: {provider_id}", stdout)
@@ -470,26 +380,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self._assert_missing_storage_recovery("capability-invocations", "preflight")
 
     def test_capability_invocations_preflight_rejects_invalid_input(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "preflight",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    " padded ",
-                    "--capability-name",
-                    "system.provider_probe.observe",
-                ]
-            )
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, "")
-            self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
-            self.assertFalse(app_home.exists())
+        self.assert_padded_caller_rejected("capability-invocations", "preflight")
 
     def test_capability_invocations_preflight_does_not_accept_command_origin(
         self,

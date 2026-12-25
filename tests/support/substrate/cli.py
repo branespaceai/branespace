@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from json import dumps, loads
 from pathlib import Path
 from unittest.mock import patch
@@ -88,13 +90,43 @@ def plugin_source_args(
 
 
 class LocalCliTestCase(unittest.TestCase):
-    def assert_cli_success(self, args: list[str]) -> None:
+    def assert_cli_success(self, args: list[str]) -> str:
         code, stdout, stderr = self.run_cli(args)
         self.assertEqual(code, 0, stdout + stderr)
         self.assertEqual(stderr, "")
+        return stdout
 
     def init_cli_home(self, home: Path) -> None:
         self.assert_cli_success(["init", "--home", str(home)])
+
+    @contextmanager
+    def initialized_cli_home(self) -> Iterator[Path]:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / ".branespace"
+            self.init_cli_home(home)
+            yield home
+
+    def assert_padded_caller_rejected(self, command: str, action: str) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    command,
+                    action,
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    " padded ",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
+            self.assertFalse(app_home.exists())
 
     def create_cli_text(self, home: Path, text: str):
         code, stdout, stderr = self.run_cli(
