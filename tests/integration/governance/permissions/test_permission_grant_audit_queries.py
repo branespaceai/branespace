@@ -17,7 +17,6 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import (
     PERMISSION_EVENT_SOURCE,
     PERMISSION_GRANTED_EVENT_TYPE,
@@ -30,6 +29,7 @@ from branespace.kernel.domain.governance.permissions import (
 from tests.integration.governance.permissions.grant_fixture import (
     MALFORMED_AUDIT_PAYLOAD,
     append_audit_marker,
+    command_args,
     insert_malformed_audit_row,
 )
 from tests.support.substrate.home import initialized_home
@@ -121,30 +121,9 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_lists_grant_revoke_and_regrant_history_in_ledger_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="grant-user",
-            )
-            revoke_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="revoke-user",
-            )
-            grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="grant-user-2",
-            )
+            grant_permission(actor_id="grant-user", **command_args(app_home))
+            revoke_permission(actor_id="revoke-user", **command_args(app_home))
+            grant_permission(actor_id="grant-user-2", **command_args(app_home))
 
             result = list_permission_grant_audit_entries(home=app_home)
 
@@ -175,19 +154,11 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_audit_query_filters_valid_entries_by_caller_and_capability(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
+            grant_permission(**command_args(app_home))
             grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            grant_permission(
-                home=app_home,
-                caller_plugin_id="core.mail",
-                capability_name="network.send",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                **command_args(
+                    app_home, caller_plugin_id="core.mail", capability_name="network.send"
+                )
             )
 
             result = list_permission_grant_audit_entries(
@@ -205,19 +176,11 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_audit_query_applies_limit_after_valid_entry_filters(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
+            grant_permission(**command_args(app_home))
             grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            grant_permission(
-                home=app_home,
-                caller_plugin_id="core.mail",
-                capability_name="network.send",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                **command_args(
+                    app_home, caller_plugin_id="core.mail", capability_name="network.send"
+                )
             )
 
             result = list_permission_grant_audit_entries(
@@ -278,20 +241,8 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_audit_query_applies_after_sequence_and_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            revoke_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            grant_permission(**command_args(app_home))
+            revoke_permission(**command_args(app_home))
             all_entries = list_permission_grant_audit_entries(home=app_home)
 
             result = list_permission_grant_audit_entries(

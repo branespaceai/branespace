@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.permissions.commands import (
     PERMISSION_GRANTS_GRANT_COMMAND,
     PERMISSION_GRANTS_REVOKE_COMMAND,
@@ -31,6 +31,8 @@ from branespace.data_layer.sqlite.governance.permissions.store import SQLitePerm
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.integration.governance.permissions.grant_fixture import command_args
+from tests.support.substrate.home import initialized_home
 
 HTTP_ORIGIN = "local.http"
 
@@ -56,14 +58,7 @@ class PermissionGrantCommandTests(unittest.TestCase):
                     "branespace.app.runtime.storage.selection", level="WARNING"
                 ) as logs,
             ):
-                result = grant_permission(
-                    home=home,
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class="high",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    actor_id="local-user",
-                )
+                result = grant_permission(actor_id="local-user", **command_args(home))
             self.assertEqual(result.status, "active")
             self.assertFalse(result.already_granted)
             self.assertEqual(event_types(home), ("kernel.permission.granted",))
@@ -108,13 +103,7 @@ class PermissionGrantCommandTests(unittest.TestCase):
                 PermissionGrantCommandError,
                 "command kernel.permission_grants.grant is not allowed from origin local.http",
             ):
-                grant_permission(
-                    home=app_home,
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class="high",
-                    command_origin=HTTP_ORIGIN,
-                )
+                grant_permission(**command_args(app_home, command_origin=HTTP_ORIGIN))
 
             self.assertFalse(app_home.exists())
 
@@ -126,13 +115,7 @@ class PermissionGrantCommandTests(unittest.TestCase):
                 PermissionGrantCommandError,
                 "command kernel.permission_grants.revoke is not allowed from origin local.http",
             ):
-                revoke_permission(
-                    home=app_home,
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class="high",
-                    command_origin=HTTP_ORIGIN,
-                )
+                revoke_permission(**command_args(app_home, command_origin=HTTP_ORIGIN))
 
             self.assertFalse(app_home.exists())
 
@@ -144,13 +127,7 @@ class PermissionGrantCommandTests(unittest.TestCase):
                 PermissionGrantCommandError,
                 "Permission persistence is unavailable.",
             ):
-                grant_permission(
-                    home=app_home,
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class="high",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                grant_permission(**command_args(app_home))
 
             self.assertFalse(database_path(app_home).exists())
 
@@ -163,34 +140,14 @@ class PermissionGrantCommandTests(unittest.TestCase):
                 PermissionGrantCommandError,
                 "Permission persistence is unavailable.",
             ):
-                grant_permission(
-                    home=app_home,
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class="high",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                grant_permission(**command_args(app_home))
 
     def test_grant_creates_one_grant_and_one_event_then_reuses_existing_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
 
-            first = grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="local-user",
-            )
-            second = grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="local-user",
-            )
+            first = grant_permission(actor_id="local-user", **command_args(app_home))
+            second = grant_permission(actor_id="local-user", **command_args(app_home))
 
             self.assertEqual(
                 grant_keys(app_home),
@@ -208,31 +165,10 @@ class PermissionGrantCommandTests(unittest.TestCase):
     def test_revoke_active_grant_marks_revoked_and_appends_event_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="grant-user",
-            )
+            grant_permission(actor_id="grant-user", **command_args(app_home))
 
-            first = revoke_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="revoke-user",
-            )
-            second = revoke_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="revoke-user",
-            )
+            first = revoke_permission(actor_id="revoke-user", **command_args(app_home))
+            second = revoke_permission(actor_id="revoke-user", **command_args(app_home))
 
             self.assertTrue(first.grant_found)
             self.assertFalse(first.already_revoked)
@@ -252,13 +188,7 @@ class PermissionGrantCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
 
-            result = revoke_permission(
-                home=app_home,
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            result = revoke_permission(**command_args(app_home))
 
             self.assertFalse(result.grant_found)
             self.assertTrue(result.already_revoked)
@@ -273,22 +203,10 @@ class PermissionGrantCommandTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
 
             with self.assertRaisesRegex(PermissionGrantCommandError, "risk_class"):
-                grant_permission(
-                    home=app_home,
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class="extreme",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                grant_permission(**command_args(app_home, risk_class="extreme"))
 
             self.assertEqual(grant_keys(app_home), ())
             self.assertEqual(event_types(app_home), ())
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def invalid_database_home(root: Path) -> Path:
