@@ -86,11 +86,24 @@ resolved from its own folder.
 }
 ```
 
-A skill-only plugin needs no executable entrypoint or capability. An executable
-plugin can declare skills alongside its normal capabilities. No separate skills
-SDK or package manager is involved. Normal artifact staging rejects symlinks,
-path traversal, missing declared files, and inconsistent frontmatter. Discovery
-remains inert and does not read or execute scripts as a side effect.
+A skill-only plugin needs no executable entrypoint, capability or separate SDK.
+Discovery reads declarations without running scripts. Staging rejects symlinks,
+path traversal, missing declared files, and inconsistent frontmatter.
+Activation checks the whole manifest. Adding `connection_types` to the example
+above passes discovery but fails activation with `entrypoints must not be empty`.
+Skill-only and connection-only packages are separate cases under ADR-006.
+
+For authenticated work, have the skill describe a separately authorized tool.
+An executable plugin can package both the tool and the instructions. Its
+connection declaration alone grants neither the skill nor the tool access to a
+key. Keep credentials out of skill files, examples, and command arguments.
+
+**System → Modules** requires a loaded runtime for credential entry. It can
+create a missing default when exactly one secret is required and the connection
+accepts empty settings. Use **Connections** for initial setup with multiple
+required secrets or required account settings.
+See [connection custody](../adr/decisions/governance/ADR-005-settings-connections-secrets-and-oauth.md)
+and [supported tool authentication](../adr/decisions/agents/ADR-014-agent-tool-broker-mcp-media-and-files.md).
 
 Current limits: 64 skills per plugin, 128 enabled skills in a Run catalog,
 16 explicit selections per turn, 256 resource files and 8 MiB per skill package,
