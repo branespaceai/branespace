@@ -54,7 +54,7 @@ class RetainedListenerServer:
                     continue
                 try:
                     peer, _ = self._listener.accept()
-                except BlockingIOError, ConnectionAbortedError:
+                except BlockingIOError, ConnectionAbortedError, ConnectionResetError:
                     continue
                 try:
                     peer.setblocking(False)
