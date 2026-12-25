@@ -17,6 +17,12 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 PRIVATE = "fixture-user:fixture-grant:fictional-operation-affine-credential"
 DIGEST = "sha256:" + "1" * 64
+MCP_OAUTH_FIELDS = dict(
+    credential_revision=1,
+    credential_use_fence_digest=DIGEST,
+    access_token_release_seal_digest=DIGEST,
+)
+TYPED_OAUTH_FIELDS = dict(**MCP_OAUTH_FIELDS, protected_resource_dispatch_digest=DIGEST)
 
 
 class McpBearerResponseCustodyTests(unittest.TestCase):
@@ -24,10 +30,7 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
         results = []
         for resource in (None, DIGEST, "sha256:" + "2" * 64):
             custody, vault, _, _ = self.make(
-                credential_revision=1,
-                credential_use_fence_digest=DIGEST,
-                access_token_release_seal_digest=DIGEST,
-                protected_resource_dispatch_digest=resource,
+                **MCP_OAUTH_FIELDS, protected_resource_dispatch_digest=resource
             )
             custody.release_oauth_access_token()
             raw = custody.admit_raw(b"safe wire")
@@ -39,12 +42,7 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
 
     def test_typed_raw_and_normalized_reflection_invalidates_before_any_admission(self):
         for stage in ("raw", "normalized"):
-            custody, _, _, invalidated = self.make(
-                credential_revision=1,
-                credential_use_fence_digest=DIGEST,
-                access_token_release_seal_digest=DIGEST,
-                protected_resource_dispatch_digest=DIGEST,
-            )
+            custody, _, _, invalidated = self.make(**TYPED_OAUTH_FIELDS)
             custody.release_oauth_access_token()
             with self.subTest(stage=stage), self.assertRaises(CredentialReflectionBlocked):
                 if stage == "raw":
@@ -59,11 +57,8 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
     def test_oauth_revision_selects_one_accessor_and_binds_response_admission(self):
         admissions = []
         for revision in (1, 2):
-            custody, vault, _, _ = self.make(
-                credential_revision=revision,
-                credential_use_fence_digest=DIGEST,
-                access_token_release_seal_digest=DIGEST,
-            )
+            fields = MCP_OAUTH_FIELDS | {"credential_revision": revision}
+            custody, vault, _, _ = self.make(**fields)
             self.assertEqual(custody.release_oauth_access_token(), PRIVATE)
             raw = custody.admit_raw(b"safe")
             admissions.append(custody.admit_normalized(b"safe", raw_admission=raw))
@@ -71,17 +66,11 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
             with self.assertRaises(CredentialResponseUnavailable):
                 custody.release_oauth_access_token()
         self.assertNotEqual(*admissions)
-        for revision, accessor in ((None, "oauth"), (1, "static")):
-            custody, vault, _, _ = self.make(
-                credential_revision=revision,
-                **(
-                    {}
-                    if revision is None
-                    else dict(
-                        credential_use_fence_digest=DIGEST, access_token_release_seal_digest=DIGEST
-                    )
-                ),
-            )
+        for fields, accessor in (
+            ({"credential_revision": None}, "oauth"),
+            (MCP_OAUTH_FIELDS, "static"),
+        ):
+            custody, vault, _, _ = self.make(**fields)
             with self.assertRaises(CredentialResponseUnavailable):
                 custody.release_oauth_access_token() if accessor == "oauth" else custody.release_static_bearer(
                     "bearer_token"
@@ -153,13 +142,7 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
 
     def test_typed_internal_scans_use_local_lifetime_but_bearer_release_stays_current(self):
         local = Mock(return_value=None)
-        custody, vault, current, invalidated = self.make(
-            credential_revision=1,
-            credential_use_fence_digest=DIGEST,
-            access_token_release_seal_digest=DIGEST,
-            protected_resource_dispatch_digest=DIGEST,
-            require_local=local,
-        )
+        custody, vault, current, invalidated = self.make(**TYPED_OAUTH_FIELDS, require_local=local)
         custody.release_oauth_access_token()
         self.assertEqual(current.call_count, 2)
         local.assert_not_called()
@@ -181,10 +164,7 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
             source_binding_digest=DIGEST,
             recipient_acceptance_digest=DIGEST,
             dispatch_fence_digest=DIGEST,
-            credential_revision=1,
-            credential_use_fence_digest=DIGEST,
-            access_token_release_seal_digest=DIGEST,
-            protected_resource_dispatch_digest=DIGEST,
+            **TYPED_OAUTH_FIELDS,
         )
         custody, vault, current, invalidate = self.make(require_local=lambda: None, **fields)
         return custody, vault, current, invalidate, typed_response_binding(**fields)
@@ -297,28 +277,14 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
         self.assertEqual(len(vault.read_refs), 1)
         with self.assertRaises(CredentialResponseUnavailable):
             custody._release_oauth_access_token_from_host_continuation()
-        for fields in (
-            {},
-            dict(
-                credential_revision=1,
-                credential_use_fence_digest=DIGEST,
-                access_token_release_seal_digest=DIGEST,
-            ),
-        ):
+        for fields in ({}, MCP_OAUTH_FIELDS):
             custody, vault, _, _ = self.make(**fields)
             with self.assertRaises(CredentialResponseUnavailable):
                 custody._release_oauth_access_token_from_host_continuation()
             self.assertEqual(vault.read_refs, [])
 
     def test_local_scan_guard_cannot_be_selected_for_static_or_oauth_mcp_custody(self):
-        for changes in (
-            {},
-            dict(
-                credential_revision=1,
-                credential_use_fence_digest=DIGEST,
-                access_token_release_seal_digest=DIGEST,
-            ),
-        ):
+        for changes in ({}, MCP_OAUTH_FIELDS):
             with (
                 self.subTest(fields=tuple(changes)),
                 self.assertRaises(CredentialResponseUnavailable),
@@ -343,13 +309,7 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
 
         for stage in ("raw", "normalized"):
             alive = True
-            custody, _, current, invalidated = self.make(
-                credential_revision=1,
-                credential_use_fence_digest=DIGEST,
-                access_token_release_seal_digest=DIGEST,
-                protected_resource_dispatch_digest=DIGEST,
-                require_local=local,
-            )
+            custody, _, current, invalidated = self.make(**TYPED_OAUTH_FIELDS, require_local=local)
             custody.release_oauth_access_token()
             raw = custody.admit_raw(b"safe") if stage == "normalized" else None
             with (
