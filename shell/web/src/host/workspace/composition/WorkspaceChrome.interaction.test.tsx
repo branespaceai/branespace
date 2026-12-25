@@ -20,13 +20,13 @@ import { authority, runControlsFixture } from "../../../modules/agentic/interact
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations } from "../../../../test-support/functionToolConversation";
 import { ShellCompositionWorkspace, WorkspaceViewPane } from "./ShellCompositionWorkspace";
 import {
-  activeDisposers,
   agenticHost,
   agenticViewOperations,
   agenticViewOperationsForSessions,
   bindAgenticView,
   chooseViewType,
   flushMicrotasks,
+  mountWorkspaceRoot,
   numberedAgentSession,
   openSessionOptions,
   activateMenuItem,
@@ -59,11 +59,10 @@ describe("Shell contribution workspace", () => {
       viewOperations.push(operations);
       return operations;
     });
-    const host = document.createElement("div");
-    document.body.append(host);
     const controls = runControlsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
-    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()} runControls={controls.source} />, host);
-    activeDisposers.push(() => { dispose(); host.remove(); });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace agenticHost={agenticHost()} runControls={controls.source} />
+    ));
     await waitFor(() => host.querySelectorAll<HTMLButtonElement>("[role='tab']").length === 2);
     const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>("[role='tab']"));
     const panes = tabs.map(tab => document.getElementById(tab.getAttribute("aria-controls")!)!);
@@ -121,10 +120,9 @@ describe("Shell contribution workspace", () => {
       .mockRejectedValueOnce(new Error("conversation source not mounted"))
       .mockResolvedValue({ sessions: [spatialAgentSession().summary] });
     const [revision, setRevision] = createSignal(0);
-    const host = document.createElement("div"); document.body.append(host);
-    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
-      coreConfigurationRevision={revision()} />, host);
-    activeDisposers.push(() => { dispose(); host.remove(); });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace agenticHost={agenticHost()} coreConfigurationRevision={revision()} />
+    ));
     await waitFor(() => document.body.textContent?.includes("Durable sessions could not be restored"));
     expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(0);
     setRevision(1);
@@ -331,23 +329,14 @@ describe("Shell contribution workspace", () => {
   });
 
   test("opens a fresh default view when the product chrome requests one", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
     const [openViewRequest, setOpenViewRequest] = createSignal(0);
-    const disposeSolid = render(
-      () => (
-        <ShellCompositionWorkspace
-          agenticHost={agenticHost()}
-          openViewRequest={openViewRequest()}
-          showViewMenu={false}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace
+        agenticHost={agenticHost()}
+        openViewRequest={openViewRequest()}
+        showViewMenu={false}
+      />
+    ));
 
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
     expect(host.querySelector(".workspace-view-menu")).toBeNull();
@@ -414,24 +403,10 @@ describe("Shell contribution workspace", () => {
   });
 
   test("explains missing command authority instead of silently ignoring + View", async () => {
-    const host = document.createElement("div");
     const tabsMount = document.createElement("nav");
-    document.body.append(tabsMount, host);
-    const disposeSolid = render(
-      () => (
-        <ShellCompositionWorkspace
-          agenticHost={undefined}
-          compactControls
-          tabMount={tabsMount}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      tabsMount.remove();
-      host.remove();
-    });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace agenticHost={undefined} compactControls tabMount={tabsMount} />
+    ), tabsMount);
 
     await waitFor(() => viewMenuTrigger(tabsMount) !== undefined);
     expect(host.textContent).toContain(
@@ -450,27 +425,15 @@ describe("Shell contribution workspace", () => {
   });
 
   test("preserves open view custody while transient command authority is locked", async () => {
-    const host = document.createElement("div");
     const operations = testSessionOperations(spatialAgentSession());
     bindAgenticView.mockReturnValue(operations);
     const stableHost = agenticHost();
     const [authorityState, setAuthorityState] = createSignal<
       "active" | "locked" | "suspended"
     >("active");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <ShellCompositionWorkspace
-          agenticHost={stableHost}
-          authorityState={authorityState()}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace agenticHost={stableHost} authorityState={authorityState()} />
+    ));
 
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
     const retainedView = host.querySelector(".agentic-workspace");
@@ -530,10 +493,9 @@ describe("Shell contribution workspace", () => {
     bindAgenticView.mockReturnValue(operations);
     const stableHost = agenticHost();
     const [authorityState, setAuthorityState] = createSignal<"active" | "locked" | "suspended">("locked");
-    const host = document.createElement("div"); document.body.append(host);
-    const dispose = render(() => <ShellCompositionWorkspace agenticHost={stableHost}
-      authorityState={authorityState()} />, host);
-    activeDisposers.push(() => { dispose(); host.remove(); });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace agenticHost={stableHost} authorityState={authorityState()} />
+    ));
     await waitFor(() => host.textContent?.includes("Run profiles unavailable"));
     const retainedView = host.querySelector(".agentic-workspace");
     const draft = host.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -565,16 +527,7 @@ describe("Shell contribution workspace", () => {
   test("automatically dismisses workspace notifications after five seconds", async () => {
     vi.useFakeTimers();
     try {
-      const host = document.createElement("div");
-      document.body.append(host);
-      const disposeSolid = render(
-        () => <ShellCompositionWorkspace agenticHost={undefined} />,
-        host,
-      );
-      activeDisposers.push(() => {
-        disposeSolid();
-        host.remove();
-      });
+      mountWorkspaceRoot(() => <ShellCompositionWorkspace agenticHost={undefined} />);
 
       await vi.advanceTimersByTimeAsync(0);
       expect(document.body.querySelector(".workspace-toast")?.textContent).toContain(
@@ -592,9 +545,7 @@ describe("Shell contribution workspace", () => {
   });
 
   test("projects real tabs into product chrome and preserves the spatial canvas across semantic refreshes", async () => {
-    const host = document.createElement("div");
     const tabsMount = document.createElement("nav");
-    document.body.append(tabsMount, host);
     const operations = agenticViewOperations();
     let receiveSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
     operations.streamAgentSession = vi.fn(({ onSnapshot, signal }) => {
@@ -602,22 +553,14 @@ describe("Shell contribution workspace", () => {
       return new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true }));
     });
     bindAgenticView.mockImplementation(() => operations);
-    const disposeSolid = render(
-      () => (
-        <ShellCompositionWorkspace
-          agenticHost={agenticHost()}
-          compactControls
-          spatialEnabledByDefault
-          tabMount={tabsMount}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      tabsMount.remove();
-      host.remove();
-    });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace
+        agenticHost={agenticHost()}
+        compactControls
+        spatialEnabledByDefault
+        tabMount={tabsMount}
+      />
+    ), tabsMount);
 
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
     await waitFor(() => host.querySelectorAll(".spatial-enhancement").length === 1);
@@ -705,25 +648,11 @@ describe("Shell contribution workspace", () => {
       agenticViewOperationsForSessions(sessions),
     );
 
-    const host = document.createElement("div");
     const tabsMount = document.createElement("nav");
     tabsMount.className = "product-toolbar-tabs";
-    document.body.append(tabsMount, host);
-    const disposeSolid = render(
-      () => (
-        <ShellCompositionWorkspace
-          agenticHost={agenticHost()}
-          compactControls
-          tabMount={tabsMount}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      tabsMount.remove();
-      host.remove();
-    });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace agenticHost={agenticHost()} compactControls tabMount={tabsMount} />
+    ), tabsMount);
 
     await waitFor(() => tabsMount.querySelectorAll("[role='tab']").length === 8);
     const tabList = tabsMount.querySelector<HTMLDivElement>(

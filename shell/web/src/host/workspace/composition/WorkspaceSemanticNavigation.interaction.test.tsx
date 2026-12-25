@@ -1,12 +1,11 @@
 import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
 import {
   describe,
   expect,
   test,
   vi,
 } from "vitest";
-import type { AgentSessionView, AgenticViewOperations } from "../../../contracts/agents/agentic";
+import type { AgentSessionTurn, AgentSessionView, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
 import { ShellCompositionWorkspace } from "./ShellCompositionWorkspace";
 import { createIndexingController, type IndexingController } from "../../indexing/controller";
@@ -14,11 +13,11 @@ import { IndexingDialog } from "../../indexing/IndexingDialog";
 import type { RelevanceIndex } from "../../../contracts/relevance/reindex";
 import {
   SEMANTIC_NAVIGATION_TEST_DEADLINE_MS,
-  activeDisposers,
   agenticHost,
   agenticViewOperationsForSessions,
   bindAgenticView,
   flushMicrotasks,
+  mountWorkspaceRoot,
   queryButton,
   renderWorkspace,
   secondaryAgentSession,
@@ -30,6 +29,34 @@ import {
   waitForElement,
   waitUntilAborted,
 } from "./workspaceFixtures";
+
+function linkedSessionViews(focus: AgentSessionView, target: AgentSessionView) {
+  sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+    sessions: [focus.summary, target.summary],
+  }));
+  const operations = agenticViewOperationsForSessions([focus, target]);
+  operations.querySpatialSemanticNeighborhood = vi.fn(async ({ focusSessionId, focusTurnId }) =>
+    semanticNeighborhoodForSessions(focus, target, focusSessionId, focusTurnId),
+  );
+  bindAgenticView.mockImplementation(() => operations);
+  return operations;
+}
+
+function relatedTurnQuery(
+  focus: AgentSessionView,
+  target: AgentSessionView,
+  turn: AgentSessionTurn,
+  title = "Related answer",
+) {
+  return vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>(
+    async ({ focusSessionId, focusTurnId }) => {
+      const result = semanticNeighborhoodForSessions(focus, target, focusSessionId, focusTurnId, { turn, title });
+      return focusSessionId === focus.summary.sessionId
+        ? result
+        : { ...result, state: "empty", nodes: [], edges: [] };
+    },
+  );
+}
 
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
@@ -58,8 +85,7 @@ describe("Shell contribution workspace", () => {
     };
     const permissions = vi.fn();
     let indexing!: IndexingController;
-    const host = document.createElement("div"); document.body.append(host);
-    const dispose = render(() => {
+    const { host } = mountWorkspaceRoot(() => {
       indexing = createIndexingController({ relevance: () => indexingOperations, memory: () => undefined,
         settings: () => undefined, profiles: () => undefined, providers: async () => [], enabled: () => true });
       return <>
@@ -69,8 +95,7 @@ describe("Shell contribution workspace", () => {
           onOpenRelevancePermissions={permissions} />
         <IndexingDialog controller={indexing} name={value => value} onPermissions={permissions} onOperationalStatus={() => {}} />
       </>;
-    }, host);
-    activeDisposers.push(() => { dispose(); host.remove(); });
+    });
     await waitFor(() => host.querySelector<HTMLButtonElement>('[aria-label="Indexing details"]')?.hidden === false);
     const alert = host.querySelector(".conversation-recovery")!;
     expect(alert.textContent).not.toContain("Reindexing needed");
@@ -110,11 +135,13 @@ describe("Shell contribution workspace", () => {
     operations.querySpatialSemanticNeighborhood = query;
     bindAgenticView.mockImplementation(() => operations);
     const [authorizationRevision, setAuthorizationRevision] = createSignal(0);
-    const host = document.createElement("div");
-    document.body.append(host);
-    const dispose = render(() => <ShellCompositionWorkspace agenticHost={agenticHost()}
-      spatialEnabledByDefault relevanceAuthorizationRevision={authorizationRevision()} />, host);
-    activeDisposers.push(() => { dispose(); host.remove(); });
+    const { host } = mountWorkspaceRoot(() => (
+      <ShellCompositionWorkspace
+        agenticHost={agenticHost()}
+        spatialEnabledByDefault
+        relevanceAuthorizationRevision={authorizationRevision()}
+      />
+    ));
     const permissionWarning = () => host.querySelector<HTMLElement>(".spatial-status .agentic-notice__message");
     await waitFor(() => permissionWarning()?.textContent?.includes("Allow access to your selected sources") === true);
     const readsBeforeGrant = query.mock.calls.length;
@@ -153,22 +180,7 @@ describe("Shell contribution workspace", () => {
         throw new DOMException("Aborted", "AbortError");
       },
     );
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [focusSession.summary, targetSession.summary],
-    }));
-    const operations = agenticViewOperationsForSessions([
-      focusSession,
-      targetSession,
-    ]);
-    operations.querySpatialSemanticNeighborhood = vi.fn(async (request) =>
-      semanticNeighborhoodForSessions(
-        focusSession,
-        targetSession,
-        request.focusSessionId,
-        request.focusTurnId,
-      ),
-    );
-    bindAgenticView.mockImplementation(() => operations);
+    const operations = linkedSessionViews(focusSession, targetSession);
     const { host } = renderWorkspace(agenticHost(), {
       spatialEnabledByDefault: true,
     });
@@ -259,70 +271,9 @@ describe("Shell contribution workspace", () => {
       }
       return exactTargetTurn;
     });
-    operations.querySpatialSemanticNeighborhood = vi.fn<
-      NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
-    >(async ({ focusSessionId, focusTurnId }) => {
-      if (focusSessionId !== focusSession.summary.sessionId) {
-        return {
-          schemaId: "spatial.semantic_neighborhood.v1",
-          state: "empty",
-          focusSessionId,
-          focusTurnId: focusTurnId ?? null,
-          sourceWatermark: 12,
-          providerId: "ai.branespace.spatial.local_lexical.default",
-          providerPluginId: "ai.branespace.spatial.local_lexical",
-          providerCapabilityName: "spatial.semantic_neighborhood.rank",
-          truncated: false,
-          nodes: [],
-          edges: [],
-        };
-      }
-      const focusTurn = focusSession.turns[0]!;
-      return {
-        schemaId: "spatial.semantic_neighborhood.v1",
-        state: "ready",
-        focusSessionId,
-        focusTurnId: focusTurnId ?? null,
-        sourceWatermark: 12,
-        providerId: "ai.branespace.spatial.local_lexical.default",
-        providerPluginId: "ai.branespace.spatial.local_lexical",
-        providerCapabilityName: "spatial.semantic_neighborhood.rank",
-        truncated: false,
-        nodes: [
-          {
-            braneId: focusTurn.outputMessageId!,
-            sessionId: focusSessionId,
-            turnId: focusTurn.turnId,
-            role: "assistant",
-            title: "Current answer",
-            summary: focusTurn.outputTextBlocks.join(" "),
-            createdAt: focusTurn.updatedAt,
-            sourceEventSequence: focusTurn.latestEventSequence,
-            isFocus: true,
-          },
-          {
-            braneId: exactTargetTurn.outputMessageId!,
-            sessionId: targetSession.summary.sessionId,
-            turnId: exactTargetTurn.turnId,
-            role: "assistant",
-            title: "Related answer",
-            summary: exactTargetTurn.outputTextBlocks.join(" "),
-            createdAt: exactTargetTurn.updatedAt,
-            sourceEventSequence: exactTargetTurn.latestEventSequence,
-            isFocus: false,
-          },
-        ],
-        edges: [
-          {
-            sourceBraneId: focusTurn.outputMessageId!,
-            targetBraneId: exactTargetTurn.outputMessageId!,
-            kind: "semantic_similarity",
-            score: 0.9,
-            rank: 1,
-          },
-        ],
-      };
-    });
+    operations.querySpatialSemanticNeighborhood = relatedTurnQuery(
+      focusSession, targetSession, exactTargetTurn,
+    );
     bindAgenticView.mockImplementation(() => operations);
     const { host } = renderWorkspace(agenticHost());
 
@@ -380,24 +331,9 @@ describe("Shell contribution workspace", () => {
       ...targetBase,
       summary: { ...targetBase.summary, archived: true },
     };
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [focusSession.summary, archivedTarget.summary],
-    }));
+    const operations = linkedSessionViews(focusSession, archivedTarget);
     sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([
-      focusSession,
-      archivedTarget,
-    ]);
     operations.getAgentSessionTurn = vi.fn();
-    operations.querySpatialSemanticNeighborhood = vi.fn(async (request) =>
-      semanticNeighborhoodForSessions(
-        focusSession,
-        archivedTarget,
-        request.focusSessionId,
-        request.focusTurnId,
-      ),
-    );
-    bindAgenticView.mockImplementation(() => operations);
 
     const { host } = renderWorkspace(agenticHost(), {
       spatialEnabledByDefault: true,
@@ -439,71 +375,12 @@ describe("Shell contribution workspace", () => {
       focusSession,
       targetSession,
     ]);
-    operations.querySpatialSemanticNeighborhood = vi.fn<
-      NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
-    >(async ({ focusSessionId, focusTurnId }) => {
-      if (focusSessionId !== focusSession.summary.sessionId) {
-        return {
-          schemaId: "spatial.semantic_neighborhood.v1",
-          state: "empty",
-          focusSessionId,
-          focusTurnId: focusTurnId ?? null,
-          sourceWatermark: 12,
-          providerId: "ai.branespace.spatial.local_lexical.default",
-          providerPluginId: "ai.branespace.spatial.local_lexical",
-          providerCapabilityName: "spatial.semantic_neighborhood.rank",
-          truncated: false,
-          nodes: [],
-          edges: [],
-        };
-      }
-      const focusTurn = focusSession.turns[0]!;
-      const targetTurn = targetSession.turns[0]!;
-      return {
-        schemaId: "spatial.semantic_neighborhood.v1",
-        state: "ready",
-        focusSessionId,
-        focusTurnId: focusTurnId ?? null,
-        sourceWatermark: 12,
-        providerId: "ai.branespace.spatial.local_lexical.default",
-        providerPluginId: "ai.branespace.spatial.local_lexical",
-        providerCapabilityName: "spatial.semantic_neighborhood.rank",
-        truncated: false,
-        nodes: [
-          {
-            braneId: focusTurn.outputMessageId!,
-            sessionId: focusSessionId,
-            turnId: focusTurn.turnId,
-            role: "assistant",
-            title: "Current answer",
-            summary: focusTurn.outputTextBlocks.join(" "),
-            createdAt: focusTurn.updatedAt,
-            sourceEventSequence: focusTurn.latestEventSequence,
-            isFocus: true,
-          },
-          {
-            braneId: missingMessageId,
-            sessionId: targetSession.summary.sessionId,
-            turnId: targetTurn.turnId,
-            role: "assistant",
-            title: "Stale related answer",
-            summary: targetTurn.outputTextBlocks.join(" "),
-            createdAt: targetTurn.updatedAt,
-            sourceEventSequence: targetTurn.latestEventSequence,
-            isFocus: false,
-          },
-        ],
-        edges: [
-          {
-            sourceBraneId: focusTurn.outputMessageId!,
-            targetBraneId: missingMessageId,
-            kind: "semantic_similarity",
-            score: 0.9,
-            rank: 1,
-          },
-        ],
-      };
-    });
+    operations.querySpatialSemanticNeighborhood = relatedTurnQuery(
+      focusSession,
+      targetSession,
+      { ...targetSession.turns[0]!, outputMessageId: missingMessageId },
+      "Stale related answer",
+    );
     bindAgenticView.mockImplementation(() => operations);
     const { host } = renderWorkspace(agenticHost());
 

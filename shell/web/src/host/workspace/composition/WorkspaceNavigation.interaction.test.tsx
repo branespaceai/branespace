@@ -16,6 +16,7 @@ import {
   emptyDomainRecordOperations,
   flushMicrotasks,
   installedViewDescriptor,
+  localModelCatalog,
   openSessionOptions,
   activateMenuItem,
   renderWorkspace,
@@ -29,19 +30,52 @@ import {
   waitForElement,
 } from "./workspaceFixtures";
 
+function navigationViews(sessions: readonly AgentSessionView[], catalogReady?: Promise<void>) {
+  sessionWorkspace.listAgentSessions = vi.fn(async () => {
+    if (catalogReady) await catalogReady;
+    return { sessions: sessions.map((session) => session.summary) };
+  });
+  sessionWorkspace.createAgentSession = vi.fn();
+  const operations = agenticViewOperationsForSessions(sessions);
+  bindAgenticView.mockImplementation(() => operations);
+  return operations;
+}
+
+function exactTurnReader(session: AgentSessionView) {
+  const turn = session.turns[0]!;
+  return vi.fn<NonNullable<AgenticViewOperations["getAgentSessionTurn"]>>(async ({ sessionId, turnId }) => {
+    if (sessionId !== session.summary.sessionId || turnId !== turn.turnId) {
+      throw new Error("Unknown durable test turn.");
+    }
+    return turn;
+  });
+}
+
+function pendingMessageTarget() {
+  const session = secondaryAgentSession();
+  const turn = session.turns[0]!;
+  const conversationGate = deferred<void>();
+  const operations = navigationViews([session]);
+  operations.getAgentSession = vi.fn(async ({ sessionId }) => {
+    if (sessionId !== session.summary.sessionId) {
+      throw new Error("Unknown durable test session.");
+    }
+    await conversationGate.promise;
+    return session;
+  });
+  operations.getAgentSessionTurn = exactTurnReader(session);
+  const exactUrl =
+    `/?session=${session.summary.sessionId}&turn=${turn.turnId}` +
+    `&message=${turn.outputMessageId!}`;
+  return { session, turn, conversationGate, operations, exactUrl };
+}
+
 describe("Shell contribution workspace", () => {
   setupWorkspaceFixtures();
 
   test("restores a shareable exact-message URL only after profile and conversation loading settle", async () => {
-    const session = secondaryAgentSession();
-    const turn = session.turns[0]!;
+    const { session, turn, conversationGate, operations, exactUrl } = pendingMessageTarget();
     const profileGate = deferred<void>();
-    const conversationGate = deferred<void>();
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [session.summary],
-    }));
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([session]);
     operations.listSequentialCompositionPresets = vi
       .fn<
         NonNullable<
@@ -84,46 +118,9 @@ describe("Shell contribution workspace", () => {
       .fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>()
       .mockImplementation(async () => {
         await profileGate.promise;
-        return {
-          defaultPresetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          presets: [
-            {
-              presetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              displayName: "Local model",
-              agentProviderId: AGENT_PROVIDER,
-              agentProviderPluginId: "ai.branespace.agent",
-              modelProviderId: MODEL_PROVIDER,
-              modelProviderPluginId: "ai.branespace.model",
-              modelId: "local-model:latest",
-              revision: "rev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-              availability: "available",
-              availabilityReason: null,
-            },
-          ],
-        };
+        return localModelCatalog();
       });
-    operations.getAgentSession = vi.fn(async ({ sessionId }) => {
-      if (sessionId !== session.summary.sessionId) {
-        throw new Error("Unknown durable test session.");
-      }
-      await conversationGate.promise;
-      return session;
-    });
-    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
-      if (
-        sessionId !== session.summary.sessionId ||
-        turnId !== turn.turnId
-      ) {
-        throw new Error("Unknown durable test turn.");
-      }
-      return turn;
-    });
-    bindAgenticView.mockImplementation(() => operations);
-    window.history.replaceState(
-      {},
-      "",
-      `/?session=${session.summary.sessionId}&turn=${turn.turnId}&message=${turn.outputMessageId!}`,
-    );
+    window.history.replaceState({}, "", exactUrl);
 
     const { host } = renderWorkspace(agenticHost());
     await waitFor(() => host.querySelector(".agentic-workspace") !== null);
@@ -180,13 +177,7 @@ describe("Shell contribution workspace", () => {
     const first = spatialAgentSession();
     const requested = secondaryAgentSession();
     const catalogGate = deferred<void>();
-    sessionWorkspace.listAgentSessions = vi.fn(async () => {
-      await catalogGate.promise;
-      return { sessions: [first.summary, requested.summary] };
-    });
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([first, requested]);
-    bindAgenticView.mockImplementation(() => operations);
+    navigationViews([first, requested], catalogGate.promise);
 
     const { host } = renderWorkspace(agenticHost());
     await waitFor(
@@ -234,12 +225,7 @@ describe("Shell contribution workspace", () => {
     };
     const catalogGate = deferred<void>();
     const archivedReadGate = deferred<void>();
-    sessionWorkspace.listAgentSessions = vi.fn(async () => {
-      await catalogGate.promise;
-      return { sessions: [active.summary, archived.summary] };
-    });
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([active, archived]);
+    const operations = navigationViews([active, archived], catalogGate.promise);
     const getAgentSession = operations.getAgentSession!;
     operations.getAgentSession = vi.fn(async (request) => {
       if (request.sessionId === archived.summary.sessionId) {
@@ -247,7 +233,6 @@ describe("Shell contribution workspace", () => {
       }
       return getAgentSession(request);
     });
-    bindAgenticView.mockImplementation(() => operations);
 
     const { host } = renderWorkspace(agenticHost());
     await waitFor(
@@ -300,34 +285,7 @@ describe("Shell contribution workspace", () => {
   });
 
   test("keeps an exact URL when the same pending target is replayed", async () => {
-    const session = secondaryAgentSession();
-    const turn = session.turns[0]!;
-    const conversationGate = deferred<void>();
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [session.summary],
-    }));
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([session]);
-    operations.getAgentSession = vi.fn(async ({ sessionId }) => {
-      if (sessionId !== session.summary.sessionId) {
-        throw new Error("Unknown durable test session.");
-      }
-      await conversationGate.promise;
-      return session;
-    });
-    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
-      if (
-        sessionId !== session.summary.sessionId ||
-        turnId !== turn.turnId
-      ) {
-        throw new Error("Unknown durable test turn.");
-      }
-      return turn;
-    });
-    bindAgenticView.mockImplementation(() => operations);
-    const exactUrl =
-      `/?session=${session.summary.sessionId}&turn=${turn.turnId}` +
-      `&message=${turn.outputMessageId!}`;
+    const { turn, conversationGate, operations, exactUrl } = pendingMessageTarget();
     window.history.replaceState({}, "", exactUrl);
 
     const { host } = renderWorkspace(agenticHost());
@@ -354,31 +312,7 @@ describe("Shell contribution workspace", () => {
   });
 
   test("does not let a delayed exact-message target steal focus from an installed view", async () => {
-    const session = secondaryAgentSession();
-    const turn = session.turns[0]!;
-    const conversationGate = deferred<void>();
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [session.summary],
-    }));
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([session]);
-    operations.getAgentSession = vi.fn(async ({ sessionId }) => {
-      if (sessionId !== session.summary.sessionId) {
-        throw new Error("Unknown durable test session.");
-      }
-      await conversationGate.promise;
-      return session;
-    });
-    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
-      if (
-        sessionId !== session.summary.sessionId ||
-        turnId !== turn.turnId
-      ) {
-        throw new Error("Unknown durable test turn.");
-      }
-      return turn;
-    });
-    bindAgenticView.mockImplementation(() => operations);
+    const { turn, conversationGate, operations, exactUrl } = pendingMessageTarget();
     const installedView = installedViewDescriptor();
     const pluginViews = {
       listPluginViewTypes: vi.fn<PluginViewOperations["listPluginViewTypes"]>(
@@ -386,12 +320,7 @@ describe("Shell contribution workspace", () => {
       ),
       readPluginViewAsset: vi.fn<PluginViewOperations["readPluginViewAsset"]>(),
     } satisfies PluginViewOperations;
-    window.history.replaceState(
-      {},
-      "",
-      `/?session=${session.summary.sessionId}&turn=${turn.turnId}` +
-        `&message=${turn.outputMessageId!}`,
-    );
+    window.history.replaceState({}, "", exactUrl);
 
     const { host } = renderWorkspace(agenticHost(), {
       domainRecords: emptyDomainRecordOperations(),
@@ -470,11 +399,7 @@ describe("Shell contribution workspace", () => {
         }
       },
     );
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [first.summary, targetSession.summary],
-    }));
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([first, targetSession]);
+    const operations = navigationViews([first, targetSession]);
     const listModelOnlyCompositionPresets =
       operations.listModelOnlyCompositionPresets;
     operations.listModelOnlyCompositionPresets = vi.fn(async (options) => {
@@ -488,16 +413,7 @@ describe("Shell contribution workspace", () => {
       }
       return getAgentSession(request);
     });
-    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
-      if (
-        sessionId !== targetSession.summary.sessionId ||
-        turnId !== targetTurn.turnId
-      ) {
-        throw new Error("Unknown durable test turn.");
-      }
-      return targetTurn;
-    });
-    bindAgenticView.mockImplementation(() => operations);
+    operations.getAgentSessionTurn = exactTurnReader(targetSession);
     window.history.replaceState(
       {},
       "",
@@ -569,21 +485,8 @@ describe("Shell contribution workspace", () => {
     const first = spatialAgentSession();
     const second = secondaryAgentSession();
     const targetTurn = second.turns[0]!;
-    sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-      sessions: [first.summary, second.summary],
-    }));
-    sessionWorkspace.createAgentSession = vi.fn();
-    const operations = agenticViewOperationsForSessions([first, second]);
-    operations.getAgentSessionTurn = vi.fn(async ({ sessionId, turnId }) => {
-      if (
-        sessionId !== second.summary.sessionId ||
-        turnId !== targetTurn.turnId
-      ) {
-        throw new Error("Unknown durable test turn.");
-      }
-      return targetTurn;
-    });
-    bindAgenticView.mockImplementation(() => operations);
+    const operations = navigationViews([first, second]);
+    operations.getAgentSessionTurn = exactTurnReader(second);
     window.history.replaceState({}, "", `/?session=${first.summary.sessionId}`);
     const pushState = vi.spyOn(window.history, "pushState");
 
@@ -638,13 +541,8 @@ describe("Shell contribution workspace", () => {
         summary: { ...archivedBase.summary, archived: true },
       };
       const archivedTurn = archived.turns[0]!;
-      sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-        sessions: [visible.summary, archived.summary],
-      }));
-      sessionWorkspace.createAgentSession = vi.fn();
-      const operations = agenticViewOperationsForSessions([visible, archived]);
+      const operations = navigationViews([visible, archived]);
       operations.getAgentSessionTurn = vi.fn();
-      bindAgenticView.mockImplementation(() => operations);
       window.history.replaceState(
         {},
         "",
@@ -690,13 +588,8 @@ describe("Shell contribution workspace", () => {
     async (_kind, targetParameters) => {
       const session = secondaryAgentSession();
       const turn = session.turns[0]!;
-      sessionWorkspace.listAgentSessions = vi.fn(async () => ({
-        sessions: [session.summary],
-      }));
-      sessionWorkspace.createAgentSession = vi.fn();
-      const operations = agenticViewOperationsForSessions([session]);
+      const operations = navigationViews([session]);
       operations.getAgentSessionTurn = vi.fn();
-      bindAgenticView.mockImplementation(() => operations);
       window.history.replaceState(
         {},
         "",

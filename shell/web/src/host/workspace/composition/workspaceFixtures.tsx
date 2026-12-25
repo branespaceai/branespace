@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 
 import { render } from "solid-js/web";
 
@@ -7,8 +7,10 @@ import { afterEach, beforeEach, vi } from "vitest";
 import type {
   AgenticHostOperations,
   AgenticViewOperations,
+  AgentSessionTurn,
   AgentSessionView,
   AgentSessionWorkspaceOperations,
+  ModelOnlyCompositionPresetCatalog,
 } from "../../../contracts/agents/agentic";
 
 import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
@@ -80,6 +82,20 @@ function emptyDomainRecordOperations(): DomainRecordOperations {
   } as unknown as DomainRecordOperations;
 }
 
+function mountWorkspaceRoot(view: () => JSX.Element, tabsMount?: HTMLElement) {
+  const host = document.createElement("div");
+  if (tabsMount) document.body.append(tabsMount, host);
+  else document.body.append(host);
+  const disposeSolid = render(view, host);
+  const dispose = () => {
+    disposeSolid();
+    tabsMount?.remove();
+    host.remove();
+  };
+  activeDisposers.push(dispose);
+  return { host, dispose };
+}
+
 function renderWorkspace(
   agenticHost: AgenticHostOperations,
   options: {
@@ -90,7 +106,6 @@ function renderWorkspace(
     domainRecords?: DomainRecordOperations;
   } = {},
 ) {
-  const host = document.createElement("div");
   const [utilityRequest, setUtilityRequest] = createSignal<
     | {
         id: number;
@@ -99,26 +114,17 @@ function renderWorkspace(
     | undefined
   >();
   let utilityRequestId = 0;
-  document.body.append(host);
-  const disposeSolid = render(
-    () => (
-      <ShellCompositionWorkspace
-        agenticHost={agenticHost}
-        runControls={options.runControls}
-        domainRecords={options.domainRecords}
-        onArchiveDialogClose={options.onArchiveDialogClose}
-        pluginViews={options.pluginViews}
-        spatialEnabledByDefault={options.spatialEnabledByDefault}
-        utilityRequest={utilityRequest()}
-      />
-    ),
-    host,
-  );
-  const dispose = () => {
-    disposeSolid();
-    host.remove();
-  };
-  activeDisposers.push(dispose);
+  const { dispose } = mountWorkspaceRoot(() => (
+    <ShellCompositionWorkspace
+      agenticHost={agenticHost}
+      runControls={options.runControls}
+      domainRecords={options.domainRecords}
+      onArchiveDialogClose={options.onArchiveDialogClose}
+      pluginViews={options.pluginViews}
+      spatialEnabledByDefault={options.spatialEnabledByDefault}
+      utilityRequest={utilityRequest()}
+    />
+  ));
   return {
     host: document.body,
     dispose,
@@ -129,29 +135,33 @@ function renderWorkspace(
   };
 }
 
+function localModelCatalog(): ModelOnlyCompositionPresetCatalog {
+  return {
+    defaultPresetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    presets: [
+      {
+        presetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        displayName: "Local model",
+        agentProviderId: AGENT_PROVIDER,
+        agentProviderPluginId: "ai.branespace.agent",
+        modelProviderId: MODEL_PROVIDER,
+        modelProviderPluginId: "ai.branespace.model",
+        modelId: "local-model:latest",
+        revision: "rev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        availability: "available",
+        availabilityReason: null,
+      },
+    ],
+  };
+}
+
 function agenticViewOperations(): AgenticViewOperations {
   const session = spatialAgentSession();
   return {
     importLocalArtifact: vi.fn<AgenticViewOperations["importLocalArtifact"]>(),
     listModelOnlyCompositionPresets: vi
       .fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>()
-      .mockResolvedValue({
-      defaultPresetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      presets: [
-        {
-          presetId: "preset_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          displayName: "Local model",
-          agentProviderId: "ai.branespace.agent.default",
-          agentProviderPluginId: "ai.branespace.agent",
-          modelProviderId: "ai.branespace.model.default",
-          modelProviderPluginId: "ai.branespace.model",
-          modelId: "local-model:latest",
-          revision: "rev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          availability: "available",
-          availabilityReason: null,
-        },
-      ],
-      }),
+      .mockResolvedValue(localModelCatalog()),
     inspectModelOnlyRunAuthority: vi
       .fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>()
       .mockResolvedValue({
@@ -412,9 +422,10 @@ function semanticNeighborhoodForSessions(
   targetSession: AgentSessionView,
   focusSessionId: string,
   focusTurnId: string | undefined,
+  target?: { turn: AgentSessionTurn; title: string },
 ): SpatialSemanticNeighborhood {
   const focusTurn = focusSession.turns[0]!;
-  const targetTurn = targetSession.turns[0]!;
+  const targetTurn = target?.turn ?? targetSession.turns[0]!;
   return {
     schemaId: "spatial.semantic_neighborhood.v1",
     state: "ready",
@@ -442,7 +453,7 @@ function semanticNeighborhoodForSessions(
         sessionId: targetSession.summary.sessionId,
         turnId: targetTurn.turnId,
         role: "assistant",
-        title: "Related answer",
+        title: target?.title ?? "Related answer",
         summary: targetTurn.outputTextBlocks.join(" "),
         createdAt: targetTurn.updatedAt,
         sourceEventSequence: targetTurn.latestEventSequence,
@@ -685,7 +696,9 @@ export {
   flushMicrotasks,
   installedViewDescriptor,
   jsonResponse,
+  localModelCatalog,
   MODEL_PROVIDER,
+  mountWorkspaceRoot,
   numberedAgentSession,
   openSessionOptions,
   activateMenuItem,
