@@ -1,3 +1,4 @@
+import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -5,7 +6,12 @@ from branespace.data_layer.sqlite.database.manager import connect_database, data
 from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.permissions import PermissionGrantRecord, RiskClass
+from branespace.kernel.domain.governance.permissions import (
+    PERMISSION_EVENT_SOURCE,
+    PERMISSION_GRANTED_EVENT_TYPE,
+    PermissionGrantRecord,
+    RiskClass,
+)
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 CHAT_WRITE = dict(
@@ -46,3 +52,37 @@ def seed_filter_grants(home: Path) -> PermissionGrantRecord:
     grant_permission(home, **CHAT_WRITE)
     grant_permission(home, "core.agent", "filesystem.read", RiskClass.LOW)
     return first
+
+
+MALFORMED_AUDIT_PAYLOAD = '{"token":"never-print-this"}'
+
+
+def insert_malformed_audit_row(
+    connection: sqlite3.Connection, *, event_id: str, actor_id: str
+) -> sqlite3.Row:
+    connection.execute(
+        "INSERT INTO events (id, event_type, actor_id, source, payload_json) VALUES (?, ?, ?, ?, ?)",
+        (
+            event_id,
+            PERMISSION_GRANTED_EVENT_TYPE,
+            actor_id,
+            PERMISSION_EVENT_SOURCE,
+            MALFORMED_AUDIT_PAYLOAD,
+        ),
+    )
+    row = connection.execute(
+        "SELECT sequence, id, created_at FROM events WHERE id = ?", (event_id,)
+    ).fetchone()
+    if row is None:
+        raise AssertionError("malformed permission audit row was not inserted")
+    return row
+
+
+def append_audit_marker(connection: sqlite3.Connection) -> None:
+    # Admission validates the latest event before the reader can inspect earlier rows.
+    SQLiteEventStore(connection).append(
+        event_type="test.permission_audit.marker",
+        actor_id="system",
+        source="test.permission_audit",
+        payload={},
+    )

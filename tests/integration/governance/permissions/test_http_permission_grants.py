@@ -25,7 +25,9 @@ from branespace.kernel.domain.governance.permissions import (
 )
 from tests.integration.governance.permissions.grant_fixture import (
     CHAT_WRITE,
+    append_audit_marker,
     grant_permission,
+    insert_malformed_audit_row,
     revoke_chat_write,
     seed_filter_grants,
 )
@@ -331,7 +333,11 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            sequence, event_id, created_at = insert_malformed_permission_grant_audit_row(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                row = insert_malformed_audit_row(
+                    connection, event_id="malformed-permission-grant-audit-row", actor_id="system"
+                )
+                append_audit_marker(connection)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/permission-grants/audit"
@@ -347,9 +353,9 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
             set(invalid_entry),
             {"sequence", "event_id", "created_at", "event_type", "error"},
         )
-        self.assertEqual(invalid_entry["sequence"], sequence)
-        self.assertEqual(invalid_entry["event_id"], event_id)
-        self.assertEqual(invalid_entry["created_at"], created_at)
+        self.assertEqual(invalid_entry["sequence"], row["sequence"])
+        self.assertEqual(invalid_entry["event_id"], row["id"])
+        self.assertEqual(invalid_entry["created_at"], row["created_at"])
         self.assertEqual(invalid_entry["event_type"], PERMISSION_GRANTED_EVENT_TYPE)
         self.assertEqual(invalid_entry["error"], "Permission audit event is invalid.")
         self.assertNotIn("never-print-this", repr(body))
@@ -420,44 +426,6 @@ def append_invalid_permission_grant_audit_event(app_home: Path):
                 "note": "never-print-this",
             },
         )
-
-
-def insert_malformed_permission_grant_audit_row(app_home: Path) -> tuple[int, str, str]:
-    event_id = "malformed-permission-grant-audit-row"
-    raw_payload_json = '{"token":"never-print-this"}'
-    with closing(connect_database(database_path(app_home))) as connection:
-        connection.execute(
-            """
-            INSERT INTO events (id, event_type, actor_id, source, payload_json)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                event_id,
-                PERMISSION_GRANTED_EVENT_TYPE,
-                "system",
-                PERMISSION_EVENT_SOURCE,
-                raw_payload_json,
-            ),
-        )
-        row = connection.execute(
-            """
-            SELECT sequence, id, created_at
-            FROM events
-            WHERE id = ?
-            """,
-            (event_id,),
-        ).fetchone()
-        # Keep the committed head valid so startup can admit the store and the
-        # audit reader can diagnose the malformed interior row independently.
-        SQLiteEventStore(connection).append(
-            event_type="test.permission_audit.marker",
-            actor_id="system",
-            source="test.permission_audit",
-            payload={},
-        )
-    if row is None:
-        raise AssertionError("malformed permission audit row was not inserted")
-    return row["sequence"], row["id"], row["created_at"]
 
 
 def event_ids(app_home: Path) -> tuple[str, ...]:

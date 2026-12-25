@@ -27,6 +27,11 @@ from branespace.kernel.domain.governance.permissions import (
     parse_permission_grant_audit_payload,
     permission_grant_audit_action_for_event_type,
 )
+from tests.integration.governance.permissions.grant_fixture import (
+    MALFORMED_AUDIT_PAYLOAD,
+    append_audit_marker,
+    insert_malformed_audit_row,
+)
 from tests.support.substrate.home import initialized_home
 
 
@@ -427,36 +432,35 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("note", repr(result))
 
+    def test_malformed_latest_event_blocks_audit_without_exposing_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                insert_malformed_audit_row(
+                    connection, event_id="invalid-permission-audit-row", actor_id="grant-user"
+                )
+            result = list_permission_grant_audit_entries(home=app_home)
+
+        self.assertEqual(result.database_error, "Permission persistence is unavailable.")
+        self.assertEqual(result.returned_count, 0)
+        self.assertEqual(result.entries, ())
+        self.assertEqual(result.invalid_entries, ())
+        self.assertNotIn("never-print-this", repr(result))
+        self.assertNotIn("token", repr(result))
+
     def test_audit_query_reports_row_level_invalid_payload_without_raw_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             event_id = "invalid-permission-audit-row"
-            raw_payload_json = '{"token":"never-print-this"}'
             with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        event_id,
-                        PERMISSION_GRANTED_EVENT_TYPE,
-                        "grant-user",
-                        PERMISSION_EVENT_SOURCE,
-                        raw_payload_json,
-                    ),
+                row = insert_malformed_audit_row(
+                    connection, event_id=event_id, actor_id="grant-user"
                 )
-                row = connection.execute(
-                    """
-                    SELECT sequence, created_at
-                    FROM events
-                    WHERE id = ?
-                    """,
-                    (event_id,),
-                ).fetchone()
+                append_audit_marker(connection)
 
             result = list_permission_grant_audit_entries(home=app_home)
 
+        self.assertIsNone(result.database_error)
         self.assertEqual(result.entries, ())
         self.assertEqual(result.invalid_entry_count, 1)
         self.assertEqual(result.invalid_entries[0].sequence, row["sequence"])
@@ -465,7 +469,7 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         self.assertEqual(result.invalid_entries[0].error, "Permission audit event is invalid.")
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("token", repr(result))
-        self.assertNotIn(raw_payload_json, repr(result))
+        self.assertNotIn(MALFORMED_AUDIT_PAYLOAD, repr(result))
 
     def test_audit_query_rejects_invalid_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
