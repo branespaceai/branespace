@@ -35,7 +35,6 @@ import type {
   ActivatedSettingsCatalog,
   ContractProfileCatalog,
   PluginInventory,
-  PluginInventoryOperations,
   PluginLifecycleProjection,
   PluginPreviewOperations,
 } from "../../../contracts/plugins/pluginSystem";
@@ -44,6 +43,7 @@ import type {
 } from "../../../contracts/plugins/pluginSettings";
 import type {
   ManagedRuntimeReconciler,
+  ManagedRuntimeReconciliationRequest,
   PluginLifecycleMutationResult,
   PluginLifecycleOperation,
   PluginLifecycleOperations,
@@ -82,7 +82,7 @@ import { UiCloseIcon as CloseIcon, UiRefreshIcon as RefreshIcon, UiTooltip } fro
 import {
   pluginRuntimeInventoryMatchesCandidate,
 } from "../plugins/manager/pluginRuntimeReconciliation";
-import { type PluginLifecycleNotice, pluginActivationRepair } from "../plugins/manager/pluginLifecyclePresentation";
+import { type PluginLifecycleNotice, activationLoadFailed, pluginActivationRepair } from "../plugins/manager/pluginLifecyclePresentation";
 import { PluginUpdateBatchDialog } from "../plugins/manager/PluginUpdateCheckPanel";
 import { DatabasePreparation, preparationFailureMessage } from "../plugins/manager/DatabasePreparation";
 import type { RecordPreparationMonitor } from "../../../contracts/plugins/recordPreparation";
@@ -433,19 +433,18 @@ export function SystemSurface(props: SystemSurfaceProps) {
     setManagedRuntimeRetryAvailable(false);
     let keepManagedHold = false;
     let preparationAccepted = false;
+    let loadFailed = false;
     const pendingRuntimeMessage = () => preparationAccepted
       ? `Core accepted database preparation for ${plugin.name}. Its activation is awaiting verification. Check again when Core reconnects.`
-      : "The replacement plugin runtime is not ready yet. The workspace remains locked; retry verification.";
+      : loadFailed
+      ? "Core recorded activation but could not load this plugin. The workspace remains locked. You can retry verification or restart Branespace and review the plugin."
+      : "Branespace could not verify the plugin change. The workspace remains locked. You can retry verification without repeating the command. If this continues, quit and reopen Branespace to review the plugin.";
     let sourceChangedDuringVerification = false;
     const completionMessage = operation === "uninstall" ? `${plugin.name} was uninstalled.`
       : `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.`;
     const sourceChangedMessage = "The plugin source changed during this update. Restart Branespace, then review this plugin's current release before making another change.";
     let verifiedInventory: PluginInventory | undefined;
-    let verify: (
-      reader: PluginInventoryOperations,
-      runtimeGenerationId: string,
-      result: PluginLifecycleMutationResult | undefined,
-    ) => Promise<boolean> = async () => false;
+    let verify: ManagedRuntimeReconciliationRequest["verify"] = async () => false;
 
     try {
       const invoke = {
@@ -457,12 +456,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
       }[operation];
       const reconcile = props.reconcileManagedRuntime;
       const shouldCoordinate = reconcile !== undefined;
-      verify = async (
-        reader: PluginInventoryOperations,
-        runtimeGenerationId: string,
-        result: PluginLifecycleMutationResult | undefined,
-      ) => {
+      verify = async (reader, runtimeGenerationId, result) => {
         sourceChangedDuringVerification = false;
+        loadFailed = false;
         const verificationController = new AbortController();
         const verificationTimeout = window.setTimeout(
           () => verificationController.abort(),
@@ -478,6 +474,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           window.clearTimeout(verificationTimeout);
         }
         const currentPlugin = refreshed.entries.find((entry) => entry.pluginId === plugin.pluginId);
+        loadFailed = activationLoadFailed(refreshed, runtimeGenerationId, currentPlugin, result);
         sourceChangedDuringVerification = refreshed.runtimeStarted && refreshed.runtimeGenerationId === runtimeGenerationId
           && refreshed.sourceErrorCount === 0 && refreshed.sourceConflictCount === 0
           && currentPlugin?.sourceDiscovered === true && plugin.sourceDiscovered
@@ -614,6 +611,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         const reconcile = props.reconcileManagedRuntime;
         if (reconcile !== undefined && !sourceChangedDuringVerification) {
           retryManagedRuntimeVerification = async () => {
+            loadFailed = false;
             setLifecycleBusyPluginId(plugin.pluginId);
             setLifecycleError(undefined);
             setLifecycleStatus({ kind: "progress", message: `Verifying ${plugin.name}…` });

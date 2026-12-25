@@ -13,6 +13,7 @@ import type {
 } from "../../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import {
+  PENDING_VERIFICATION,
   PluginIcon,
   type PluginLifecycleNotice,
   PluginLifecycleStatus,
@@ -58,6 +59,7 @@ interface PluginDetailsDialogProps {
   readonly loading: boolean;
   readonly inventoryError?: string;
   readonly busyPluginId?: string;
+  readonly onRetryRuntimeVerification?: () => void;
   readonly lifecycleError?: string;
   readonly lifecycleStatus?: PluginLifecycleNotice;
   readonly activationConfirmation?: string;
@@ -81,7 +83,7 @@ interface PluginDetailsDialogProps {
 }
 
 export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
-  const actions = createMemo(() => pluginLifecycleActions(props.plugin));
+  const actions = createMemo(() => props.onRetryRuntimeVerification ? [] : pluginLifecycleActions(props.plugin));
   const variant = (operation: PluginLifecycleOperation) =>
     operation === "uninstall" ? "danger-quiet" : operation === "disable" ? "quiet" : "primary";
   const actionButton = (operation: PluginLifecycleOperation) => (
@@ -106,7 +108,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
   const preview = createPluginPreview(() => props.plugin, () => props.previewOperations);
   return (
     <DialogWindow class="plugin-detail-dialog" bodyClass="plugin-detail-dialog__page" size="large" title={props.plugin.name}
-      titleAccessory={<PluginStatusChip plugin={props.plugin} inventory={props.inventory} />}
+      titleAccessory={<PluginStatusChip plugin={props.plugin} inventory={props.inventory} pending={!!props.onRetryRuntimeVerification} />}
       description={pluginVersionLabel(props.plugin, false)}
       headerActions={<>
         <Show when={props.onReviewRegistry}>{review =>
@@ -130,6 +132,11 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
         <div>
           <For each={actions().filter(operation => variant(operation) !== "primary")}>{actionButton}</For>
           <Button variant="secondary" onClick={requestClose}>Close</Button>
+          <Show when={props.onRetryRuntimeVerification}>{retry =>
+            <Button variant="primary" disabled={props.busyPluginId !== undefined} onClick={() => retry()()}>
+              Retry runtime verification
+            </Button>
+          }</Show>
           <For each={actions().filter(operation => variant(operation) === "primary")}>{actionButton}</For>
         </div>
       </div>}>
@@ -158,6 +165,7 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
         <Show when={props.updateFinding}>{(finding) => <PluginUpdateFindingDetails finding={finding()} />}</Show>
         <PluginDetailContent name={props.plugin.name} pluginId={props.plugin.pluginId}
           plugin={props.plugin} inventory={props.inventory} catalogDetail={props.catalogDetail}
+          verificationPending={!!props.onRetryRuntimeVerification}
           catalogLoading={props.catalogLoading} catalogError={props.catalogError}
           preview={preview.state()} previewAlt={props.plugin.preview?.alt} onPreviewFailed={preview.failed}
           contributions={props.contributions} onOpenModuleSettings={props.onOpenModuleSettings}
@@ -261,10 +269,10 @@ function PluginArtwork(props: {
 }
 
 /** The header chip: what the card's status line says, or what a quiet card means. */
-function PluginStatusChip(props: { plugin: PluginLifecycleProjection; inventory?: PluginInventory }) {
-  const chip = () => pluginStatusChip(props.plugin, props.inventory);
+function PluginStatusChip(props: { plugin: PluginLifecycleProjection; inventory?: PluginInventory; pending?: boolean }) {
+  const chip = () => props.pending ? PENDING_VERIFICATION : pluginStatusChip(props.plugin, props.inventory);
   return <Badge class="br-badge plugin-status-chip" data-tone={chip().tone}
-    data-group={pluginCardStatus(props.plugin, props.inventory)?.group} aria-label={`Status: ${chip().label}`}>{chip().label}</Badge>;
+    data-group={props.pending ? PENDING_VERIFICATION.group : pluginCardStatus(props.plugin, props.inventory)?.group} aria-label={`Status: ${chip().label}`}>{chip().label}</Badge>;
 }
 
 export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void;
@@ -294,6 +302,7 @@ function PluginDetailContent(props: {
   name: string;
   pluginId: string;
   plugin?: PluginLifecycleProjection;
+  verificationPending?: boolean;
   inventory?: PluginInventory;
   catalogDetail?: PluginCatalogDetail;
   catalogLoading?: boolean;
@@ -323,7 +332,7 @@ function PluginDetailContent(props: {
     </Show>
     <Show when={props.plugin}>{(plugin) => <>
       <section aria-label="Core plugin status">
-        <h4>Status</h4>
+        <h4>{props.verificationPending ? "Last confirmed status" : "Status"}</h4>
         <Show when={pluginLifecycleTrack(plugin(), props.inventory)}>{(steps) =>
           <ol class="plugin-lifecycle-track" aria-label="Lifecycle">
             <For each={steps()}>{(step) =>
@@ -342,7 +351,7 @@ function PluginDetailContent(props: {
           </ol>
         }</Show>
         {/* A healthy plugin's track says it all; anything else keeps Core's explanation. */}
-        <Show when={plugin().sourceOnly || pluginCardStatus(plugin(), props.inventory) !== undefined}>
+        <Show when={!props.verificationPending && (plugin().sourceOnly || pluginCardStatus(plugin(), props.inventory) !== undefined)}>
           <p class="plugin-detail-dialog__status-note">{pluginLifecycleSummary(plugin(), props.inventory)}</p>
         </Show>
       </section>

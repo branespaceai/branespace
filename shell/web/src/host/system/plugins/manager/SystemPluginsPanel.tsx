@@ -13,6 +13,7 @@ import {
 import { type PluginCatalogDetail, type PluginContributions, PluginDetailsDialog } from "./PluginDetailsDialog";
 import {
   InfoIcon,
+  PENDING_VERIFICATION,
   PluginCard,
   type PluginLifecycleNotice,
   PluginLifecycleStatus,
@@ -161,6 +162,10 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       props.lifecycleFeedbackPluginId !== undefined &&
       selectedPlugin()?.pluginId === props.lifecycleFeedbackPluginId,
   );
+  const verificationPending = (plugin: PluginLifecycleProjection) =>
+    props.runtimeVerificationRetryAvailable && plugin.pluginId === props.lifecycleFeedbackPluginId;
+  const cardStatus = (plugin: PluginLifecycleProjection) =>
+    verificationPending(plugin) ? PENDING_VERIFICATION : pluginCardStatus(plugin, props.inventory);
   const installedCount = createMemo(
     () => entries().filter((plugin) => plugin.installed === true).length,
   );
@@ -198,7 +203,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       plugin.version,
       plugin.summary,
       plugin.description,
-      pluginCardStatus(plugin, props.inventory)?.label,
+      cardStatus(plugin)?.label,
       plugin.lifecycleState,
       plugin.preflightState,
       plugin.runtimeState,
@@ -391,7 +396,8 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
     // Like closing, stepping away leaves no message from the previous plugin behind the window.
     if (current !== undefined) props.onDismissLifecycleFeedback(current);
     openPluginDetails(target, detailFocusOrigin ?? document.body, detailOriginPluginId);
-    setStepAnnouncement(`${target.name}, ${pluginStatusChip(target, props.inventory).label}`);
+    const status = verificationPending(target) ? PENDING_VERIFICATION : pluginStatusChip(target, props.inventory);
+    setStepAnnouncement(`${target.name}, ${status.label}`);
   }
 
   /** Skills an activated plugin declares; a failed read says so rather than showing none. */
@@ -579,7 +585,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       >
         {(message) => <SystemError message={message()} />}
       </Show>
-      <Show when={props.runtimeVerificationRetryAvailable}>
+      <Show when={props.runtimeVerificationRetryAvailable && !selectedPluginOwnsLifecycleFeedback()}>
         <Button variant="quiet"
           class="system-action system-action--quiet"
           type="button"
@@ -810,7 +816,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                 </Show>
                 <div class="plugin-grid">
                   <For each={group().plugins}>{(plugin) => {
-                    const status = () => pluginCardStatus(plugin, props.inventory);
+                    const status = () => cardStatus(plugin);
                     const lifecycleUnavailable = () => lifecycleControlsDisabled() || props.loading || props.error !== undefined
                       || props.busyPluginId !== undefined || props.updateBatchRunning === true;
                     return <PluginCard pluginId={plugin.pluginId} name={plugin.name} summary={plugin.summary ?? ""}
@@ -924,6 +930,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             loading={props.loading}
             inventoryError={props.error}
             busyPluginId={props.busyPluginId}
+            onRetryRuntimeVerification={verificationPending(plugin()) ? props.onRetryRuntimeVerification : undefined}
             lifecycleError={selectedPluginOwnsLifecycleFeedback() ? props.lifecycleError : undefined}
             lifecycleStatus={selectedPluginOwnsLifecycleFeedback() ? props.lifecycleStatus : undefined}
             activationConfirmation={props.activationConfirmation}

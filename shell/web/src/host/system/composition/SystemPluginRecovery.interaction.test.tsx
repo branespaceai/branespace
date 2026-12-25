@@ -320,7 +320,7 @@ describe("Reviewed plugin batches and recovery", () => {
       return;
     }
     if (needsRecovery) {
-      const message = mode === "source_changed" ? "The plugin source changed during this update" : "The replacement plugin runtime is not ready yet";
+      const message = mode === "source_changed" ? "The plugin source changed during this update" : "Branespace could not verify the plugin change";
       await waitFor(() => document.querySelector('[role="dialog"]')?.textContent?.includes(message));
       expect(onSettled).not.toHaveBeenCalled();
       expect(onVerified).toHaveBeenCalledExactlyOnceWith(`${PLUGIN_ID}.p0`);

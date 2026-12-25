@@ -1,7 +1,8 @@
 import { Button, DialogMenuTrigger, DropdownMenu, Icon } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId, type JSX } from "solid-js";
 
-import type { PluginLifecycleOperation } from "../../../../contracts/plugins/pluginLifecycle";
+import type { PluginLifecycleMutationResult, PluginLifecycleOperation } from "../../../../contracts/plugins/pluginLifecycle";
+import { managedRuntimeInventoryHealthy } from "../../../../bridge/governance/authority/managedRuntimeVerification";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
@@ -167,12 +168,33 @@ export interface PluginCardStatus {
   readonly group: "release" | "attention" | "rest";
 }
 
+export const PENDING_VERIFICATION: PluginCardStatus = {
+  label: "Verification pending", tone: "warning", group: "attention",
+};
+
 const FAILED_RUNTIME_STATES: ReadonlySet<string> = new Set([
   "failed_import", "failed_entrypoint", "failed_provider_validation",
 ]);
 
 export function pluginRuntimeFailed(plugin: PluginLifecycleProjection): boolean {
   return plugin.runtimeState !== null && FAILED_RUNTIME_STATES.has(plugin.runtimeState);
+}
+
+/** Describe a load failure only for the acknowledged activation. This never releases the hold. */
+export function activationLoadFailed(
+  inventory: PluginInventory, generation: string, plugin: PluginLifecycleProjection | undefined,
+  result: PluginLifecycleMutationResult | undefined,
+): boolean {
+  if (!managedRuntimeInventoryHealthy(inventory) || inventory.runtimeGenerationId !== generation ||
+      result?.operation !== "activate" || result.failureCode !== null || !result.activated || !result.runtimeArtifactRevision ||
+      inventory.activatedRuntimeIdentityOmittedCount !== 0 || plugin?.lifecycleState !== "enabled" ||
+      !plugin.activated || !plugin.enabled || !plugin.installed || !plugin.sourceDiscovered ||
+      plugin.pluginId !== result.pluginId || plugin.sourceVersion !== result.version ||
+      plugin.lifecycleVersion !== result.version || !result.manifestDigest || plugin.sourceManifestDigest !== result.manifestDigest ||
+      plugin.runtimeReconciliationRequired !== false || plugin.runtimeLoaded || !pluginRuntimeFailed(plugin)) return false;
+  const identities = inventory.activatedRuntimeIdentities.filter(item => item.pluginId === plugin.pluginId);
+  return identities.length === 1 && identities[0]?.manifestDigest === result.manifestDigest &&
+    identities[0].runtimeArtifactRevision === result.runtimeArtifactRevision;
 }
 
 /** As the lifecycle sentence: a loaded runtime Core has not confirmed, rather than one awaiting a reconnect. */

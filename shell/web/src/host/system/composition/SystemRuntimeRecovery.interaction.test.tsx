@@ -771,10 +771,12 @@ const accepted: PluginLifecycleMutationResult = {
   runtimeReconciliation: "managed_reconnect", failureCode: null, failureDetail: null,
 };
 
-describe("plugin database preparation handoff", () => {
+describe("plugin activation and database preparation handoff", () => {
   setupSystemSurfaceFixtures();
 
-  test.each([false, true])("waits for exact activation proof and never repeats preparation (verification pending: %s)", async (retryVerification) => {
+  test.each(["direct", "panel", "details", "failed load", "other revision"])("waits for exact activation proof without replay (%s)", async (path) => {
+    const retryVerification = path !== "direct";
+    const result = path === "panel" || path === "direct" ? accepted : { ...accepted, preparationAccepted: undefined, activated: true };
     useUnactivatedInventory();
     const initial = await fetchPluginInventory();
     const replacement = {
@@ -786,18 +788,25 @@ describe("plugin database preparation handoff", () => {
         activated: true, runtimeLoaded: true, runtimeState: "loaded", runtimeReconciliationRequired: false,
       })),
     };
-    const activatePlugin = vi.fn<PluginLifecycleOperations["activatePlugin"]>().mockResolvedValue(accepted);
+    const activatePlugin = vi.fn<PluginLifecycleOperations["activatePlugin"]>().mockResolvedValue(result);
     const gate = deferred<void>();
     const onVerified = vi.fn(), onSettled = vi.fn();
     const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
       if (request.kind === "mutation") {
         await activatePlugin(request.options);
-        expect(await request.verify({ inspectPluginInventory: async () => initial }, initial.runtimeGenerationId, accepted)).toBe(false);
+        expect(await request.verify({ inspectPluginInventory: async () => initial }, initial.runtimeGenerationId, result)).toBe(false);
         await gate.promise;
+        if (path === "failed load" || path === "other revision") {
+          const failed = { ...replacement,
+            entries: replacement.entries.map(plugin => ({ ...plugin, runtimeLoaded: false, runtimeState: "failed_import", runtimeDetail: "private diagnostic" })),
+          };
+          expect(await request.verify({ inspectPluginInventory: async () => failed }, replacement.runtimeGenerationId,
+            path === "failed load" ? result : { ...result, runtimeArtifactRevision: DIGEST })).toBe(false);
+        }
         if (retryVerification) throw new ManagedRuntimeReconciliationPendingError("Preparation or activation is unconfirmed.");
       }
-      expect(await request.verify({ inspectPluginInventory: async () => replacement }, replacement.runtimeGenerationId, accepted)).toBe(true);
-      return { result: accepted, responseLost: false, resolution: "verified" };
+      expect(await request.verify({ inspectPluginInventory: async () => replacement }, replacement.runtimeGenerationId, result)).toBe(true);
+      return { result, responseLost: false, resolution: "verified" };
     });
     mount(lifecycleOperations({ activatePlugin }), reconcile, onVerified, onSettled);
     await confirmActivation();
@@ -817,15 +826,28 @@ describe("plugin database preparation handoff", () => {
     gate.resolve();
     if (retryVerification) {
       await waitFor(() => document.body.textContent?.includes("workspace remains locked"));
-      clickButton(document, "Close plugin details");
-      await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
-      const alerts = document.querySelectorAll("#system-panel-plugins [role=alert]");
+      if (path === "panel") {
+        clickButton(document, "Close plugin details");
+        await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
+      }
+      const owner = document.querySelector(path === "panel" ? "#system-panel-plugins" : ".plugin-detail-dialog")!;
+      const alerts = owner.querySelectorAll("[role=alert]");
       expect(alerts).toHaveLength(1);
       expect(alerts[0]?.textContent).toContain("retry verification");
+      expect(alerts[0]?.textContent?.includes("could not load this plugin")).toBe(path === "failed load");
+      if (path === "details") expect(alerts[0]?.textContent).toContain("quit and reopen Branespace");
+      expect(owner.textContent).not.toContain("private diagnostic");
       expect(onVerified).not.toHaveBeenCalled();
       expect(onSettled).not.toHaveBeenCalled();
       expect(document.body.textContent).not.toContain("Activate completed");
-      clickButton(document, "Retry runtime verification");
+      expect(owner.textContent).toContain("Retry runtime verification");
+      expect(owner.textContent).toContain("Verification pending");
+      if (path !== "panel") {
+        expect(owner.textContent).toContain("Last confirmed status");
+        expect(owner.textContent).not.toContain("Ready to activate");
+        expect(document.querySelector("#system-panel-plugins")?.textContent).not.toContain("Retry runtime verification");
+      }
+      clickButton(owner, "Retry runtime verification");
     }
     await waitFor(() => onSettled.mock.calls.length === 1);
     expect(document.body.textContent).toContain("Activate completed");

@@ -191,6 +191,25 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  test("keeps verification with the affected plugin when stepping through details", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const entries = [0, 1].map(id => plugin(id, { installed: true, enabled: true }));
+    const retry = vi.fn(), onAction = vi.fn();
+    renderPanel(host, inventory(entries), onAction, undefined, {
+      authorityAvailable: false, runtimeReconciliationPending: true, runtimeVerificationRetryAvailable: true,
+      lifecycleFeedbackPluginId: entries[0].pluginId, onRetryRuntimeVerification: retry,
+    });
+    buttonByAriaLabel(host, "Open details for Plugin 1").click();
+    const details = document.querySelector(".plugin-detail-dialog")!;
+    expect(details.textContent).not.toContain("Retry runtime verification");
+    buttonByAriaLabel(details, "Previous plugin").click();
+    expect(details.querySelector(".plugin-status-chip")?.textContent).toBe("Verification pending");
+    button(details, "Retry runtime verification").click();
+    expect(retry).toHaveBeenCalledOnce();
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   test("searches the complete inventory while rendering a bounded first page", async () => {
     const host = document.createElement("div");
     document.body.append(host);
