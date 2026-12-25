@@ -182,11 +182,11 @@ grants, argument validation, Run limits, OAuth readiness, and current provider
 checks still apply. A changed tool definition, authority,
 connection, host-service authority, model, or provider identity requires fresh consent.
 
-Remembered choices are durable local records. Open the Profile's **Details** in
-**Settings → Profiles**, then **Remembered tool approvals**, to inspect or revoke
-them, including approvals for bindings that are no longer available. Revocation
-prevents new admission; it does not undo a call already admitted or rewrite
-past Run evidence.
+Conversation and Profile choices persist locally. In **Settings → Profiles**,
+open the Profile's details, expand **Remembered approvals** and select
+**Refresh remembered approvals**. You can revoke a choice even if the tool is
+no longer available. Revocation stops future use and leaves past Run records
+and already admitted calls intact.
 
 If a required initial review expires before you approve it, the conversation
 explains that the Run did not start. Send a new message when you are ready;

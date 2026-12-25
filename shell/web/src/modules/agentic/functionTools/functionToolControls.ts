@@ -94,11 +94,11 @@ export class FunctionToolRunControls {
     additionalActions.className = "agentic-tool-consent__actions";
     for (const [button, text, scope] of [
       [this.#approve, "Approve"],
+      [this.#deny, "Deny"],
       [document.createElement("button"), "Allow for this request", "request"],
       [document.createElement("button"), "Allow all for this request", "request_connection"],
       [document.createElement("button"), "Always allow for this conversation", "conversation"],
       [document.createElement("button"), "Remember for this Profile", "profile"],
-      [this.#deny, "Deny"],
       [this.#refresh, "Refresh status"],
       [this.#stopApproving, "Stop approving tools"],
       [this.#close, "Return to conversation"],
@@ -432,16 +432,16 @@ export class FunctionToolRunControls {
       : scopes.length === 0
         ? "Review the complete request and destination. Allow once applies only to these exact arguments."
         : [
-            scopes.includes("request") && "Allow for this request covers this tool until the prompt ends.",
-            scopes.includes("request_connection") && "Allow all covers the listed tools on this connection for this prompt.",
-            scopes.includes("conversation") && "Conversation approval covers only this tool and source in this conversation with this Profile.",
-            "Repeat calls can use different arguments and may include changes or deletions.",
+            scopes.includes("request") && "“Allow for this request” covers this tool until the prompt ends.",
+            scopes.includes("request_connection") && "“Allow all” covers the listed tools on this connection for this prompt.",
+            scopes.includes("conversation") && "Conversation approval covers this tool and source across messages with this Profile.",
+            "Later calls can use different arguments, including changes or deletions.",
           ].filter(Boolean).join(" ");
     this.#copy.append(approvalDeadline(value.expiresAt));
     this.#rememberCopy.hidden = !scopes.includes("conversation") && !scopes.includes("profile");
     this.#rememberCopy.textContent =
       (scopes.includes("profile") ? "Profile approval covers this tool and source in other conversations using this Profile. " : "") +
-      "Revoke remembered approval in this Profile’s Permissions.";
+      "To revoke, open this Profile’s details and expand “Remembered approvals”.";
     this.#fingerprint.textContent = `Fingerprint ${value.fingerprint} · Expires ${value.expiresAt}`;
     this.#request.textContent = value.rendering;
     this.#request.hidden = false;

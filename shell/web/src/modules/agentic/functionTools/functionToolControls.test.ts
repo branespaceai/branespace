@@ -284,10 +284,10 @@ test("conversation consent explains future writes and exposes only the advertise
   expect(button("Allow all for this request").hidden).toBe(true);
   expect(button("Allow for this request").hidden).toBe(true);
   const notice = controls.root.querySelector(".ui-approval__description")?.textContent;
-  expect(notice).toContain("only this tool and source in this conversation with this Profile");
+  expect(notice).toContain("this tool and source across messages with this Profile");
   expect(notice).toContain("different arguments");
   expect(notice).toContain("changes or deletions");
-  expect(controls.root.textContent).toContain("Revoke remembered approval in this Profile’s Permissions");
+  expect(controls.root.textContent).toContain("expand “Remembered approvals”");
   expect(controls.root.textContent).not.toContain("other conversations using this Profile");
   expect(operations.decideOperation).not.toHaveBeenCalled();
   button("Remember for this Profile").click();
