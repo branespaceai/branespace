@@ -8,6 +8,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunChallengeValidationError,
     SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
+    SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
@@ -82,6 +83,18 @@ def _http_cli_presenter_fixture():
     return prepare_result, challenge
 
 
+def _decide(
+    challenge: SequentialRunSupervisedChallenge,
+    prepare_result: SequentialRunPrepareResult,
+    decision: SequentialRunApprovalDecisionValue,
+    *,
+    transitioned_at: str = "2026-07-26T12:00:01Z",
+) -> SequentialRunSupervisedChallenge:
+    return decide_sequential_run_challenge_verified_web(
+        challenge, prepare_result=prepare_result, decision=decision, transitioned_at=transitioned_at
+    )
+
+
 class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
     def test_transition_surface_contains_no_presenter_proof_or_session_authority(self) -> None:
         self.assertEqual(
@@ -92,12 +105,7 @@ class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
     def test_exact_approve_transitions_correlated_web_challenge(self) -> None:
         prepare_result, prepared = _web_fixture()
 
-        approved = decide_sequential_run_challenge_verified_web(
-            prepared,
-            prepare_result=prepare_result,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
+        approved = _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
 
         self.assertEqual(approved.state, SequentialRunSupervisedChallengeState.APPROVED)
         self.assertEqual(approved.payload["approved_at"], "2026-07-26T12:00:01Z")
@@ -107,12 +115,7 @@ class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
     def test_exact_deny_invalidates_as_presenter_denied(self) -> None:
         prepare_result, prepared = _web_fixture()
 
-        denied = decide_sequential_run_challenge_verified_web(
-            prepared,
-            prepare_result=prepare_result,
-            decision=SequentialRunApprovalDecisionValue.DENY,
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
+        denied = _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.DENY)
 
         self.assertEqual(denied.state, SequentialRunSupervisedChallengeState.INVALIDATED)
         self.assertEqual(
@@ -125,21 +128,11 @@ class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
     def test_non_web_presenter_and_non_enum_decision_reject(self) -> None:
         prepare_result, prepared = _http_cli_presenter_fixture()
         with self.assertRaises(SequentialRunChallengeValidationError):
-            decide_sequential_run_challenge_verified_web(
-                prepared,
-                prepare_result=prepare_result,
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
-                transitioned_at="2026-07-26T12:00:01Z",
-            )
+            _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
 
         web_result, web_prepared = _web_fixture()
         with self.assertRaises(SequentialRunChallengeValidationError):
-            decide_sequential_run_challenge_verified_web(
-                web_prepared,
-                prepare_result=web_result,
-                decision="approve",  # type: ignore[arg-type]
-                transitioned_at="2026-07-26T12:00:01Z",
-            )
+            _decide(web_prepared, web_result, "approve")  # type: ignore[arg-type]
 
     def test_mismatched_session_and_noncanonical_time_reject_without_transition(self) -> None:
         prepare_result, prepared = _web_fixture()
@@ -148,43 +141,32 @@ class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
         mismatched = SequentialRunSupervisedChallenge(mismatched_payload)
 
         with self.assertRaises(SequentialRunChallengeValidationError):
-            decide_sequential_run_challenge_verified_web(
-                mismatched,
-                prepare_result=prepare_result,
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
-                transitioned_at="2026-07-26T12:00:01Z",
-            )
+            _decide(mismatched, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
         with self.assertRaises(SequentialRunChallengeValidationError):
-            decide_sequential_run_challenge_verified_web(
+            _decide(
                 prepared,
-                prepare_result=prepare_result,
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
+                prepare_result,
+                SequentialRunApprovalDecisionValue.APPROVE,
                 transitioned_at="2026-07-26T12:00:01.000Z",
             )
         self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
 
     def test_only_exact_current_prepared_state_and_prepare_result_are_admitted(self) -> None:
         prepare_result, prepared = _web_fixture()
-        approved = decide_sequential_run_challenge_verified_web(
-            prepared,
-            prepare_result=prepare_result,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
+        approved = _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
 
         with self.assertRaises(SequentialRunChallengeValidationError):
-            decide_sequential_run_challenge_verified_web(
+            _decide(
                 approved,
-                prepare_result=prepare_result,
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
+                prepare_result,
+                SequentialRunApprovalDecisionValue.APPROVE,
                 transitioned_at="2026-07-26T12:00:02Z",
             )
         with self.assertRaises(SequentialRunChallengeValidationError):
-            decide_sequential_run_challenge_verified_web(
+            _decide(
                 prepared,
-                prepare_result=prepare_result.to_transport_payload(),  # type: ignore[arg-type]
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
-                transitioned_at="2026-07-26T12:00:01Z",
+                prepare_result.to_transport_payload(),  # type: ignore[arg-type]
+                SequentialRunApprovalDecisionValue.APPROVE,
             )
 
 
