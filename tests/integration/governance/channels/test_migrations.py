@@ -18,11 +18,10 @@ from tests.unit.agents.run_contracts import test_sequential_run_challenges as in
 class RemoteChannelMigrationTests(unittest.TestCase):
     def test_local_pending_approvals_survive_reinitialization_without_new_events(self):
         migrations = manager.load_migrations()
-        legacy = migrations
         f = fixture.SequentialComputerOperationApprovalSQLiteTests()
-        with patch.object(manager, "load_migrations", return_value=legacy):
+        f.addCleanup = self.addCleanup
+        with patch.object(manager, "load_migrations", return_value=migrations):
             f.setUp()
-        self.addCleanup(f.tearDown)
         _, approval = fixture._prepared(f.active, ordinal=1)
         # Seed already validated local payloads under the current baseline guards.
         columns = tuple(approval.payload)

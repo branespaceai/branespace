@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -94,16 +95,13 @@ _APPROVAL_COLUMNS = {
 
 class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.app_home = ensure_home(Path(directory) / ".branespace")
         initialize_database(self.app_home)
+        self._database = self.enterContext(ExitStack())
         self._open_database()
         self.active = _delegation()
         insert_run_root(self.connection, self.transactions, self.delegations, self.active)
-
-    def tearDown(self) -> None:
-        self.connection.close()
-        self._tmpdir.cleanup()
 
     def test_prepared_round_trip_restart_schema_and_private_bytes(self) -> None:
         _, prepared = _prepared(
@@ -408,6 +406,7 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
 
     def _open_database(self) -> None:
         self.connection = connect_existing_database(database_path(self.app_home))
+        self._database.callback(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.delegations = SQLiteSequentialRunDelegationStore(
             self.connection,
@@ -419,7 +418,7 @@ class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
         )
 
     def _reopen_database(self) -> None:
-        self.connection.close()
+        self._database.close()
         self._open_database()
 
 
