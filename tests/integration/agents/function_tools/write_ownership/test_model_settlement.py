@@ -26,37 +26,52 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
 )
 
 
+def _settlement_writer(configure):
+    write = RunStorage.write
+
+    @contextmanager
+    def writer(owner, operation):
+        with write(owner, operation) as phase:
+            if operation != "model_move_settle":
+                yield phase
+                return
+            with configure(phase):
+                yield phase
+
+    return patch.object(RunStorage, "write", writer)
+
+
+def _settlement_call(callback):
+    def configure(phase):
+        apply = phase.session.apply_function_tool_model_settlement
+
+        def observed(command, *, scope):
+            return callback(phase, apply, command, scope=scope)
+
+        return patch.object(phase.session, "apply_function_tool_model_settlement", observed)
+
+    return _settlement_writer(configure)
+
+
 class ModelSettlementContract(SelectedModelFixture):
+    def assert_open_settlement(self, phase):
+        self.assertIs(type(phase.session.transactions._storage_phase), StorageObservationPhase)
+        self.assertIsNone(getattr(phase.session.transactions, "_closed_writer_lifetime", None))
+
     def test_fixed_model_settlement_retains_canonical_receipt(self):
         self.arrange()
-        original, applied = RunStorage.write, []
+        applied = []
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
 
-        @contextmanager
-        def writer(owner, operation):
-            with original(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                apply = phase.session.apply_function_tool_model_settlement
+        def observed(phase, apply, command, *, scope):
+            with meter.enabled(), meter.measure("model_return"):
+                value = apply(command, scope=scope)
+            self.assertIsNotNone(value)
+            self.assert_open_settlement(phase)
+            applied.append(value)
+            return value
 
-                def observed(command, *, scope):
-                    with meter.enabled(), meter.measure("model_return"):
-                        value = apply(command, scope=scope)
-                    self.assertIsNotNone(value)
-                    self.assertIs(
-                        type(phase.session.transactions._storage_phase), StorageObservationPhase
-                    )
-                    self.assertIsNone(
-                        getattr(phase.session.transactions, "_closed_writer_lifetime", None)
-                    )
-                    applied.append(value)
-                    return value
-
-                with patch.object(phase.session, "apply_function_tool_model_settlement", observed):
-                    yield phase
-
-        with patch.object(RunStorage, "write", writer):
+        with _settlement_call(observed):
             result = self.invoke()
         self.assertEqual(len(applied), 1)
         entries = [
@@ -89,41 +104,28 @@ class ModelSettlementContract(SelectedModelFixture):
         prior = self.invoke().move
         changed = replace(prior, updated_at="2099-01-01T00:00:00.000Z")
         self.assertNotEqual(prior.updated_at, changed.updated_at)
-        settle, write, reached, rejected = self.moves._settle, RunStorage.write, [], []
+        settle, reached, rejected = self.moves._settle, [], []
 
         def mismatch(move, prefix, *args):
             self.assertEqual(prefix, (prior,))
             reached.append(move)
             return settle(move, (changed,), *args)
 
-        @contextmanager
-        def writer(owner, operation):
-            with write(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                apply = phase.session.apply_function_tool_model_settlement
-
-                def observed(command, *, scope):
-                    self.assertEqual(command.prefix, (changed, reached[0]))
-                    try:
-                        value = apply(command, scope=scope)
-                    except TransactionScopeError as error:
-                        self.assertEqual(
-                            str(error), "Model settlement parents or complete prefix changed."
-                        )
-                        rejected.append(command)
-                        raise
-                    self.fail(
-                        f"Mismatched prefix was not refused by the fixed writer: {type(value).__name__}"
-                    )
-
-                with patch.object(phase.session, "apply_function_tool_model_settlement", observed):
-                    yield phase
+        def observed(phase, apply, command, *, scope):
+            self.assertEqual(command.prefix, (changed, reached[0]))
+            try:
+                value = apply(command, scope=scope)
+            except TransactionScopeError as error:
+                self.assertEqual(str(error), "Model settlement parents or complete prefix changed.")
+                rejected.append(command)
+                raise
+            self.fail(
+                f"Mismatched prefix was not refused by the fixed writer: {type(value).__name__}"
+            )
 
         with (
             patch.object(self.moves, "_settle", mismatch),
-            patch.object(RunStorage, "write", writer),
+            _settlement_call(observed),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -271,64 +273,47 @@ class ModelSettlementContract(SelectedModelFixture):
 
     def _inner_receiver(self, kind, member, method, *, guard_reached=True):
         self.arrange()
-        original, declines, guards = RunStorage.write, [], []
+        declines, guards = [], []
 
         @contextmanager
-        def writer(owner, operation):
-            with original(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                facade = (
-                    phase.session.runtime_commands
-                    if kind == "runtime"
-                    else phase.session.brane_commands
-                )
-                service, apply = facade._service, phase.session.apply_function_tool_model_settlement
-                native = getattr(service, member)
+        def guard(phase):
+            facade = (
+                phase.session.runtime_commands
+                if kind == "runtime"
+                else phase.session.brane_commands
+            )
+            service, apply = facade._service, phase.session.apply_function_tool_model_settlement
+            native = getattr(service, member)
 
-                class GuardedReceiver:
-                    def __getattr__(receiver, name):
-                        if name == method:
+            class GuardedReceiver:
+                def __getattr__(receiver, name):
+                    if name == method:
 
-                            def refuse(*args, **kwargs):
-                                self.assertIs(
-                                    type(phase.session.transactions._storage_phase),
-                                    StorageObservationPhase,
-                                )
-                                self.assertIsNone(
-                                    getattr(
-                                        phase.session.transactions, "_closed_writer_lifetime", None
-                                    )
-                                )
-                                guards.append(member)
-                                raise RuntimeError("fixture_inner_receiver_guard")
+                        def refuse(*args, **kwargs):
+                            self.assert_open_settlement(phase)
+                            guards.append(member)
+                            raise RuntimeError("fixture_inner_receiver_guard")
 
-                            return refuse
-                        return getattr(native, name)
+                        return refuse
+                    return getattr(native, name)
 
-                guarded = GuardedReceiver()
+            guarded = GuardedReceiver()
 
-                def observed(command, *, scope):
-                    value = apply(command, scope=scope)
-                    self.assertIsNone(value)
-                    self.assertIs(
-                        type(phase.session.transactions._storage_phase), StorageObservationPhase
-                    )
-                    self.assertIsNone(
-                        getattr(phase.session.transactions, "_closed_writer_lifetime", None)
-                    )
-                    declines.append(member)
-                    return value
+            def observed(command, *, scope):
+                value = apply(command, scope=scope)
+                self.assertIsNone(value)
+                self.assert_open_settlement(phase)
+                declines.append(member)
+                return value
 
-                with (
-                    patch.object(service, member, guarded),
-                    patch.object(phase.session, "apply_function_tool_model_settlement", observed),
-                ):
-                    self.assertIs(getattr(service, member), guarded)
-                    yield phase
+            with (
+                patch.object(service, member, guarded),
+                patch.object(phase.session, "apply_function_tool_model_settlement", observed),
+            ):
+                self.assertIs(getattr(service, member), guarded)
+                yield
 
-        with patch.object(RunStorage, "write", writer):
+        with _settlement_writer(guard):
             if guard_reached:
                 with self.assertRaises(SequentialMoveOutcomeUnknown):
                     self.invoke()
@@ -347,49 +332,40 @@ class ModelSettlementContract(SelectedModelFixture):
 
     def _fallback(self, kind):
         self.arrange()
-        original, declines, callbacks = RunStorage.write, [], []
+        declines, callbacks = [], []
 
         @contextmanager
-        def writer(owner, operation):
-            with original(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                apply = phase.session.apply_function_tool_model_settlement
-                target, name = (
-                    (phase.session.events, "append_in_current_transaction")
-                    if kind == "event"
-                    else (phase.session.runtime_commands, "transition_move_in_current_transaction")
-                    if kind == "runtime"
-                    else (phase.session.runtime, "get_move")
-                    if kind == "reader"
-                    else (graph_reads, "_query")
-                )
-                call = getattr(target, name)
+        def guard(phase):
+            apply = phase.session.apply_function_tool_model_settlement
+            target, name = (
+                (phase.session.events, "append_in_current_transaction")
+                if kind == "event"
+                else (phase.session.runtime_commands, "transition_move_in_current_transaction")
+                if kind == "runtime"
+                else (phase.session.runtime, "get_move")
+                if kind == "reader"
+                else (graph_reads, "_query")
+            )
+            call = getattr(target, name)
 
-                def callback(*args, **kwargs):
-                    self.assertIs(
-                        type(phase.session.transactions._storage_phase), StorageObservationPhase
-                    )
-                    self.assertIsNone(
-                        getattr(phase.session.transactions, "_closed_writer_lifetime", None)
-                    )
-                    callbacks.append(kind)
-                    return call(*args, **kwargs)
+            def callback(*args, **kwargs):
+                self.assert_open_settlement(phase)
+                callbacks.append(kind)
+                return call(*args, **kwargs)
 
-                def observed(command, *, scope):
-                    value = apply(command, scope=scope)
-                    self.assertIsNone(value)
-                    declines.append(kind)
-                    return value
+            def observed(command, *, scope):
+                value = apply(command, scope=scope)
+                self.assertIsNone(value)
+                declines.append(kind)
+                return value
 
-                with (
-                    patch.object(target, name, callback),
-                    patch.object(phase.session, "apply_function_tool_model_settlement", observed),
-                ):
-                    yield phase
+            with (
+                patch.object(target, name, callback),
+                patch.object(phase.session, "apply_function_tool_model_settlement", observed),
+            ):
+                yield
 
-        with patch.object(RunStorage, "write", writer):
+        with _settlement_writer(guard):
             result = self.invoke()
         self.assertEqual(declines, [kind])
         self.assertEqual(bool(callbacks), kind != "helper")
@@ -425,69 +401,55 @@ class ModelSettlementContract(SelectedModelFixture):
 
     def _unowned_write(self, *, rollback):
         self.arrange()
-        original, mutations = RunStorage.write, []
+        mutations = []
 
-        @contextmanager
-        def writer(owner, operation):
-            with original(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                apply = phase.session.apply_function_tool_model_settlement
+        def changed(phase, apply, command, *, scope):
+            def mutate():
+                event = phase.session.events.append(
+                    event_type="fixture.settlement_mutated",
+                    source="fixture.settlement",
+                    actor_id=None,
+                    payload={},
+                )
+                self.assertEqual(phase.session.events.get_event(event.id), event)
+                mutations.append(event)
 
-                def changed(command, *, scope):
-                    def mutate():
-                        event = phase.session.events.append(
-                            event_type="fixture.settlement_mutated",
-                            source="fixture.settlement",
-                            actor_id=None,
-                            payload={},
-                        )
-                        self.assertEqual(phase.session.events.get_event(event.id), event)
-                        mutations.append(event)
+            if rollback:
+                dialect = type(phase.session).__module__.split(".")[2]
+                connection = phase.session._connection
 
-                    if rollback:
-                        dialect = type(phase.session).__module__.split(".")[2]
-                        connection = phase.session._connection
-
-                        def sql(statement):
-                            if dialect in {"sqlite", "postgresql"}:
-                                connection.execute(statement).close()
-                            else:
-                                import_module(
-                                    f"branespace.data_layer.{dialect}.database.statements"
-                                ).execute(
-                                    connection,
-                                    statement,
-                                )
-
-                        sql(
-                            "SAVE TRANSACTION settlement_callback"
-                            if dialect == "sqlserver"
-                            else "SAVEPOINT settlement_callback"
-                        )
-                        mutate()
-                        sql(
-                            "ROLLBACK TRANSACTION settlement_callback"
-                            if dialect == "sqlserver"
-                            else "ROLLBACK TO settlement_callback"
-                            if dialect == "oracle"
-                            else "ROLLBACK TO SAVEPOINT settlement_callback"
-                        )
-                        if dialect not in {"oracle", "sqlserver"}:
-                            sql("RELEASE SAVEPOINT settlement_callback")
-                        self.assertIsNone(phase.session.events.get_event(mutations[-1].id))
+                def sql(statement):
+                    if dialect in {"sqlite", "postgresql"}:
+                        connection.execute(statement).close()
                     else:
-                        mutate()
-                    return apply(command, scope=scope)
+                        import_module(
+                            f"branespace.data_layer.{dialect}.database.statements"
+                        ).execute(
+                            connection,
+                            statement,
+                        )
 
-                with patch.object(phase.session, "apply_function_tool_model_settlement", changed):
-                    yield phase
+                sql(
+                    "SAVE TRANSACTION settlement_callback"
+                    if dialect == "sqlserver"
+                    else "SAVEPOINT settlement_callback"
+                )
+                mutate()
+                sql(
+                    "ROLLBACK TRANSACTION settlement_callback"
+                    if dialect == "sqlserver"
+                    else "ROLLBACK TO settlement_callback"
+                    if dialect == "oracle"
+                    else "ROLLBACK TO SAVEPOINT settlement_callback"
+                )
+                if dialect not in {"oracle", "sqlserver"}:
+                    sql("RELEASE SAVEPOINT settlement_callback")
+                self.assertIsNone(phase.session.events.get_event(mutations[-1].id))
+            else:
+                mutate()
+            return apply(command, scope=scope)
 
-        with (
-            patch.object(RunStorage, "write", writer),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+        with _settlement_call(changed), self.assertRaises(SequentialMoveOutcomeUnknown):
             self.invoke()
         self.assertEqual(len(mutations), 1)
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
@@ -497,31 +459,17 @@ class ModelSettlementContract(SelectedModelFixture):
 
     def test_caught_repeat_of_fixed_command_poisoned_the_whole_writer(self):
         self.arrange()
-        original, rejected = RunStorage.write, []
+        rejected = []
 
-        @contextmanager
-        def writer(owner, operation):
-            with original(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                apply = phase.session.apply_function_tool_model_settlement
+        def repeated(phase, apply, command, *, scope):
+            value = apply(command, scope=scope)
+            self.assertIsNotNone(value)
+            with self.assertRaises(TransactionScopeError):
+                apply(command, scope=scope)
+            rejected.append(True)
+            return value
 
-                def repeated(command, *, scope):
-                    value = apply(command, scope=scope)
-                    self.assertIsNotNone(value)
-                    with self.assertRaises(TransactionScopeError):
-                        apply(command, scope=scope)
-                    rejected.append(True)
-                    return value
-
-                with patch.object(phase.session, "apply_function_tool_model_settlement", repeated):
-                    yield phase
-
-        with (
-            patch.object(RunStorage, "write", writer),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+        with _settlement_call(repeated), self.assertRaises(SequentialMoveOutcomeUnknown):
             self.invoke()
         self.assertEqual(rejected, [True])
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
@@ -548,30 +496,16 @@ class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
                      UPDATE moves SET created_at='2000-01-01T00:00:00.000Z' WHERE id=NEW.id;
                    END"""
             ).close()
-        original, rejections = RunStorage.write, []
+        rejections = []
 
-        @contextmanager
-        def writer(owner, operation):
-            with original(owner, operation) as phase:
-                if operation != "model_move_settle":
-                    yield phase
-                    return
-                apply = phase.session.apply_function_tool_model_settlement
+        def observed(phase, apply, command, *, scope):
+            try:
+                return apply(command, scope=scope)
+            except TransactionScopeError as error:
+                rejections.append(str(error))
+                raise
 
-                def observed(command, *, scope):
-                    try:
-                        return apply(command, scope=scope)
-                    except TransactionScopeError as error:
-                        rejections.append(str(error))
-                        raise
-
-                with patch.object(phase.session, "apply_function_tool_model_settlement", observed):
-                    yield phase
-
-        with (
-            patch.object(RunStorage, "write", writer),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+        with _settlement_call(observed), self.assertRaises(SequentialMoveOutcomeUnknown):
             self.invoke()
         self.assertEqual(rejections, ["Model Move differs from its completed transition."])
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
