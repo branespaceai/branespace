@@ -3,9 +3,14 @@
 from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
 )
+from branespace.data_layer.common.agent_custody.tool_invocations.readback_set import (
+    read_invocation_history,
+    read_invocations,
+)
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
+    TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_INVOCATION_MOVE_TYPE,
     TOOL_INVOCATION_RELATION_TYPE,
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
@@ -17,6 +22,10 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     validate_tool_invocation_settlement_fact,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_TOOL_CALLS,
+    require_correlation_id,
+)
 from branespace.kernel.ports.tools.invocations import (
     ToolInvocationPersistenceError,
     ToolInvocationRecord,
@@ -115,3 +124,57 @@ def invocation_record(
     return ToolInvocationRecord(
         reservation, dispatch, settlement, move, rows[0]["id"], dispatch_id, settlement_id
     )
+
+
+def require_dispatch_page(after_invocation_id, limit) -> None:
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+    if after_invocation_id:
+        require_correlation_id(after_invocation_id)
+    elif type(after_invocation_id) is not str:
+        raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+
+
+def remote_dispatches(store, rows, *, dialect, implementations) -> tuple[ToolInvocationRecord, ...]:
+    records = read_invocation_history(store, rows, dialect=dialect, implementations=implementations)
+    if any(
+        record is None
+        or record.dispatch is None
+        or record.reservation.approval.payload["source_class"] != "remote_mcp"
+        for record in records
+    ):
+        raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+    return records
+
+
+def run_invocations(
+    store, run_id, rows, *, dialect, implementations
+) -> tuple[ToolInvocationRecord, ...]:
+    ids = tuple(dict.fromkeys(row["invocation_id"] for row in rows))
+    if (
+        len(rows) > MAX_TOOL_CALLS * 3
+        or len(ids) > MAX_TOOL_CALLS
+        or any(row["source"] != TOOL_INVOCATION_EVENT_SOURCE for row in rows)
+    ):
+        raise ToolInvocationPersistenceError("tool_run_history_invalid")
+    records = read_invocations(
+        store, ids, dialect=dialect, implementations=implementations, fallback=store._read
+    )
+    if any(
+        record is None or record.reservation.approval.payload["run_id"] != run_id
+        for record in records
+    ):
+        raise ToolInvocationPersistenceError("tool_run_history_invalid")
+    expected = {
+        event_id
+        for record in records
+        for event_id in (
+            record.reservation_event_id,
+            record.dispatch_event_id,
+            record.settlement_event_id,
+        )
+        if event_id is not None
+    }
+    if {row["id"] for row in rows} != expected:
+        raise ToolInvocationPersistenceError("tool_run_history_invalid")
+    return records

@@ -30,7 +30,12 @@ from branespace.data_layer.common.agent_custody.tool_invocations.readback_set im
     require_unused_reservation,
     transition_prefix,
 )
-from branespace.data_layer.common.agent_custody.tool_invocations.receipts import invocation_record
+from branespace.data_layer.common.agent_custody.tool_invocations.receipts import (
+    invocation_record,
+    remote_dispatches,
+    require_dispatch_page,
+    run_invocations,
+)
 from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
     invocation_participants as _participants,
 )
@@ -127,12 +132,7 @@ class MySQLToolInvocationStore:
         Include settled candidates so their canonical settlement is validated
         before a startup observer decides that they need no failure observation.
         """
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
-        if after_invocation_id:
-            require_correlation_id(after_invocation_id)
-        elif type(after_invocation_id) is not str:
-            raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+        require_dispatch_page(after_invocation_id, limit)
         with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
             rows = native_rows(
                 self._connection,
@@ -195,17 +195,7 @@ class MySQLToolInvocationStore:
                 ),
                 (after_invocation_id, limit),
             )
-            records = read_invocation_history(
-                self, rows, dialect="mysql", implementations=_READBACK_READERS
-            )
-            if any(
-                record is None
-                or record.dispatch is None
-                or record.reservation.approval.payload["source_class"] != "remote_mcp"
-                for record in records
-            ):
-                raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
-            return records
+            return remote_dispatches(self, rows, dialect="mysql", implementations=_READBACK_READERS)
 
     def list_for_run(self, run_id: str) -> tuple[ToolInvocationRecord, ...]:
         """Read bounded canonical lineages, including orphan or foreign-source facts."""
@@ -233,34 +223,9 @@ class MySQLToolInvocationStore:
                 ),
                 (*_EVENTS, run_id, MAX_TOOL_CALLS * 3 + 1),
             )
-            ids = tuple(dict.fromkeys(row["invocation_id"] for row in rows))
-            if (
-                len(rows) > MAX_TOOL_CALLS * 3
-                or len(ids) > MAX_TOOL_CALLS
-                or any(row["source"] != TOOL_INVOCATION_EVENT_SOURCE for row in rows)
-            ):
-                raise ToolInvocationPersistenceError("tool_run_history_invalid")
-            records = read_invocations(
-                self, ids, dialect="mysql", implementations=_READBACK_READERS, fallback=self._read
+            return run_invocations(
+                self, run_id, rows, dialect="mysql", implementations=_READBACK_READERS
             )
-            if any(
-                record is None or record.reservation.approval.payload["run_id"] != run_id
-                for record in records
-            ):
-                raise ToolInvocationPersistenceError("tool_run_history_invalid")
-            expected = {
-                event_id
-                for record in records
-                for event_id in (
-                    record.reservation_event_id,
-                    record.dispatch_event_id,
-                    record.settlement_event_id,
-                )
-                if event_id is not None
-            }
-            if {row["id"] for row in rows} != expected:
-                raise ToolInvocationPersistenceError("tool_run_history_invalid")
-            return records
 
     def _lineage_sql(self):
         return (
