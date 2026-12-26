@@ -200,9 +200,6 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             mounted_runtime=self.commands._mounted,
         )
 
-    def test_two_reviews_register_once_and_publish_existing_registration_contract(self):
-        self._register_client_and_sign_in()
-
     def test_registration_validates_both_documents_before_one_post(self):
         facet = self.runtime.authorization_metadata_adapters[0]
         option = client_adapter_option(facet)

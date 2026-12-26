@@ -55,10 +55,6 @@ class PrivateExclusionAdmissionContract:
             payload={},
         )
 
-    def test_clean_initial_history_keeps_private_access(self):
-        with self.storage.session() as session, session.transaction():
-            self.assertEqual(self.read(session), self.record)
-
     def test_orphan_projection_from_operator_is_not_ignored(self):
         with self.storage.session() as session, session.transaction():
             self.assertEqual(self.read(session), self.record)
