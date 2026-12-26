@@ -268,13 +268,15 @@ class PluginSettingsServiceTests(unittest.TestCase):
 
     def assert_projection_rollback(self, store_type, error) -> None:
         with self.initialized_database() as (_, connection):
-            service = self.service(connection, store_type)
+            store = store_type(connection)
+            service = self.service(connection, store)
             with self.assertRaises(error):
                 self.replace_settings(service, self.settings(mode="local"), expected_revision=None)
 
             event_count = connection.execute("SELECT count(*) FROM events").fetchone()[0]
             row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
 
+        self.assertEqual(store.faults_injected, 1)
         self.assertEqual(event_count, 0)
         self.assertEqual(row_count, 0)
 
@@ -416,9 +418,9 @@ class PluginSettingsServiceTests(unittest.TestCase):
             current_schema_artifact=lambda: self.artifact(PLUGIN_A),
         )
 
-    def service(self, connection, store_type=SQLitePluginSettingsStore) -> PluginSettingsService:
+    def service(self, connection, store=None) -> PluginSettingsService:
         return PluginSettingsService(
-            settings=store_type(connection),
+            settings=SQLitePluginSettingsStore(connection) if store is None else store,
             events=SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),
         )
@@ -433,14 +435,22 @@ class PluginSettingsServiceTests(unittest.TestCase):
 
 
 class FailingUpsertStore(SQLitePluginSettingsStore):
+    faults_injected = 0
+
     def upsert(self, **_kwargs) -> None:
+        self.faults_injected += 1
         raise RuntimeError("projection write failed")
 
 
 class MismatchingReadbackStore(SQLitePluginSettingsStore):
+    faults_injected = 0
+
     def get(self, *, plugin_id: str):
         snapshot = super().get(plugin_id=plugin_id)
-        return None if snapshot is None else replace(snapshot, settings={"unexpected": True})
+        if snapshot is None:
+            return None
+        self.faults_injected += 1
+        return replace(snapshot, settings={"unexpected": True})
 
 
 if __name__ == "__main__":
