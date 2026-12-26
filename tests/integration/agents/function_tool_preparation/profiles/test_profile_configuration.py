@@ -24,14 +24,21 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 
 
 class FunctionToolProfileConfigurationTests(unittest.TestCase):
-    def arranged(self, *, native=True, initialize_model_session=False):
-        case = fixture.FunctionToolProfilePreparationTests()
-        case.addCleanup = self.addCleanup
-        return case, case.harness(native=native, initialize_model_session=initialize_model_session)
+    harness = fixture.FunctionToolProfilePreparationTests.harness
+    arguments = fixture.FunctionToolProfilePreparationTests.arguments
+    prepared_profile = fixture.FunctionToolProfilePreparationTests.prepared_profile
+    assert_no_effects = fixture.FunctionToolProfilePreparationTests.assert_no_effects
+    replace_profile = fixture.FunctionToolProfilePreparationTests.replace_profile
+    replace_worker_settings = staticmethod(
+        fixture.FunctionToolProfilePreparationTests.replace_worker_settings
+    )
+
+    def profile_arguments(self):
+        harness = self.harness()
+        return harness, self.arguments(harness)
 
     def test_foreign_thread_may_inspect_metadata_but_cannot_use_live_profile(self):
-        case, harness = self.arranged(native=False)
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness, profile = self.prepared_profile()
         before = harness.events.list_events()
 
         def inspect():
@@ -42,13 +49,10 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=1) as executor:
             executor.submit(inspect).result(timeout=10)
         profile.require_current()
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_cancellation_metadata_inspection_rejects_forged_and_stale_profile(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         forged = prepare_function_tool_profile(**arguments)
         original = prepare_function_tool_profile(**arguments)
         object.__setattr__(
@@ -58,16 +62,16 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             with self.assertRaises(FunctionToolProfileUnavailable):
                 executor.submit(forged._require_configuration_metadata_current).result(timeout=10)
             executor.submit(original._require_configuration_metadata_current).result(timeout=10)
-            case.replace_worker_settings(harness, original.agent.caller_activation)
+            self.replace_worker_settings(harness, original.agent.caller_activation)
             with self.assertRaises(FunctionToolProfileUnavailable):
                 executor.submit(original._require_configuration_metadata_current).result(timeout=10)
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
     def test_warm_profile_materializes_distinct_consumers_without_repeating_options(self):
-        case, harness = self.arranged()
+        harness = self.harness(native=True)
         before = harness.events.list_events()
-        arguments = case.arguments(harness)
+        arguments = self.arguments(harness)
         with patch.object(
             preparation, "_compile_configuration", wraps=preparation._compile_configuration
         ) as compile_config:
@@ -93,15 +97,12 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                     first.require_current()
                 second.require_current()
             self.assertEqual(compile_config.call_count, 1)
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_warm_preparation_validates_candidate_in_its_own_single_read(self):
         from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         configuration = warm_function_tool_profile_configuration(**arguments)
         before = harness.events.list_events()
         visits = StorageVisitCounter()
@@ -122,10 +123,9 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
     def test_changed_candidate_rebuilds_after_its_validation_read_closes(self):
         from contextlib import contextmanager
 
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         old = prepare_function_tool_profile(**arguments)
-        case.replace_worker_settings(harness, old.agent.caller_activation)
+        self.replace_worker_settings(harness, old.agent.caller_activation)
         active = 0
         provider = old.agent.generation._publication_metadata.storage_provider
         original_read = type(provider).phase_session
@@ -161,8 +161,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
 
     def test_mutated_consumer_cannot_change_cached_configuration_or_another_consumer(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         first = prepare_function_tool_profile(**arguments)
         second = prepare_function_tool_profile(**arguments)
         original = first.record.document
@@ -176,12 +175,11 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
 
     def test_worker_settings_change_invalidates_existing_configuration_without_resurrection(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         old = prepare_function_tool_profile(**arguments)
         activation = old.agent.caller_activation
         for _ in range(2):
-            case.replace_worker_settings(harness, activation)
+            self.replace_worker_settings(harness, activation)
             with self.assertRaises(FunctionToolProfileUnavailable):
                 old.require_current()
             current = prepare_function_tool_profile(**arguments)
@@ -190,8 +188,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
 
     def test_cached_metadata_uses_one_fresh_observation_after_pure_comparison(self):
-        case, harness = self.arranged(native=False)
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness, profile = self.prepared_profile()
         configuration = profile._configuration
         tracker = configuration.lease._owner._tracker
         with patch.object(tracker, "changes_since", wraps=tracker.changes_since) as read:
@@ -203,7 +200,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
 
         def change_after_comparison(metadata, *values):
             compare(metadata, *values)
-            case.replace_worker_settings(harness, profile.agent.caller_activation)
+            self.replace_worker_settings(harness, profile.agent.caller_activation)
 
         with (
             patch.object(metadata_type, "require_matches", change_after_comparison),
@@ -215,8 +212,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
 
     def test_detached_observation_checks_metadata_and_committed_changes_without_nested_reads(self):
-        case, harness = self.arranged(native=False)
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness, profile = self.prepared_profile()
         tracker = profile._configuration.lease._owner._tracker
         with patch.object(tracker, "changes_since", side_effect=AssertionError("nested read")):
             observation = profile._capture_configuration_observation()
@@ -225,7 +221,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             profile._reconcile_configuration_observation(observation, changes)
 
         observation = profile._capture_configuration_observation()
-        case.replace_worker_settings(harness, profile.agent.caller_activation)
+        self.replace_worker_settings(harness, profile.agent.caller_activation)
         changes = tracker.changes_since(observation.cursor)
         with self.assertRaises(FunctionToolProfileUnavailable):
             profile._reconcile_configuration_observation(observation, changes)
@@ -233,8 +229,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             profile._capture_configuration_observation()
 
     def test_owned_profile_observation_reads_once_and_preserves_local_custody(self):
-        case, harness = self.arranged(native=False)
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness, profile = self.prepared_profile()
         publication = profile.agent.generation._publication_metadata
         provider = publication.storage_provider
         index = profile._configuration.lease._owner
@@ -277,11 +272,11 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             )
 
     def test_open_snapshot_keeps_valid_configuration_when_another_reader_advances_index(self):
-        case, harness = self.arranged(native=False)
+        harness = self.harness()
         # Permit a writer to commit while this disposable reader retains its
         # snapshot, matching the overlapping native Oracle phases.
         self.assertEqual(harness.connection.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        profile = prepare_function_tool_profile(**self.arguments(harness))
         publication = profile.agent.generation._publication_metadata
         provider, index = publication.storage_provider, profile._configuration.lease._owner
 
@@ -322,8 +317,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
         )
 
-        case, harness = self.arranged(native=False)
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness, profile = self.prepared_profile()
         publication = profile.agent.generation._publication_metadata
         index = profile._configuration.lease._owner
         before = index._cursor
@@ -347,8 +341,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         profile.require_current()
 
     def test_detached_consumer_mutation_is_rejected_without_poisoning_another_consumer(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         profile = prepare_function_tool_profile(**arguments)
         other = prepare_function_tool_profile(**arguments)
         observation = profile._capture_configuration_observation()
@@ -366,8 +359,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             executor.submit(other._capture_configuration_observation).result(timeout=10)
 
     def test_new_consumer_resolves_computer_selection_again_before_reusing_configuration(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         prepare_function_tool_profile(**arguments)
         catalog_type = type(harness.mounted.computer_resources)
         with (
@@ -383,8 +375,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertFalse(harness.computer_calls.exists())
 
     def uncached_configuration(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
+        harness, arguments = self.profile_arguments()
         with patch.object(
             preparation,
             "capture_profile_metadata",
@@ -436,8 +427,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             self.assertIs(profile._configuration, configuration)
 
     def test_borrowed_lease_cannot_authorize_foreign_configuration_metadata(self):
-        case, harness = self.arranged(native=False)
-        original = prepare_function_tool_profile(**case.arguments(harness))
+        harness, original = self.prepared_profile()
         calls = []
 
         class ForeignMetadata:
@@ -456,8 +446,8 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def bound_model(self):
-        case, harness = self.arranged(native=False, initialize_model_session=True)
-        profile = prepare_function_tool_profile(**case.arguments(harness))
+        harness = self.harness(initialize_model_session=True)
+        profile = prepare_function_tool_profile(**self.arguments(harness))
         harness.evidence = replace(harness.evidence, runtime=profile.agent.generation)
         arguments = harness.bound_arguments() | {
             "prepared": profile.agent.model,
@@ -473,10 +463,10 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                 utc_now=lambda: harness.now,
             )
             self.addCleanup(harness.moves.close)
-        return case, harness, profile, arguments
+        return harness, profile, arguments
 
     def test_bound_model_reuses_profile_metadata_through_two_actual_model_moves(self):
-        _, harness, _, _ = self.bound_model()
+        harness, _, _ = self.bound_model()
         with patch.object(
             model_preparation,
             "resolve_model_provider_option",
@@ -490,8 +480,8 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(len(harness.requests()), 2)
 
     def test_bound_model_rejects_a_different_profile_consumer_even_with_equal_metadata(self):
-        case, harness, _, arguments = self.bound_model()
-        other = prepare_function_tool_profile(**case.arguments(harness))
+        harness, _, arguments = self.bound_model()
+        other = prepare_function_tool_profile(**self.arguments(harness))
         for changed in (
             {"configured_profile": other},
             {"prepared": replace(arguments["prepared"])},
@@ -508,7 +498,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
 
     def test_bound_model_rejects_mutated_handler_and_profile_before_any_move(self):
-        _, harness, profile, _ = self.bound_model()
+        harness, profile, _ = self.bound_model()
         handler = profile.agent.model.handler
         document = profile.record.document
         for target, field, changed, original in (
@@ -537,14 +527,14 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assert_refused_before_move(harness)
 
     def test_bound_model_does_not_resurrect_after_committed_profile_change_back(self):
-        case, harness, profile, _ = self.bound_model()
+        harness, profile, _ = self.bound_model()
         original_name = profile.record.document.display_name
-        case.replace_profile(harness, display_name="temporary")
-        case.replace_profile(harness, display_name=original_name)
+        self.replace_profile(harness, display_name="temporary")
+        self.replace_profile(harness, display_name=original_name)
         self.assert_refused_before_move(harness)
 
     def test_bound_model_rejects_replaced_mounted_route_before_any_move(self):
-        _, harness, profile, _ = self.bound_model()
+        harness, profile, _ = self.bound_model()
         generation = profile.agent.generation
         handlers = generation.provider_handlers
         object.__setattr__(
@@ -558,7 +548,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assert_refused_before_move(harness)
 
     def test_bound_model_rechecks_grants_after_private_transcript_release(self):
-        _, harness, _, _ = self.bound_model()
+        harness, _, _ = self.bound_model()
         release = harness.custody.release_for_model
 
         def revoke_after_release(*args, **kwargs):
@@ -575,6 +565,6 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.store.list_moves_for_run(harness.run.id)[0].state.value, "failed")
 
     def test_bound_model_rejects_closed_runtime_before_creating_a_move(self):
-        _, harness, _, _ = self.bound_model()
+        harness, _, _ = self.bound_model()
         asyncio.run(harness.mounted.stop())
         self.assert_refused_before_move(harness)
