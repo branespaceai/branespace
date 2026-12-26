@@ -52,6 +52,16 @@ def field_store(store, fields_type):
     )
 
 
+def bind_private_fields(store, principal):
+    store._ownership.require_private_scope(principal)
+    return type(store)(
+        store._connection,
+        transactions=store._transactions,
+        ownership=store._ownership,
+        principal=principal,
+    )
+
+
 def persisted(
     store, declaring_plugin_id: str, record_type_id: str, record_id: str
 ) -> DomainRecordCurrentRow:

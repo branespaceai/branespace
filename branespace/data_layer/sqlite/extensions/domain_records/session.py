@@ -1,5 +1,6 @@
 """The coherent host-only record-field port; no maintenance authority escapes."""
 
+from branespace.data_layer.common.domain_record_fields.projection import bind_private_fields
 from branespace.data_layer.sqlite.extensions.domain_records.catalog import (
     SchemaCatalog,
     schema_plan,
@@ -15,13 +16,7 @@ class SQLiteDomainRecordFieldStore:
         self._compiled = None
 
     def for_private_scope(self, principal):
-        self._ownership.require_private_scope(principal)
-        return type(self)(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal=principal,
-        )
+        return bind_private_fields(self, principal)
 
     def require_prepared(self, request):
         return SchemaCatalog(self._connection).require_prepared(request)
