@@ -259,6 +259,50 @@ def is_invalidation_replay(
     return False
 
 
+def is_reservation_replay(
+    current: RelevanceHostProjectionCoordinationRecord,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> bool:
+    if current.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED:
+        if promotion_fences_match(
+            current,
+            acquisition=acquisition,
+            checkpoint=checkpoint,
+            target=target,
+        ):
+            return True
+        raise RelevanceHostProjectionValidationError(
+            "reserved relevance projection does not match the expected fence."
+        )
+    return False
+
+
+def is_promotion_replay(
+    current: RelevanceHostProjectionCoordinationRecord,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> bool:
+    if current.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED:
+        if promotion_fences_match(
+            current,
+            acquisition=acquisition,
+            checkpoint=checkpoint,
+            target=target,
+        ):
+            return True
+        raise RelevanceHostProjectionValidationError(
+            "promoted relevance projection does not match the expected fence."
+        )
+    if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection must reserve promotion first."
+        )
+    return False
+
+
 def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_proof=None):
     if row is None:
         if event is not None:

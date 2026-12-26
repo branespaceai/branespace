@@ -14,12 +14,11 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _timestamp,
     acquisition_fence,
     is_invalidation_replay,
+    is_promotion_replay,
+    is_reservation_replay,
     is_target_replay,
     settled_finalization,
     target_growth_state,
-)
-from branespace.data_layer.common.relevance.current.projection_checks import (
-    promotion_fences_match as _promotion_fences_match,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     initial_coordination_values,
@@ -539,17 +538,8 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
         exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
         exact_target = _revision("expected_target_revision", expected_target_revision)
         exact_now = _timestamp("now", now)
-        if current.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED:
-            if _promotion_fences_match(
-                current,
-                acquisition=exact_acquisition,
-                checkpoint=exact_checkpoint,
-                target=exact_target,
-            ):
-                return current
-            raise RelevanceHostProjectionValidationError(
-                "reserved relevance projection does not match the expected fence."
-            )
+        if is_reservation_replay(current, exact_acquisition, exact_checkpoint, exact_target):
+            return current
         checkpoint = settled_finalization(current)
         row = mutate_returning(
             self._connection,
@@ -609,21 +599,8 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
         exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
         exact_target = _revision("expected_target_revision", expected_target_revision)
         exact_now = _timestamp("now", now)
-        if current.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED:
-            if _promotion_fences_match(
-                current,
-                acquisition=exact_acquisition,
-                checkpoint=exact_checkpoint,
-                target=exact_target,
-            ):
-                return current
-            raise RelevanceHostProjectionValidationError(
-                "promoted relevance projection does not match the expected fence."
-            )
-        if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection must reserve promotion first."
-            )
+        if is_promotion_replay(current, exact_acquisition, exact_checkpoint, exact_target):
+            return current
         with self._transactions.savepoint():
             native_execute(
                 self._connection,
