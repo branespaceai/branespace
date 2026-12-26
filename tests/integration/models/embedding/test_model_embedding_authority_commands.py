@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.models.embedding import authority_commands
 from branespace.app.services.models.embedding.authority_commands import (
     ModelEmbeddingAuthorityCommandError,
     grant_model_embedding_authority,
@@ -169,16 +170,15 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_non_cli_origin_is_denied_before_home_or_runtime_access(self) -> None:
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "does-not-exist"
         with (
-            patch(
-                "branespace.app.services.models.embedding.authority_commands."
-                "load_plugin_runtime_providers"
-            ) as load_runtime,
+            patch.object(authority_commands, "resolve_home") as resolve_home,
+            patch.object(authority_commands, "load_plugin_runtime_providers") as load_runtime,
             self.assertRaises(ModelEmbeddingAuthorityCommandError),
         ):
             grant_model_embedding_authority(
                 storage_provider=object(),
-                home=Path("does-not-exist"),
+                home=home,
                 caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
                 provider_id=FIXTURE_PROVIDER_ID,
                 model_id=FIXTURE_MODEL_ID,
@@ -186,7 +186,9 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
                 plugin_source_roots=(Path("must-not-be-read"),),
             )
 
+        resolve_home.assert_not_called()
         load_runtime.assert_not_called()
+        self.assertFalse(home.exists())
 
     def test_public_commands_accept_no_raw_scope_or_fingerprint_overrides(self) -> None:
         expected = {
