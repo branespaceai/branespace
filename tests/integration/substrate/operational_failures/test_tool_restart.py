@@ -23,12 +23,17 @@ from tests.support.substrate.home import sqlite_storage_provider
 class ToolOperationalRestartTests(unittest.TestCase):
     def setUp(self):
         self.fixture = journal_fixture.ToolInvocationJournalTests()
-        self.addCleanup(self.fixture.doCleanups)
+        # Register directly so the running case reports cleanup errors.
+        self.fixture.addCleanup = self.addCleanup
         self.fixture.setUp()
         self.fixture.journal.close()
         remote = remote_binding_payload()
         with patch.object(journal_fixture, "typed_binding_payload", return_value=remote):
             self.fixture.configure(effect=remote["effective_policy"]["effect_floor"])
+
+    def endpoint(self):
+        home = self.fixture.home
+        return AppOperationalEndpoint(storage_provider=sqlite_storage_provider(home), app_home=home)
 
     def test_restart_observes_dispatched_remote_without_replaying_or_changing_its_journal(self):
         fixture = self.fixture
@@ -46,9 +51,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
                 side_effect=AssertionError("unexpected dispatch"),
             ),
         ):
-            endpoint = AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            )
+            endpoint = self.endpoint()
             status = endpoint.status()
             self.assertEqual((status["mode"], status["unresolved_count"]), ("alternate", 1))
             failure = status["failures"][0]
@@ -58,9 +61,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
             endpoint.status()
             endpoint.history(failure_id=failure["id"])
             self.assertEqual(fixture.events.list_events(), observed_events)
-            reopened = AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            )
+            reopened = self.endpoint()
             self.assertEqual(reopened.status()["failures"], status["failures"])
             self.assertEqual(fixture.events.list_events(), observed_events)
 
@@ -75,28 +76,24 @@ class ToolOperationalRestartTests(unittest.TestCase):
             tuple(original_events),
         )
 
+    def assert_restart_ignores_journal(self):
+        fixture = self.fixture
+        fixture.journal.close()
+        before = fixture.events.list_events()
+        status = self.endpoint().status()
+        self.assertEqual((status["mode"], status["unresolved_count"]), ("normal", 0))
+        self.assertEqual(fixture.events.list_events(), before)
+
     def test_startup_ignores_reserved_remote_work_without_dispatch(self):
         self.fixture.reserve()
-        self.fixture.journal.close()
-        before = self.fixture.events.list_events()
-        status = AppOperationalEndpoint(
-            storage_provider=sqlite_storage_provider(self.fixture.home), app_home=self.fixture.home
-        ).status()
-        self.assertEqual((status["mode"], status["unresolved_count"]), ("normal", 0))
-        self.assertEqual(self.fixture.events.list_events(), before)
+        self.assert_restart_ignores_journal()
 
     def test_startup_ignores_settled_remote_dispatch(self):
         fixture = self.fixture
         seal = fixture.reserve()
         fixture.journal.mark_dispatch_started(seal)
         fixture.journal.settle(seal, observation=fixture.observation(success=True, confirmed=True))
-        fixture.journal.close()
-        before = fixture.events.list_events()
-        status = AppOperationalEndpoint(
-            storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-        ).status()
-        self.assertEqual((status["mode"], status["unresolved_count"]), ("normal", 0))
-        self.assertEqual(fixture.events.list_events(), before)
+        self.assert_restart_ignores_journal()
 
     def test_startup_does_not_settle_existing_unknown_when_terminal_proof_now_exists(self):
         fixture = self.fixture
@@ -111,9 +108,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
         fixture.journal.settle(seal, observation=fixture.observation(success=True, confirmed=True))
         fixture.journal.close()
         before = fixture.events.list_events()
-        status = AppOperationalEndpoint(
-            storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-        ).status()
+        status = self.endpoint().status()
         self.assertEqual(status["unresolved_count"], 1)
         self.assertEqual(status["failures"][0]["id"], failure.failure_id)
         self.assertEqual(status["failures"][0]["status"], "outcome_unknown")
@@ -133,9 +128,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
             return records
 
         with patch.object(SQLiteToolInvocationStore, "list_remote_dispatches", read):
-            status = AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            ).status()
+            status = self.endpoint().status()
         self.assertEqual((status["mode"], status["unresolved_count"]), ("normal", 0))
         self.assertFalse(
             any(
@@ -150,13 +143,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
         fixture.configure()
         seal = fixture.reserve()
         fixture.journal.mark_dispatch_started(seal)
-        fixture.journal.close()
-        before = fixture.events.list_events()
-        status = AppOperationalEndpoint(
-            storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-        ).status()
-        self.assertEqual((status["mode"], status["unresolved_count"]), ("normal", 0))
-        self.assertEqual(fixture.events.list_events(), before)
+        self.assert_restart_ignores_journal()
 
     def test_startup_validates_settlement_lineage_before_excluding_dispatch(self):
         fixture = self.fixture
@@ -175,9 +162,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
                 payload={"invocation_id": record.reservation.payload["invocation_id"]},
             )
         with self.assertRaises(OperationalStatusUnavailable):
-            AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            ).status()
+            self.endpoint().status()
 
     def test_startup_pages_past_settled_records_without_silently_dropping_uncertainty(self):
         fixture = self.fixture
@@ -200,9 +185,7 @@ class ToolOperationalRestartTests(unittest.TestCase):
             patch.object(uncertainty, "_RECONCILIATION_PAGE_SIZE", 1),
             patch.object(SQLiteToolInvocationStore, "list_remote_dispatches", read),
         ):
-            status = AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            ).status()
+            status = self.endpoint().status()
         self.assertEqual(status["unresolved_count"], 1)
         self.assertEqual([len(result) for _, result in seen], [1, 1, 0])
         self.assertTrue(all(arguments["limit"] == 1 for arguments, _ in seen))
@@ -228,15 +211,11 @@ class ToolOperationalRestartTests(unittest.TestCase):
             patch.object(uncertainty, "_RECONCILIATION_PAGE_SIZE", 1),
             patch.object(SQLiteToolInvocationStore, "list_remote_dispatches", read),
         ):
-            endpoint = AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            )
+            endpoint = self.endpoint()
         with self.assertRaises(OperationalStatusUnavailable):
             endpoint.status()
         self.assertEqual(
-            AppOperationalEndpoint(
-                storage_provider=sqlite_storage_provider(fixture.home), app_home=fixture.home
-            ).status()["unresolved_count"],
+            self.endpoint().status()["unresolved_count"],
             1,
         )
 
