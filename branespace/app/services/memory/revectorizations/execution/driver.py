@@ -450,7 +450,8 @@ class _MemoryRevectorizationDriver:
                     target = find_recorded_native_step(journal_steps, step="index")
                 if target is None:
                     return "none"
-            if target.step in reconciled_steps:
+
+            def publish_unresolved() -> str:
                 with suppress(Exception):
                     publish_memory_revectorization_native_step_observation(
                         app_home=self._app_home,
@@ -461,6 +462,9 @@ class _MemoryRevectorizationDriver:
                         expected_acquisition_generation=record.acquisition_generation,
                     )
                 return "unresolved"
+
+            if target.step in reconciled_steps:
+                return publish_unresolved()
             reconciled_steps.add(target.step)
             try:
                 receipt = provisioner.reconcile_rebuild_step(request, step=target.step)
@@ -472,31 +476,13 @@ class _MemoryRevectorizationDriver:
                 TransactionOutcomeUnknownError,
                 Exception,
             ):
-                with suppress(Exception):
-                    publish_memory_revectorization_native_step_observation(
-                        app_home=self._app_home,
-                        storage_provider=self._storage_provider,
-                        job_id=job_id,
-                        step=target.step,
-                        intent_event_id=target.intent_event_id,
-                        expected_acquisition_generation=record.acquisition_generation,
-                    )
-                return "unresolved"
+                return publish_unresolved()
             if (
                 type(receipt) is not MemoryNativeVectorStepReceipt
                 or receipt.job_id != job_id
                 or receipt.step != target.step
             ):
-                with suppress(Exception):
-                    publish_memory_revectorization_native_step_observation(
-                        app_home=self._app_home,
-                        storage_provider=self._storage_provider,
-                        job_id=job_id,
-                        step=target.step,
-                        intent_event_id=target.intent_event_id,
-                        expected_acquisition_generation=record.acquisition_generation,
-                    )
-                return "unresolved"
+                return publish_unresolved()
             with suppress(Exception):
                 resolve_memory_revectorization_native_step_failure(
                     app_home=self._app_home,
