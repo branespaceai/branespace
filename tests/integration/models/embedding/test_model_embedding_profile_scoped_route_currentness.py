@@ -186,6 +186,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 bindings.MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
             )
             self.assertEqual(calls, ["options"])
+            self.assertIsNot(_selected_handler(runtime), selected_handler)
 
     def test_success_invokes_options_once_and_revalidation_invokes_none(self) -> None:
         with _profile_runtime() as (fixture, runtime):
@@ -300,7 +301,27 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 else:
                     value = _replacing(getattr(runtime, field), selected, replacement)
                 changed = replace(runtime, **{field: value})
-                _assert_revalidation_denied(self, fixture, changed, seal)
+                self.assertEqual(replacement, selected)
+                self.assertIsNot(replacement, selected)
+                self.assertIs(select(changed), replacement)
+                self._check_field_change(fixture, runtime, seal, field, changed)
+
+    def _check_field_change(self, fixture, runtime, seal, field, changed):
+        _assert_revalidation_denied(self, fixture, changed, seal)
+
+        # A copy alone fails the runtime identity check. Isolate the changed
+        # field on the sealed runtime, then verify the restored route works.
+        original = getattr(runtime, field)
+        try:
+            object.__setattr__(runtime, field, getattr(changed, field))
+            _assert_revalidation_denied(self, fixture, runtime, seal)
+        finally:
+            object.__setattr__(runtime, field, original)
+        bindings._revalidate_profile_scoped_model_embedding_operation_binding(
+            plugin_source_roots=(fixture.plugin_source_root,),
+            runtime_snapshot=runtime,
+            seal=seal,
+        )
 
     def test_unpublished_runtime_cannot_resolve_profile_options(self) -> None:
         with _profile_runtime() as (fixture, runtime):
@@ -386,8 +407,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             with self.subTest(field_name=field_name), _profile_runtime() as (fixture, runtime):
                 _, seal = _resolve_profile(fixture, runtime)
                 uncertain = replace(runtime, **{field_name: 1})
-
-                _assert_revalidation_denied(self, fixture, uncertain, seal)
+                self._check_field_change(fixture, runtime, seal, field_name, uncertain)
 
     def test_duplicate_selected_provider_id_across_plugins_denies_before_callback(
         self,
