@@ -210,7 +210,7 @@ class BootLinuxCredentialTests(unittest.TestCase):
         self.assertEqual(self.api._secret.secret_item_delete_sync.call_count, 1)
 
 
-class BootLinuxCredentialNativeTests(linux_fixture.LinuxSecretServiceNativeTests):
+class BootLinuxCredentialNativeTests(linux_fixture.LinuxSecretServiceFixture, unittest.TestCase):
     """Own only synthetic records on the inherited opt-in isolated Linux bus."""
 
     def test_boot_owned_roundtrip_rejects_replacement_and_wrong_envelope(self) -> None:

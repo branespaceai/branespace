@@ -31,7 +31,7 @@ from branespace.kernel.ports.substrate.secrets import (
     and os.environ.get("BRANESPACE_TEST_LINUX_SECRET_SERVICE") == "1",
     "requires the explicit isolated Linux native rehearsal",
 )
-class LinuxSecretServiceNativeTests(unittest.TestCase):
+class LinuxSecretServiceFixture:
     @classmethod
     def setUpClass(cls) -> None:
         # This opt-in suite only owns a fresh service on the disposable runner's bus.
@@ -126,6 +126,8 @@ class LinuxSecretServiceNativeTests(unittest.TestCase):
         self.vault = default_secret_vault_registry()
         self.ref = SecretRef("os", "native_rehearsal_" + uuid4().hex)
 
+
+class LinuxSecretServiceNativeTests(LinuxSecretServiceFixture, unittest.TestCase):
     def test_roundtrip_large_utf8_embedded_nul_and_store_replacement(self) -> None:
         value = SecretValue("synthetic-" + "žluťoučký" * 6000 + "\x00end")
         self.assertFalse(self.vault.has_secret(self.ref))
