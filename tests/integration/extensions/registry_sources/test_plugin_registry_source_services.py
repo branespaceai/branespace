@@ -55,8 +55,12 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
-            recommendation = recommend_plugin_registry_source()
-            listed = list_plugin_registry_sources(home=home)
+            with patch(
+                "branespace.app.runtime.plugins.registry_http.UrllibRegistryReadTransport.get"
+            ) as registry_read:
+                recommendation = recommend_plugin_registry_source()
+                listed = list_plugin_registry_sources(home=home)
+            registry_read.assert_not_called()
             with closing(connect_database(database_path(home))) as connection:
                 events = SQLiteEventStore(connection).list_events_by_type(
                     event_types=(
@@ -267,6 +271,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                     )
                 )
 
+        self.assertEqual(len(transport.calls), 1)
         self.assertEqual(listed.sources, ())
         self.assertEqual(events, ())
 
@@ -584,6 +589,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 transport=failed,
                 source_id_factory=lambda: SOURCE_ID,
             )
+        self.assertNotIsInstance(raised.exception, PluginRegistrySourceCommandOutcomeUnknown)
         self.assertNotIn(private_sentinel, str(raised.exception))
 
     def test_mutation_outcome_unknown_is_not_collapsed_into_retriable_unavailability(
@@ -663,6 +669,9 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                     priority=10,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
+            self.assertNotIsInstance(
+                read_failure.exception, PluginRegistrySourceCommandOutcomeUnknown
+            )
             self.assertNotIn("private-read-sentinel", str(read_failure.exception))
 
             with (
@@ -679,6 +688,9 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                     expected_revision="rev_00000000000000000000000000000001",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
+            self.assertNotIsInstance(
+                projection_failure.exception, PluginRegistrySourceCommandOutcomeUnknown
+            )
             self.assertNotIn(
                 "private-projection-sentinel",
                 str(projection_failure.exception),
