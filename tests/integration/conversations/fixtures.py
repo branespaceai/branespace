@@ -1,10 +1,15 @@
 """Message setup and transaction controls for conversation tests."""
 
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.app.services.agents.conversations import append_text_message, create_text_message
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.agents.conversations import (
+    append_text_message,
+    create_text_message,
+    window_conversation_messages,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
@@ -12,6 +17,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+from tests.support.models.scoped_authority import grant_scoped_model_infer, scoped_fixture
 
 
 def initialized_home(tmpdir: str) -> Path:
@@ -38,6 +44,35 @@ def append_sqlite_text(home: Path, conversation_id: str, text: str):
         text=text,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+    )
+
+
+@contextmanager
+def model_turn_home(text: str, *, grant: bool = True, provider_raises: bool = False):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home, plugin_root, _ = scoped_fixture(Path(tmpdir), provider_raises=provider_raises)
+        with select_core_storage(home) as selected:
+            storage = selected.conversation_storage()
+            roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_root)
+            if grant:
+                grant_scoped_model_infer(home, model_id="deterministic.echo")
+            created = create_text_message(
+                home=home,
+                plugin_source_roots=roots,
+                text=text,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=storage,
+            )
+            yield home, storage, roots, created
+
+
+def content_window(home, storage, conversation_id):
+    return window_conversation_messages(
+        home=home,
+        conversation_id=conversation_id,
+        limit=10,
+        include_content=True,
+        storage_provider=storage,
     )
 
 
