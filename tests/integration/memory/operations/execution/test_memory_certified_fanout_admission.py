@@ -38,10 +38,10 @@ from branespace.app.services.memory.operation_invocations.recall_execution impor
     _invoke_memory_recall_participant,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory.operations import operation_fanout as fanout_fixtures
 from tests.support.memory.operations.operation_fanout import (
     _BOUNDED_LIMITS_ID,
     _PERSISTENCE_ADMITTED_POLICY_ID,
+    _fanout_fixture,
     _observe_prebinding_plan,
     _recall_prebinding_plan,
 )
@@ -53,16 +53,6 @@ _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 
 class _FatalProbe(BaseException):
     pass
-
-
-@contextmanager
-def _fanout_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture = fanout_fixtures._build_fixture(Path(tmpdir))
-        try:
-            yield fixture
-        finally:
-            asyncio.run(fixture.mounted_runtime.stop())
 
 
 @contextmanager

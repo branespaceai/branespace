@@ -31,7 +31,6 @@ from branespace.app.services.memory.operation_invocations.coordinator import (
     _coordinate_memory_recall_plan,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory.operations import operation_fanout as admission_fixtures
 from tests.support.memory.operations import operation_fanout as fanout_fixtures
 from tests.support.memory.providers import active_generation as semantic_fixtures
 from tests.support.memory.providers import plugin as pin_fixtures
@@ -47,9 +46,8 @@ class _FatalProbe(BaseException):
 
 class MemoryOperationCoordinatorTests(unittest.TestCase):
     def test_recall_orders_admission_preflight_and_fanout_then_revokes_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
-            prebinding = admission_fixtures._recall_prebinding_plan(
+        with fanout_fixtures._fanout_fixture() as fixture:
+            prebinding = fanout_fixtures._recall_prebinding_plan(
                 fixture,
                 provider_numbers=(1,),
             )
@@ -74,23 +72,20 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
                 self.assertIs(kwargs["plan"], captured[0])
                 return expected_result
 
-            try:
-                with (
-                    patch.object(coordinator, "_admit_memory_recall_plan", side_effect=admit),
-                    patch.object(
-                        coordinator,
-                        "_inspect_memory_recall_plan_authority",
-                        side_effect=inspect_authority,
-                    ),
-                    patch.object(
-                        coordinator,
-                        "_invoke_memory_recall_plan",
-                        side_effect=invoke,
-                    ),
-                ):
-                    result = _coordinate_recall(fixture, prebinding)
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            with (
+                patch.object(coordinator, "_admit_memory_recall_plan", side_effect=admit),
+                patch.object(
+                    coordinator,
+                    "_inspect_memory_recall_plan_authority",
+                    side_effect=inspect_authority,
+                ),
+                patch.object(
+                    coordinator,
+                    "_invoke_memory_recall_plan",
+                    side_effect=invoke,
+                ),
+            ):
+                result = _coordinate_recall(fixture, prebinding)
 
             self.assertIs(result, expected_result)
             self.assertEqual(events, ["admit", "inspect", "invoke"])
@@ -105,31 +100,27 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
         ):
             with (
                 self.subTest(authority_state=authority_state),
-                tempfile.TemporaryDirectory() as tmpdir,
+                fanout_fixtures._fanout_fixture() as fixture,
             ):
-                fixture = fanout_fixtures._build_fixture(Path(tmpdir))
-                prebinding = admission_fixtures._recall_prebinding_plan(
+                prebinding = fanout_fixtures._recall_prebinding_plan(
                     fixture,
                     provider_numbers=(1, 2),
                 )
-                try:
-                    with (
-                        patch.object(
-                            coordinator,
-                            "_inspect_memory_recall_plan_authority",
-                            return_value=authority_state,
+                with (
+                    patch.object(
+                        coordinator,
+                        "_inspect_memory_recall_plan_authority",
+                        return_value=authority_state,
+                    ),
+                    patch.object(
+                        coordinator,
+                        "_invoke_memory_recall_plan",
+                        side_effect=AssertionError(
+                            "failed whole-plan preflight must not enter fanout"
                         ),
-                        patch.object(
-                            coordinator,
-                            "_invoke_memory_recall_plan",
-                            side_effect=AssertionError(
-                                "failed whole-plan preflight must not enter fanout"
-                            ),
-                        ) as invoke,
-                    ):
-                        result = _coordinate_recall(fixture, prebinding)
-                finally:
-                    asyncio.run(fixture.mounted_runtime.stop())
+                    ) as invoke,
+                ):
+                    result = _coordinate_recall(fixture, prebinding)
 
                 self.assertEqual(result.fanout_state, expected_state)
                 self.assertEqual(result.items, ())
@@ -142,28 +133,24 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
                 invoke.assert_not_called()
 
     def test_admission_failure_does_not_inspect_authority_or_enter_fanout(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
-            try:
-                prebinding = admission_fixtures._recall_prebinding_plan(
-                    fixture,
-                    provider_numbers=(1,),
-                )
-                with (
-                    patch.object(
-                        coordinator,
-                        "_admit_memory_recall_plan",
-                        side_effect=RuntimeError("private admission detail"),
-                    ),
-                    patch.object(
-                        coordinator,
-                        "_inspect_memory_recall_plan_authority",
-                    ) as inspect_authority,
-                    patch.object(coordinator, "_invoke_memory_recall_plan") as invoke,
-                ):
-                    result = _coordinate_recall(fixture, prebinding)
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+        with fanout_fixtures._fanout_fixture() as fixture:
+            prebinding = fanout_fixtures._recall_prebinding_plan(
+                fixture,
+                provider_numbers=(1,),
+            )
+            with (
+                patch.object(
+                    coordinator,
+                    "_admit_memory_recall_plan",
+                    side_effect=RuntimeError("private admission detail"),
+                ),
+                patch.object(
+                    coordinator,
+                    "_inspect_memory_recall_plan_authority",
+                ) as inspect_authority,
+                patch.object(coordinator, "_invoke_memory_recall_plan") as invoke,
+            ):
+                result = _coordinate_recall(fixture, prebinding)
 
             self.assertEqual(result.fanout_state, "unavailable")
             self.assertEqual(result.lanes, ())
@@ -173,9 +160,8 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
 
     def test_base_exception_from_preflight_or_fanout_propagates_after_cleanup(self) -> None:
         for phase in ("preflight", "fanout"):
-            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = fanout_fixtures._build_fixture(Path(tmpdir))
-                prebinding = admission_fixtures._recall_prebinding_plan(
+            with self.subTest(phase=phase), fanout_fixtures._fanout_fixture() as fixture:
+                prebinding = fanout_fixtures._recall_prebinding_plan(
                     fixture,
                     provider_numbers=(1, 2),
                 )
@@ -207,24 +193,21 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
                     )
                 )
                 fanout = fatal if phase == "fanout" else AssertionError("must not invoke")
-                try:
-                    with (
-                        patch.object(
-                            coordinator,
-                            "_admit_memory_recall_plan",
-                            side_effect=admit,
-                        ),
-                        inspection_patch,
-                        patch.object(
-                            coordinator,
-                            "_invoke_memory_recall_plan",
-                            side_effect=fanout,
-                        ),
-                        self.assertRaises(_FatalProbe) as raised,
-                    ):
-                        _coordinate_recall(fixture, prebinding)
-                finally:
-                    asyncio.run(fixture.mounted_runtime.stop())
+                with (
+                    patch.object(
+                        coordinator,
+                        "_admit_memory_recall_plan",
+                        side_effect=admit,
+                    ),
+                    inspection_patch,
+                    patch.object(
+                        coordinator,
+                        "_invoke_memory_recall_plan",
+                        side_effect=fanout,
+                    ),
+                    self.assertRaises(_FatalProbe) as raised,
+                ):
+                    _coordinate_recall(fixture, prebinding)
 
                 self.assertIs(raised.exception, fatal)
                 self.assertEqual(len(captured), 1)
@@ -232,9 +215,8 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
                     captured[0]._claim_for_fanout()
 
     def test_no_persistence_observe_needs_no_grants_or_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
-            prebinding = admission_fixtures._observe_prebinding_plan(
+        with fanout_fixtures._fanout_fixture() as fixture:
+            prebinding = fanout_fixtures._observe_prebinding_plan(
                 fixture,
                 provider_numbers=(1,),
                 policy_id="agent.memory_policy.no_persistence.v1",
@@ -245,27 +227,24 @@ class MemoryOperationCoordinatorTests(unittest.TestCase):
                 nonlocal outer_calls
                 outer_calls += 1
 
-            try:
-                with patch(
-                    "branespace.app.services.memory.operation_authority.authority_checks."
-                    "_read_scoped_permission_grant_snapshot",
-                    side_effect=AssertionError("no grant snapshot is needed"),
-                ):
-                    result = _coordinate_memory_observe_plan(
-                        app_home=fixture.app_home,
-                        plugin_source_roots=(fixture.source_root,),
-                        mounted_runtime=fixture.mounted_runtime,
-                        prebinding_plan=prebinding,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PRIVATE_PROMPT,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=revalidate_outer_flow,
-                    )
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            with patch(
+                "branespace.app.services.memory.operation_authority.authority_checks."
+                "_read_scoped_permission_grant_snapshot",
+                side_effect=AssertionError("no grant snapshot is needed"),
+            ):
+                result = _coordinate_memory_observe_plan(
+                    app_home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                    mounted_runtime=fixture.mounted_runtime,
+                    prebinding_plan=prebinding,
+                    envelope=_seal_memory_observe_envelope(
+                        text_inputs=(_PRIVATE_PROMPT,),
+                        causal_exclusion_id=str(uuid4()),
+                    ),
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=None,
+                    revalidate_outer_flow=revalidate_outer_flow,
+                )
 
             self.assertEqual(result.fanout_state, "completed")
             self.assertEqual(len(result.lanes), 1)

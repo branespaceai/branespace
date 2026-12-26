@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -66,9 +65,9 @@ from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_fanout import (
     _FANOUT_INVOCATION_MODULES,
     _PRIVATE_INVOCATION_MODULES,
-    _build_fixture,
     _called_names,
     _direct_handler_calls,
+    _fanout_fixture,
     _Fixture,
     _imported_module_names,
     _observe_plan,
@@ -89,8 +88,7 @@ _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"
 
 class MemoryOperationFanoutTests(unittest.TestCase):
     def test_zero_plans_do_not_revalidate_outer_invoke_or_record_facts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             outer_calls = 0
 
             def outer_revalidation() -> None:
@@ -131,8 +129,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             self.assertEqual(_memory_facts(fixture), ())
 
     def test_recall_preserves_plan_and_item_order_with_host_attribution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _recall_plan(
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=7),
@@ -203,8 +200,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             )
 
     def test_observe_lanes_reuse_one_sealed_envelope_but_have_unique_ids(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _observe_plan(
                 fixture,
                 _observe_selection(fixture, provider_number=1, ordinal=9),
@@ -254,8 +250,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             self.assertEqual(tuple(lane.lane_operation_id for lane in result.lanes), lane_ids)
 
     def test_no_persistence_observe_skips_outer_plan_and_active_surfaces(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             selection = replace(
                 _observe_selection(fixture, provider_number=1, ordinal=5),
                 policy=MemoryPolicyProfile(_NO_PERSISTENCE_POLICY_ID),
@@ -326,8 +321,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             )
 
     def test_required_valid_empty_recall_is_success(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _recall_plan(
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=4),
@@ -351,11 +345,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
         self,
     ) -> None:
         for failure_position in (0, 1):
-            with (
-                self.subTest(failure_position=failure_position),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_fixture(Path(tmpdir))
+            with self.subTest(failure_position=failure_position), _fanout_fixture() as fixture:
                 plan = _recall_plan(
                     fixture,
                     _recall_selection(fixture, provider_number=1, ordinal=8),
@@ -392,11 +382,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
 
     def test_optional_failure_and_unknown_continue_to_required_recall(self) -> None:
         for optional_state in ("provider_failed", "outcome_unknown"):
-            with (
-                self.subTest(optional_state=optional_state),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_fixture(Path(tmpdir))
+            with self.subTest(optional_state=optional_state), _fanout_fixture() as fixture:
                 plan = _recall_plan(
                     fixture,
                     _recall_selection(
@@ -428,8 +414,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
     def test_final_optional_failure_cannot_release_prior_items_after_plan_drift(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _recall_plan(
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=1),
@@ -477,11 +462,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             (True, "unavailable", ("failed", "unattempted"), 1),
             (False, "succeeded", ("optional_failed", "contributed"), 2),
         ):
-            with (
-                self.subTest(first_required=first_required),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_fixture(Path(tmpdir))
+            with self.subTest(first_required=first_required), _fanout_fixture() as fixture:
                 plan = _recall_plan(
                     fixture,
                     _recall_selection(
@@ -530,11 +511,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             ("persistence_denied", "persistence_denied", "completed"),
             ("outcome_unknown", "outcome_unknown", "outcome_unknown"),
         ):
-            with (
-                self.subTest(first_state=first_state),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_fixture(Path(tmpdir))
+            with self.subTest(first_state=first_state), _fanout_fixture() as fixture:
                 plan = _observe_plan(
                     fixture,
                     _observe_selection(fixture, provider_number=1, ordinal=4),
@@ -559,11 +536,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
 
     def test_observe_lane_exception_or_invalid_return_is_unknown_and_continues(self) -> None:
         for failure_kind in ("exception", "invalid_return"):
-            with (
-                self.subTest(failure_kind=failure_kind),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_fixture(Path(tmpdir))
+            with self.subTest(failure_kind=failure_kind), _fanout_fixture() as fixture:
                 plan = _observe_plan(
                     fixture,
                     _observe_selection(fixture, provider_number=1, ordinal=3),
@@ -598,8 +571,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 self.assertNotIn("private observe lane failure", repr(result))
 
     def test_outer_denial_before_second_lane_stops_later_recall_without_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _recall_plan(
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=1),
@@ -636,8 +608,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             )
 
     def test_coherent_plan_drift_before_second_lane_stops_later_observe(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _observe_plan(
                 fixture,
                 _observe_selection(fixture, provider_number=1, ordinal=1),
@@ -675,8 +646,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             )
 
     def test_base_exception_propagates_without_retrying_or_attempting_later_lane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _recall_plan(
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=1),
@@ -700,8 +670,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
     def test_recall_content_is_accessible_only_through_items_not_repr_or_core_facts(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             plan = _recall_plan(
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=1),

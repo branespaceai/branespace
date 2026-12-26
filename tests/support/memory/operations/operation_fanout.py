@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -9,6 +12,7 @@ from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryObservePrebindingPlan,
     _MemoryObservePrebindingSelection,
@@ -147,16 +151,20 @@ class _Fixture:
         return self.plan_fixture.source_root
 
 
-def _build_fixture(root: Path) -> _Fixture:
-    plan_fixture = plan_fixtures._build_fixture(root)
-    return _Fixture(
-        plan_fixture=plan_fixture,
-        mounted_runtime=mount_plugin_runtime(
-            home=plan_fixture.app_home,
-            loading_result=plan_fixture.runtime,
-            source_roots=(plan_fixture.source_root,),
-        ),
-    )
+@contextmanager
+def _fanout_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        plan = plan_fixtures._build_fixture(Path(tmpdir))
+        with runtime_result_handoff(plan.runtime, owned=True):
+            mounted = mount_plugin_runtime(
+                home=plan.app_home,
+                loading_result=plan.runtime,
+                source_roots=(plan.source_root,),
+            )
+        try:
+            yield _Fixture(plan_fixture=plan, mounted_runtime=mounted)
+        finally:
+            asyncio.run(mounted.stop())
 
 
 def _observe_selection(
