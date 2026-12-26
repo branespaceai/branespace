@@ -4,13 +4,12 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations import (
     append_text_message,
     create_text_message,
     window_conversation_messages,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
@@ -18,12 +17,6 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.models.scoped_authority import grant_scoped_model_infer, scoped_fixture
-
-
-def initialized_home(tmpdir: str) -> Path:
-    app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def seed_sqlite_text(home: Path, text: str):

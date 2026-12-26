@@ -19,10 +19,9 @@ from branespace.data_layer.sqlite.substrate.events.store import read_events_afte
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.conversations.fixtures import (
     append_sqlite_text,
-    initialized_home,
     seed_sqlite_text,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)

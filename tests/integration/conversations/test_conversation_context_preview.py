@@ -42,10 +42,10 @@ from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.conversations.fixtures import (
     append_sqlite_text,
-    initialized_home,
     seed_sqlite_text,
 )
 from tests.support.conversations.relations import attach_extra_text_content_object
+from tests.support.substrate.home import initialized_home
 
 
 class ConversationContextPreviewTests(unittest.TestCase):
