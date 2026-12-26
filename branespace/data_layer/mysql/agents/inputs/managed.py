@@ -1,10 +1,7 @@
 """Native, exact-transaction projections for private managed queued intent."""
 
-from dataclasses import replace
-
 from branespace.data_layer.common.agent_custody.managed import input_operations
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
-    control_matches,
     input_link_matches,
     reviewed_turn_matches,
 )
@@ -26,7 +23,6 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     CAPTURE_RELATION,
     CONTROL_EVENT,
-    ManagedPendingInputCapture,
     PendingInputControl,
     input_relation_id,
     require_uuid,
@@ -168,46 +164,7 @@ class MySQLPendingInputStore:
         if row is None or len(events) != 1:
             raise PendingInputConflict("Managed queue origin projection needs repair.")
         event = _event(events[0])
-        capture = ManagedPendingInputCapture.from_payload(
-            event.payload, event_id=event.id, event_sequence=event.sequence
-        )
-        history = self._history.current(scope=scope)
-        self._history.require_fact_history(
-            capture.authority_scope.history_id, event.sequence, scope=scope
-        )
-        if (
-            capture.session_id != session_id
-            or capture.authority_scope.store_id != history.identity.store_id
-            or dict(row) != {**capture.payload(), "source_event_id": event.id}
-            or (event.source != INPUT_SOURCE)
-            or (event.actor_id != capture.authority_scope.principal_scope.principal_id)
-            or (self._owner(session_id) != capture.authority_scope.principal_scope)
-        ):
-            raise PendingInputConflict("Managed queue origin contradicts canonical authority.")
-        node = self._nodes.get_node(capture.node_id, scope=scope)
-        if node is None or (
-            node.authority_scope != capture.authority_scope
-            or node.enrollment_event_id != capture.enrollment_event_id
-        ):
-            raise PendingInputConflict("Managed queue origin enrollment differs.")
-        enrollment = self._events.get_event(capture.enrollment_event_id)
-        initial, _latest = self._input_history(input_id)
-        if (
-            enrollment is None
-            or initial is None
-            or (not enrollment.sequence < initial.sequence < event.sequence)
-        ):
-            raise PendingInputConflict("Managed queue origin precedes its enrollment.")
-        self._require_relation(
-            input_id,
-            "origin",
-            "node",
-            capture.node_id,
-            RelationTargetType.BRANE,
-            event.id,
-            relation_type=CAPTURE_RELATION,
-        )
-        return capture
+        return input_operations.check_capture(self, session_id, input_id, row, event, scope=scope)
 
     def control(self, session_id, *, scope):
         history = self._current(scope)
@@ -251,18 +208,9 @@ class MySQLPendingInputStore:
             event.sequence,
             event.payload.get("history_id"),
         )
-        self._history.require_fact_history(history.history_id, event.sequence, scope=scope)
-        if not control_matches(control, event, owner, history, INPUT_SOURCE):
-            raise PendingInputConflict("Managed queue controls contradict canonical authority.")
-        if control.reviewed_turn_id is not None:
-            self._reviewed_turn(
-                session_id,
-                control.reviewed_turn_id,
-                owner,
-                history_id=history.history_id,
-                before_sequence=event.sequence,
-            )
-        return replace(control, history_id=history.history_id)
+        return input_operations.check_control(
+            self, session_id, control, event, owner, history, scope=scope
+        )
 
     def create(self, record, capture, *, command, scope):
         self._active(scope)

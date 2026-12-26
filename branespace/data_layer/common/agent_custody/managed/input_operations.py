@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
+    control_matches,
     head_matches,
     input_matches,
     review_required,
@@ -11,6 +12,8 @@ from branespace.kernel.domain.agents.sessions.managed_input_content import (
     require_managed_input_content,
 )
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    CAPTURE_RELATION,
+    ManagedPendingInputCapture,
     PendingInputFact,
     input_relation_id,
     require_initial_input,
@@ -96,6 +99,64 @@ def active_inspections(store, session_id, current, rows, *, scope):
     return tuple(
         sorted(records, key=lambda item: (item.input.record.position, item.input.record.input_id))
     )
+
+
+def check_capture(store, session_id, input_id, row, event, *, scope):
+    capture = ManagedPendingInputCapture.from_payload(
+        event.payload, event_id=event.id, event_sequence=event.sequence
+    )
+    history = store._history.current(scope=scope)
+    store._history.require_fact_history(
+        capture.authority_scope.history_id, event.sequence, scope=scope
+    )
+    if (
+        capture.session_id != session_id
+        or capture.authority_scope.store_id != history.identity.store_id
+        or dict(row) != {**capture.payload(), "source_event_id": event.id}
+        or event.source != INPUT_SOURCE
+        or event.actor_id != capture.authority_scope.principal_scope.principal_id
+        or store._owner(session_id) != capture.authority_scope.principal_scope
+    ):
+        raise PendingInputConflict("Managed queue origin contradicts canonical authority.")
+    node = store._nodes.get_node(capture.node_id, scope=scope)
+    if node is None or (
+        node.authority_scope != capture.authority_scope
+        or node.enrollment_event_id != capture.enrollment_event_id
+    ):
+        raise PendingInputConflict("Managed queue origin enrollment differs.")
+    enrollment = store._events.get_event(capture.enrollment_event_id)
+    initial, _latest = store._input_history(input_id)
+    if (
+        enrollment is None
+        or initial is None
+        or not enrollment.sequence < initial.sequence < event.sequence
+    ):
+        raise PendingInputConflict("Managed queue origin precedes its enrollment.")
+    store._require_relation(
+        input_id,
+        "origin",
+        "node",
+        capture.node_id,
+        RelationTargetType.BRANE,
+        event.id,
+        relation_type=CAPTURE_RELATION,
+    )
+    return capture
+
+
+def check_control(store, session_id, control, event, owner, history, *, scope):
+    store._history.require_fact_history(history.history_id, event.sequence, scope=scope)
+    if not control_matches(control, event, owner, history, INPUT_SOURCE):
+        raise PendingInputConflict("Managed queue controls contradict canonical authority.")
+    if control.reviewed_turn_id is not None:
+        store._reviewed_turn(
+            session_id,
+            control.reviewed_turn_id,
+            owner,
+            history_id=history.history_id,
+            before_sequence=event.sequence,
+        )
+    return replace(control, history_id=history.history_id)
 
 
 def require_head(
