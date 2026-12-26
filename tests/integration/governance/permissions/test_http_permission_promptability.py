@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
@@ -11,10 +10,8 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.governance.permissions.composition import (
     AppPermissionPromptabilityReader,
 )
-from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
     StatusCheck,
@@ -22,6 +19,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase
 from tests.support.capabilities.admission import (
     HIGH_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -30,6 +28,8 @@ from tests.support.capabilities.admission import (
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     grant_and_revoke_permission_gate,
+    grant_permission_gate,
+    initialized_permission_gate_home,
     permission_grant_rows,
     plugin_lifecycle_rows,
     remove_canonical_grant_projection,
@@ -38,29 +38,33 @@ from tests.support.capabilities.local_http import assert_no_permission_prompt_ev
 from tests.support.capabilities.local_http_surface import (
     capability_invocation_trace_events,
     command_idempotency_rows,
+    event_types,
 )
 from tests.support.http.fakes import StaticStatusService
 from tests.support.http.local_server import (
-    create_permission_inspection_app as create_server_app_with_local_secret,
+    create_permission_inspection_app,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
 PROMPTABILITY_PATH = "/api/v1/permission-promptability/system-gate"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 
 
-class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
-    def test_app_server_permission_promptability_reader_projects_query_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+class HttpPermissionPromptabilitySurfaceTests(PermissionHttpTestCase):
+    def _client(self, home: Path) -> TestClient:
+        return self.client(
+            create_permission_inspection_app(
+                app_home=home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
+            )
+        )
 
-            result = AppPermissionPromptabilityReader(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            ).inspect_system_gate()
+    def test_app_server_permission_promptability_reader_projects_query_result(self) -> None:
+        app_home = initialized_permission_gate_home(self.new_root())
+
+        result = AppPermissionPromptabilityReader(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        ).inspect_system_gate()
 
         self.assertEqual(result.app_home, str(app_home))
         self.assertEqual(result.source_surface, "local_http")
@@ -95,15 +99,10 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
         self,
     ) -> None:
         for headers in ({}, {"Authorization": "Bearer invalid"}):
-            with self.subTest(headers=headers), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = Path(tmpdir) / ".branespace"
+            with self.subTest(headers=headers):
+                app_home = self.new_root() / ".branespace"
 
-                response = TestClient(
-                    create_server_app_with_local_secret(
-                        app_home=app_home,
-                        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    )
-                ).get(
+                response = self._client(app_home).get(
                     PROMPTABILITY_PATH,
                     headers=headers,
                     params={
@@ -121,17 +120,9 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
                 self.assertNotIn("must-not-echo", response.text)
 
     def test_promptability_endpoint_reports_promptable_before_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+        app_home = initialized_permission_gate_home(self.new_root())
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -167,24 +158,10 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
         self.assertIsNone(body["grant_read_error"])
 
     def test_promptability_endpoint_reports_not_promptable_after_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        app_home = initialized_permission_gate_home(self.new_root())
+        grant_permission_gate(app_home)
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -197,18 +174,10 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
         self.assertTrue(body["handler_ready"])
 
     def test_promptability_endpoint_reports_promptable_after_revoke(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            grant_and_revoke_permission_gate(app_home)
+        app_home = initialized_permission_gate_home(self.new_root())
+        grant_and_revoke_permission_gate(app_home)
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -221,19 +190,13 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
     def test_promptability_endpoint_reports_missing_database_without_creating_storage(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+        app_home = self.new_root() / ".branespace"
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
-            body = response.json()
+        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        body = response.json()
 
-            self.assertFalse(app_home.exists())
-            self.assertFalse(database_path(app_home).exists())
+        self.assertFalse(app_home.exists())
+        self.assertFalse(database_path(app_home).exists())
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["app_home"], str(app_home.resolve()))
@@ -245,22 +208,14 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
     def test_promptability_endpoint_reports_grant_read_error_as_not_promptable(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            remove_canonical_grant_projection(app_home)
-            before_event_types = event_types(app_home)
+        app_home = initialized_permission_gate_home(self.new_root())
+        remove_canonical_grant_projection(app_home)
+        before_event_types = event_types(app_home)
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
-            body = response.json()
-            self.assertEqual(event_types(app_home), before_event_types)
+        body = response.json()
+        self.assertEqual(event_types(app_home), before_event_types)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["promptability"], "not_promptable")
@@ -275,15 +230,9 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
     def test_promptability_endpoint_reports_source_only_plugins_as_not_promptable(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
+        app_home = initialized_home(self.new_root())
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -301,22 +250,21 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
         )
         app = create_asgi_app(services=HttpServices(status_service=StaticStatusService(status)))
 
-        no_verifier = TestClient(app).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        no_verifier = self.client(app).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            app_with_reader_removed = create_server_app_with_local_secret(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-            app_with_reader_removed.state.services = replace(
-                app_with_reader_removed.state.services,
-                permission_promptability_reader=None,
-            )
-            no_reader = TestClient(app_with_reader_removed).get(
-                PROMPTABILITY_PATH,
-                headers=AUTHORIZATION,
-            )
+        app_home = initialized_home(self.new_root())
+        app_with_reader_removed = create_permission_inspection_app(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        )
+        app_with_reader_removed.state.services = replace(
+            app_with_reader_removed.state.services,
+            permission_promptability_reader=None,
+        )
+        no_reader = self.client(app_with_reader_removed).get(
+            PROMPTABILITY_PATH,
+            headers=AUTHORIZATION,
+        )
 
         self.assertEqual(no_verifier.status_code, 503)
         self.assertEqual(
@@ -332,35 +280,27 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
     def test_promptability_endpoint_ignores_spoofed_subject_and_source_query_parameters(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            client = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            )
+        app_home = initialized_permission_gate_home(self.new_root())
+        client = self._client(app_home)
 
-            baseline = client.get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
-            spoofed = client.get(
-                PROMPTABILITY_PATH,
-                headers=AUTHORIZATION,
-                params={
-                    "caller_plugin_id": "ai.branespace.spoofed.caller",
-                    "capability_name": "spoofed.capability.invoke",
-                    "provider_id": "ai.branespace.spoofed.provider",
-                    "payload_json": '{"secret":"payload-secret-123"}',
-                    "risk_class": "low",
-                    "actor_id": "spoofed-actor",
-                    "source_root": "ignored-source-root",
-                    "source_roots": "ignored-source-roots",
-                    "plugin_source_root": "ignored-plugin-source-root",
-                    "plugin_source_roots": "ignored-plugin-source-roots",
-                    "idempotency_key": "ignored-idempotency-key",
-                },
-            )
+        baseline = client.get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+        spoofed = client.get(
+            PROMPTABILITY_PATH,
+            headers=AUTHORIZATION,
+            params={
+                "caller_plugin_id": "ai.branespace.spoofed.caller",
+                "capability_name": "spoofed.capability.invoke",
+                "provider_id": "ai.branespace.spoofed.provider",
+                "payload_json": '{"secret":"payload-secret-123"}',
+                "risk_class": "low",
+                "actor_id": "spoofed-actor",
+                "source_root": "ignored-source-root",
+                "source_roots": "ignored-source-roots",
+                "plugin_source_root": "ignored-plugin-source-root",
+                "plugin_source_roots": "ignored-plugin-source-roots",
+                "idempotency_key": "ignored-idempotency-key",
+            },
+        )
 
         self.assertEqual(baseline.status_code, 200)
         self.assertEqual(spoofed.status_code, 200)
@@ -379,18 +319,10 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
 
     def test_promptability_endpoint_does_not_mutate_or_invoke_provider(self) -> None:
         for grant_active in (False, True):
-            with self.subTest(grant_active=grant_active), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(Path(tmpdir))
-                install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-                install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            with self.subTest(grant_active=grant_active):
+                app_home = initialized_permission_gate_home(self.new_root())
                 if grant_active:
-                    grant_permission(
-                        home=app_home,
-                        caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                        capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                        risk_class="high",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    )
+                    grant_permission_gate(app_home)
                 before_event_types = event_types(app_home)
                 before_event_ids = event_ids(app_home)
                 before_idempotency_rows = command_idempotency_rows(app_home)
@@ -398,12 +330,7 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
                 before_grant_rows = permission_grant_rows(app_home)
                 before_lifecycle_rows = plugin_lifecycle_rows(app_home)
 
-                response = TestClient(
-                    create_server_app_with_local_secret(
-                        app_home=app_home,
-                        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    )
-                ).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+                response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
                 body = response.json()
 
                 self.assertEqual(response.status_code, 200)
@@ -428,13 +355,6 @@ def event_ids(app_home: Path) -> tuple[str, ...]:
         return ()
     with closing(connect_database(database_path(app_home))) as connection:
         return tuple(event.id for event in SQLiteEventStore(connection).list_events())
-
-
-def event_types(app_home: Path) -> tuple[str, ...]:
-    if not database_path(app_home).is_file():
-        return ()
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())
 
 
 if __name__ == "__main__":
