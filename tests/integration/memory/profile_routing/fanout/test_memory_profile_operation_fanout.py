@@ -136,54 +136,10 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
             try:
                 recall, observe = _prepare_joined(joined)
                 with _forbid_generic_memory_seams():
-                    recall_result = _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=str(uuid4()),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=outer,
-                    )
-                    observe_result = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=outer,
-                    )
-                    repeated_recall = _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=str(uuid4()),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=outer,
-                    )
-                    repeated_observe = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=outer,
-                    )
+                    recall_result = _invoke_recall(joined, recall, outer)
+                    observe_result = _invoke_observe(joined, observe, outer)
+                    repeated_recall = _invoke_recall(joined, recall, outer)
+                    repeated_observe = _invoke_observe(joined, observe, outer)
                 self.assertEqual(recall_result.fanout_state, "succeeded")
                 self.assertEqual(recall_result.lanes, ())
                 self.assertEqual(recall_result.items, ())
@@ -379,19 +335,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                         side_effect=forbidden,
                     ) as embedding_child,
                 ):
-                    result = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=outer,
-                    )
+                    result = _invoke_observe(joined, observe, outer)
 
                 self.assertEqual(result.fanout_state, "completed")
                 self.assertEqual(len(result.lanes), 1)
@@ -444,19 +388,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 recall._revoke()
                 recall = None
                 with _forbid_generic_memory_seams():
-                    result = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: None,
-                    )
+                    result = _invoke_observe(joined, observe, lambda: None)
 
                 self.assertEqual(result.fanout_state, "outcome_unknown")
                 self.assertEqual(
@@ -550,17 +482,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     observe._revoke()
                     observe = None
                     with _forbid_generic_memory_seams():
-                        result = _invoke_memory_recall_profile_plan(
-                            app_home=joined.fixture.memory.app_home,
-                            plugin_source_roots=(joined.fixture.memory.source_root,),
-                            mounted_runtime=joined.fixture.mounted_runtime,
-                            prepared_owner=recall,
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            parent_operation_id=str(uuid4()),
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            vault=None,
-                            revalidate_outer_flow=lambda: None,
-                        )
+                        result = _invoke_recall(joined, recall, lambda: None)
 
                     self.assertEqual(result.fanout_state, fanout_state)
                     self.assertEqual(
@@ -605,19 +527,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 recall._revoke()
                 recall = None
                 with _forbid_generic_memory_seams():
-                    result = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=disable_optional_provider,
-                    )
+                    result = _invoke_observe(joined, observe, disable_optional_provider)
 
                 self.assertEqual(result.fanout_state, "completed")
                 self.assertEqual(
@@ -680,17 +590,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                         side_effect=invoke_then_revoke_owner,
                     ),
                 ):
-                    result = _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=str(uuid4()),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: None,
-                    )
+                    result = _invoke_recall(joined, recall, lambda: None)
 
                 self.assertEqual(result.fanout_state, "unavailable")
                 self.assertEqual(
@@ -721,17 +621,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 observe._revoke()
                 observe = None
                 with _forbid_generic_memory_seams():
-                    result = _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=str(uuid4()),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: "authority_denied",
-                    )
+                    result = _invoke_recall(joined, recall, lambda: "authority_denied")
 
                 self.assertEqual(result.fanout_state, "authority_denied")
                 self.assertEqual(
@@ -770,18 +660,8 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 observe._revoke()
                 observe = None
                 with _forbid_generic_memory_seams():
-                    result = _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=str(uuid4()),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: (
-                            "authority_denied" if signal_path.exists() else None
-                        ),
+                    result = _invoke_recall(
+                        joined, recall, lambda: "authority_denied" if signal_path.exists() else None
                     )
 
                 self.assertTrue(signal_path.is_file())
@@ -835,17 +715,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     ) as release,
                     self.assertRaises(_PrimaryFatal) as raised,
                 ):
-                    _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=str(uuid4()),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: None,
-                    )
+                    _invoke_recall(joined, recall, lambda: None)
 
                 self.assertIs(raised.exception, primary)
                 release.assert_called_once()
@@ -893,19 +763,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                         side_effect=release_then_fail,
                     ),
                 ):
-                    result = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=_seal_memory_observe_envelope(
-                            text_inputs=(_PROMPT_SENTINEL,),
-                            causal_exclusion_id=str(uuid4()),
-                        ),
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: None,
-                    )
+                    result = _invoke_observe(joined, observe, lambda: None)
 
                 self.assertEqual(result.fanout_state, "outcome_unknown")
                 self.assertEqual(result.lanes[0].lane_state, "outcome_unknown")
@@ -919,6 +777,36 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
             finally:
                 _revoke_no_raise(recall, observe)
                 asyncio.run(joined.fixture.mounted_runtime.stop())
+
+
+def _invoke_recall(joined, owner, revalidate_outer_flow):
+    return _invoke_memory_recall_profile_plan(
+        app_home=joined.fixture.memory.app_home,
+        plugin_source_roots=(joined.fixture.memory.source_root,),
+        mounted_runtime=joined.fixture.mounted_runtime,
+        prepared_owner=owner,
+        text_inputs=(_PROMPT_SENTINEL,),
+        parent_operation_id=str(uuid4()),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=None,
+        revalidate_outer_flow=revalidate_outer_flow,
+    )
+
+
+def _invoke_observe(joined, owner, revalidate_outer_flow):
+    return _invoke_memory_observe_profile_plan(
+        app_home=joined.fixture.memory.app_home,
+        plugin_source_roots=(joined.fixture.memory.source_root,),
+        mounted_runtime=joined.fixture.mounted_runtime,
+        prepared_owner=owner,
+        envelope=_seal_memory_observe_envelope(
+            text_inputs=(_PROMPT_SENTINEL,),
+            causal_exclusion_id=str(uuid4()),
+        ),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=None,
+        revalidate_outer_flow=revalidate_outer_flow,
+    )
 
 
 @contextmanager
