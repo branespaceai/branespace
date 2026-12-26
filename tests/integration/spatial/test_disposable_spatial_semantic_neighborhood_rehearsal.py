@@ -7,6 +7,7 @@ import shutil
 import socket
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -62,7 +63,10 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from tests.integration.spatial.spatial_adversarial_fixtures import _spatial_storage
+from tests.integration.spatial.spatial_adversarial_fixtures import (
+    _activated_local_lexical_runtime,
+    _spatial_storage,
+)
 from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
     finish_canonical_agent_run,
@@ -83,6 +87,43 @@ FAILED_SENTINEL = "FAILED-VON-NEUMANN-SENTINEL"
 
 
 class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
+    def test_paged_query_uses_the_selected_store_for_local_ranking(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, revision = _configured_service(Path(tmpdir))
+            home = service.app_home
+            with closing(service):
+                focus, candidate = (
+                    _complete_session(
+                        service,
+                        preset_id=preset_id,
+                        preset_revision=revision,
+                        suffix=suffix,
+                        prompt="How does lexical ranking work?",
+                        output=f"Local lexical ranking example for {suffix}",
+                    )
+                    for suffix in ("focus", "candidate")
+                )
+            with _activated_local_lexical_runtime(home) as (roots, runtime):
+                endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                    app_home=home,
+                    storage_provider=_spatial_storage(home, runtime),
+                    plugin_source_roots=roots,
+                    runtime_loading_result=runtime,
+                )
+                result = endpoint.paged_query(
+                    focus_session_id=focus.conversation_id,
+                    focus_turn_id=None,
+                    page_size=1,
+                    cursor=None,
+                    caller_coordinate=AUTHORITY_SCOPE,
+                )
+            self.assertEqual(result.state, "ready")
+            self.assertEqual(len(result.edges), 1)
+            self.assertEqual(
+                {node.session_id for node in result.nodes},
+                {focus.conversation_id, candidate.conversation_id},
+            )
+
     @patch.object(
         socket.socket,
         "connect",

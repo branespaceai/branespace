@@ -157,6 +157,7 @@ class SpatialSemanticNeighborhoodV2Service:
         )
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._provider = SpatialMessageRankProvider(
+            storage_provider=self._storage.provider,
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
             runtime_loading_result=runtime_loading_result,
