@@ -12,6 +12,7 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _pin_unavailable,
+    _should_sanitize_pin_failure,
     _validate_operation_nonce,
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
@@ -93,14 +94,12 @@ class _MemoryProfileLaneClaimsMixin:
             )
             self._revalidate_lane_snapshot(expected_state="ready", expected_claim_mode=None)
             return participant, operation_nonce
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revalidate_claimed_for_effect(
@@ -121,14 +120,12 @@ class _MemoryProfileLaneClaimsMixin:
                 expected_state="effect_taken",
                 expected_claim_mode=expected_claim_mode,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _admitted_lane_for_effect(
@@ -183,14 +180,12 @@ class _MemoryProfileLaneClaimsMixin:
                 prepared_owner=prepared_owner,
             )
             return lane
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _take_semantic_effect_for_profile_fanout(
@@ -355,14 +350,12 @@ class _MemoryProfileLaneClaimsMixin:
             ):
                 raise _pin_unavailable()
             return admitted_lane
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revalidate_claimed_execution_host(
@@ -410,14 +403,12 @@ class _MemoryProfileLaneClaimsMixin:
                 expected_state=expected_state,
                 expected_claim_mode=claim_mode,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _embedding_operation_inputs(self, *, _guard, prepared_owner, outer_in_session):
@@ -602,14 +593,12 @@ class _MemoryProfileLaneClaimsMixin:
                 expected_claim_mode="persistence_denied",
             )
             return participant, operation_nonce
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _release_after_invocation(
@@ -649,14 +638,12 @@ class _MemoryProfileLaneClaimsMixin:
                 ):
                     raise _pin_unavailable()
                 self._MemoryProfileLaneExecutionCustody__state = "spent"
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revoke(self) -> None:
@@ -735,14 +722,12 @@ class _MemoryProfileLaneClaimsMixin:
                 expected_state="claimed",
                 expected_claim_mode=claim_mode,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
 

@@ -17,8 +17,8 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryRecallParticipantCallerSeal,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
-    _MemoryActiveGenerationPinUnavailable,
     _pin_unavailable,
+    _should_sanitize_pin_failure,
     _validate_operation_nonce,
 )
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
@@ -93,14 +93,12 @@ class _MemoryProfileBindingMixin:
                 self._VolatileMemoryProfilePlanCoordinationCapsule__owner = admitted_plan
                 self._VolatileMemoryProfilePlanCoordinationCapsule__lanes = lanes
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state = "ready"
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _take_for_profile_coordination(
@@ -141,14 +139,12 @@ class _MemoryProfileBindingMixin:
                 self._validate_static_custody()
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state = "transferred"
                 return self
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revalidate_for_profile_authority(
@@ -188,14 +184,12 @@ class _MemoryProfileBindingMixin:
                     is not final_plan
                 ):
                     raise _pin_unavailable()
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _join_finalized_profile_caller(
@@ -218,14 +212,12 @@ class _MemoryProfileBindingMixin:
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_join_candidate_no_raise(caller_seal)
-            raise
-        except Exception:
-            self._revoke_join_candidate_no_raise(caller_seal)
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_join_candidate_no_raise(caller_seal)
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _join_finalized_profile_caller_execution_identity(
@@ -286,14 +278,12 @@ class _MemoryProfileBindingMixin:
                     participant_seals
                 )
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state = "joined"
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_join_candidate_no_raise(caller_seal)
-            raise
-        except Exception:
-            self._revoke_join_candidate_no_raise(caller_seal)
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_join_candidate_no_raise(caller_seal)
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _bind_prepared_profile_coordination(
@@ -320,14 +310,12 @@ class _MemoryProfileBindingMixin:
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _bind_prepared_profile_coordination_execution_identity(
@@ -414,14 +402,12 @@ class _MemoryProfileBindingMixin:
                     runtime_observation=observed,
                     storage_session=session,
                 )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _profile_fanout_inputs_structure(
@@ -559,14 +545,12 @@ class _MemoryProfileBindingMixin:
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _ordered_profile_lane_execution_custodies_execution_identity(
@@ -596,14 +580,12 @@ class _MemoryProfileBindingMixin:
                 if type(lane_custodies) is not tuple:
                     raise _pin_unavailable()
                 return lane_custodies
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revalidate_profile_lane_execution_custody(
@@ -884,14 +866,12 @@ class _MemoryProfileBindingMixin:
                 final_plan=final_plan,
                 runtime_observation=runtime_observation,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
 
