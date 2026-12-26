@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -65,10 +66,17 @@ class _ComputerExecutionSQLiteFixtureMixin(ComputerExecutionScenario):
 
     def setUp(self) -> None:
         _PROVENANCE_BY_CHALLENGE_ID.clear()
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        self.initialize_storage(self.app_home)
-        self.connection = connect_existing_database(database_path(self.app_home))
+        with ExitStack() as resources:
+            directory = resources.enter_context(tempfile.TemporaryDirectory())
+            self.app_home = ensure_home(Path(directory) / ".branespace")
+            self.initialize_storage(self.app_home)
+            self.connection = connect_existing_database(database_path(self.app_home))
+            # Restart tests replace the connection after closing its predecessor.
+            resources.callback(lambda: self.connection.close())
+            self._bind_stores()
+            self._resources = resources.pop_all()
+
+    def _bind_stores(self) -> None:
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.store = SQLiteComputerExecutionStore(
             self.connection,
@@ -77,5 +85,4 @@ class _ComputerExecutionSQLiteFixtureMixin(ComputerExecutionScenario):
         self.events = SQLiteEventStore(self.connection)
 
     def tearDown(self) -> None:
-        self.connection.close()
-        self._tmpdir.cleanup()
+        self._resources.close()
