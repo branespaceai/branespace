@@ -11,8 +11,19 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
-from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_coordination import _joined_fixture, _prepare_joined
 from tests.support.memory.providers.provider_database import _grant_exact_authority
+
+
+def _database_profile(
+    *, recall_count: int, observe_count: int = 0, no_persistence_observe: bool = False
+):
+    return _joined_fixture(
+        recall_count=recall_count,
+        observe_count=observe_count,
+        no_persistence_observe=no_persistence_observe,
+        with_memory_provider_databases=True,
+    )
 
 
 def _recall_corpus_binding(lane):
@@ -83,13 +94,27 @@ def _claim_recall_lanes(joined: object, *, count: int):
     return recall, observe, custodies, tuple(lanes)
 
 
-def _activate_recall_database_with_terminal_claim(joined: object):
-    recall, observe, custody, admitted_lane = _claim_one_recall_lane(joined)
-    admission = custody._prepare_profile_provider_database_for_claimed_effect(
+def _prepare_recall_database(custody, recall, admitted_lane):
+    return custody._prepare_profile_provider_database_for_claimed_effect(
         _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
         prepared_owner=recall,
         admitted_lane=admitted_lane,
     )
+
+
+def _activate_recall_database(custody, recall, admitted_lane, admission):
+    return custody._activate_profile_provider_database_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=recall,
+        corpus_binding=_recall_corpus_binding(admitted_lane),
+        admitted_lane=admitted_lane,
+        admission=admission,
+    )
+
+
+def _activate_recall_database_with_terminal_claim(joined: object):
+    recall, observe, custody, admitted_lane = _claim_one_recall_lane(joined)
+    admission = _prepare_recall_database(custody, recall, admitted_lane)
     terminal_claim = (
         custody._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -117,18 +142,8 @@ def _exercise_recall_database_lane(
     custody: Any,
     admitted_lane: Any,
 ) -> MemoryProviderDatabaseOperationSnapshot:
-    admission = custody._prepare_profile_provider_database_for_claimed_effect(
-        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-        prepared_owner=owner,
-        admitted_lane=admitted_lane,
-    )
-    custody._activate_profile_provider_database_for_claimed_effect(
-        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-        prepared_owner=owner,
-        corpus_binding=_recall_corpus_binding(admitted_lane),
-        admitted_lane=admitted_lane,
-        admission=admission,
-    )
+    admission = _prepare_recall_database(custody, owner, admitted_lane)
+    _activate_recall_database(custody, owner, admitted_lane, admission)
     rows = custody._with_profile_provider_database_transaction_for_claimed_effect(
         _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
         prepared_owner=owner,
