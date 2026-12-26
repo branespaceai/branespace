@@ -353,57 +353,6 @@ def _mark_session_terminal_candidate_committed(handoff: object) -> None:
     terminal._mark_committed()
 
 
-def _mark_session_terminal_candidate_commit_unknown(handoff: object) -> None:
-    handoff._require_thread()  # type: ignore[attr-defined]
-    with handoff._lock:  # type: ignore[attr-defined]
-        terminal = handoff._terminal_projection  # type: ignore[attr-defined]
-        if (
-            handoff._state not in {"bound", "deposited"}  # type: ignore[attr-defined]
-            or type(terminal) is not _SequentialResponseConstructionSessionTerminalProjectionCustody
-        ):
-            raise RuntimeError(_TERMINAL_UNAVAILABLE) from None
-    terminal._mark_commit_unknown()
-
-
-def _session_terminal_candidate_is_commit_unknown(handoff: object) -> bool:
-    try:
-        handoff._require_thread()  # type: ignore[attr-defined]
-        with handoff._lock:  # type: ignore[attr-defined]
-            terminal = handoff._terminal_projection  # type: ignore[attr-defined]
-            if (
-                type(terminal)
-                is not _SequentialResponseConstructionSessionTerminalProjectionCustody
-            ):
-                return False
-            terminal._require_thread()
-            with terminal._lock:
-                return terminal._state == "commit_unknown"
-    except BaseException:
-        return False
-
-
-def _session_terminal_candidate_is_committed(handoff: object) -> bool:
-    try:
-        handoff._require_thread()  # type: ignore[attr-defined]
-        with handoff._lock:  # type: ignore[attr-defined]
-            terminal = handoff._terminal_projection  # type: ignore[attr-defined]
-            if (
-                type(terminal)
-                is not _SequentialResponseConstructionSessionTerminalProjectionCustody
-            ):
-                return False
-            terminal._require_thread()
-            with terminal._lock:
-                return terminal._state in {
-                    "committed",
-                    "cleanup_settled",
-                    "projection_claimed",
-                    "acknowledged",
-                }
-    except BaseException:
-        return False
-
-
 def _claim_session_terminal_candidate_source(
     handoff: object,
 ) -> _SequentialResponseConstructionSessionTerminalProjectionCustody:

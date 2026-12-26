@@ -543,32 +543,6 @@ def _operation_adapter_claim_attempt(
         return None
 
 
-def _detach_transferred_consumed_live_cleanup_delegate(
-    *,
-    currentness: SequentialRunResponseConstructionInitialCurrentnessCustody,
-    live_custody: SequentialRunResponseConstructionConsumedLiveCustody,
-) -> None:
-    detached = False
-    try:
-        if (
-            type(currentness) is SequentialRunResponseConstructionInitialCurrentnessCustody
-            and type(live_custody) is SequentialRunResponseConstructionConsumedLiveCustody
-        ):
-            with currentness._lock:
-                if (
-                    get_ident() == currentness._owner_thread_id
-                    and currentness._state == "transferred"
-                    and currentness._transferred_cleanup_delegate is live_custody
-                ):
-                    currentness._transferred_cleanup_delegate = None
-                    detached = True
-    except Exception:
-        detached = False
-    del currentness, live_custody
-    if not detached:
-        raise RuntimeError(_LIVE_UNAVAILABLE) from None
-
-
 def _revoke_attempt(owner: object, *, require_owner_thread: bool = True) -> bool:
     try:
         if type(owner) is not SequentialRunResponseConstructionConsumedLiveCustody:

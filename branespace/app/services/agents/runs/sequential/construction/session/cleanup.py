@@ -279,13 +279,6 @@ class SequentialResponseConstructionSessionInitializationHandoff:
 
         _mark_session_terminal_candidate_committed(self)
 
-    def _lifecycle_is_committed(self) -> bool:
-        from .terminal_projection import (
-            _session_terminal_candidate_is_committed,
-        )
-
-        return _session_terminal_candidate_is_committed(self)
-
     def _claim_terminal_projection_source(
         self,
     ) -> _SequentialResponseConstructionSessionTerminalProjectionCustody:
@@ -325,17 +318,6 @@ class SequentialResponseConstructionSessionInitializationHandoff:
                 raise RuntimeError(_CLEANUP_UNAVAILABLE) from None
             return self._transition
 
-    def _release_live_transition_after_failure(self) -> None:
-        self._require_thread()
-        with self._lock:
-            transition = self._transition
-        if transition is None:
-            return
-        transition.release()
-        with self._lock:
-            if self._transition is transition:
-                self._transition = None
-
     def _deposit(
         self,
         *,
@@ -358,12 +340,6 @@ class SequentialResponseConstructionSessionInitializationHandoff:
         )
 
         _deposit_pre_live_session_cleanup(self, cleanup=cleanup)
-
-    def _clear_pre_live_cleanup_transition(self, transition: object) -> None:
-        self._require_thread()
-        with self._lock:
-            if self._transition is transition:
-                self._transition = None
 
     def _publish_initialized(self) -> None:
         self._require_thread()
