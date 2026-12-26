@@ -173,30 +173,7 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
                 self._scope, connection=self._connection
             )
             self._transactions.require_writable(self._connection)
-        for participant in (
-            self._personal_turns,
-            self._conversations,
-            self._identities,
-            self._ownership,
-            self._history,
-            self._events,
-            self._branes,
-            self._relations,
-            self._intake,
-            self._deletions,
-            self._managed,
-            self._content,
-            self._steering,
-            self._commands,
-        ):
-            if (
-                participant._connection is not self._connection
-                or getattr(participant, "_transactions", self._transactions)
-                is not self._transactions
-            ):
-                raise TransactionScopeError(
-                    "Personal queue participant belongs to another session."
-                )
+        handoff.require_participants(self)
         if self._operation_admission is not None:
             return self._operation_admission[0]
         require_local_scope(self._identities.read(), self._principal_scope)
@@ -240,10 +217,7 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
         with self._transactions.savepoint():
             yield
 
-    def _require_writer(self):
-        if self._readonly:
-            raise TransactionScopeError("Personal queue reader grants no write authority.")
-        self._transactions.require_active_for_connection(self._scope, connection=self._connection)
+    _require_writer = handoff._require_writer
 
     def _history_pair(self, event_type, key, identity):
         from branespace.data_layer.common.agent_custody.inputs.snapshot import read_history_pair

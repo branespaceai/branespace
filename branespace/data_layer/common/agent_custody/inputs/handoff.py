@@ -16,6 +16,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.runtime.direct_intake import (
     require_personal_pending_intake_available,
 )
@@ -516,6 +517,36 @@ class PersonalInputReceiptReads:
     @native_operation
     def advance(self, record, *, content=None, **changes):
         return self.put(record.advance(**changes), previous=record, content=content)
+
+
+def require_participants(store):
+    for participant in (
+        store._personal_turns,
+        store._conversations,
+        store._identities,
+        store._ownership,
+        store._history,
+        store._events,
+        store._branes,
+        store._relations,
+        store._intake,
+        store._deletions,
+        store._managed,
+        store._content,
+        store._steering,
+        store._commands,
+    ):
+        if (
+            participant._connection is not store._connection
+            or getattr(participant, "_transactions", store._transactions) is not store._transactions
+        ):
+            raise TransactionScopeError("Personal queue participant belongs to another session.")
+
+
+def _require_writer(self):
+    if self._readonly:
+        raise TransactionScopeError("Personal queue reader grants no write authority.")
+    self._transactions.require_active_for_connection(self._scope, connection=self._connection)
 
 
 def _owner(self, session_id):
