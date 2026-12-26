@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -39,6 +39,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MemoryProviderDatabaseMode,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
+from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
@@ -57,17 +58,9 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
     def test_current_provider_evidence_seals_the_distinct_revectorization_shape(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = _add_revectorization_provider(fixture, "binding")
-            mounted = fixture.mount()
+        with _revectorization_route("binding") as (fixture, mounted, provider):
             purpose = MemoryRevectorizationStartPinReadPurpose()
-            prepared = _prepare_revectorization_pin(
-                fixture,
-                mounted,
-                provider,
-                purpose=purpose,
-            )
+            prepared = _prepare_revectorization_pin(fixture, mounted, provider, purpose=purpose)
             ordinary = _prepare_memory_provider_database(
                 home=fixture.app_home,
                 plugin_source_roots=fixture.source_roots,
@@ -111,10 +104,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
     def test_start_and_acquisition_bindings_use_the_same_one_shot_read_membrane(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = _add_revectorization_provider(fixture, "read")
-            mounted = fixture.mount()
+        with _revectorization_route("read") as (fixture, mounted, provider):
             transaction_count = 0
             original = SelectedMemoryCorpusController.with_transaction
 
@@ -143,10 +133,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                 for purpose in purposes:
                     with self.subTest(purpose_type=type(purpose).__name__):
                         prepared = _prepare_revectorization_pin(
-                            fixture,
-                            mounted,
-                            provider,
-                            purpose=purpose,
+                            fixture, mounted, provider, purpose=purpose
                         )
 
                         def read(database: Any) -> object:
@@ -170,12 +157,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                             return database.snapshot().generation
 
                         self.assertEqual(
-                            _read_prepared_memory_active_generation_pin_database(
-                                prepared=prepared,
-                                memory_scope_id="fixture.memory.scope.v1",
-                                work=read,
-                                revalidate=lambda: None,
-                            ),
+                            _read_pin(prepared, work=read, revalidate=lambda: None),
                             None,
                         )
 
@@ -186,14 +168,12 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                     database.snapshot()
 
     def test_pending_writer_can_commit_while_the_pin_uses_its_admitted_reader(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ThreadPoolExecutor(max_workers=1) as worker:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = _add_revectorization_provider(fixture, "writer")
+        with (
+            _revectorization_route("writer") as (fixture, mounted, provider),
+            ThreadPoolExecutor(max_workers=1) as worker,
+        ):
             prepared = _prepare_revectorization_pin(
-                fixture,
-                fixture.mount(),
-                provider,
-                purpose=MemoryRevectorizationStartPinReadPurpose(),
+                fixture, mounted, provider, purpose=MemoryRevectorizationStartPinReadPurpose()
             )
             path = database_path(fixture.app_home)
             committing = Event()
@@ -234,26 +214,16 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                 return "read completed"
 
             with patch.object(SelectedMemoryCorpusController, "_check_authority", new=contend):
-                result = _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=read,
-                    revalidate=lambda: None,
-                )
+                result = _read_pin(prepared, work=read, revalidate=lambda: None)
             self.assertEqual(len(writers), 1)
             writers[0].result(timeout=3)
             self.assertEqual(calls, [None])
             self.assertEqual(result, "read completed")
 
     def test_revoked_caller_cannot_release_the_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = _add_revectorization_provider(fixture, "release")
+        with _revectorization_route("release") as (fixture, mounted, provider):
             prepared = _prepare_revectorization_pin(
-                fixture,
-                fixture.mount(),
-                provider,
-                purpose=MemoryRevectorizationStartPinReadPurpose(),
+                fixture, mounted, provider, purpose=MemoryRevectorizationStartPinReadPurpose()
             )
             calls = []
 
@@ -266,17 +236,14 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                     raise RuntimeError("runtime authority revoked")
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=work,
-                    revalidate=revalidate,
-                )
+                _read_pin(prepared, work=work, revalidate=revalidate)
             self.assertEqual(calls, [None])
 
     def test_revectorization_preparation_is_capability_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+        ):
             observe_provider = fixture.add_provider("wrong_capability")
             mounted = fixture.mount()
 
@@ -291,21 +258,13 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
     def test_lifecycle_or_acquisition_authorization_drift_blocks_the_callback(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = _add_revectorization_provider(fixture, "drift")
-            mounted = fixture.mount()
+        with _revectorization_route("drift") as (fixture, mounted, provider):
             purpose = MemoryRevectorizationProviderContextPinReadPurpose(
                 job_id=_JOB_ID,
                 job_authorization_digest=_JOB_AUTHORIZATION_DIGEST,
                 acquisition_generation=_ACQUISITION_GENERATION,
             )
-            prepared = _prepare_revectorization_pin(
-                fixture,
-                mounted,
-                provider,
-                purpose=purpose,
-            )
+            prepared = _prepare_revectorization_pin(fixture, mounted, provider, purpose=purpose)
             callback_called = False
 
             object.__setattr__(
@@ -319,33 +278,37 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                 callback_called = True
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=forbidden,
-                    revalidate=lambda: None,
-                )
+                _read_pin(prepared, work=forbidden, revalidate=lambda: None)
             self.assertFalse(callback_called)
 
-            current = _prepare_revectorization_pin(
-                fixture,
-                mounted,
-                provider,
-                purpose=purpose,
-            )
+            current = _prepare_revectorization_pin(fixture, mounted, provider, purpose=purpose)
             disable_plugin(
                 home=fixture.app_home,
                 plugin_id=provider.plugin_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=current,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=forbidden,
-                    revalidate=lambda: None,
-                )
+                _read_pin(current, work=forbidden, revalidate=lambda: None)
             self.assertFalse(callback_called)
+
+
+@contextmanager
+def _revectorization_route(suffix: str):
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+    ):
+        provider = _add_revectorization_provider(fixture, suffix)
+        yield fixture, fixture.mount(), provider
+
+
+def _read_pin(prepared, *, work, revalidate):
+    return _read_prepared_memory_active_generation_pin_database(
+        prepared=prepared,
+        memory_scope_id="fixture.memory.scope.v1",
+        work=work,
+        revalidate=revalidate,
+    )
 
 
 def _prepare_revectorization_pin(
@@ -402,42 +365,28 @@ def register(context):
 """.strip(),
         encoding="utf-8",
     )
-    _write_json(
-        plugin_dir / "plugin.json",
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "provider",
-            "entrypoints": {"python": "runtime:register"},
-            "capabilities": {
-                "provides": [
-                    {
-                        "name": MEMORY_REVECTORIZE_CAPABILITY_NAME,
-                        "risk_class": "high",
-                        "contract_references": [
-                            {
-                                "steward_plugin_id": (
-                                    MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID
-                                ),
-                                "contract_id": MEMORY_REVECTORIZE_CONTRACT_ID,
-                                "contract_digest": MEMORY_REVECTORIZE_CONTRACT_DIGEST,
-                            }
-                        ],
-                    }
-                ],
-                "requires": [],
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "runtime_artifacts": ["runtime.py"],
-            "settings_schema": {},
+    reference = {
+        "steward_plugin_id": MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
+        "contract_id": MEMORY_REVECTORIZE_CONTRACT_ID,
+        "contract_digest": MEMORY_REVECTORIZE_CONTRACT_DIGEST,
+    }
+    manifest = base_manifest_data(
+        plugin_id=plugin_id,
+        plugin_type="provider",
+        entrypoints={"python": "runtime:register"},
+        capabilities={
+            "provides": [
+                {
+                    "name": MEMORY_REVECTORIZE_CAPABILITY_NAME,
+                    "risk_class": "high",
+                    "contract_references": [reference],
+                }
+            ],
+            "requires": [],
         },
     )
+    manifest["runtime_artifacts"] = ["runtime.py"]
+    _write_json(plugin_dir / "plugin.json", manifest)
     fixture._install_enable_activate(plugin_id)
     return FixtureProvider(
         plugin_id=plugin_id,
