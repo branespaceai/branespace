@@ -422,146 +422,114 @@ def print_message_inspect_result(result: MessageInspectResult) -> None:
 def print_message_model_provenance_result(
     result: MessageModelProvenanceInspectResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "message_id": result.message_id,
-                "found": result.found,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "type_error": result.type_error,
-                "relation_count": result.relation_count,
-                "relations": [
-                    provenance_relation_payload(relation) for relation in result.relations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "message_id": result.message_id,
+            "found": result.found,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "type_error": result.type_error,
+            "relation_count": result.relation_count,
+            "relations": [provenance_relation_payload(relation) for relation in result.relations],
+        }
     )
 
 
 def print_model_invocation_message_links_result(
     result: ModelInvocationMessageLinksInspectResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "terminal_event_id": result.terminal_event_id,
-                "terminal_event": terminal_model_invocation_event_payload(
-                    result.terminal_event,
-                ),
-                "relation_count": result.relation_count,
-                "relations": [
-                    provenance_relation_payload(relation) for relation in result.relations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "terminal_event_id": result.terminal_event_id,
+            "terminal_event": terminal_model_invocation_event_payload(
+                result.terminal_event,
+            ),
+            "relation_count": result.relation_count,
+            "relations": [provenance_relation_payload(relation) for relation in result.relations],
+        }
     )
 
 
 def print_message_capability_result_provenance_result(
     result: MessageCapabilityResultProvenanceInspectResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "message_id": result.message_id,
-                "found": result.found,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "type_error": result.type_error,
-                "relation_count": result.relation_count,
-                "relations": [
-                    capability_result_provenance_relation_payload(relation)
-                    for relation in result.relations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "message_id": result.message_id,
+            "found": result.found,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "type_error": result.type_error,
+            "relation_count": result.relation_count,
+            "relations": [
+                capability_result_provenance_relation_payload(relation)
+                for relation in result.relations
+            ],
+        }
     )
 
 
 def print_capability_invocation_message_links_result(
     result: CapabilityInvocationMessageLinksInspectResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "trace_event_id": result.trace_event_id,
-                "trace_event": capability_invocation_trace_event_payload(
-                    result.trace_event,
-                ),
-                "relation_count": result.relation_count,
-                "relations": [
-                    capability_result_provenance_relation_payload(relation)
-                    for relation in result.relations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "trace_event_id": result.trace_event_id,
+            "trace_event": capability_invocation_trace_event_payload(
+                result.trace_event,
+            ),
+            "relation_count": result.relation_count,
+            "relations": [
+                capability_result_provenance_relation_payload(relation)
+                for relation in result.relations
+            ],
+        }
     )
 
 
 def print_model_invocation_capability_request_links_result(
     result: ModelInvocationCapabilityRequestLinksInspectResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "model_invocation_event_id": result.model_invocation_event_id,
-                "model_invocation_event": terminal_model_invocation_event_payload(
-                    result.model_invocation_event,
-                ),
-                "relation_count": result.relation_count,
-                "relations": [
-                    model_capability_request_relation_payload(relation)
-                    for relation in result.relations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "model_invocation_event_id": result.model_invocation_event_id,
+            "model_invocation_event": terminal_model_invocation_event_payload(
+                result.model_invocation_event,
+            ),
+            "relation_count": result.relation_count,
+            "relations": [
+                model_capability_request_relation_payload(relation) for relation in result.relations
+            ],
+        }
     )
 
 
 def print_capability_invocation_model_request_links_result(
     result: CapabilityInvocationModelRequestLinksInspectResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "capability_invocation_trace_event_id": (
-                    result.capability_invocation_trace_event_id
-                ),
-                "trace_event": capability_invocation_trace_event_payload(
-                    result.trace_event,
-                ),
-                "relation_count": result.relation_count,
-                "relations": [
-                    model_capability_request_relation_payload(relation)
-                    for relation in result.relations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "capability_invocation_trace_event_id": (result.capability_invocation_trace_event_id),
+            "trace_event": capability_invocation_trace_event_payload(
+                result.trace_event,
+            ),
+            "relation_count": result.relation_count,
+            "relations": [
+                model_capability_request_relation_payload(relation) for relation in result.relations
+            ],
+        }
     )
