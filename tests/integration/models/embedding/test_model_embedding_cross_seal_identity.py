@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -27,7 +28,27 @@ from tests.support.models.embedding_routes import (
 )
 
 
+@contextmanager
+def _profile_runtime():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        fixture = _build_profile_embedding_fixture(root)
+        with _runtime(fixture) as runtime:
+            yield root, fixture, runtime
+
+
 class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
+    def published_seal(self):
+        from tests.integration.models.embedding import (
+            test_model_embedding_published_route as published,
+        )
+
+        fixture = published.PublishedEmbeddingRouteTests()
+        fixture.addCleanup = self.addCleanup
+        fixture.setUp()
+        _, seal = fixture.resolve()
+        return fixture, seal
+
     def test_host_runtime_read_can_proceed_with_both_storage_roots_validating_a_participant(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier, Event
@@ -35,14 +56,8 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,
         )
-        from tests.integration.models.embedding import (
-            test_model_embedding_published_route as published,
-        )
 
-        fixture = published.PublishedEmbeddingRouteTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
-        _, seal = fixture.resolve()
+        fixture, seal = self.published_seal()
         participant = seal._route._publication
         publication = fixture.runtime._publication_metadata
         provider = publication.storage_provider
@@ -98,12 +113,7 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
             ):
                 pool.submit(participant._state.close).result(timeout=5)
 
-    def test_metadata_confirmation_releases_publication_locks_before_storage_admission(self):
-        from concurrent.futures import ThreadPoolExecutor
-
-        from branespace.app.services.agents.sessions.runtime import function_tool_preparation
-        from branespace.app.services.models.embedding import currentness
-        from branespace.data_layer.common.transactions import fact_readers
+    def memory_profile(self):
         from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
             SequentialAgentRunMemoryMode,
         )
@@ -127,6 +137,16 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
             memory_observe_provider_id=memory._provider_id(1, "observe"),
             memory_scope_id="fixture.memory.scope.v1",
         )
+        return setup, harness
+
+    def test_metadata_confirmation_releases_publication_locks_before_storage_admission(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from branespace.app.services.agents.sessions.runtime import function_tool_preparation
+        from branespace.app.services.models.embedding import currentness
+        from branespace.data_layer.common.transactions import fact_readers
+
+        setup, harness = self.memory_profile()
         check = currentness._unchanged_memory_option_inputs
         confirmed = []
 
@@ -170,28 +190,8 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
         )
         from branespace.app.services.models.embedding import currentness
         from branespace.app.services.models.provider_options import queries
-        from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-            SequentialAgentRunMemoryMode,
-        )
-        from tests.integration.agents.function_tool_preparation.coordinators.test_memory import (
-            install_memory,
-        )
-        from tests.integration.agents.function_tool_preparation.profiles import (
-            test_preparation as fixture,
-        )
-        from tests.support.memory.operations import operation_plans as memory
 
-        harness = fixture.FunctionToolProfilePreparationTests.harness(self)
-        install_memory(harness)
-        fixture.FunctionToolProfilePreparationTests.replace_profile(
-            self,
-            harness,
-            memory_mode=SequentialAgentRunMemoryMode.BOUND,
-            memory_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
-            memory_recall_provider_id=memory._provider_id(1, "recall"),
-            memory_observe_provider_id=memory._provider_id(1, "observe"),
-            memory_scope_id="fixture.memory.scope.v1",
-        )
+        setup, harness = self.memory_profile()
         original, checked = bindings._resolve_published_memory_embedding_binding, []
 
         class ModelId(str):
@@ -235,7 +235,7 @@ class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
         with (
             patch.object(bindings, "_resolve_published_memory_embedding_binding", resolve),
             function_tool_preparation.prepare_function_tool_cli_roles(
-                **fixture.FunctionToolProfilePreparationTests.arguments(self, harness),
+                **setup.arguments(self, harness),
                 predicate_count=1,
                 computer_allowance=1,
                 delegation_lifetime_seconds=600,
@@ -356,14 +356,8 @@ with select_core_storage(Path(sys.argv[1])) as selected:
             PreparationObservations,
         )
         from branespace.app.services.models.embedding import binding_evidence
-        from tests.integration.models.embedding import (
-            test_model_embedding_published_route as published,
-        )
 
-        fixture = published.PublishedEmbeddingRouteTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
-        _, seal = fixture.resolve()
+        fixture, seal = self.published_seal()
         publication = fixture.runtime._publication_metadata
         owner = PreparationObservations(
             provider=publication.storage_provider,
@@ -406,39 +400,17 @@ with select_core_storage(Path(sys.argv[1])) as selected:
             fixture.revalidate(seal)
 
     def test_profile_seal_rejects_source_root_set_substitution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_profile_embedding_fixture(root)
-            runtime = self.enterContext(_runtime(fixture))
-            _, seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                runtime_snapshot=runtime,
-                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                provider_id=FIXTURE_PROVIDER_ID,
-                model_id=FIXTURE_MODEL_ID,
-                host_revalidate=lambda: None,
-            )
+        with _profile_runtime() as (root, fixture, runtime):
+            seal = _profile_seal(fixture, runtime)
             unrelated_root = root / "unrelated-plugins"
             unrelated_root.mkdir()
 
-            with self.assertRaises(bindings.ModelEmbeddingBindingError) as raised:
-                bindings._revalidate_profile_scoped_model_embedding_operation_binding(
-                    plugin_source_roots=(fixture.plugin_source_root, unrelated_root),
-                    runtime_snapshot=runtime,
-                    seal=seal,
-                )
-
-            self.assertEqual(
-                str(raised.exception),
-                bindings.MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
+            self.assert_seal_rejected(
+                fixture, runtime, seal, (fixture.plugin_source_root, unrelated_root)
             )
-            self.assertEqual(fixture.provider_call_count, 0)
 
     def test_valid_route_seal_from_another_provider_cannot_be_cross_wired(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            selected_runtime = self.enterContext(_runtime(fixture))
+        with _profile_runtime() as (_, fixture, selected_runtime):
             runtime = _with_unrelated_route_noise(selected_runtime)
             unrelated_route = runtime_queries._seal_exact_provider_runtime_route(
                 runtime_snapshot=runtime,
@@ -451,33 +423,43 @@ with select_core_storage(Path(sys.argv[1])) as selected:
                 contract_digest=MODEL_EMBED_CONTRACT_DIGEST,
                 require_context=True,
             )
-            _, binding_seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                runtime_snapshot=selected_runtime,
-                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                provider_id=FIXTURE_PROVIDER_ID,
-                model_id=FIXTURE_MODEL_ID,
-                host_revalidate=lambda: None,
-            )
+            binding_seal = _profile_seal(fixture, selected_runtime)
             cross_wired_route = replace(
                 binding_seal._route,
                 _runtime_route=unrelated_route,
             )
             cross_wired_seal = replace(binding_seal, _route=cross_wired_route)
 
-            with self.assertRaises(bindings.ModelEmbeddingBindingError) as raised:
-                bindings._revalidate_profile_scoped_model_embedding_operation_binding(
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    runtime_snapshot=runtime,
-                    seal=cross_wired_seal,
-                )
-
-            self.assertEqual(
-                str(raised.exception),
-                bindings.MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
+            self.assert_seal_rejected(
+                fixture, runtime, cross_wired_seal, (fixture.plugin_source_root,)
             )
-            self.assertEqual(fixture.provider_call_count, 0)
+
+    def assert_seal_rejected(self, fixture, runtime, seal, roots):
+        with self.assertRaises(bindings.ModelEmbeddingBindingError) as raised:
+            bindings._revalidate_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=roots,
+                runtime_snapshot=runtime,
+                seal=seal,
+            )
+
+        self.assertEqual(
+            str(raised.exception),
+            bindings.MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
+        )
+        self.assertEqual(fixture.provider_call_count, 0)
+
+
+def _profile_seal(fixture, runtime):
+    _, seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.plugin_source_root,),
+        runtime_snapshot=runtime,
+        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+        provider_id=FIXTURE_PROVIDER_ID,
+        model_id=FIXTURE_MODEL_ID,
+        host_revalidate=lambda: None,
+    )
+    return seal
 
 
 if __name__ == "__main__":
