@@ -1,10 +1,8 @@
 """Native current-record projection with full-text coordinates and bounded selection."""
 
-import heapq
 from contextlib import closing
 from dataclasses import asdict
 from hashlib import sha256
-from itertools import groupby
 
 from pymysql import Connection
 
@@ -548,7 +546,6 @@ class MySQLDomainRecordProjectionStore:
                 + self._private_clause()
                 + " ORDER BY changed_event_sequence DESC"
             )
-            selected = []
             with closing(
                 iter_rows(
                     self._connection,
@@ -556,19 +553,7 @@ class MySQLDomainRecordProjectionStore:
                     parameters | self._private_values(),
                 )
             ) as candidates:
-                for _, group in groupby(
-                    candidates, key=lambda item: item["changed_event_sequence"]
-                ):
-                    selected.extend(
-                        heapq.nsmallest(
-                            limit - len(selected),
-                            group,
-                            key=lambda item: (item["record_type_id"], item["record_id"]),
-                        )
-                    )
-                    if len(selected) == limit:
-                        break
-            result = []
+                selected = semantic.select_candidates(candidates, limit)
             for item in selected:
                 if item["storage_key"] != _key(
                     item["declaring_plugin_id"], item["record_type_id"], item["record_id"]
@@ -576,25 +561,7 @@ class MySQLDomainRecordProjectionStore:
                     raise DomainRecordProjectionConflict(
                         "Domain record coordinate index is inconsistent."
                     )
-            for offset in range(0, len(selected), 100):
-                wanted = tuple(
-                    (item["declaring_plugin_id"], item["record_type_id"], item["record_id"])
-                    for item in selected[offset : offset + 100]
-                )
-                current = (
-                    self.get_many(wanted)
-                    if self._principal_scope is not None
-                    else tuple(
-                        self.get(
-                            declaring_plugin_id=plugin, record_type_id=kind, record_id=identity
-                        )
-                        for plugin, kind, identity in wanted
-                    )
-                )
-                if any(row is None for row in current):
-                    raise DomainRecordProjectionConflict("Domain record snapshot disappeared.")
-                result.extend(current)
-            return tuple(result)
+            return semantic.read_selected(self, selected)
 
 
 def _row_from_mysql(row: dict) -> DomainRecordCurrentRow:
