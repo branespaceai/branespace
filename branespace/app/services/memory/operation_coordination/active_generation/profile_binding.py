@@ -210,13 +210,8 @@ class _MemoryProfileBindingMixin:
         """Legacy ADR-121 adapter; the capsule retains only the closed identity."""
 
         try:
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
-                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
-            execution_identity = self._legacy_execution_identity_for_caller(
-                binding=binding,
-                authority_scope=authority_scope,
-                caller_seal=caller_seal,
-                final_plan=final_plan,
+            execution_identity, _ = self._legacy_caller_and_plan(
+                binding, authority_scope, caller_seal
             )
             self._join_finalized_profile_caller_execution_identity(
                 execution_identity=execution_identity,
@@ -313,13 +308,8 @@ class _MemoryProfileBindingMixin:
         """Legacy ADR-121 adapter for an already joined capsule."""
 
         try:
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
-                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
-            execution_identity = self._legacy_execution_identity_for_caller(
-                binding=binding,
-                authority_scope=authority_scope,
-                caller_seal=caller_seal,
-                final_plan=final_plan,
+            execution_identity, _ = self._legacy_caller_and_plan(
+                binding, authority_scope, caller_seal
             )
             self._revalidate_joined_profile_coordination_execution_identity(
                 execution_identity=execution_identity,
@@ -376,13 +366,8 @@ class _MemoryProfileBindingMixin:
         """Legacy ADR-121 adapter for prepared-owner custody."""
 
         try:
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
-                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
-            execution_identity = self._legacy_execution_identity_for_caller(
-                binding=binding,
-                authority_scope=authority_scope,
-                caller_seal=caller_seal,
-                final_plan=final_plan,
+            execution_identity, _ = self._legacy_caller_and_plan(
+                binding, authority_scope, caller_seal
             )
             self._bind_prepared_profile_coordination_execution_identity(
                 _guard=_guard,
@@ -620,13 +605,8 @@ class _MemoryProfileBindingMixin:
         """Legacy ADR-121 adapter for ordered lane custody."""
 
         try:
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
-                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
-            execution_identity = self._legacy_execution_identity_for_caller(
-                binding=binding,
-                authority_scope=authority_scope,
-                caller_seal=caller_seal,
-                final_plan=final_plan,
+            execution_identity, _ = self._legacy_caller_and_plan(
+                binding, authority_scope, caller_seal
             )
             return self._ordered_profile_lane_execution_custodies_execution_identity(
                 _guard=_guard,
@@ -948,13 +928,8 @@ class _MemoryProfileBindingMixin:
         """Legacy ADR-121 adapter for prepared coordination currentness."""
 
         try:
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
-                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
-            execution_identity = self._legacy_execution_identity_for_caller(
-                binding=binding,
-                authority_scope=authority_scope,
-                caller_seal=caller_seal,
-                final_plan=final_plan,
+            execution_identity, final_plan = self._legacy_caller_and_plan(
+                binding, authority_scope, caller_seal
             )
             self._revalidate_prepared_profile_coordination_execution_identity(
                 _guard=_guard,

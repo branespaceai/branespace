@@ -194,16 +194,18 @@ class _MemoryProfileValidationMixin(
             with suppress(BaseException):
                 caller_seal._revoke()
 
-    def _legacy_execution_identity_for_caller(
+    def _legacy_caller_and_plan(
         self,
-        *,
         binding: AgentRunMemoryAwareBinding,
         authority_scope: AgentRunMemoryAwareAuthorityScope,
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
-        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-    ) -> _MemoryProfileCallerExecutionIdentity:
+    ) -> tuple[
+        _MemoryProfileCallerExecutionIdentity, PreparedMemoryRecallPlan | PreparedMemoryObservePlan
+    ]:
         """Adapt exact legacy evidence to the identity already retained by its seal."""
 
+        with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
         if (
             type(binding) is not AgentRunMemoryAwareBinding
             or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
@@ -221,7 +223,7 @@ class _MemoryProfileValidationMixin(
             binding=binding,
             authority_scope=authority_scope,
         )
-        return execution_identity
+        return execution_identity, final_plan
 
     def _profile_lane_outer_evidence(
         self,
