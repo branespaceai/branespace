@@ -401,11 +401,12 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
 
     def test_combined_authority_reads_one_coherent_sqlite_snapshot(self) -> None:
-        with authorized_caller() as (app_home, source_root):
-            runtime = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(source_root,),
-            )
+        with (
+            authorized_caller() as (app_home, source_root),
+            load_plugin_runtime_providers(
+                home=app_home, plugin_source_roots=(source_root,)
+            ) as runtime,
+        ):
             prepared = prepare_agent_run_binding(
                 runtime_snapshot=runtime,
                 caller_plugin_id=CALLER_PLUGIN_ID,
