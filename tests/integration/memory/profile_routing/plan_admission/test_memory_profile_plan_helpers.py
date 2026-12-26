@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -32,8 +33,9 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
+from tests.support.extensions.runtime_loading import mounted_fixture
 from tests.support.memory.operations.operation_plan_dependencies import (
-    _build_dependency_fixture,
+    _dependency_fixture,
     _dependent_selections,
     _model_call_count,
 )
@@ -53,10 +55,19 @@ from tests.support.memory.profiles.profile_routes import (
 )
 
 
+@contextmanager
+def _model_only_caller(*, include_unrelated_contract_conflict=False):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        fixture = _build_model_only_caller_fixture(
+            root, include_unrelated_contract_conflict=include_unrelated_contract_conflict
+        )
+        with fixture.runtime:
+            yield fixture, root / "model-only-caller-provider-calls.log"
+
+
 class MemoryProfilePlanHelperTests(unittest.TestCase):
     def test_prepared_outer_source_joins_host_observation_and_rejects_lifecycle_change(self):
-        import asyncio
-
         from branespace.app.services.agents.runs.memory_aware.outer_evidence import (
             _prepared_outer_source,
         )
@@ -69,9 +80,7 @@ class MemoryProfilePlanHelperTests(unittest.TestCase):
         from tests.support.memory.profiles import profile_scoped_callers as profiles
         from tests.support.memory.profiles.profile_plan_admission import _build_profile_pin_fixture
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             publication = fixture.runtime._publication_metadata
             arguments = dict(
                 app_home=fixture.pin.app_home,
@@ -112,8 +121,7 @@ class MemoryProfilePlanHelperTests(unittest.TestCase):
     def test_model_only_agent_composes_through_private_route_while_generic_prepare_rejects(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
+        with _model_only_caller() as (fixture, call_log):
             selection = _recall_selection(
                 fixture,
                 provider_number=1,
@@ -179,16 +187,12 @@ class MemoryProfilePlanHelperTests(unittest.TestCase):
                 ),
             )
             self.assertEqual(_total_calls(fixture), 0)
-            self.assertFalse((Path(tmpdir) / "model-only-caller-provider-calls.log").exists())
+            self.assertFalse(call_log.exists())
 
     def test_profile_route_ignores_unrelated_structural_conflict_in_selected_provider(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(
-                Path(tmpdir),
-                include_unrelated_contract_conflict=True,
-            )
+        with _model_only_caller(include_unrelated_contract_conflict=True) as (fixture, call_log):
             selection = _recall_selection(
                 fixture,
                 provider_number=1,
@@ -240,13 +244,12 @@ class MemoryProfilePlanHelperTests(unittest.TestCase):
 
             self.assertEqual(participant.provider.provider_id, selection.provider_id)
             self.assertEqual(_total_calls(fixture), 0)
-            self.assertFalse((Path(tmpdir) / "model-only-caller-provider-calls.log").exists())
+            self.assertFalse(call_log.exists())
 
     def test_provider_only_revalidation_rejects_handler_artifact_sidecar_and_load_drift(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
+        with _model_only_caller() as (fixture, call_log):
             source, evidence = _profile_route_and_provider(
                 fixture,
                 capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -339,13 +342,12 @@ class MemoryProfilePlanHelperTests(unittest.TestCase):
                         ),
                     )
             self.assertEqual(_total_calls(fixture), 0)
-            self.assertFalse((Path(tmpdir) / "model-only-caller-provider-calls.log").exists())
+            self.assertFalse(call_log.exists())
 
     def test_exact_evidence_observe_helper_revalidates_nested_retention_and_embedding(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_call_log = _build_dependency_fixture(Path(tmpdir))
+        with _dependency_fixture() as (fixture, model_call_log):
             observe_selection, _recall_selection_value = _dependent_selections(fixture)
             retention = observe_selection.dependency.retention_inference
             source, provider_evidence = _profile_route_and_provider(

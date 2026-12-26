@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
+from tests.support.extensions.runtime_loading import mounted_fixture
 
 from .profile_scoped_plan_admission_support import (
     _BOUNDED_LIMITS_ID,
@@ -141,9 +142,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
         self.assertLessEqual(counter.snapshot()["visits"], 3)
 
     def test_private_resolver_selection_ignores_only_unrelated_noise(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             original_references = fixture.runtime.memory_active_generation_pin_resolvers
             dynamic_accesses: list[str] = []
             noise = MemoryActiveGenerationPinResolverReference(
@@ -177,9 +176,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
             self.assertFalse(fixture.pin.model_handler_log.exists())
 
     def test_wrong_type_exact_resolver_identity_denies_without_dynamic_access(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             selected = _exact_resolver(fixture, pin_fixtures.RECALL_PROVIDER_ID)
             dynamic_accesses: list[str] = []
 
@@ -210,9 +207,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
     def test_no_persistence_observe_never_inspects_resolver_database_or_embedding(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             selection = replace(
                 pin_fixtures._observe_selection(pin_fixtures.EMPTY_SCOPE_ID),
                 participant_ordinal=0,
@@ -266,12 +261,9 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
             admitted._revoke()
 
     def test_exact_memory_contract_route_ignores_only_distinct_sidecar_noise(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(
-                Path(tmpdir),
-                include_unrelated_recall_contract=True,
-            )
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(
+            _build_profile_pin_fixture, include_unrelated_recall_contract=True
+        ) as fixture:
             original_sidecars = fixture.runtime.provider_contract_sidecars
             same_route = tuple(
                 sidecar
@@ -337,9 +329,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
             self.assertFalse(fixture.pin.model_handler_log.exists())
 
     def test_duplicate_or_replaced_selected_resolver_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             original_references = fixture.runtime.memory_active_generation_pin_resolvers
             exact = _exact_resolver(fixture, pin_fixtures.RECALL_PROVIDER_ID)
             object.__setattr__(
@@ -399,9 +389,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
     def test_resolver_callback_callable_drift_is_rejected_inside_the_database_read(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             exact = _exact_resolver(fixture, pin_fixtures.RECALL_PROVIDER_ID)
             original_callable = object.__getattribute__(exact, "resolver")
             replacement_calls = 0
@@ -584,9 +572,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
     def test_lane_one_callback_free_build_cannot_leave_lane_zero_drift_unsealed(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             selections = _profile_recall_selections(fixture)
             lease = _begin_profile_recall(fixture, selections)
             first_handler = next(
