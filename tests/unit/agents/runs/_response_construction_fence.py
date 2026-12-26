@@ -26,6 +26,19 @@ from branespace.app.services.extensions.runtime.mounted.mount import (
 )
 
 
+class FirstReturnLoss:
+    """Drop the first successful return, then pass replayed results through unchanged."""
+
+    def __init__(self) -> None:
+        self.completed = 0
+
+    def after[T](self, result: T) -> T:
+        self.completed += 1
+        if self.completed == 1:
+            raise KeyboardInterrupt
+        return result
+
+
 def mount_runtime(test: unittest.TestCase, home: Path) -> MountedPluginRuntime:
     home = home.resolve()
     home.mkdir(parents=True, exist_ok=True)

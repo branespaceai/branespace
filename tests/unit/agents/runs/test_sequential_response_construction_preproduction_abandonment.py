@@ -28,6 +28,7 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownState,
 )
 from tests.unit.agents.runs._response_construction_fence import (
+    FirstReturnLoss,
     RuntimeFence,
     assert_foreign_thread_rejected,
     assert_fork_rejected,
@@ -87,15 +88,10 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         exact_abandon = (
             abandonment._abandon_local_cli_sequential_response_construction_preproduction
         )
-        abandon_calls = 0
+        abandon_loss = FirstReturnLoss()
 
         def interrupted_abandon(*arguments, **keywords):
-            nonlocal abandon_calls
-            result = exact_abandon(*arguments, **keywords)
-            abandon_calls += 1
-            if abandon_calls == 1:
-                raise KeyboardInterrupt
-            return result
+            return abandon_loss.after(exact_abandon(*arguments, **keywords))
 
         with patch.object(
             abandonment,
@@ -105,7 +101,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
             with self.assertRaises(KeyboardInterrupt):
                 fixture.abandon(module=abandonment)
             self.assertTrue(fixture.abandon(module=abandonment))
-        self.assertEqual(abandon_calls, 2)
+        self.assertEqual(abandon_loss.completed, 2)
 
         exact_claim = (
             abandonment._claim_local_cli_sequential_response_construction_preproduction_abandonment
@@ -130,14 +126,10 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         self.assertIs(evidence, claimed)
 
         exact_retention_ack = abandonment._acknowledge_retention_abandonment
-        ack_calls = 0
+        retention_loss = FirstReturnLoss()
 
         def interrupted_retention_ack(**keywords):
-            nonlocal ack_calls
-            exact_retention_ack(**keywords)
-            ack_calls += 1
-            if ack_calls == 1:
-                raise KeyboardInterrupt
+            retention_loss.after(exact_retention_ack(**keywords))
 
         with patch.object(
             abandonment,
@@ -147,7 +139,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
             with self.assertRaises(KeyboardInterrupt):
                 fixture.ack(evidence)
             fixture.ack(evidence)
-        self.assertEqual(ack_calls, 2)
+        self.assertEqual(retention_loss.completed, 2)
         self.assertTrue(fixture.owner._acknowledged)
         self.assertEqual(fixture.result_destination._state, "abandoned")
 
@@ -200,14 +192,10 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         self.assertTrue(result_fixture.abandon())
         evidence = result_fixture.claim()
         exact_result_ack = abandonment._acknowledge_result_destination_abandonment
-        result_calls = 0
+        result_loss = FirstReturnLoss()
 
         def interrupted_result_ack(*arguments, **keywords):
-            nonlocal result_calls
-            exact_result_ack(*arguments, **keywords)
-            result_calls += 1
-            if result_calls == 1:
-                raise KeyboardInterrupt
+            result_loss.after(exact_result_ack(*arguments, **keywords))
 
         with patch.object(
             abandonment,
@@ -217,27 +205,23 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
             with self.assertRaises(KeyboardInterrupt):
                 result_fixture.ack(evidence)
             result_fixture.ack(evidence)
-        self.assertEqual(result_calls, 2)
+        self.assertEqual(result_loss.completed, 2)
         self.assertTrue(result_fixture.owner._acknowledged)
 
         owner_fixture = self._new_fixture("owner-scrub")
         self.assertTrue(owner_fixture.abandon())
         evidence = owner_fixture.claim()
         exact_owner_scrub = abandonment._scrub_owner_locked
-        owner_calls = 0
+        scrub_loss = FirstReturnLoss()
 
         def interrupted_owner_scrub(owner):
-            nonlocal owner_calls
-            exact_owner_scrub(owner)
-            owner_calls += 1
-            if owner_calls == 1:
-                raise KeyboardInterrupt
+            scrub_loss.after(exact_owner_scrub(owner))
 
         with patch.object(abandonment, "_scrub_owner_locked", interrupted_owner_scrub):
             with self.assertRaises(KeyboardInterrupt):
                 owner_fixture.ack(evidence)
             owner_fixture.ack(evidence)
-        self.assertEqual(owner_calls, 2)
+        self.assertEqual(scrub_loss.completed, 2)
         self.assertTrue(owner_fixture.owner._acknowledged)
         self.assertIsNone(owner_fixture.owner._binding)
 

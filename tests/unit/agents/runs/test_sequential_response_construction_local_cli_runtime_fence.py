@@ -40,6 +40,7 @@ from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScopeRegistry,
 )
 from tests.unit.agents.runs._response_construction_fence import (
+    FirstReturnLoss,
     RuntimeFence,
     assert_foreign_thread_rejected,
     assert_fork_rejected,
@@ -216,15 +217,10 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
     def test_gate_scope_and_completed_runtime_return_interruptions_replay(self) -> None:
         gate_fixture = self._new_fixture("gate-interrupt")
         original_finish = ComputerExecutionProcessGates.finish_shutdown
-        finish_calls = 0
+        finish_loss = FirstReturnLoss()
 
         def interrupted_finish(gates, *, timeout_seconds):
-            nonlocal finish_calls
-            result = original_finish(gates, timeout_seconds=timeout_seconds)
-            finish_calls += 1
-            if finish_calls == 1:
-                raise KeyboardInterrupt
-            return result
+            return finish_loss.after(original_finish(gates, timeout_seconds=timeout_seconds))
 
         with patch.object(
             ComputerExecutionProcessGates,
@@ -329,34 +325,24 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         gates = ComputerExecutionProcessGates()
         owner = _open_local_cli_sequential_response_construction_runtime_fence()
         original_open = MountedPluginRuntime._open_stop_binding
-        calls = 0
+        open_loss = FirstReturnLoss()
 
         def interrupted_open(mounted_runtime):
-            nonlocal calls
-            result = original_open(mounted_runtime)
-            calls += 1
-            if calls == 1:
-                raise KeyboardInterrupt
-            return result
+            return open_loss.after(original_open(mounted_runtime))
 
         with patch.object(MountedPluginRuntime, "_open_stop_binding", interrupted_open):
             with self.assertRaises(KeyboardInterrupt):
                 owner._bind(mounted_runtime=runtime, process_gates=gates)
             binding = owner._bind(mounted_runtime=runtime, process_gates=gates)
-        self.assertEqual(calls, 2)
+        self.assertEqual(open_loss.completed, 2)
         self.assertIs(runtime._open_stop_binding(), binding._runtime_stop_binding)
         result_destination = _open_local_cli_response_construction_result_handoff()
         verifier_type = type(result_destination._result_retention_pair[1])
         exact_publish = verifier_type._publish_destination_binding
-        publication_calls = 0
+        publication_loss = FirstReturnLoss()
 
         def interrupted_publish(verifier, **arguments):
-            nonlocal publication_calls
-            result = exact_publish(verifier, **arguments)
-            publication_calls += 1
-            if publication_calls == 1:
-                raise KeyboardInterrupt
-            return result
+            return publication_loss.after(exact_publish(verifier, **arguments))
 
         with patch.object(
             verifier_type,
@@ -367,7 +353,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
                 result_destination._bind_runtime_fence(runtime_binding=binding)
             result_destination._bind_runtime_fence(runtime_binding=binding)
             destination = result_destination._runtime_fence_destination_binding()
-        self.assertEqual(publication_calls, 2)
+        self.assertEqual(publication_loss.completed, 2)
         result_destination._bind_runtime_fence(runtime_binding=binding)
         self.assertIs(
             result_destination._runtime_fence_destination_binding(),
@@ -396,15 +382,10 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         bootstrap_verifier = result_destination._result_retention_pair[1]
         verifier_type = type(bootstrap_verifier)
         exact_transfer = verifier_type._transfer_to_runtime_fence
-        transfer_calls = 0
+        transfer_loss = FirstReturnLoss()
 
         def interrupted_transfer(verifier, **arguments):
-            nonlocal transfer_calls
-            result = exact_transfer(verifier, **arguments)
-            transfer_calls += 1
-            if transfer_calls == 1:
-                raise KeyboardInterrupt
-            return result
+            return transfer_loss.after(exact_transfer(verifier, **arguments))
 
         with patch.object(
             verifier_type,
@@ -415,7 +396,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
                 result_destination._bind_runtime_fence(runtime_binding=binding)
             result_destination._bind_runtime_fence(runtime_binding=binding)
         destination_binding = result_destination._runtime_fence_destination_binding()
-        self.assertEqual(transfer_calls, 2)
+        self.assertEqual(transfer_loss.completed, 2)
         self.assertIsNone(destination_binding._bootstrap_retention_verifier)
         self.assertIsNone(result_destination._result_retention_pair[1])
         self.assertIs(
