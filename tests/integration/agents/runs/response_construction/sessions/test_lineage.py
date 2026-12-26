@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 import warnings
-from contextlib import suppress
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -77,11 +77,16 @@ def _fork_rejects_before_inherited_lock(
     owner: object,
     operation: object,
 ) -> None:
-    read_fd, write_fd = os.pipe()
-    owner._lock.acquire()  # type: ignore[attr-defined]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        child_pid = os.fork()
+    with ExitStack() as pending:
+        read_fd, write_fd = os.pipe()
+        pending.callback(os.close, read_fd)
+        pending.callback(os.close, write_fd)
+        owner._lock.acquire()  # type: ignore[attr-defined]
+        pending.callback(owner._lock.release)  # type: ignore[attr-defined]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            child_pid = os.fork()
+        pending.pop_all()
     if child_pid == 0:
         os.close(read_fd)
         try:
@@ -108,7 +113,40 @@ def _fork_rejects_before_inherited_lock(
         os.waitpid(child_pid, 0)
 
 
+def _source_line(function, fragment: str) -> int:
+    lines, first = inspect.getsourcelines(function)
+    return first + next(index for index, line in enumerate(lines) if fragment in line)
+
+
 class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
+    def _claim_interrupted_cleanup(self, arranged, method):
+        handoff = SequentialResponseConstructionSessionInitializationHandoff()
+        approved = _approved(arranged)
+        with _postapproval_clock(arranged), _interrupt_handoff(method):
+            result = _initialize_approved_session(approved=approved, handoff=handoff)
+        self.assertEqual(result.state, "cleanup_required")
+        return handoff, approved, handoff.claim_cleanup_required()
+
+    @contextmanager
+    def _interrupt_at_line(self, function, line):
+        interrupted = False
+
+        def trace(frame, event, _arg):
+            nonlocal interrupted
+            if event == "line" and frame.f_code is function.__code__ and frame.f_lineno == line:
+                interrupted = True
+                sys.settrace(None)
+                raise KeyboardInterrupt
+            return trace
+
+        previous = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            yield
+        finally:
+            sys.settrace(previous)
+        self.assertTrue(interrupted)
+
     def test_pre_lifecycle_classifier_rejects_orphan_lineage_receipt(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
@@ -161,35 +199,13 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
             deposit = failure_cleanup_service._deposit_pre_live_session_cleanup
-            lines, first_line = inspect.getsourcelines(deposit)
-            target = first_line + next(
-                index for index, line in enumerate(lines) if "handoff._cleanup = cleanup" in line
-            )
-            interrupted = False
-
-            def interrupt_after_receipt(frame: object, event: str, _arg: object):
-                nonlocal interrupted
-                if (
-                    not interrupted
-                    and event == "line"
-                    and frame.f_code is deposit.__code__
-                    and frame.f_lineno == target
-                ):  # type: ignore[attr-defined]
-                    interrupted = True
-                    sys.settrace(None)
-                    raise KeyboardInterrupt
-                return interrupt_after_receipt
-
-            sys.settrace(interrupt_after_receipt)
-            try:
-                with (
-                    _postapproval_clock(arranged),
-                    _interrupt_handoff("_mark_lifecycle_committed"),
-                ):
-                    result = _initialize_approved_session(approved=approved, handoff=handoff)
-            finally:
-                sys.settrace(None)
-            self.assertTrue(interrupted)
+            target = _source_line(deposit, "handoff._cleanup = cleanup")
+            with (
+                self._interrupt_at_line(deposit, target),
+                _postapproval_clock(arranged),
+                _interrupt_handoff("_mark_lifecycle_committed"),
+            ):
+                result = _initialize_approved_session(approved=approved, handoff=handoff)
             self.assertEqual(result.state, "cleanup_required")
             cleanup = handoff.claim_cleanup_required()
             receipt = handoff._pre_live_lineage_receipt
@@ -204,15 +220,9 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            approved = _approved(arranged)
-            with (
-                _postapproval_clock(arranged),
-                _interrupt_handoff("_publish_initialized"),
-            ):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
+            handoff, approved, cleanup = self._claim_interrupted_cleanup(
+                arranged, "_publish_initialized"
+            )
             handoff.acknowledge_cleanup_required(cleanup)
             live = handoff._live
             terminal = handoff._terminal_projection
@@ -297,20 +307,10 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
 
     def test_full_cleanup_terminalization_flag_loss_reconciles_both_paths(self) -> None:
         settle = SequentialRunResponseConstructionSessionCleanupCustody._settle
-        settle_lines, settle_first = inspect.getsourcelines(settle)
-        clear_target = settle_first + next(
-            index
-            for index, line in enumerate(settle_lines)
-            if "self._terminal_projection._complete_cleanup" in line
-        )
-        direct_target = settle_first + next(
-            index for index, line in enumerate(settle_lines) if "self._settled = True" in line
-        )
+        clear_target = _source_line(settle, "self._terminal_projection._complete_cleanup")
+        direct_target = _source_line(settle, "self._settled = True")
         no_live = terminal_service._settle_post_live_cleanup_without_live
-        no_live_lines, no_live_first = inspect.getsourcelines(no_live)
-        no_live_target = no_live_first + next(
-            index for index, line in enumerate(no_live_lines) if "custody._settled = True" in line
-        )
+        no_live_target = _source_line(no_live, "custody._settled = True")
 
         for resume_without_live in (False, True):
             with (
@@ -318,53 +318,26 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as temporary,
                 _arranged(Path(temporary)) as arranged,
             ):
-                handoff = SequentialResponseConstructionSessionInitializationHandoff()
-                approved = _approved(arranged)
-                with (
-                    _postapproval_clock(arranged),
-                    _interrupt_handoff("_publish_initialized"),
-                ):
-                    result = _initialize_approved_session(approved=approved, handoff=handoff)
-                self.assertEqual(result.state, "cleanup_required")
-                cleanup = handoff.claim_cleanup_required()
+                handoff, approved, cleanup = self._claim_interrupted_cleanup(
+                    arranged, "_publish_initialized"
+                )
                 handoff.acknowledge_cleanup_required(cleanup)
                 lifecycle_counts = _lifecycle_counts(arranged.base.app_home)
 
-                def interrupt_at(
-                    target_code: object,
-                    target_line: int,
-                    cleanup_owner: object = cleanup,
-                ):
-                    interrupted = False
-
-                    def trace(frame: object, event: str, _arg: object):
-                        nonlocal interrupted
-                        if (
-                            not interrupted
-                            and event == "line"
-                            and frame.f_code is target_code
-                            and frame.f_lineno == target_line
-                        ):  # type: ignore[attr-defined]
-                            interrupted = True
-                            sys.settrace(None)
-                            raise KeyboardInterrupt
-                        return trace
-
-                    sys.settrace(trace)
-                    try:
-                        with self.assertRaises(KeyboardInterrupt):
-                            _settle_sequential_response_construction_session_cleanup(cleanup_owner)
-                    finally:
-                        sys.settrace(None)
-                    self.assertTrue(interrupted)
+                def interrupt_at(function, line, cleanup_owner=cleanup):
+                    with (
+                        self._interrupt_at_line(function, line),
+                        self.assertRaises(KeyboardInterrupt),
+                    ):
+                        _settle_sequential_response_construction_session_cleanup(cleanup_owner)
 
                 if resume_without_live:
-                    interrupt_at(settle.__code__, clear_target)
+                    interrupt_at(settle, clear_target)
                     self.assertIsNone(cleanup._live)
                     self.assertEqual(cleanup._terminal_projection._state, "committed")
-                    interrupt_at(no_live.__code__, no_live_target)
+                    interrupt_at(no_live, no_live_target)
                 else:
-                    interrupt_at(settle.__code__, direct_target)
+                    interrupt_at(settle, direct_target)
 
                 self.assertFalse(cleanup._settled)
                 self.assertEqual(cleanup._terminal_projection._state, "cleanup_settled")
@@ -381,15 +354,9 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            approved = _approved(arranged)
-            with (
-                _postapproval_clock(arranged),
-                _interrupt_handoff("_mark_lifecycle_committed"),
-            ):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
+            handoff, approved, cleanup = self._claim_interrupted_cleanup(
+                arranged, "_mark_lifecycle_committed"
+            )
             handoff.acknowledge_cleanup_required(cleanup)
             proof = cleanup._commit_proof
             currentness = cleanup._currentness
@@ -469,12 +436,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
         self,
     ) -> None:
         acknowledge = terminal_service._acknowledge_session_cleanup_terminal_projection
-        lines, first_line = inspect.getsourcelines(acknowledge)
-        target = first_line + next(
-            index
-            for index, line in enumerate(lines)
-            if 'handoff._state = "terminal_projection_acknowledged"' in line
-        )
+        target = _source_line(acknowledge, 'handoff._state = "terminal_projection_acknowledged"')
         for pre_live in (False, True):
             with (
                 self.subTest(pre_live=pre_live),
@@ -501,28 +463,11 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
                 projected = handoff.claim_cleanup_terminal_projection()
                 lifecycle_counts = _lifecycle_counts(arranged.base.app_home)
-                interrupted = False
-
-                def interrupt_before_handoff_phase(frame: object, event: str, _arg: object):
-                    nonlocal interrupted
-                    if (
-                        not interrupted
-                        and event == "line"
-                        and frame.f_code is acknowledge.__code__
-                        and frame.f_lineno == target
-                    ):  # type: ignore[attr-defined]
-                        interrupted = True
-                        sys.settrace(None)
-                        raise KeyboardInterrupt
-                    return interrupt_before_handoff_phase
-
-                sys.settrace(interrupt_before_handoff_phase)
-                try:
-                    with self.assertRaises(KeyboardInterrupt):
-                        handoff.acknowledge_cleanup_terminal_projection(projected)
-                finally:
-                    sys.settrace(None)
-                self.assertTrue(interrupted)
+                with (
+                    self._interrupt_at_line(acknowledge, target),
+                    self.assertRaises(KeyboardInterrupt),
+                ):
+                    handoff.acknowledge_cleanup_terminal_projection(projected)
                 self.assertEqual(handoff._state, "terminal_projection_claimed")
                 self.assertEqual(handoff._terminal_projection._state, "acknowledged")
                 self.assertIs(handoff._terminal_result, projected)
@@ -538,15 +483,9 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
     def test_direct_scrubs_reject_before_inherited_locks_and_wrong_state(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            approved = _approved(arranged)
-            with (
-                _postapproval_clock(arranged),
-                _interrupt_handoff("_mark_lifecycle_committed"),
-            ):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
+            handoff, approved, cleanup = self._claim_interrupted_cleanup(
+                arranged, "_mark_lifecycle_committed"
+            )
             terminal = handoff._terminal_projection
             aliases = (
                 cleanup._approved_destination,
@@ -592,15 +531,9 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             handoff.acknowledge_cleanup_terminal_projection(projected)
 
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            approved = _approved(arranged)
-            with (
-                _postapproval_clock(arranged),
-                _interrupt_handoff("_publish_initialized"),
-            ):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
+            handoff, approved, cleanup = self._claim_interrupted_cleanup(
+                arranged, "_publish_initialized"
+            )
             identity = (
                 cleanup._app_home,
                 cleanup._authority_scope,
@@ -664,29 +597,9 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 terminal_service._SequentialResponseConstructionSessionTerminalProjectionCustody
             )
             complete = terminal_type._complete_uncommitted_cleanup
-            lines, first_line = inspect.getsourcelines(complete)
-            target = first_line + next(
-                index
-                for index, line in enumerate(lines)
-                if 'self._state = "cleanup_settled"' in line
-            )
-
-            def interrupt_before_phase(frame: object, event: str, _arg: object):
-                if (
-                    event == "line"
-                    and frame.f_code is complete.__code__
-                    and frame.f_lineno == target
-                ):  # type: ignore[attr-defined]
-                    sys.settrace(None)
-                    raise KeyboardInterrupt
-                return interrupt_before_phase
-
-            sys.settrace(interrupt_before_phase)
-            try:
-                with self.assertRaises(KeyboardInterrupt):
-                    _settle_sequential_response_construction_session_cleanup(cleanup)
-            finally:
-                sys.settrace(None)
+            target = _source_line(complete, 'self._state = "cleanup_settled"')
+            with self._interrupt_at_line(complete, target), self.assertRaises(KeyboardInterrupt):
+                _settle_sequential_response_construction_session_cleanup(cleanup)
             self.assertEqual(terminal._state, "commit_unknown")
             self.assertIsNone(terminal._identity)
             self.assertIsNone(_publication_state(handoff, handoff._approved_destination))
