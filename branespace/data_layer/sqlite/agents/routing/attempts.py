@@ -88,13 +88,7 @@ class SQLiteRoutingAttemptStore:
                 current.attempt_id != attempt_id
                 or brane.brane_type != ROUTING_ATTEMPT_BRANE
                 or brane.source_event_id != events[0].id
-                or row["latest_event_id"] != events[-1].id
-                or row["conversation_id"] != current.session_id
-                or row["request_key_digest"] != current.request_key_digest
-                or row["state"] != current.state
-                or row["revision"] != current.revision
-                or row["turn_id"] != current.turn_id
-                or projected != current.payload()
+                or not RoutingReadAdapter.projection_matches(row, current, events, projected)
             ):
                 raise RoutingAttemptConflict("routing_attempt_projection_invalid")
             history = SQLiteHistoryReader(self._connection, self._transactions).fact_history(
@@ -415,9 +409,7 @@ class SQLiteRoutingAttemptStore:
     def _require_relation(self, record, role, target_id, event_id):
         fields = self._relation_fields(record, role, target_id, event_id)
         relation = self._relations.get_relation(fields.pop("relation_id"))
-        if relation is None or any(
-            getattr(relation, key) != value for key, value in fields.items()
-        ):
+        if not RoutingReadAdapter.relation_matches(relation, fields):
             raise RoutingAttemptConflict("routing_attempt_relation_invalid")
 
 

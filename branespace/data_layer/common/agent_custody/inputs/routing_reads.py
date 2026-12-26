@@ -52,6 +52,24 @@ class RoutingReadAdapter:
         )
         self.decode = event_decoder(dialect)
 
+    @staticmethod
+    def projection_matches(row, current, events, projected):
+        return not (
+            row["latest_event_id"] != events[-1].id
+            or row["conversation_id"] != current.session_id
+            or row["request_key_digest"] != current.request_key_digest
+            or row["state"] != current.state
+            or row["revision"] != current.revision
+            or row["turn_id"] != current.turn_id
+            or projected != current.payload()
+        )
+
+    @staticmethod
+    def relation_matches(relation, fields):
+        return relation is not None and not any(
+            getattr(relation, key) != value for key, value in fields.items()
+        )
+
     def eligible(self, store):
         if type(store) is not self.cls or any(
             name in vars(store) or vars(self.cls).get(name) is not value
@@ -355,13 +373,7 @@ class RoutingReadAdapter:
             current.attempt_id != attempt_id
             or row["brane_type"] != ROUTING_ATTEMPT_BRANE
             or row["source_event_id"] != events[0].id
-            or row["latest_event_id"] != events[-1].id
-            or row["conversation_id"] != current.session_id
-            or row["request_key_digest"] != current.request_key_digest
-            or row["state"] != current.state
-            or row["revision"] != current.revision
-            or row["turn_id"] != current.turn_id
-            or projected != current.payload()
+            or not RoutingReadAdapter.projection_matches(row, current, events, projected)
         ):
             raise RoutingAttemptConflict("routing_attempt_projection_invalid")
         if self.dialect == "sqlite":
@@ -403,9 +415,7 @@ class RoutingReadAdapter:
                 else store._relation_fields(current, role, target, event)
             )
             relation = graphs.get(fields.pop("relation_id"))
-            if relation is None or any(
-                getattr(relation, key) != value for key, value in fields.items()
-            ):
+            if not RoutingReadAdapter.relation_matches(relation, fields):
                 raise RoutingAttemptConflict("routing_attempt_relation_invalid")
         if self.dialect == "sqlite" and not queue and admitted_history is None:
             from branespace.data_layer.common.transactions.admission_rows import (
