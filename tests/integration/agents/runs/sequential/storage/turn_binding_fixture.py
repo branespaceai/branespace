@@ -153,6 +153,7 @@ def arrange(test):
     )
     test.consent = SimpleNamespace(
         profile=profile,
+        conversation_source=source,
         binding=binding,
         prepare_result=prepared,
         remote=None,
