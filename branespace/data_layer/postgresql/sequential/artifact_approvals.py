@@ -1,16 +1,14 @@
 """Bounded canonical acquisition consent on a selected PostgreSQL session."""
 
 from branespace.data_layer.common.sequential.artifact_approvals import (
+    append_prepared_approval,
     replay_approval_rows,
 )
-
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.runtime.history import history_snapshot
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
-    ARTIFACT_APPROVAL_BRANE_TYPE,
     ARTIFACT_APPROVAL_EVENT_SOURCE,
     ARTIFACT_APPROVAL_EVENT_TYPE,
-    ComputerArtifactApproval,
     artifact_approval_fact,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -59,28 +57,7 @@ class PostgreSQLComputerArtifactApprovalStore:
 
     def create_prepared(self, *, scope, approval, actor_id):
         self._current(scope)
-        if (
-            type(approval) is not ComputerArtifactApproval
-            or approval.payload["state"] != "prepared"
-        ):
-            self._invalid()
-        if self.get_by_id(approval.payload["approval_id"]) is not None:
-            self._invalid()
-        self._require_live_parents(approval)
-        payload = artifact_approval_fact(None, approval, now=approval.payload["issued_at"])
-        with repository_write(self, scope):
-            event = self._events.append(
-                event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
-                source=ARTIFACT_APPROVAL_EVENT_SOURCE,
-                actor_id=actor_id,
-                payload=payload,
-            )
-            self._branes.create_brane(
-                brane_id=approval.payload["approval_id"],
-                brane_type=ARTIFACT_APPROVAL_BRANE_TYPE,
-                source_event_id=event.id,
-            )
-        return self._readback(approval)
+        return append_prepared_approval(self, scope=scope, approval=approval, actor_id=actor_id)
 
     def compare_and_set(self, *, scope, expected, replacement, now, actor_id):
         self._current(scope)

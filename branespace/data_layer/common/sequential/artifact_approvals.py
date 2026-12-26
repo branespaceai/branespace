@@ -1,8 +1,12 @@
 """Canonical computer artifact approval facts shared by native stores."""
 
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_BRANE_TYPE,
     ARTIFACT_APPROVAL_EVENT_SOURCE,
+    ARTIFACT_APPROVAL_EVENT_TYPE,
+    ComputerArtifactApproval,
+    artifact_approval_fact,
     replay_artifact_approval,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
@@ -31,3 +35,25 @@ def replay_approval_rows(store, approval_id, rows):
     ):
         store._invalid()
     return current
+
+
+def append_prepared_approval(store, *, scope, approval, actor_id):
+    if type(approval) is not ComputerArtifactApproval or approval.payload["state"] != "prepared":
+        store._invalid()
+    if store.get_by_id(approval.payload["approval_id"]) is not None:
+        store._invalid()
+    store._require_live_parents(approval)
+    payload = artifact_approval_fact(None, approval, now=approval.payload["issued_at"])
+    with repository_write(store, scope):
+        event = store._events.append(
+            event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
+            source=ARTIFACT_APPROVAL_EVENT_SOURCE,
+            actor_id=actor_id,
+            payload=payload,
+        )
+        store._branes.create_brane(
+            brane_id=approval.payload["approval_id"],
+            brane_type=ARTIFACT_APPROVAL_BRANE_TYPE,
+            source_event_id=event.id,
+        )
+    return store._readback(approval)
