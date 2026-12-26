@@ -47,9 +47,6 @@ from tests.support.capabilities.invocation import (
     CAPTURING_CAPABILITY_NAME,
     CAPTURING_PROVIDER_ID,
     CAPTURING_PROVIDER_PLUGIN_ID,
-    CONTEXT_CALLER_PLUGIN_ID,
-    CONTEXT_CAPABILITY_NAME,
-    CONTEXT_PROVIDER_PLUGIN_ID,
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
     FAILING_PROVIDER_PLUGIN_ID,
@@ -61,11 +58,9 @@ from tests.support.capabilities.invocation import (
     INVALID_RETURN_PROVIDER_PLUGIN_ID,
     OPENAI_CONNECTION_TYPE_ID,
     InvocationRecordingVault,
-    create_context_default_connection,
+    context_invocation_inputs,
     write_capturing_caller_fixture,
     write_capturing_provider_fixture,
-    write_context_aware_caller_fixture,
-    write_context_aware_provider_fixture,
     write_failing_caller_fixture,
     write_failing_provider_fixture,
     write_hostile_return_caller_fixture,
@@ -163,32 +158,13 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
 
     def test_context_aware_provider_receives_runtime_connection_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(plugin_source_root)
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
+            inputs = context_invocation_inputs(Path(tmpdir))
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=vault,
             )
 
@@ -204,35 +180,13 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(
-                plugin_source_root,
-                returns_revealed_secret=True,
-            )
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
+            inputs = context_invocation_inputs(Path(tmpdir), returns_revealed_secret=True)
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=vault,
             )
 
@@ -273,35 +227,13 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         )
         for label, fragments, expected_state, expected_activity in cases:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                plugin_source_root = root / "plugins"
-                write_context_aware_provider_fixture(
-                    plugin_source_root,
-                    activity_text_fragments=fragments,
-                )
-                write_context_aware_caller_fixture(plugin_source_root)
-                install_enable_activate_plugin(
-                    app_home,
-                    CONTEXT_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    CONTEXT_CALLER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                create_context_default_connection(app_home, plugin_source_root)
+                inputs = context_invocation_inputs(Path(tmpdir), activity_text_fragments=fragments)
                 vault = InvocationRecordingVault({"env:OPENAI_API_KEY": canary})
                 emitted: list[tuple[str, dict[str, str]]] = []
                 prepared = prepare_capability_provider_invocation(
-                    storage_provider=pinned_sqlite_provider(app_home),
-                    home=app_home,
-                    caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                    capability_name=CONTEXT_CAPABILITY_NAME,
+                    **inputs,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     payload={},
-                    plugin_source_roots=(plugin_source_root,),
                     vault=vault,
                 )
                 stdout = io.StringIO()
@@ -331,35 +263,15 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(
-                plugin_source_root,
-                returns_hostile_mapping_with_revealed_secret=True,
+            inputs = context_invocation_inputs(
+                Path(tmpdir), returns_hostile_mapping_with_revealed_secret=True
             )
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=vault,
             )
 
@@ -377,35 +289,15 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(
-                plugin_source_root,
-                raises_exception_type_named_revealed_secret=True,
+            inputs = context_invocation_inputs(
+                Path(tmpdir), raises_exception_type_named_revealed_secret=True
             )
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=vault,
             )
 
@@ -429,31 +321,12 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(plugin_source_root)
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
+            inputs = context_invocation_inputs(Path(tmpdir))
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=InvocationRecordingVault({}),
             )
 

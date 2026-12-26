@@ -5,8 +5,12 @@ from pathlib import Path
 
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.secrets import SecretValue
-from tests.support.plugins.lifecycle import write_manifest
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 CAPTURING_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.capturing_provider"
 CAPTURING_CALLER_PLUGIN_ID = "ai.branespace.fixture.capturing_caller"
@@ -248,6 +252,23 @@ def create_context_default_connection(app_home: Path, plugin_source_root: Path) 
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
         connection_id=created.connection_id,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def context_invocation_inputs(root: Path, **provider_options):
+    home = initialized_home(root)
+    source = root / "plugins"
+    write_context_aware_provider_fixture(source, **provider_options)
+    write_context_aware_caller_fixture(source)
+    install_enable_activate_plugin(home, CONTEXT_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_plugin(home, CONTEXT_CALLER_PLUGIN_ID, source)
+    create_context_default_connection(home, source)
+    return dict(
+        storage_provider=pinned_sqlite_provider(home),
+        home=home,
+        caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+        capability_name=CONTEXT_CAPABILITY_NAME,
+        plugin_source_roots=(source,),
     )
 
 

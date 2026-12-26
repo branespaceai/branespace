@@ -46,9 +46,6 @@ from tests.support.capabilities.admission import (
     event_types,
 )
 from tests.support.capabilities.invocation import (
-    CONTEXT_CALLER_PLUGIN_ID,
-    CONTEXT_CAPABILITY_NAME,
-    CONTEXT_PROVIDER_PLUGIN_ID,
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
     FAILING_PROVIDER_PLUGIN_ID,
@@ -56,10 +53,8 @@ from tests.support.capabilities.invocation import (
     HOSTILE_RETURN_CAPABILITY_NAME,
     HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
     InvocationRecordingVault,
-    create_context_default_connection,
+    context_invocation_inputs,
     write_caller_fixture_for_capability,
-    write_context_aware_caller_fixture,
-    write_context_aware_provider_fixture,
     write_failing_caller_fixture,
     write_failing_provider_fixture,
     write_hostile_return_caller_fixture,
@@ -269,34 +264,15 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
     def test_context_secret_resolution_failure_trace_is_secret_free(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(plugin_source_root)
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
+            inputs = context_invocation_inputs(Path(tmpdir))
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=InvocationRecordingVault({}),
             )
-            trace_event = read_events(app_home)[-1]
+            trace_event = read_events(inputs["home"])[-1]
 
         self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
@@ -308,40 +284,20 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
     def test_provider_exception_type_name_trace_is_secret_free(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_context_aware_provider_fixture(
-                plugin_source_root,
-                raises_exception_type_named_revealed_secret=True,
+            inputs = context_invocation_inputs(
+                Path(tmpdir), raises_exception_type_named_revealed_secret=True
             )
-            write_context_aware_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CONTEXT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            create_context_default_connection(app_home, plugin_source_root)
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-                capability_name=CONTEXT_CAPABILITY_NAME,
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
                 vault=vault,
             )
-            trace_event = read_events(app_home)[-1]
+            trace_event = read_events(inputs["home"])[-1]
             traces = list_capability_invocation_traces(
-                storage_provider=pinned_sqlite_provider(app_home), home=app_home
+                storage_provider=pinned_sqlite_provider(inputs["home"]), home=inputs["home"]
             )
 
         self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
