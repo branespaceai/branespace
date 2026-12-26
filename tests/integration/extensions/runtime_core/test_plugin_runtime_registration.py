@@ -361,19 +361,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(len(context.provider_handlers), 1)
         self.assertFalse(context.provider_handlers[0].accepts_context)
 
+    def _assert_chat_handler_rejected(self, handler) -> None:
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        with self.assertRaises(TypeError):
+            register_chat_handler(context, handler)
+
+        self.assertEqual(context.provider_descriptors, ())
+        self.assertEqual(context.provider_handlers, ())
+
     def test_registration_context_rejects_varargs_only_provider_handler(
         self,
     ) -> None:
         def handle(*args):
             return {}
 
-        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
-
-        with self.assertRaises(TypeError):
-            register_chat_handler(context, handle)
-
-        self.assertEqual(context.provider_descriptors, ())
-        self.assertEqual(context.provider_handlers, ())
+        self._assert_chat_handler_rejected(handle)
 
     def test_registration_context_marks_request_varargs_provider_handler_legacy(
         self,
@@ -432,13 +435,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         def handle():
             return {}
 
-        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
-
-        with self.assertRaises(TypeError):
-            register_chat_handler(context, handle)
-
-        self.assertEqual(context.provider_descriptors, ())
-        self.assertEqual(context.provider_handlers, ())
+        self._assert_chat_handler_rejected(handle)
 
     def test_registration_context_rejects_provider_handler_with_too_many_required_arguments(
         self,
@@ -446,13 +443,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         def handle(request, context, extra):
             return {}
 
-        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
-
-        with self.assertRaises(TypeError):
-            register_chat_handler(context, handle)
-
-        self.assertEqual(context.provider_descriptors, ())
-        self.assertEqual(context.provider_handlers, ())
+        self._assert_chat_handler_rejected(handle)
 
     def test_registration_context_rejects_provider_handler_with_varargs_and_too_many_required_arguments(
         self,
@@ -460,13 +451,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         def handle(request, context, extra, *args):
             return {}
 
-        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
-
-        with self.assertRaises(TypeError):
-            register_chat_handler(context, handle)
-
-        self.assertEqual(context.provider_descriptors, ())
-        self.assertEqual(context.provider_handlers, ())
+        self._assert_chat_handler_rejected(handle)
 
     def test_registration_context_rejects_provider_handler_with_required_keyword_only_argument(
         self,
@@ -486,22 +471,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             varargs_with_keyword_only,
         ):
             with self.subTest(handler=handler.__name__):
-                context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
-
-                with self.assertRaises(TypeError):
-                    register_chat_handler(context, handler)
-
-                self.assertEqual(context.provider_descriptors, ())
-                self.assertEqual(context.provider_handlers, ())
+                self._assert_chat_handler_rejected(handler)
 
     def test_registration_context_rejects_non_callable_provider_handler(self) -> None:
-        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
-
-        with self.assertRaises(TypeError):
-            register_chat_handler(context, "not-callable")
-
-        self.assertEqual(context.provider_descriptors, ())
-        self.assertEqual(context.provider_handlers, ())
+        self._assert_chat_handler_rejected("not-callable")
 
     def test_registration_context_does_not_allow_plugin_id_override(self) -> None:
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
