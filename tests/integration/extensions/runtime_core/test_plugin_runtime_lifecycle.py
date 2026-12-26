@@ -2,7 +2,45 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+
+
+def _ready_runtime(*hooks: tuple[str, str, Callable | None]) -> PluginRuntimeLoadingResult:
+    from branespace.app.services.extensions.runtime import (
+        APP_LIFECYCLE_READY_SIGNAL,
+        AppLifecycleHookDescriptor,
+        AppLifecycleHookHandlerReference,
+        PluginRuntimeLoadingResult,
+    )
+    from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+    return PluginRuntimeLoadingResult(
+        plugin_results=(),
+        active_capabilities=ActiveCapabilityRegistry(),
+        app_lifecycle_hooks=tuple(
+            AppLifecycleHookDescriptor(
+                hook_id=hook_id,
+                hook_plugin_id=plugin_id,
+                signal_name=APP_LIFECYCLE_READY_SIGNAL,
+            )
+            for plugin_id, hook_id, _ in hooks
+        ),
+        app_lifecycle_hook_handlers=tuple(
+            AppLifecycleHookHandlerReference(
+                hook_id=hook_id,
+                hook_plugin_id=plugin_id,
+                signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                handler=handler,
+            )
+            for plugin_id, hook_id, handler in hooks
+            if handler is not None
+        ),
+    )
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
@@ -11,43 +49,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     ) -> None:
         from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
             mount_plugin_runtime,
         )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
         calls: list[tuple[str, str, str]] = []
 
         async def on_ready(context) -> None:
             calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
 
-        loading_result = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=ActiveCapabilityRegistry(),
-            app_lifecycle_hooks=(
-                AppLifecycleHookDescriptor(
-                    hook_id="startup",
-                    hook_plugin_id="ai.branespace.fixture.startup",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-            ),
-            app_lifecycle_hook_handlers=(
-                AppLifecycleHookHandlerReference(
-                    hook_id="startup",
-                    hook_plugin_id="ai.branespace.fixture.startup",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=on_ready,
-                ),
-            ),
-        )
+        loading_result = _ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready))
 
         mounted = mount_plugin_runtime(
             home=Path("/fixture/.branespace"),
             loading_result=loading_result,
             source_roots=(Path("/fixture/plugins"),),
         )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
         inspection = mounted.runtime_inspection
         self.assertEqual(calls, [])
@@ -75,12 +92,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     ) -> None:
         from branespace.app.services.extensions.runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
             mount_plugin_runtime,
         )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
         class RecordingObservationRecorder:
             def __init__(self) -> None:
@@ -108,28 +121,11 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         mounted = mount_plugin_runtime(
             home=Path("/fixture/.branespace"),
-            loading_result=PluginRuntimeLoadingResult(
-                plugin_results=(),
-                active_capabilities=ActiveCapabilityRegistry(),
-                app_lifecycle_hooks=(
-                    AppLifecycleHookDescriptor(
-                        hook_id="startup",
-                        hook_plugin_id="ai.branespace.fixture.observer",
-                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    ),
-                ),
-                app_lifecycle_hook_handlers=(
-                    AppLifecycleHookHandlerReference(
-                        hook_id="startup",
-                        hook_plugin_id="ai.branespace.fixture.observer",
-                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                        handler=on_ready,
-                    ),
-                ),
-            ),
+            loading_result=_ready_runtime(("ai.branespace.fixture.observer", "startup", on_ready)),
             source_roots=(),
             observation_recorder=recorder,
         )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
         delivery = asyncio.run(mounted.start())
 
@@ -148,14 +144,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_mounted_plugin_runtime_start_is_idempotent(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
-            mount_plugin_runtime,
-        )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+        from branespace.app.services.extensions.runtime import mount_plugin_runtime
 
         calls: list[str] = []
 
@@ -164,27 +153,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         mounted = mount_plugin_runtime(
             home=Path("/fixture/.branespace"),
-            loading_result=PluginRuntimeLoadingResult(
-                plugin_results=(),
-                active_capabilities=ActiveCapabilityRegistry(),
-                app_lifecycle_hooks=(
-                    AppLifecycleHookDescriptor(
-                        hook_id="startup",
-                        hook_plugin_id="ai.branespace.fixture.startup",
-                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    ),
-                ),
-                app_lifecycle_hook_handlers=(
-                    AppLifecycleHookHandlerReference(
-                        hook_id="startup",
-                        hook_plugin_id="ai.branespace.fixture.startup",
-                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                        handler=on_ready,
-                    ),
-                ),
-            ),
+            loading_result=_ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready)),
             source_roots=(),
         )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
         async def start_twice():
             return await mounted.start(), await mounted.start()
@@ -197,14 +169,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(mounted.app_lifecycle_ready_delivery, first_delivery)
 
     def test_mounted_plugin_runtime_concurrent_start_delivers_once(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
-            mount_plugin_runtime,
-        )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+        from branespace.app.services.extensions.runtime import mount_plugin_runtime
 
         calls: list[str] = []
 
@@ -214,27 +179,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         mounted = mount_plugin_runtime(
             home=Path("/fixture/.branespace"),
-            loading_result=PluginRuntimeLoadingResult(
-                plugin_results=(),
-                active_capabilities=ActiveCapabilityRegistry(),
-                app_lifecycle_hooks=(
-                    AppLifecycleHookDescriptor(
-                        hook_id="startup",
-                        hook_plugin_id="ai.branespace.fixture.startup",
-                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    ),
-                ),
-                app_lifecycle_hook_handlers=(
-                    AppLifecycleHookHandlerReference(
-                        hook_id="startup",
-                        hook_plugin_id="ai.branespace.fixture.startup",
-                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                        handler=on_ready,
-                    ),
-                ),
-            ),
+            loading_result=_ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready)),
             source_roots=(),
         )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
         async def start_concurrently():
             return await asyncio.gather(mounted.start(), mounted.start(), mounted.start())
@@ -248,14 +196,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDeliveryState,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
             deliver_app_lifecycle_ready,
         )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
         calls: list[tuple[str, str, str]] = []
 
@@ -265,40 +208,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         async def first(context) -> None:
             calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
 
-        result = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=ActiveCapabilityRegistry(),
-            app_lifecycle_hooks=(
-                AppLifecycleHookDescriptor(
-                    hook_id="zeta",
-                    hook_plugin_id="ai.branespace.fixture.z",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-                AppLifecycleHookDescriptor(
-                    hook_id="beta",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-                AppLifecycleHookDescriptor(
-                    hook_id="alpha",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-            ),
-            app_lifecycle_hook_handlers=(
-                AppLifecycleHookHandlerReference(
-                    hook_id="zeta",
-                    hook_plugin_id="ai.branespace.fixture.z",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=second,
-                ),
-                AppLifecycleHookHandlerReference(
-                    hook_id="alpha",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=first,
-                ),
-            ),
+        result = _ready_runtime(
+            ("ai.branespace.fixture.z", "zeta", second),
+            ("ai.branespace.fixture.b", "beta", None),
+            ("ai.branespace.fixture.a", "alpha", first),
         )
 
         delivery = asyncio.run(deliver_app_lifecycle_ready(result))
@@ -344,14 +257,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
     def test_deliver_app_lifecycle_ready_isolates_handler_failures(self) -> None:
         from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDeliveryState,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
             deliver_app_lifecycle_ready,
         )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
         calls: list[str] = []
 
@@ -362,35 +270,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         async def succeeding(context) -> None:
             calls.append(context.hook_id)
 
-        result = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=ActiveCapabilityRegistry(),
-            app_lifecycle_hooks=(
-                AppLifecycleHookDescriptor(
-                    hook_id="fails",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-                AppLifecycleHookDescriptor(
-                    hook_id="succeeds",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-            ),
-            app_lifecycle_hook_handlers=(
-                AppLifecycleHookHandlerReference(
-                    hook_id="fails",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=failing,
-                ),
-                AppLifecycleHookHandlerReference(
-                    hook_id="succeeds",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=succeeding,
-                ),
-            ),
+        result = _ready_runtime(
+            ("ai.branespace.fixture.a", "fails", failing),
+            ("ai.branespace.fixture.b", "succeeds", succeeding),
         )
 
         delivery = asyncio.run(deliver_app_lifecycle_ready(result))
@@ -412,14 +294,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
             AppLifecycleHookDeliveryState,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
             deliver_app_lifecycle_ready,
         )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
         calls: list[str] = []
 
@@ -430,35 +307,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         async def succeeding(context) -> None:
             calls.append(context.hook_id)
 
-        result = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=ActiveCapabilityRegistry(),
-            app_lifecycle_hooks=(
-                AppLifecycleHookDescriptor(
-                    hook_id="blocked",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-                AppLifecycleHookDescriptor(
-                    hook_id="succeeds",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-            ),
-            app_lifecycle_hook_handlers=(
-                AppLifecycleHookHandlerReference(
-                    hook_id="blocked",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=blocked,
-                ),
-                AppLifecycleHookHandlerReference(
-                    hook_id="succeeds",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=succeeding,
-                ),
-            ),
+        result = _ready_runtime(
+            ("ai.branespace.fixture.a", "blocked", blocked),
+            ("ai.branespace.fixture.b", "succeeds", succeeding),
         )
 
         delivery = asyncio.run(
@@ -482,14 +333,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_deliver_app_lifecycle_ready_enforces_aggregate_budget(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
-            deliver_app_lifecycle_ready,
-        )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+        from branespace.app.services.extensions.runtime import deliver_app_lifecycle_ready
 
         calls: list[str] = []
 
@@ -497,35 +341,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             calls.append(context.hook_id)
             await asyncio.Event().wait()
 
-        result = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=ActiveCapabilityRegistry(),
-            app_lifecycle_hooks=(
-                AppLifecycleHookDescriptor(
-                    hook_id="first",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-                AppLifecycleHookDescriptor(
-                    hook_id="second",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-            ),
-            app_lifecycle_hook_handlers=(
-                AppLifecycleHookHandlerReference(
-                    hook_id="first",
-                    hook_plugin_id="ai.branespace.fixture.a",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=blocked,
-                ),
-                AppLifecycleHookHandlerReference(
-                    hook_id="second",
-                    hook_plugin_id="ai.branespace.fixture.b",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=blocked,
-                ),
-            ),
+        result = _ready_runtime(
+            ("ai.branespace.fixture.a", "first", blocked),
+            ("ai.branespace.fixture.b", "second", blocked),
         )
 
         delivery = asyncio.run(
@@ -695,36 +513,13 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            AppLifecycleHookDescriptor,
-            AppLifecycleHookHandlerReference,
-            PluginRuntimeLoadingResult,
             runtime_inspection_from_loading_result,
         )
-        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
         async def on_ready(context) -> None:
             raise AssertionError("inspection must not deliver lifecycle hooks")
 
-        loading_result = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=ActiveCapabilityRegistry(),
-            app_lifecycle_hooks=(
-                AppLifecycleHookDescriptor(
-                    hook_id="startup",
-                    hook_plugin_id="ai.branespace.fixture.startup",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                ),
-            ),
-            app_lifecycle_hook_handlers=(
-                AppLifecycleHookHandlerReference(
-                    hook_id="startup",
-                    hook_plugin_id="ai.branespace.fixture.startup",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    handler=on_ready,
-                ),
-            ),
-        )
+        loading_result = _ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready))
 
         inspection = runtime_inspection_from_loading_result(
             loading_result,
