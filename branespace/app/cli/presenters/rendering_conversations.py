@@ -34,194 +34,156 @@ from branespace.app.services.agents.conversations import (
 )
 
 
+def _print_payload(payload: dict[str, object]) -> None:
+    print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+
+
+def _message_write_payload(
+    result: TextMessageCreationResult
+    | TextMessageAppendResult
+    | CapabilityResultMessageAppendResult,
+) -> dict[str, object]:
+    return {
+        "app_home": str(result.app_home),
+        "command_name": result.command_name,
+        "command_origin": result.command_origin,
+        "content_schema_id": result.content_schema_id,
+        "conversation_id": result.conversation_id,
+        "message_id": result.message_id,
+        "content_object_id": result.content_object_id,
+        "content_size_bytes": result.content_size_bytes,
+        "conversation_message_relation_id": result.conversation_message_relation_id,
+        "message_content_relation_id": result.message_content_relation_id,
+    }
+
+
 def print_text_message_creation_result(result: TextMessageCreationResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "content_schema_id": result.content_schema_id,
-                "conversation_id": result.conversation_id,
-                "message_id": result.message_id,
-                "content_object_id": result.content_object_id,
-                "content_size_bytes": result.content_size_bytes,
-                "conversation_message_relation_id": result.conversation_message_relation_id,
-                "message_content_relation_id": result.message_content_relation_id,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-    )
+    _print_payload(_message_write_payload(result))
 
 
 def print_text_message_append_result(result: TextMessageAppendResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "content_schema_id": result.content_schema_id,
-                "conversation_id": result.conversation_id,
-                "message_id": result.message_id,
-                "content_object_id": result.content_object_id,
-                "content_size_bytes": result.content_size_bytes,
-                "conversation_message_relation_id": result.conversation_message_relation_id,
-                "message_content_relation_id": result.message_content_relation_id,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-    )
+    _print_payload(_message_write_payload(result))
 
 
 def print_capability_result_message_append_result(
     result: CapabilityResultMessageAppendResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "content_schema_id": result.content_schema_id,
-                "conversation_id": result.conversation_id,
-                "message_id": result.message_id,
-                "content_object_id": result.content_object_id,
-                "content_size_bytes": result.content_size_bytes,
-                "conversation_message_relation_id": result.conversation_message_relation_id,
-                "message_content_relation_id": result.message_content_relation_id,
-                "capability_result_provenance_relation_id": (
-                    result.capability_result_provenance_relation_id
-                ),
-                "trace_event_id": result.trace_event_id,
-                "trace_event_type": result.trace_event_type,
-                "trace_invocation_id": result.trace_invocation_id,
-                "trace_invocation_state": result.trace_invocation_state,
-                "trace_capability_name": result.trace_capability_name,
-                "trace_selected_provider_id": result.trace_selected_provider_id,
-                "trace_selected_provider_plugin_id": (result.trace_selected_provider_plugin_id),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            **_message_write_payload(result),
+            "capability_result_provenance_relation_id": (
+                result.capability_result_provenance_relation_id
+            ),
+            "trace_event_id": result.trace_event_id,
+            "trace_event_type": result.trace_event_type,
+            "trace_invocation_id": result.trace_invocation_id,
+            "trace_invocation_state": result.trace_invocation_state,
+            "trace_capability_name": result.trace_capability_name,
+            "trace_selected_provider_id": result.trace_selected_provider_id,
+            "trace_selected_provider_plugin_id": (result.trace_selected_provider_plugin_id),
+        }
     )
 
 
 def print_model_capability_request_causality_result(
     result: ModelCapabilityRequestCausalityRecordResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "state": result.state,
-                "relation_id": result.relation_id,
-                "relation_type": result.relation_type,
-                "relation_source_event_id": result.relation_source_event_id,
-                "relation_created_at": result.relation_created_at,
-                "model_invocation_event_id": result.model_invocation_event_id,
-                "model_invocation_event_type": result.model_invocation_event_type,
-                "model_invocation_id": result.model_invocation_id,
-                "selected_provider_id": result.selected_provider_id,
-                "selected_provider_plugin_id": result.selected_provider_plugin_id,
-                "selected_model_id": result.selected_model_id,
-                "capability_invocation_trace_event_id": (
-                    result.capability_invocation_trace_event_id
-                ),
-                "trace_event_type": result.trace_event_type,
-                "trace_invocation_id": result.trace_invocation_id,
-                "trace_invocation_state": result.trace_invocation_state,
-                "trace_capability_name": result.trace_capability_name,
-                "trace_selected_provider_id": result.trace_selected_provider_id,
-                "trace_selected_provider_plugin_id": (result.trace_selected_provider_plugin_id),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "command_name": result.command_name,
+            "command_origin": result.command_origin,
+            "state": result.state,
+            "relation_id": result.relation_id,
+            "relation_type": result.relation_type,
+            "relation_source_event_id": result.relation_source_event_id,
+            "relation_created_at": result.relation_created_at,
+            "model_invocation_event_id": result.model_invocation_event_id,
+            "model_invocation_event_type": result.model_invocation_event_type,
+            "model_invocation_id": result.model_invocation_id,
+            "selected_provider_id": result.selected_provider_id,
+            "selected_provider_plugin_id": result.selected_provider_plugin_id,
+            "selected_model_id": result.selected_model_id,
+            "capability_invocation_trace_event_id": (result.capability_invocation_trace_event_id),
+            "trace_event_type": result.trace_event_type,
+            "trace_invocation_id": result.trace_invocation_id,
+            "trace_invocation_state": result.trace_invocation_state,
+            "trace_capability_name": result.trace_capability_name,
+            "trace_selected_provider_id": result.trace_selected_provider_id,
+            "trace_selected_provider_plugin_id": (result.trace_selected_provider_plugin_id),
+        }
     )
 
 
 def print_conversation_model_turn_result(result: ConversationModelTurnResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "state": result.state,
-                "reason": result.reason,
-                "conversation_id": result.conversation_id,
-                "user_message_id": result.user_message_id,
-                "user_content_object_id": result.user_content_object_id,
-                "model_invocation_id": result.model_invocation_id,
-                "selected_provider_id": result.selected_provider_id,
-                "selected_provider_plugin_id": result.selected_provider_plugin_id,
-                "selected_model_id": result.selected_model_id,
-                "terminal_event_id": result.terminal_event_id,
-                "terminal_event_type": result.terminal_event_type,
-                "trace_state": result.trace_state,
-                "trace_event_id": result.trace_event_id,
-                "model_output_message_id": result.model_output_message_id,
-                "output_content_object_id": result.output_content_object_id,
-                "input_provenance_relation_id": result.input_provenance_relation_id,
-                "output_provenance_relation_id": result.output_provenance_relation_id,
-                "output_text_blocks": list(result.output_text_blocks),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "command_name": result.command_name,
+            "command_origin": result.command_origin,
+            "state": result.state,
+            "reason": result.reason,
+            "conversation_id": result.conversation_id,
+            "user_message_id": result.user_message_id,
+            "user_content_object_id": result.user_content_object_id,
+            "model_invocation_id": result.model_invocation_id,
+            "selected_provider_id": result.selected_provider_id,
+            "selected_provider_plugin_id": result.selected_provider_plugin_id,
+            "selected_model_id": result.selected_model_id,
+            "terminal_event_id": result.terminal_event_id,
+            "terminal_event_type": result.terminal_event_type,
+            "trace_state": result.trace_state,
+            "trace_event_id": result.trace_event_id,
+            "model_output_message_id": result.model_output_message_id,
+            "output_content_object_id": result.output_content_object_id,
+            "input_provenance_relation_id": result.input_provenance_relation_id,
+            "output_provenance_relation_id": result.output_provenance_relation_id,
+            "output_text_blocks": list(result.output_text_blocks),
+        }
     )
 
 
 def print_context_bound_conversation_model_turn_result(
     result: ContextBoundConversationModelTurnResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "state": result.state,
-                "reason": result.reason,
-                "conversation_id": result.conversation_id,
-                "selected_context_message_ids": list(result.selected_context_message_ids),
-                "context_requested_message_limit": result.context_requested_message_limit,
-                "context_effective_message_limit": result.context_effective_message_limit,
-                "context_requested_text_character_budget": (
-                    result.context_requested_text_character_budget
-                ),
-                "context_effective_text_character_budget": (
-                    result.context_effective_text_character_budget
-                ),
-                "context_included_count": result.context_included_count,
-                "context_omitted_count": result.context_omitted_count,
-                "context_oldest_cursor": result.context_oldest_cursor,
-                "context_newest_cursor": result.context_newest_cursor,
-                "context_has_older": result.context_has_older,
-                "submitted_message_id": result.submitted_message_id,
-                "submitted_content_object_id": result.submitted_content_object_id,
-                "model_invocation_id": result.model_invocation_id,
-                "selected_provider_id": result.selected_provider_id,
-                "selected_provider_plugin_id": result.selected_provider_plugin_id,
-                "selected_model_id": result.selected_model_id,
-                "terminal_event_id": result.terminal_event_id,
-                "terminal_event_type": result.terminal_event_type,
-                "trace_state": result.trace_state,
-                "trace_event_id": result.trace_event_id,
-                "model_output_message_id": result.model_output_message_id,
-                "output_content_object_id": result.output_content_object_id,
-                "input_provenance_relation_ids": list(result.input_provenance_relation_ids),
-                "output_provenance_relation_id": result.output_provenance_relation_id,
-                "output_text_blocks": list(result.output_text_blocks),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "command_name": result.command_name,
+            "command_origin": result.command_origin,
+            "state": result.state,
+            "reason": result.reason,
+            "conversation_id": result.conversation_id,
+            "selected_context_message_ids": list(result.selected_context_message_ids),
+            "context_requested_message_limit": result.context_requested_message_limit,
+            "context_effective_message_limit": result.context_effective_message_limit,
+            "context_requested_text_character_budget": (
+                result.context_requested_text_character_budget
+            ),
+            "context_effective_text_character_budget": (
+                result.context_effective_text_character_budget
+            ),
+            "context_included_count": result.context_included_count,
+            "context_omitted_count": result.context_omitted_count,
+            "context_oldest_cursor": result.context_oldest_cursor,
+            "context_newest_cursor": result.context_newest_cursor,
+            "context_has_older": result.context_has_older,
+            "submitted_message_id": result.submitted_message_id,
+            "submitted_content_object_id": result.submitted_content_object_id,
+            "model_invocation_id": result.model_invocation_id,
+            "selected_provider_id": result.selected_provider_id,
+            "selected_provider_plugin_id": result.selected_provider_plugin_id,
+            "selected_model_id": result.selected_model_id,
+            "terminal_event_id": result.terminal_event_id,
+            "terminal_event_type": result.terminal_event_type,
+            "trace_state": result.trace_state,
+            "trace_event_id": result.trace_event_id,
+            "model_output_message_id": result.model_output_message_id,
+            "output_content_object_id": result.output_content_object_id,
+            "input_provenance_relation_ids": list(result.input_provenance_relation_ids),
+            "output_provenance_relation_id": result.output_provenance_relation_id,
+            "output_text_blocks": list(result.output_text_blocks),
+        }
     )
 
 
