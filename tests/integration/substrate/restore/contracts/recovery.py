@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from branespace.kernel.domain.agents.sessions.deletion import permanent_exclusions_digest
 from branespace.kernel.domain.substrate.storage import CoreHistoryTransition, CoreStorageUnavailable
+from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 
 
 def history_transition(identity, history, departed, head):
@@ -104,3 +105,46 @@ def require_replacement_history(case, restoration_type):
         case.assertEqual(session.history.current(), admission)
     with case.assertRaises(CoreStorageUnavailable), provider.session():
         case.fail("old history reopened after restoration")
+
+
+def require_service_thread_handoff(case):
+    from concurrent.futures import ThreadPoolExecutor
+
+    service = case.namespace.start_service()
+    case.addCleanup(service.close)
+
+    def admitted():
+        with (
+            case.provider().session() as session,
+            service.admission(session),
+            session.transaction() as scope,
+        ):
+            service.validate_transaction(session, scope)
+            return session.events.head_sequence()
+
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        case.assertGreaterEqual(caller.submit(admitted).result(), 0)
+        caller.submit(service.close).result()
+        with case.assertRaises(NamespaceAdmissionError):
+            caller.submit(admitted).result()
+    replacement = case.namespace.start_service()
+    case.addCleanup(replacement.close)
+    case.assertGreater(replacement.stamp.generation, service.stamp.generation)
+
+
+def require_drained_writer_exclusion(case):
+    first = case.namespace.start_service()
+    case.addCleanup(first.close)
+    with case.assertRaises(NamespaceAdmissionError):
+        case.namespace.start_service()
+    with case.provider().session() as session, first.admission(session):
+        case.namespace.drain()
+        with case.assertRaises(NamespaceAdmissionError), case.namespace.maintenance():
+            case.fail("DDL overtook an admitted disclosure")
+        with session.transaction() as scope, case.assertRaises(NamespaceAdmissionError):
+            first.validate_transaction(session, scope)
+    first.close()
+    case.namespace.resume_after_drain()
+    second = case.namespace.start_service()
+    case.addCleanup(second.close)
+    case.assertGreater(second.stamp.generation, first.stamp.generation)

@@ -11,7 +11,11 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.conversations.test_private_conversation_storage import (
     ResourceOwnershipEvidenceContract,
 )
-from tests.integration.substrate.restore.contracts.recovery import require_replacement_history
+from tests.integration.substrate.restore.contracts.recovery import (
+    require_drained_writer_exclusion,
+    require_replacement_history,
+    require_service_thread_handoff,
+)
 from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 
@@ -22,28 +26,7 @@ class SQLServerHistoryCompositionTests(HistorySessionContract, SQLServerRestoreF
 
 class SQLServerNativeRecoveryTests(SQLServerRestoreFixture):
     def test_service_custody_admits_and_closes_from_other_threads(self):
-        from concurrent.futures import ThreadPoolExecutor
-
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-
-        def admitted():
-            with (
-                self.provider().session() as session,
-                service.admission(session),
-                session.transaction() as scope,
-            ):
-                service.validate_transaction(session, scope)
-                return session.events.head_sequence()
-
-        with ThreadPoolExecutor(max_workers=1) as caller:
-            self.assertGreaterEqual(caller.submit(admitted).result(), 0)
-            caller.submit(service.close).result()
-            with self.assertRaises(NamespaceAdmissionError):
-                caller.submit(admitted).result()
-        replacement = self.namespace.start_service()
-        self.addCleanup(replacement.close)
-        self.assertGreater(replacement.stamp.generation, service.stamp.generation)
+        require_service_thread_handoff(self)
 
     def prepare(self):
         history = self.enroll()
@@ -70,21 +53,7 @@ class SQLServerNativeRecoveryTests(SQLServerRestoreFixture):
             snapshot.fingerprint()
 
     def test_duplicate_service_drain_and_current_writer_authority(self):
-        first = self.namespace.start_service()
-        self.addCleanup(first.close)
-        with self.assertRaises(NamespaceAdmissionError):
-            self.namespace.start_service()
-        with self.provider().session() as session, first.admission(session):
-            self.namespace.drain()
-            with self.assertRaises(NamespaceAdmissionError), self.namespace.maintenance():
-                self.fail("DDL overtook an admitted disclosure")
-            with session.transaction() as scope, self.assertRaises(NamespaceAdmissionError):
-                first.validate_transaction(session, scope)
-        first.close()
-        self.namespace.resume_after_drain()
-        second = self.namespace.start_service()
-        self.addCleanup(second.close)
-        self.assertGreater(second.stamp.generation, first.stamp.generation)
+        require_drained_writer_exclusion(self)
 
     def test_runtime_privileges_exclude_operator_tables_and_ddl(self):
         import pyodbc
