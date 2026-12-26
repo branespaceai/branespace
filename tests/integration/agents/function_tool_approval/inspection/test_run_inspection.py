@@ -4,27 +4,50 @@ from __future__ import annotations
 
 import sqlite3
 import unittest
-from contextlib import closing
-from dataclasses import replace
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+    _inspect_rows,
+    _validate_move,
     inspect_function_tool_run,
 )
 from branespace.app.services.governance.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
 )
+from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
+    SQLiteFunctionToolRunReader,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT_TYPE
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
+from tests.support.agents.storage_inspection.runs import SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY
 from tests.support.extensions.mcp_gateway import reply
 from tests.support.substrate.home import sqlite_storage_provider
+
+
+@contextmanager
+def copied_run_database(h, directory):
+    """Keep the original history pin, with a separate connection to each disposable copy."""
+    home = Path(directory)
+    path = database_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as target:
+        target.row_factory = sqlite3.Row
+        h.connection.backup(target)
+        query = dict(
+            home=home,
+            job_id=h.job.id,
+            storage_provider=sqlite_storage_provider(home, expected_history=h.history),
+        )
+        yield target, SQLiteEventStore(target), query
+        target.commit()
 
 
 class FunctionToolRunInspectionTests(unittest.TestCase):
@@ -49,25 +72,7 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
     def test_completed_tool_run_has_distinct_schema_and_causal_move_page(self):
         provider_result, _, seen = self.f.h.execute()
         self.assertEqual(len(seen), 1)
-        values = self.f.terminal_values()
-        terminal = self.f.terminalizer().terminalize_success(
-            **values, provider_result=provider_result
-        )
-        self.assertEqual(terminal.state, "succeeded")
-        from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-            _inspect_rows,
-            _validate_move,
-            inspect_function_tool_run,
-        )
-        from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
-            SQLiteFunctionToolRunReader,
-        )
-        from branespace.data_layer.sqlite.database.manager import database_path
-        from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-        from tests.support.agents.storage_inspection.runs import (
-            SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        )
-
+        terminal = self.complete(provider_result)
         h = self.f.f.h
         reader = SQLiteFunctionToolRunReader(
             database_path=database_path(h.home), vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY
@@ -81,13 +86,7 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
                 validate_move=_validate_move,
             )
             self.assertEqual(_inspect_rows(rows)["classification"], "completed")
-        result = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(h.home),
-            home=h.home,
-            job_id=h.job.id,
-            after_sequence=1,
-            page_limit=1,
-        )
+        result = self.read(after_sequence=1, page_limit=1)
         self.assertEqual(result["schema_id"], "agent.run.sequential.function_tool_inspection.v1")
         self.assertEqual(result["classification"], "completed")
         record = result["record"]
@@ -121,13 +120,11 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
             "foreign_prior_actor",
         ):
             with self.subTest(kind=kind), TemporaryDirectory() as directory:
-                home = Path(directory)
-                path = database_path(home)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with closing(sqlite3.connect(path)) as target:
-                    target.row_factory = sqlite3.Row
-                    h.connection.backup(target)
-                    events = SQLiteEventStore(target)
+                with copied_run_database(h, directory) as (target, events, query):
+                    query.update(after_sequence=1, page_limit=1)
+                    self.assertEqual(
+                        inspect_function_tool_run(**query)["classification"], "completed"
+                    )
                     if kind == "foreign_prior_actor":
                         target.execute("DROP TRIGGER events_no_update")
                         target.execute(
@@ -146,18 +143,7 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
                             actor_id=event.actor_id,
                             payload=event.payload,
                         )
-                    target.commit()
-                result = inspect_function_tool_run(
-                    home=home,
-                    job_id=h.job.id,
-                    after_sequence=1,
-                    page_limit=1,
-                    # This is a disposable copied evidence database, not a
-                    # newly admitted home. Pin the original identity explicitly.
-                    storage_provider=replace(
-                        select_core_storage(h.home).conversation_storage(), path=path
-                    ),
-                )
+                result = inspect_function_tool_run(**query)
                 self.assertEqual(result["classification"], "structural_invalid")
                 self.assertIsNone(result["record"])
         self.assertEqual(self.read()["classification"], "completed")

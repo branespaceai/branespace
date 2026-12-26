@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import subprocess
 import sys
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
     FunctionToolReceiptsUnavailable,
     read_function_tool_receipts,
@@ -22,10 +19,11 @@ from branespace.app.services.agents.runs.function_tools.inspection.receipts impo
 from branespace.app.services.governance.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE, MoveState, RunState
+from tests.integration.agents.function_tool_approval.inspection.test_run_inspection import (
+    copied_run_database,
+)
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.support.extensions.mcp_gateway import reply
@@ -116,14 +114,8 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
             "orphan_settlement",
         ):
             with self.subTest(kind=kind), TemporaryDirectory() as directory:
-                home = Path(directory)
-                path = database_path(home)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                target = sqlite3.connect(path)
-                target.row_factory = sqlite3.Row
-                try:
-                    h.connection.backup(target)
-                    events = SQLiteEventStore(target)
+                with copied_run_database(h, directory) as (target, events, query):
+                    self.assertEqual(read_function_tool_receipts(**query).known_attempt_count, 1)
                     if kind == "job_projection":
                         changed = dict(h.job.payload) | {
                             "authority_scope_digest": "sha256:" + "f" * 64
@@ -178,19 +170,10 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
                                     else {}
                                 ),
                             )
-                    target.commit()
-                finally:
-                    target.close()
                 with self.assertRaisesRegex(
                     FunctionToolReceiptsUnavailable, "^function_tool_receipts_unavailable$"
                 ):
-                    read_function_tool_receipts(
-                        home=home,
-                        job_id=h.job.id,
-                        storage_provider=replace(
-                            select_core_storage(h.home).conversation_storage(), path=path
-                        ),
-                    )
+                    read_function_tool_receipts(**query)
         self.assertEqual(self.read().known_attempt_count, 1)
 
     def test_known_no_effect_failure_is_a_durable_unsuccessful_receipt(self):
