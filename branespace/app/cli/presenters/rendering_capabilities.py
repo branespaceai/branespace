@@ -12,6 +12,54 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
 )
 from branespace.app.services.governance.capabilities.routes import CapabilityRouteInspectionResult
 
+type _Inspection = (
+    CapabilityAdmissionInspectionResult
+    | CapabilityBindingInspectionResult
+    | CapabilityInvocationPreflightInspectionResult
+    | CapabilityRouteInspectionResult
+)
+
+
+def _runtime_failure(result: _Inspection) -> str | None:
+    if result.database_error is not None:
+        return f"database unavailable ({result.database_error})"
+    if result.source_error_count > 0 or result.source_conflict_count > 0:
+        return (
+            "source discovery unavailable "
+            f"(source_error_count={result.source_error_count}, "
+            f"source_conflict_count={result.source_conflict_count})"
+        )
+    if result.runtime_lifecycle_error is not None:
+        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
+    if result.runtime_activation_error is not None:
+        return f"runtime activation unavailable ({result.runtime_activation_error})"
+    if (
+        result.runtime_failed_import_count
+        + result.runtime_failed_entrypoint_count
+        + result.runtime_failed_provider_validation_count
+    ) > 0:
+        return (
+            "runtime loading unavailable "
+            f"(failed_import_count={result.runtime_failed_import_count}, "
+            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
+            "failed_provider_validation_count="
+            f"{result.runtime_failed_provider_validation_count})"
+        )
+    return None
+
+
+def _print_runtime_diagnostics(result: _Inspection) -> None:
+    print(f"source_error_count: {result.source_error_count}")
+    print(f"source_conflict_count: {result.source_conflict_count}")
+    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
+    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
+
 
 def print_capability_admission_inspection_result(
     result: CapabilityAdmissionInspectionResult,
@@ -50,16 +98,7 @@ def print_capability_admission_inspection_result(
             print(f"    risk_class: {provider.risk_class}")
     else:
         print("providers: none")
-    print(f"source_error_count: {result.source_error_count}")
-    print(f"source_conflict_count: {result.source_conflict_count}")
-    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
-    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
-    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
-    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
-    print(
-        "runtime_failed_provider_validation_count: "
-        f"{result.runtime_failed_provider_validation_count}"
-    )
+    _print_runtime_diagnostics(result)
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
 
 
@@ -102,16 +141,7 @@ def print_capability_binding_inspection_result(
                 print("    providers: none")
     else:
         print("bindings: none")
-    print(f"source_error_count: {result.source_error_count}")
-    print(f"source_conflict_count: {result.source_conflict_count}")
-    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
-    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
-    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
-    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
-    print(
-        "runtime_failed_provider_validation_count: "
-        f"{result.runtime_failed_provider_validation_count}"
-    )
+    _print_runtime_diagnostics(result)
 
 
 def print_capability_invocation_preflight_result(
@@ -160,16 +190,7 @@ def print_capability_invocation_preflight_result(
             print(f"    handler_registered: {yes_no(provider.handler_registered)}")
     else:
         print("providers: none")
-    print(f"source_error_count: {result.source_error_count}")
-    print(f"source_conflict_count: {result.source_conflict_count}")
-    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
-    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
-    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
-    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
-    print(
-        "runtime_failed_provider_validation_count: "
-        f"{result.runtime_failed_provider_validation_count}"
-    )
+    _print_runtime_diagnostics(result)
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
 
 
@@ -178,30 +199,8 @@ def capability_invocation_preflight_reason(
 ) -> str:
     if result.preflight_state == "command_denied":
         return result.preflight_reason
-    if result.database_error is not None:
-        return f"database unavailable ({result.database_error})"
-    if result.source_error_count > 0 or result.source_conflict_count > 0:
-        return (
-            "source discovery unavailable "
-            f"(source_error_count={result.source_error_count}, "
-            f"source_conflict_count={result.source_conflict_count})"
-        )
-    if result.runtime_lifecycle_error is not None:
-        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
-    if result.runtime_activation_error is not None:
-        return f"runtime activation unavailable ({result.runtime_activation_error})"
-    if (
-        result.runtime_failed_import_count
-        + result.runtime_failed_entrypoint_count
-        + result.runtime_failed_provider_validation_count
-    ) > 0:
-        return (
-            "runtime loading unavailable "
-            f"(failed_import_count={result.runtime_failed_import_count}, "
-            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
-            "failed_provider_validation_count="
-            f"{result.runtime_failed_provider_validation_count})"
-        )
+    if failure := _runtime_failure(result):
+        return failure
     if result.grant_read_error is not None:
         return f"permission grants unavailable ({result.grant_read_error})"
     return result.preflight_reason
@@ -210,30 +209,8 @@ def capability_invocation_preflight_reason(
 def capability_admission_unavailable_reason(
     result: CapabilityAdmissionInspectionResult,
 ) -> str:
-    if result.database_error is not None:
-        return f"database unavailable ({result.database_error})"
-    if result.source_error_count > 0 or result.source_conflict_count > 0:
-        return (
-            "source discovery unavailable "
-            f"(source_error_count={result.source_error_count}, "
-            f"source_conflict_count={result.source_conflict_count})"
-        )
-    if result.runtime_lifecycle_error is not None:
-        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
-    if result.runtime_activation_error is not None:
-        return f"runtime activation unavailable ({result.runtime_activation_error})"
-    if (
-        result.runtime_failed_import_count
-        + result.runtime_failed_entrypoint_count
-        + result.runtime_failed_provider_validation_count
-    ) > 0:
-        return (
-            "runtime loading unavailable "
-            f"(failed_import_count={result.runtime_failed_import_count}, "
-            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
-            "failed_provider_validation_count="
-            f"{result.runtime_failed_provider_validation_count})"
-        )
+    if failure := _runtime_failure(result):
+        return failure
     if result.grant_read_error is not None:
         return f"permission grants unavailable ({result.grant_read_error})"
     return "admission unavailable"
@@ -242,31 +219,7 @@ def capability_admission_unavailable_reason(
 def capability_binding_unavailable_reason(
     result: CapabilityBindingInspectionResult,
 ) -> str:
-    if result.database_error is not None:
-        return f"database unavailable ({result.database_error})"
-    if result.source_error_count > 0 or result.source_conflict_count > 0:
-        return (
-            "source discovery unavailable "
-            f"(source_error_count={result.source_error_count}, "
-            f"source_conflict_count={result.source_conflict_count})"
-        )
-    if result.runtime_lifecycle_error is not None:
-        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
-    if result.runtime_activation_error is not None:
-        return f"runtime activation unavailable ({result.runtime_activation_error})"
-    if (
-        result.runtime_failed_import_count
-        + result.runtime_failed_entrypoint_count
-        + result.runtime_failed_provider_validation_count
-    ) > 0:
-        return (
-            "runtime loading unavailable "
-            f"(failed_import_count={result.runtime_failed_import_count}, "
-            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
-            "failed_provider_validation_count="
-            f"{result.runtime_failed_provider_validation_count})"
-        )
-    return "binding unavailable"
+    return _runtime_failure(result) or "binding unavailable"
 
 
 def print_capability_route_inspection_result(
@@ -297,43 +250,10 @@ def print_capability_route_inspection_result(
             print(f"    risk_class: {provider.risk_class}")
     else:
         print("providers: none")
-    print(f"source_error_count: {result.source_error_count}")
-    print(f"source_conflict_count: {result.source_conflict_count}")
-    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
-    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
-    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
-    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
-    print(
-        "runtime_failed_provider_validation_count: "
-        f"{result.runtime_failed_provider_validation_count}"
-    )
+    _print_runtime_diagnostics(result)
 
 
 def capability_route_unavailable_reason(
     result: CapabilityRouteInspectionResult,
 ) -> str:
-    if result.database_error is not None:
-        return f"database unavailable ({result.database_error})"
-    if result.source_error_count > 0 or result.source_conflict_count > 0:
-        return (
-            "source discovery unavailable "
-            f"(source_error_count={result.source_error_count}, "
-            f"source_conflict_count={result.source_conflict_count})"
-        )
-    if result.runtime_lifecycle_error is not None:
-        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
-    if result.runtime_activation_error is not None:
-        return f"runtime activation unavailable ({result.runtime_activation_error})"
-    if (
-        result.runtime_failed_import_count
-        + result.runtime_failed_entrypoint_count
-        + result.runtime_failed_provider_validation_count
-    ) > 0:
-        return (
-            "runtime loading unavailable "
-            f"(failed_import_count={result.runtime_failed_import_count}, "
-            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
-            "failed_provider_validation_count="
-            f"{result.runtime_failed_provider_validation_count})"
-        )
-    return "route unavailable"
+    return _runtime_failure(result) or "route unavailable"
