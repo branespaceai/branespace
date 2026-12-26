@@ -1,4 +1,4 @@
-"""Validation of canonical catalog events against their stored projections."""
+"""Catalog journal reads and transitions inside each native storage scope."""
 
 from __future__ import annotations
 
@@ -20,7 +20,11 @@ from branespace.kernel.domain.tools.remote.operations import (
     catalog_reservation_fact,
     replay_catalog_event,
 )
-from branespace.kernel.ports.tools.catalog_operations import CatalogCompareAndSetLost
+from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
+from branespace.kernel.ports.tools.catalog_operations import (
+    CatalogCompareAndSetLost,
+    CatalogPersistenceUnavailable,
+)
 
 
 def has_catalog_projection(store, current, first, participants, brane, relation, kind):
@@ -40,13 +44,13 @@ def has_catalog_projection(store, current, first, participants, brane, relation,
     return True
 
 
-def readiness_mismatch(original, value, readiness, selected_definitions, matches):
+def readiness_mismatch(original, value, readiness, selected_definitions):
     return (
         readiness.record.payload["authority_scope"] != value["authority_scope"]
         or readiness.record.payload["connection_id"] != value["connection_id"]
         or readiness.record.payload["connection_revision"] != value["connection_revision"]
         or readiness.record.grant != original.record.grant
-        or not matches(
+        or not catalog_selection_matches(
             readiness,
             selected_definitions,
             original_catalog_digest=original.terminal_fact["catalog_digest"],
@@ -378,3 +382,53 @@ def historical_observation_at(self, revision: int) -> CatalogOperation:
         if current is None or current.state != "observed" or current.terminal_fact != event.payload:
             raise ValueError
         return current
+
+
+def saved_observation_with_readiness_and_authorization(
+    self,
+    revision: int,
+    *,
+    readiness_revision=None,
+    selected_definitions=None,
+    _lineage_only=False,
+):
+    """Retain selected lineage and join one equivalent admitted readiness fact.
+
+    A caller without a pinned readiness revision may use the latest observation.
+    Rechecking the original first preserves permanent mismatch quarantine even
+    when a later catalog changes back. Neither path recovers catalog contents.
+    """
+    with self._read_snapshot():
+        pair = NotImplemented
+        if (
+            _lineage_only
+            and type(readiness_revision) is int
+            and type(revision) is int
+            and revision < readiness_revision
+        ):
+            pair = self._read_catalog_history(revision, readiness_revision=readiness_revision)
+        original = self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
+        original_revision, authorization = self._require_loaded_observation_current(
+            original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
+        )
+        if original_revision != revision:
+            raise ValueError
+        value = original.record.payload
+        if readiness_revision is None:
+            readiness_revision = self._latest_readiness_revision(revision, value)
+        if type(readiness_revision) is not int or readiness_revision < revision:
+            raise ValueError
+        readiness = (
+            pair[1]
+            if pair is not NotImplemented
+            else original
+            if readiness_revision == revision
+            else self.historical_observation_at(readiness_revision)
+        )
+        # Original currentness already validates this recipient and every
+        # later mismatch in this read snapshot. An exact equivalent witness
+        # still needs its own full journal/projections, but no second replay
+        # of the same OAuth authorization history or recipient evidence.
+        if readiness_mismatch(original, value, readiness, selected_definitions):
+            raise CatalogPersistenceUnavailable("catalog_observation_changed")
+        return original, readiness_revision, readiness, authorization

@@ -33,7 +33,6 @@ from branespace.data_layer.common.authorization_journal.catalog.operations impor
     has_catalog_projection,
     observation_conflict,
     read_server_batch,
-    readiness_mismatch,
     replay_lineage,
     validate_server_batch,
 )
@@ -79,7 +78,6 @@ from branespace.kernel.domain.tools.remote.operations import (
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
-from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogObservationChanged,
     CatalogPersistenceUnavailable,
@@ -299,114 +297,72 @@ class MySQLCatalogOperationStore:
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="mysql", implementations=_SAVED_READERS)
 
-    def saved_observation_with_readiness_and_authorization(
-        self,
-        revision: int,
-        *,
-        readiness_revision=None,
-        selected_definitions=None,
-        _lineage_only=False,
-    ):
-        """Retain selected lineage and join one equivalent admitted readiness fact.
+    saved_observation_with_readiness_and_authorization = (
+        operations.saved_observation_with_readiness_and_authorization
+    )
 
-        A caller without a pinned readiness revision may use the latest observation.
-        Rechecking the original first preserves permanent mismatch quarantine even
-        when a later catalog changes back. Neither path recovers catalog contents.
-        """
-        with self._read_snapshot():
-            pair = NotImplemented
-            if (
-                _lineage_only
-                and type(readiness_revision) is int
-                and type(revision) is int
-                and revision < readiness_revision
-            ):
-                pair = self._read_catalog_history(revision, readiness_revision=readiness_revision)
-            original = (
-                self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
-            )
-            original_revision, authorization = self._require_loaded_observation_current(
-                original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
-            )
-            if original_revision != revision:
-                raise ValueError
-            value = original.record.payload
-            if readiness_revision is None:
-                row = native_row(
-                    self._connection,
-                    (
-                        "SELECT later.sequence FROM events later JOIN events reserved ON "
-                        "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND "
-                        "((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved"
-                        ".payload_json, '$.operation_id')) COLLATE "
-                        "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(reserve"
-                        "d.payload_json, '$.operation_id')) COLLATE utf8mb4_0900_bin) "
-                        "END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload"
-                        "_json, '$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                        "(JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
-                        "'$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) = ((CASE "
-                        "WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_j"
-                        "son, '$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                        "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                        "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                        "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                        "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
-                        "COLLATE utf8mb4_0900_bin) END END)) WHERE later.event_type = "
-                        "'kernel.agent_tool.catalog.observed' AND later.sequence >= %(1)s "
-                        "AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                        "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
-                        "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                        "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 "
-                        "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                        "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
-                        "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                        "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
-                        "%(2)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                        "(JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                        "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
-                        "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                        "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 "
-                        "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, "
-                        "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
-                        "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
-                        "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
-                        "%(3)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                        "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, "
-                        "'$.record.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' "
-                        "THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
-                        "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END)<=4000 "
-                        "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload_json, "
-                        "'$.record.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' "
-                        "THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
-                        "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END END)) = "
-                        "%(4)s ORDER BY later.sequence DESC LIMIT 1"
-                    ),
-                    (
-                        revision,
-                        value["authority_scope"]["remote_source_binding_digest"],
-                        value["authority_scope"]["remote_client_binding_digest"],
-                        value["connection_id"],
-                    ),
-                )
-                if row is None:
-                    raise ValueError
-                readiness_revision = row["sequence"]
-            if type(readiness_revision) is not int or readiness_revision < revision:
-                raise ValueError
-            readiness = (
-                pair[1]
-                if pair is not NotImplemented
-                else original
-                if readiness_revision == revision
-                else self.historical_observation_at(readiness_revision)
-            )
-            if readiness_mismatch(
-                original, value, readiness, selected_definitions, catalog_selection_matches
-            ):
-                raise CatalogPersistenceUnavailable("catalog_observation_changed")
-            return (original, readiness_revision, readiness, authorization)
+    def _latest_readiness_revision(self, revision, value):
+        row = native_row(
+            self._connection,
+            (
+                "SELECT later.sequence FROM events later JOIN events reserved ON "
+                "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND "
+                "((CASE WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved"
+                ".payload_json, '$.operation_id')) COLLATE "
+                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(reserve"
+                "d.payload_json, '$.operation_id')) COLLATE utf8mb4_0900_bin) "
+                "END)<=4000 THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload"
+                "_json, '$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
+                "(JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+                "'$.operation_id')) COLLATE utf8mb4_0900_bin) END END)) = ((CASE "
+                "WHEN CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_j"
+                "son, '$.operation_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
+                "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
+                "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+                "(JSON_TYPE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
+                "COLLATE utf8mb4_0900_bin)='STRING' THEN "
+                "(JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, '$.operation_id')) "
+                "COLLATE utf8mb4_0900_bin) END END)) WHERE later.event_type = "
+                "'kernel.agent_tool.catalog.observed' AND later.sequence >= %(1)s "
+                "AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+                "(JSON_TYPE(JSON_EXTRACT(later.payload_json, "
+                "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
+                "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+                "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 "
+                "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, "
+                "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
+                "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+                "'$.source_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
+                "%(2)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+                "(JSON_TYPE(JSON_EXTRACT(later.payload_json, "
+                "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
+                "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+                "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END)<=4000 "
+                "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(later.payload_json, "
+                "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin)='STRING' "
+                "THEN (JSON_UNQUOTE(JSON_EXTRACT(later.payload_json, "
+                "'$.client_binding_digest')) COLLATE utf8mb4_0900_bin) END END)) = "
+                "%(3)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+                "(JSON_TYPE(JSON_EXTRACT(reserved.payload_json, "
+                "'$.record.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' "
+                "THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+                "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END)<=4000 "
+                "THEN CASE WHEN (JSON_TYPE(JSON_EXTRACT(reserved.payload_json, "
+                "'$.record.connection_id')) COLLATE utf8mb4_0900_bin)='STRING' "
+                "THEN (JSON_UNQUOTE(JSON_EXTRACT(reserved.payload_json, "
+                "'$.record.connection_id')) COLLATE utf8mb4_0900_bin) END END)) = "
+                "%(4)s ORDER BY later.sequence DESC LIMIT 1"
+            ),
+            (
+                revision,
+                value["authority_scope"]["remote_source_binding_digest"],
+                value["authority_scope"]["remote_client_binding_digest"],
+                value["connection_id"],
+            ),
+        )
+        if row is None:
+            raise ValueError
+        return row["sequence"]
 
     require_observation_current = operations.require_observation_current
     _require_observation_current = operations._require_observation_current

@@ -29,7 +29,6 @@ from branespace.data_layer.common.authorization_journal.catalog import operation
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
     has_catalog_projection,
     observation_conflict,
-    readiness_mismatch,
     replay_lineage,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -76,7 +75,6 @@ from branespace.kernel.domain.tools.remote.operations import (
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
-from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogCompareAndSetLost as CatalogCompareAndSetLost,
 )
@@ -345,43 +343,15 @@ class SQLiteCatalogOperationStore:
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="sqlite", implementations=_SAVED_READERS)
 
-    def saved_observation_with_readiness_and_authorization(
-        self,
-        revision: int,
-        *,
-        readiness_revision=None,
-        selected_definitions=None,
-        _lineage_only=False,
-    ):
-        """Retain selected lineage and join one equivalent admitted readiness fact.
+    saved_observation_with_readiness_and_authorization = (
+        operations.saved_observation_with_readiness_and_authorization
+    )
 
-        A caller without a pinned readiness revision may use the latest observation.
-        Rechecking the original first preserves permanent mismatch quarantine even
-        when a later catalog changes back. Neither path recovers catalog contents.
-        """
-        with self._read_snapshot():
-            pair = NotImplemented
-            if (
-                _lineage_only
-                and type(readiness_revision) is int
-                and type(revision) is int
-                and revision < readiness_revision
-            ):
-                pair = self._read_catalog_history(revision, readiness_revision=readiness_revision)
-            original = (
-                self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
-            )
-            original_revision, authorization = self._require_loaded_observation_current(
-                original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
-            )
-            if original_revision != revision:
-                raise ValueError
-            value = original.record.payload
-            if readiness_revision is None:
-                # Match the existing partial index predicate for operation-id seeks;
-                # the narrower equality alone makes SQLite rescan every reservation.
-                row = self._connection.execute(
-                    """SELECT later.sequence FROM events AS later JOIN events AS reserved
+    def _latest_readiness_revision(self, revision, value):
+        # Match the existing partial index predicate for operation-id seeks;
+        # the narrower equality alone makes SQLite rescan every reservation.
+        row = self._connection.execute(
+            """SELECT later.sequence FROM events AS later JOIN events AS reserved
                        ON reserved.event_type IN (
                            'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
                            'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
@@ -394,34 +364,16 @@ class SQLiteCatalogOperationStore:
                        AND json_extract(later.payload_json, '$.client_binding_digest') = ?
                        AND json_extract(reserved.payload_json, '$.record.connection_id') = ?
                        ORDER BY later.sequence DESC LIMIT 1""",
-                    (
-                        revision,
-                        value["authority_scope"]["remote_source_binding_digest"],
-                        value["authority_scope"]["remote_client_binding_digest"],
-                        value["connection_id"],
-                    ),
-                ).fetchone()
-                if row is None:
-                    raise ValueError
-                readiness_revision = row["sequence"]
-            if type(readiness_revision) is not int or readiness_revision < revision:
-                raise ValueError
-            readiness = (
-                pair[1]
-                if pair is not NotImplemented
-                else original
-                if readiness_revision == revision
-                else self.historical_observation_at(readiness_revision)
-            )
-            # Original currentness already validates this recipient and every
-            # later mismatch in this read snapshot. An exact equivalent witness
-            # still needs its own full journal/projections, but no second replay
-            # of the same OAuth authorization history or recipient evidence.
-            if readiness_mismatch(
-                original, value, readiness, selected_definitions, catalog_selection_matches
-            ):
-                raise CatalogPersistenceUnavailable("catalog_observation_changed")
-            return original, readiness_revision, readiness, authorization
+            (
+                revision,
+                value["authority_scope"]["remote_source_binding_digest"],
+                value["authority_scope"]["remote_client_binding_digest"],
+                value["connection_id"],
+            ),
+        ).fetchone()
+        if row is None:
+            raise ValueError
+        return row["sequence"]
 
     require_observation_current = operations.require_observation_current
     _require_observation_current = operations._require_observation_current

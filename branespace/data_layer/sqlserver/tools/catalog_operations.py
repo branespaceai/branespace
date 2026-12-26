@@ -34,7 +34,6 @@ from branespace.data_layer.common.authorization_journal.catalog.operations impor
     has_catalog_projection,
     observation_conflict,
     read_server_batch,
-    readiness_mismatch,
     replay_lineage,
     validate_server_batch,
 )
@@ -289,94 +288,52 @@ class SQLServerCatalogOperationStore:
             self, original, dialect="sqlserver", implementations=_SAVED_READERS
         )
 
-    def saved_observation_with_readiness_and_authorization(
-        self,
-        revision: int,
-        *,
-        readiness_revision=None,
-        selected_definitions=None,
-        _lineage_only=False,
-    ):
-        """Retain selected lineage and join one equivalent admitted readiness fact.
+    saved_observation_with_readiness_and_authorization = (
+        operations.saved_observation_with_readiness_and_authorization
+    )
 
-        A caller without a pinned readiness revision may use the latest observation.
-        Rechecking the original first preserves permanent mismatch quarantine even
-        when a later catalog changes back. Neither path recovers catalog contents.
-        """
-        with self._read_snapshot():
-            pair = NotImplemented
-            if (
-                _lineage_only
-                and type(readiness_revision) is int
-                and type(revision) is int
-                and revision < readiness_revision
-            ):
-                pair = self._read_catalog_history(revision, readiness_revision=readiness_revision)
-            original = (
-                self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
-            )
-            original_revision, authorization = self._require_loaded_observation_current(
-                original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
-            )
-            if original_revision != revision:
-                raise ValueError
-            value = original.record.payload
-            if readiness_revision is None:
-                row = native_row(
-                    self._connection,
-                    (
-                        "SELECT later.sequence FROM events later JOIN events reserved ON "
-                        "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND (CASE "
-                        "WHEN (LEN((([__core__].core_json_scalar(reserved.payload_json,N'$',N'o"
-                        "peration_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=40"
-                        "00 THEN ([__core__].core_json_scalar(reserved.payload_json,N'$',N'oper"
-                        "ation_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = (CASE "
-                        "WHEN (LEN((([__core__].core_json_scalar(later.payload_json,N'$',N'oper"
-                        "ation_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 "
-                        "THEN ([__core__].core_json_scalar(later.payload_json,N'$',N'operation_"
-                        "id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) WHERE "
-                        "later.event_type = 'kernel.agent_tool.catalog.observed' AND "
-                        "later.sequence >= %(1)s AND (CASE WHEN "
-                        "(LEN((([__core__].core_json_scalar(later.payload_json,N'$',N'source_bi"
-                        "nding_digest',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4"
-                        "000 THEN ([__core__].core_json_scalar(later.payload_json,N'$',N'source"
-                        "_binding_digest',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = "
-                        "%(2)s AND (CASE WHEN (LEN((([__core__].core_json_scalar(later.payload_"
-                        "json,N'$',N'client_binding_digest',N'1') COLLATE "
-                        "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                        "([__core__].core_json_scalar(later.payload_json,N'$',N'client_binding_"
-                        "digest',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = %(3)s AND "
-                        "(CASE WHEN (LEN((([__core__].core_json_scalar(reserved.payload_json,N'"
-                        "$.record',N'connection_id',N'1') COLLATE "
-                        "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
-                        "([__core__].core_json_scalar(reserved.payload_json,N'$.record',N'conne"
-                        "ction_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = %(4)s "
-                        "ORDER BY later.sequence DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
-                    ),
-                    (
-                        revision,
-                        value["authority_scope"]["remote_source_binding_digest"],
-                        value["authority_scope"]["remote_client_binding_digest"],
-                        value["connection_id"],
-                    ),
-                )
-                if row is None:
-                    raise ValueError
-                readiness_revision = row["sequence"]
-            if type(readiness_revision) is not int or readiness_revision < revision:
-                raise ValueError
-            readiness = (
-                pair[1]
-                if pair is not NotImplemented
-                else original
-                if readiness_revision == revision
-                else self.historical_observation_at(readiness_revision)
-            )
-            if readiness_mismatch(
-                original, value, readiness, selected_definitions, catalog_selection_matches
-            ):
-                raise CatalogPersistenceUnavailable("catalog_observation_changed")
-            return (original, readiness_revision, readiness, authorization)
+    def _latest_readiness_revision(self, revision, value):
+        row = native_row(
+            self._connection,
+            (
+                "SELECT later.sequence FROM events later JOIN events reserved ON "
+                "reserved.event_type = 'kernel.agent_tool.catalog.reserved' AND (CASE "
+                "WHEN (LEN((([__core__].core_json_scalar(reserved.payload_json,N'$',N'o"
+                "peration_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=40"
+                "00 THEN ([__core__].core_json_scalar(reserved.payload_json,N'$',N'oper"
+                "ation_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = (CASE "
+                "WHEN (LEN((([__core__].core_json_scalar(later.payload_json,N'$',N'oper"
+                "ation_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 "
+                "THEN ([__core__].core_json_scalar(later.payload_json,N'$',N'operation_"
+                "id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) WHERE "
+                "later.event_type = 'kernel.agent_tool.catalog.observed' AND "
+                "later.sequence >= %(1)s AND (CASE WHEN "
+                "(LEN((([__core__].core_json_scalar(later.payload_json,N'$',N'source_bi"
+                "nding_digest',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4"
+                "000 THEN ([__core__].core_json_scalar(later.payload_json,N'$',N'source"
+                "_binding_digest',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = "
+                "%(2)s AND (CASE WHEN (LEN((([__core__].core_json_scalar(later.payload_"
+                "json,N'$',N'client_binding_digest',N'1') COLLATE "
+                "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+                "([__core__].core_json_scalar(later.payload_json,N'$',N'client_binding_"
+                "digest',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = %(3)s AND "
+                "(CASE WHEN (LEN((([__core__].core_json_scalar(reserved.payload_json,N'"
+                "$.record',N'connection_id',N'1') COLLATE "
+                "Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+                "([__core__].core_json_scalar(reserved.payload_json,N'$.record',N'conne"
+                "ction_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = %(4)s "
+                "ORDER BY later.sequence DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
+            ),
+            (
+                revision,
+                value["authority_scope"]["remote_source_binding_digest"],
+                value["authority_scope"]["remote_client_binding_digest"],
+                value["connection_id"],
+            ),
+        )
+        if row is None:
+            raise ValueError
+        return row["sequence"]
 
     require_observation_current = operations.require_observation_current
     _require_observation_current = operations._require_observation_current
