@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from branespace.data_layer.common.agent_custody.turns.deletions import (
     checked_intake_actors,
+    cleanup_authorities,
     deletion_turn_inventory,
     pending_content_actors,
     require_archived_session,
+    require_cleanup_limit,
 )
 from branespace.data_layer.common.tool_results.content import deletion_result_inventory
 from branespace.data_layer.oracle.agents.conversations.intake import OracleDirectIntakeGuard
@@ -40,7 +42,6 @@ from branespace.kernel.domain.agents.sessions.deletion import (
     ConversationDeletionNotFound as AgentSessionDeletionProjectionNotFound,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
-from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId
 
 
@@ -234,8 +235,7 @@ class OracleAgentSessionDeletionStore:
 
     def pending_cleanup_authorities(self, *, scope, limit=100):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+        require_cleanup_limit(limit)
         rows = native_rows(
             self._connection,
             "SELECT d.conversation_id, d.principal_id, d.private_space_id FROM "
@@ -244,13 +244,7 @@ class OracleAgentSessionDeletionStore:
             " = d.conversation_id) ORDER BY d.conversation_id FETCH FIRST :2 ROWS ONLY",
             (cleanup_cutoff(self._connection, self._transactions), limit),
         )
-        return tuple(
-            self.get_owned(
-                row["conversation_id"],
-                PrincipalScope(row["principal_id"], row["private_space_id"]),
-            )
-            for row in rows
-        )
+        return cleanup_authorities(self, rows)
 
     def pending_cleanup_count(self, *, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
@@ -264,8 +258,7 @@ class OracleAgentSessionDeletionStore:
         )
 
     def list_pending_content_deletions(self, *, session_id=None, principal_scope, limit=100):
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+        require_cleanup_limit(limit)
         with authority_snapshot(self._connection, self._transactions):
             records = native_rows(
                 self._connection,

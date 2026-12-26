@@ -3,6 +3,7 @@
 from branespace.kernel.domain.agents.sessions.deletion import (
     ConversationDeletionError as AgentSessionDeletionProjectionError,
 )
+from branespace.kernel.domain.governance.identity import PrincipalScope
 
 
 def require_archived_session(session, archive):
@@ -68,3 +69,18 @@ def pending_content_actors(inputs, conversation_id, rows, *, scope):
         if capture is not None:
             actors[row["input_id"]] = capture.authority_scope.principal_scope.principal_id
     return actors
+
+
+def require_cleanup_limit(limit):
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+
+
+def cleanup_authorities(store, rows):
+    # Canonical ownership/deletion proof precedes candidate object identities.
+    return tuple(
+        store.get_owned(
+            row["conversation_id"], PrincipalScope(row["principal_id"], row["private_space_id"])
+        )
+        for row in rows
+    )
