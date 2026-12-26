@@ -7,13 +7,11 @@ from typing import Any
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.extensions.domain_records import (
     ActivatedDomainRecordType,
-    DomainRecordCatalogUnavailable,
     list_activated_domain_record_types,
 )
 from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.extensions.domain_records.queries import DomainRecordQueryUnavailable
 from branespace.app.services.extensions.domain_records.semantic_authorities import (
     EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK,
 )
@@ -59,6 +57,7 @@ from branespace.app.services.relevance.record_neighborhoods.query_inputs import 
     _public_record,
     _RecordItem,
     _RecordSnapshotReader,
+    read_record_inputs,
 )
 from branespace.app.services.relevance.spatial_neighborhoods import (
     DEFAULT_SPATIAL_PROVIDER_DEADLINE_SECONDS,
@@ -504,29 +503,14 @@ class SpatialSemanticRecordNeighborhoodService:
 
     def _read_record_inputs(
         self,
-    ) -> tuple[
-        DomainRecordSemanticSnapshot,
-        tuple[ActivatedDomainRecordType, ...],
-    ]:
-        try:
-            return (
-                self._record_snapshot_reader(
-                    app_home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                    limit=MAX_SPATIAL_RECORD_CANDIDATE_ITEMS + 1,
-                ),
-                self._activated_record_catalog_reader(
-                    app_home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                ),
-            )
-        except (
-            DomainRecordQueryUnavailable,
-            DomainRecordCatalogUnavailable,
-        ) as exc:
-            raise SpatialSemanticRecordNeighborhoodUnavailable(
-                "semantic domain-record facts could not be read."
-            ) from exc
+    ) -> tuple[DomainRecordSemanticSnapshot, tuple[ActivatedDomainRecordType, ...]]:
+        return read_record_inputs(
+            app_home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            snapshot_reader=self._record_snapshot_reader,
+            catalog_reader=self._activated_record_catalog_reader,
+            limit=MAX_SPATIAL_RECORD_CANDIDATE_ITEMS + 1,
+        )
 
     def _materialize_focus(
         self,
