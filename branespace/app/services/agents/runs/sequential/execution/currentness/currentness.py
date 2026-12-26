@@ -559,18 +559,7 @@ class SequentialAgentExecutionCurrentnessCustody:
                     cancellation_active_operation_id=(cancellation_active_computer_operation_id),
                 ),
             ]
-            if any(type(result) is not SequentialExecutionCurrentnessResult for result in results):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-            if any(
-                result.state is SequentialExecutionCurrentnessState.DENIED for result in results
-            ):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            if any(
-                result.state is SequentialExecutionCurrentnessState.UNAVAILABLE
-                for result in results
-            ):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-            return SEQUENTIAL_EXECUTION_CURRENT
+            return _composition_result(results)
 
         try:
             result = self._runtime_scope._run_while_active(inspect)
@@ -752,6 +741,18 @@ def _prepared_native_tool_matches_binding(
         == prepared.binding.payload["authority_scope_schema_id"]
         and prepared.authority_scope.digest == prepared.binding.payload["authority_scope_digest"]
     )
+
+
+def _composition_result(
+    results: list[SequentialExecutionCurrentnessResult],
+) -> SequentialExecutionCurrentnessResult:
+    if any(type(result) is not SequentialExecutionCurrentnessResult for result in results):
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+    if any(result.state is SequentialExecutionCurrentnessState.DENIED for result in results):
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+    if any(result.state is SequentialExecutionCurrentnessState.UNAVAILABLE for result in results):
+        return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+    return SEQUENTIAL_EXECUTION_CURRENT
 
 
 def _inspect_memory_currentness(

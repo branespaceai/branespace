@@ -44,17 +44,16 @@ from .computer import (
     SequentialFixtureComputerCurrentnessProof,
 )
 from .contracts import (
-    SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionCurrentnessResult,
-    SequentialExecutionCurrentnessState,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
 from .currentness import (
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE_REASON,
     SequentialAgentExecutionCurrentnessUnavailable,
     _canonical_source_roots,
+    _composition_result,
     _exact_external_result,
     _inspect_memory_currentness,
     _runtime_scope_belongs_to_mounted_runtime,
@@ -261,18 +260,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                     storage_phase=storage_phase,
                 ),
             ]
-            if any(type(result) is not SequentialExecutionCurrentnessResult for result in results):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-            if any(
-                result.state is SequentialExecutionCurrentnessState.DENIED for result in results
-            ):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            if any(
-                result.state is SequentialExecutionCurrentnessState.UNAVAILABLE
-                for result in results
-            ):
-                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-            return SEQUENTIAL_EXECUTION_CURRENT
+            return _composition_result(results)
 
         try:
             result = self._runtime_scope._run_while_active(inspect)
