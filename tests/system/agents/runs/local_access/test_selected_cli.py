@@ -279,7 +279,7 @@ class SelectedCliContract:
         code, invocation = self.invoke()
         self.assertEqual(code, 0)
         other = type(self)(methodName="runTest")
-        self.addCleanup(other.doCleanups)
+        other.addCleanup = self.addCleanup
         other.setUp()
         providers = (self.provider, other.provider)
 
