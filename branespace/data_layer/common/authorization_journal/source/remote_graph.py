@@ -158,6 +158,24 @@ def source_graph_eligible(store, implementations):
     )
 
 
+def require_source_connection(store, source, connection):
+    if (connection.connection_type_id, connection.connection_type_digest) != (
+        source.content.payload["connection_type_id"],
+        source.content.payload["connection_type_declaration_digest"],
+    ) or store._connection_creation(source.connection_id).id != source.connection_created_event_id:
+        raise RemoteSourcePersistenceError("remote_source_connection_mismatch")
+
+
+def require_single_source_relation(store, source, relation):
+    related = tuple(
+        item
+        for item in store._relations.list_relations_for_brane(source.source_brane_id)
+        if item.relation_type == REMOTE_SOURCE_CONNECTION_RELATION
+    )
+    if related != (relation,):
+        raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+
+
 def require_source_brane(brane, first):
     if brane is None or (brane.brane_type, brane.source_event_id) != (
         CUSTOM_REMOTE_SOURCE_SCHEMA_ID,

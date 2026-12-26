@@ -25,7 +25,9 @@ from branespace.data_layer.common.authorization_journal.source.remote_graph impo
     _rebuild_source,
     read_source_graph,
     replay_source_row,
+    require_single_source_relation,
     require_source_brane,
+    require_source_connection,
     require_source_history_parent,
     require_source_page,
     require_source_relation,
@@ -250,13 +252,7 @@ class PostgreSQLRemoteSourceStore:
         connection, _ = PostgreSQLConnectionStore(
             self._connection, self._transactions
         ).get_active_with_event_revision(source.connection_id)
-        if (connection.connection_type_id, connection.connection_type_digest) != (
-            source.content.payload["connection_type_id"],
-            source.content.payload["connection_type_declaration_digest"],
-        ) or self._connection_creation(
-            source.connection_id
-        ).id != source.connection_created_event_id:
-            raise RemoteSourcePersistenceError("remote_source_connection_mismatch")
+        require_source_connection(self, source, connection)
 
     def _require_brane(self, source, first, *, _facts=None):
         brane = (
@@ -271,13 +267,7 @@ class PostgreSQLRemoteSourceStore:
             else _facts["relation"]
         )
         if audit:
-            relations = tuple(
-                r
-                for r in self._relations.list_relations_for_brane(source.source_brane_id)
-                if r.relation_type == REMOTE_SOURCE_CONNECTION_RELATION
-            )
-            if relations != (relation,):
-                raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+            require_single_source_relation(self, source, relation)
         require_source_relation(source, event_id, relation)
 
     def _write_relation(self, source, event_id):
