@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import tempfile
-import unittest
 from contextlib import closing
 from pathlib import Path
-
-from fastapi.testclient import TestClient  # noqa: F401
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.governance.capabilities.composition import (
@@ -26,17 +22,22 @@ from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from tests.support.capabilities.admission import event_ids
+from tests.support.capabilities.invocation_traces import (
+    CALLER_PLUGIN_ID,
+    CAPABILITY_NAME,
+    PROVIDER_ID,
+    PROVIDER_PLUGIN_ID,
+)
 from tests.support.http.fakes import StaticStatusService
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
     sqlite_storage_provider,
 )
 
-CALLER_PLUGIN_ID = "ai.branespace.system.caller_probe"
-CAPABILITY_NAME = "system.provider_probe.observe"
-PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
-PROVIDER_ID = "ai.branespace.system.provider_probe.default"
+TRACES = "/api/v1/capability-invocations/traces"
 
 
 def append_trace_event(
@@ -105,11 +106,6 @@ def insert_malformed_trace_row(app_home: Path) -> tuple[int, str, str]:
     return row["sequence"], row["id"], row["created_at"]
 
 
-def event_ids(app_home: Path) -> tuple[str, ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
-
-
 def settle_non_trace_head_event(app_home: Path) -> None:
     with closing(connect_database(database_path(app_home))) as connection:
         SQLiteEventStore(connection).append(
@@ -120,32 +116,25 @@ def settle_non_trace_head_event(app_home: Path) -> None:
         )
 
 
-def trace_surface(*, app_home, storage_provider=None):
-    """Compose the actual read surface without normal startup admission."""
-    provider = sqlite_storage_provider(app_home) if storage_provider is None else storage_provider
-    return create_asgi_app(
-        services=HttpServices(
+class HttpCapabilityInvocationTraceSurfaceTests(LocalHttpTestCase):
+    def trace_client(self, app_home: Path, storage_provider):
+        """Compose the actual read surface without normal startup admission."""
+        services = HttpServices(
             status_service=StaticStatusService(KernelStatus(checks=())),
             capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
-                app_home=app_home, storage_provider=provider
+                app_home=app_home, storage_provider=storage_provider
             ),
         )
-    )
+        return self.client(create_asgi_app(services=services))
 
-
-class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
     def test_app_server_reader_projects_trace_query_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            event = append_trace_event(app_home)
+        app_home = initialized_home(self.new_root())
+        event = append_trace_event(app_home)
 
-            result = AppCapabilityInvocationTraceReader(
-                app_home=app_home,
-                storage_provider=pinned_sqlite_provider(app_home),
-            ).list_traces(
-                after_sequence=0,
-                limit=50,
-            )
+        result = AppCapabilityInvocationTraceReader(
+            app_home=app_home,
+            storage_provider=pinned_sqlite_provider(app_home),
+        ).list_traces(after_sequence=0, limit=50)
 
         self.assertEqual(result.app_home, str(app_home))
         self.assertEqual(result.database_error, None)
@@ -171,116 +160,86 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
         self.assertEqual(trace.response_data_persisted, False)
 
     def test_trace_endpoint_returns_typed_trace_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            event = append_trace_event(app_home)
+        app_home = initialized_home(self.new_root())
+        event = append_trace_event(app_home)
 
-            response = TestClient(
-                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
-            ).get("/api/v1/capability-invocations/traces")
+        response = self.trace_client(app_home, pinned_sqlite_provider(app_home)).get(TRACES)
 
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.json(),
-                {
-                    "app_home": str(app_home),
-                    "database_error": None,
-                    "after_sequence": 0,
-                    "limit": 50,
-                    "returned_count": 1,
-                    "invalid_trace_count": 0,
-                    "traces": [
-                        {
-                            "sequence": event.sequence,
-                            "event_id": event.id,
-                            "actor_id": CALLER_PLUGIN_ID,
-                            "source": CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-                            "created_at": event.created_at,
-                            "schema_version": 1,
-                            "invocation_id": "invocation-1",
-                            "command_name": "kernel.capability_invocations.invoke",
-                            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
-                            "caller_plugin_id": CALLER_PLUGIN_ID,
-                            "capability_name": CAPABILITY_NAME,
-                            "requested_provider_id": None,
-                            "selected_provider_id": PROVIDER_ID,
-                            "selected_provider_plugin_id": PROVIDER_PLUGIN_ID,
-                            "selected_capability_name": CAPABILITY_NAME,
-                            "selected_risk_class": "low",
-                            "invocation_state": "succeeded",
-                            "invocation_reason": "provider handler returned a JSON object.",
-                            "provider_error_type": None,
-                            "provider_error_reason": None,
-                            "response_error": None,
-                            "payload_persisted": False,
-                            "response_data_persisted": False,
-                        }
-                    ],
-                    "invalid_traces": [],
-                },
-            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "app_home": str(app_home),
+                "database_error": None,
+                "after_sequence": 0,
+                "limit": 50,
+                "returned_count": 1,
+                "invalid_trace_count": 0,
+                "traces": [
+                    {
+                        "sequence": event.sequence,
+                        "event_id": event.id,
+                        "actor_id": CALLER_PLUGIN_ID,
+                        "source": CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                        "created_at": event.created_at,
+                        "schema_version": 1,
+                        "invocation_id": "invocation-1",
+                        "command_name": "kernel.capability_invocations.invoke",
+                        "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+                        "caller_plugin_id": CALLER_PLUGIN_ID,
+                        "capability_name": CAPABILITY_NAME,
+                        "requested_provider_id": None,
+                        "selected_provider_id": PROVIDER_ID,
+                        "selected_provider_plugin_id": PROVIDER_PLUGIN_ID,
+                        "selected_capability_name": CAPABILITY_NAME,
+                        "selected_risk_class": "low",
+                        "invocation_state": "succeeded",
+                        "invocation_reason": "provider handler returned a JSON object.",
+                        "provider_error_type": None,
+                        "provider_error_reason": None,
+                        "response_error": None,
+                        "payload_persisted": False,
+                        "response_data_persisted": False,
+                    }
+                ],
+                "invalid_traces": [],
+            },
+        )
 
     def test_trace_endpoint_reports_missing_database_without_creating_it(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+        app_home = self.new_root() / ".branespace"
 
-            response = TestClient(trace_surface(app_home=app_home)).get(
-                "/api/v1/capability-invocations/traces"
-            )
+        response = self.trace_client(app_home, sqlite_storage_provider(app_home)).get(TRACES)
 
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.json()["database_error"], "selected Core event ledger could not be read."
-            )
-            self.assertEqual(response.json()["returned_count"], 0)
-            self.assertEqual(response.json()["invalid_trace_count"], 0)
-            self.assertEqual(response.json()["traces"], [])
-            self.assertEqual(response.json()["invalid_traces"], [])
-            self.assertFalse(database_path(app_home).exists())
-            self.assertFalse(app_home.exists())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["database_error"], "selected Core event ledger could not be read."
+        )
+        self.assertEqual(response.json()["returned_count"], 0)
+        self.assertEqual(response.json()["invalid_trace_count"], 0)
+        self.assertEqual(response.json()["traces"], [])
+        self.assertEqual(response.json()["invalid_traces"], [])
+        self.assertFalse(database_path(app_home).exists())
+        self.assertFalse(app_home.exists())
 
     def test_trace_endpoint_rejects_invalid_pagination_parameters(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            client = TestClient(
-                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
-            )
+        app_home = initialized_home(self.new_root())
+        client = self.trace_client(app_home, pinned_sqlite_provider(app_home))
 
-            self.assertEqual(
-                client.get(
-                    "/api/v1/capability-invocations/traces",
-                    params={"after_sequence": -1},
-                ).status_code,
-                422,
-            )
-            self.assertEqual(
-                client.get(
-                    "/api/v1/capability-invocations/traces",
-                    params={"limit": 0},
-                ).status_code,
-                422,
-            )
-            self.assertEqual(
-                client.get(
-                    "/api/v1/capability-invocations/traces",
-                    params={"limit": 101},
-                ).status_code,
-                422,
-            )
+        self.assertEqual(client.get(TRACES, params={"after_sequence": -1}).status_code, 422)
+        self.assertEqual(client.get(TRACES, params={"limit": 0}).status_code, 422)
+        self.assertEqual(client.get(TRACES, params={"limit": 101}).status_code, 422)
 
     def test_trace_endpoint_reports_invalid_trace_payload_without_raw_payload(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            event = append_trace_event(
-                app_home,
-                payload_overrides={"unexpected_field": "never-print-this"},
-            )
+        app_home = initialized_home(self.new_root())
+        event = append_trace_event(
+            app_home,
+            payload_overrides={"unexpected_field": "never-print-this"},
+        )
 
-            response = TestClient(
-                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
-            ).get("/api/v1/capability-invocations/traces")
+        response = self.trace_client(app_home, pinned_sqlite_provider(app_home)).get(TRACES)
 
-            body = response.json()
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["returned_count"], 1)
@@ -301,25 +260,24 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
         self.assertNotIn("raw_secret", repr(body))
 
     def test_trace_endpoint_reports_malformed_trace_row_without_raw_payload(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            storage = pinned_sqlite_provider(app_home)
-            sequence, event_id, created_at = insert_malformed_trace_row(app_home)
-            with self.assertRaises(CoreStorageUnavailable):
-                select_core_storage(app_home)
-            client = TestClient(trace_surface(app_home=app_home, storage_provider=storage))
-            corrupt_head = client.get("/api/v1/capability-invocations/traces").json()
-            self.assertEqual(
-                corrupt_head["database_error"], "selected Core event ledger could not be read."
-            )
-            self.assertEqual(corrupt_head["returned_count"], 0)
-            self.assertNotIn("never-print-this", repr(corrupt_head))
-            self.assertNotIn("token", repr(corrupt_head))
+        app_home = initialized_home(self.new_root())
+        storage = pinned_sqlite_provider(app_home)
+        sequence, event_id, created_at = insert_malformed_trace_row(app_home)
+        with self.assertRaises(CoreStorageUnavailable):
+            select_core_storage(app_home)
+        client = self.trace_client(app_home, storage)
+        corrupt_head = client.get(TRACES).json()
+        self.assertEqual(
+            corrupt_head["database_error"], "selected Core event ledger could not be read."
+        )
+        self.assertEqual(corrupt_head["returned_count"], 0)
+        self.assertNotIn("never-print-this", repr(corrupt_head))
+        self.assertNotIn("token", repr(corrupt_head))
 
-            settle_non_trace_head_event(app_home)
-            response = client.get("/api/v1/capability-invocations/traces")
+        settle_non_trace_head_event(app_home)
+        response = client.get(TRACES)
 
-            body = response.json()
+        body = response.json()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(body["returned_count"], 1)
@@ -337,33 +295,27 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
         self.assertNotIn("Traceback", repr(body))
 
     def test_trace_endpoint_does_not_append_events(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            append_trace_event(app_home)
-            before_event_ids = event_ids(app_home)
+        app_home = initialized_home(self.new_root())
+        append_trace_event(app_home)
+        before_event_ids = event_ids(app_home)
 
-            response = TestClient(
-                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
-            ).get("/api/v1/capability-invocations/traces")
+        response = self.trace_client(app_home, pinned_sqlite_provider(app_home)).get(TRACES)
 
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(event_ids(app_home), before_event_ids)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(event_ids(app_home), before_event_ids)
 
     def test_trace_endpoint_ignores_plugin_source_root_query_parameter(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            event = append_trace_event(app_home)
-            before_event_ids = event_ids(app_home)
+        app_home = initialized_home(self.new_root())
+        event = append_trace_event(app_home)
+        before_event_ids = event_ids(app_home)
 
-            response = TestClient(
-                trace_surface(app_home=app_home, storage_provider=pinned_sqlite_provider(app_home))
-            ).get(
-                "/api/v1/capability-invocations/traces",
-                params={"plugin_source_root": "plugins"},
-            )
+        response = self.trace_client(app_home, pinned_sqlite_provider(app_home)).get(
+            TRACES,
+            params={"plugin_source_root": "plugins"},
+        )
 
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["returned_count"], 1)
-            self.assertEqual(response.json()["traces"][0]["sequence"], event.sequence)
-            self.assertNotIn("plugin_source_root", repr(response.json()))
-            self.assertEqual(event_ids(app_home), before_event_ids)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["returned_count"], 1)
+        self.assertEqual(response.json()["traces"][0]["sequence"], event.sequence)
+        self.assertNotIn("plugin_source_root", repr(response.json()))
+        self.assertEqual(event_ids(app_home), before_event_ids)
