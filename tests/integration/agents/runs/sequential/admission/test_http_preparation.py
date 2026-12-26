@@ -4,7 +4,7 @@ import base64
 import hmac
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +39,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.persiste
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
+    LocalHttpSequentialRunPreparationResult,
     PreparedLocalHttpSequentialRun,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
@@ -92,17 +93,39 @@ _MEMORY_RECALL_PROVIDER_ID = _provider_id(1, "recall")
 _MEMORY_OBSERVE_PROVIDER_ID = _provider_id(1, "observe")
 
 
+@contextmanager
+def _http_fixture(subdirectory: str = "", **options):
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        sequential_runtime_fixture(
+            Path(temporary) / subdirectory,
+            handler_source=_HANDLER_SOURCE,
+            goal_text=_PRIVATE_GOAL,
+            **options,
+        ) as fixture,
+    ):
+        yield fixture
+
+
+def _abandon_on_exit(cleanup: ExitStack, result: LocalHttpSequentialRunPreparationResult) -> None:
+    if result.prepared is not None:
+        cleanup.callback(abandon_prepared_local_http_sequential_run, prepared=result.prepared)
+
+
+def _prepare_web(fixture: SequentialRuntimeFixture, presenter: _WebPresenter, session_id: str):
+    return _prepare_disabled(
+        fixture,
+        authority_scope=_authority_scope(fixture),
+        shell_origin=_SHELL_ORIGIN,
+        registry=presenter.registry,
+        presenter_session_id=session_id,
+        approval_requirement="per_operation",
+    )
+
+
 class SequentialAgentHttpPreparationTests(unittest.TestCase):
     def test_web_preparation_follows_rotation_and_owner_keeps_request_root(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-            _web_presenter(fixture) as presenter,
-        ):
+        with _http_fixture() as fixture, _web_presenter(fixture) as presenter:
             root_session_id = presenter.session.presenter_session_id
             successor = presenter.registry.reissue_from_active_session(
                 presenter_session_id=root_session_id,
@@ -112,19 +135,12 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 host_generation_id=(fixture.mounted_runtime.computer_resources.host_generation_id),
             )
 
-            result = _prepare_disabled(
-                fixture,
-                authority_scope=_authority_scope(fixture),
-                shell_origin=_SHELL_ORIGIN,
-                registry=presenter.registry,
-                presenter_session_id=root_session_id,
-                approval_requirement="per_operation",
-            )
-
-            self.assertIs(result.state, SequentialRunInitialChallengePreparationState.PREPARED)
-            prepared = result.prepared
-            assert prepared is not None
-            try:
+            result = _prepare_web(fixture, presenter, root_session_id)
+            with ExitStack() as cleanup:
+                _abandon_on_exit(cleanup, result)
+                self.assertIs(result.state, SequentialRunInitialChallengePreparationState.PREPARED)
+                prepared = result.prepared
+                assert prepared is not None
                 self.assertEqual(
                     prepared.prepare_result.plan.payload["presenter_session_id"],
                     root_session_id,
@@ -143,37 +159,21 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 )
                 assert current is not None
                 self.assertEqual(current.presenter_session_id, successor.presenter_session_id)
-            finally:
-                abandon_prepared_local_http_sequential_run(prepared=prepared)
 
     def test_web_proof_applies_only_exact_cas_and_replay_is_inert(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary) / "uživatel-žluťoučký",
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-            _web_presenter(fixture) as presenter,
-        ):
+        with _http_fixture("uživatel-žluťoučký") as fixture, _web_presenter(fixture) as presenter:
             baseline = _durable_counts(fixture.app_home)
-            result = _prepare_disabled(
-                fixture,
-                authority_scope=_authority_scope(fixture),
-                shell_origin=_SHELL_ORIGIN,
-                registry=presenter.registry,
-                presenter_session_id=presenter.session.presenter_session_id,
-                approval_requirement="per_operation",
-            )
-            self.assertIs(
-                result.state,
-                SequentialRunInitialChallengePreparationState.PREPARED,
-            )
-            self.assertIs(result.reason, LocalHttpSequentialRunPreparationReason.PREPARED)
-            self.assertIs(type(result.prepared), PreparedLocalHttpSequentialRun)
-            prepared = result.prepared
-            assert prepared is not None
-            try:
+            result = _prepare_web(fixture, presenter, presenter.session.presenter_session_id)
+            with ExitStack() as cleanup:
+                _abandon_on_exit(cleanup, result)
+                self.assertIs(
+                    result.state,
+                    SequentialRunInitialChallengePreparationState.PREPARED,
+                )
+                self.assertIs(result.reason, LocalHttpSequentialRunPreparationReason.PREPARED)
+                self.assertIs(type(result.prepared), PreparedLocalHttpSequentialRun)
+                prepared = result.prepared
+                assert prepared is not None
                 prepared_counts = _durable_counts(fixture.app_home)
                 self.assertEqual(prepared_counts[:5], baseline[:5])
                 self.assertEqual(prepared_counts[5], baseline[5] + 1)
@@ -201,11 +201,13 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                     expires_at=_format_timestamp(proof_expiry),
                 )
                 presenter.clock.value = proof_expiry
-                expired = apply_verified_web_local_http_sequential_run_decision(
+                approval = dict(
                     prepared=prepared,
                     challenge_packet=packet,
                     decision=SequentialRunApprovalDecisionValue.APPROVE,
-                    presenter_proof=expired_proof,
+                )
+                expired = apply_verified_web_local_http_sequential_run_decision(
+                    **approval, presenter_proof=expired_proof
                 )
                 self.assertIs(
                     expired.state,
@@ -224,9 +226,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 )
 
                 bad = apply_verified_web_local_http_sequential_run_decision(
-                    prepared=prepared,
-                    challenge_packet=packet,
-                    decision=SequentialRunApprovalDecisionValue.APPROVE,
+                    **approval,
                     presenter_proof=replace(
                         proof,
                         mac="hmac-sha256:" + ("0" * 64),
@@ -243,10 +243,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 self.assertEqual(_durable_counts(fixture.app_home), prepared_counts)
 
                 approved = apply_verified_web_local_http_sequential_run_decision(
-                    prepared=prepared,
-                    challenge_packet=packet,
-                    decision=SequentialRunApprovalDecisionValue.APPROVE,
-                    presenter_proof=proof,
+                    **approval, presenter_proof=proof
                 )
                 self.assertIs(
                     approved.state,
@@ -267,10 +264,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 self.assertEqual(_durable_counts(fixture.app_home), prepared_counts)
 
                 replay = apply_verified_web_local_http_sequential_run_decision(
-                    prepared=prepared,
-                    challenge_packet=packet,
-                    decision=SequentialRunApprovalDecisionValue.APPROVE,
-                    presenter_proof=proof,
+                    **approval, presenter_proof=proof
                 )
                 self.assertIs(
                     replay.state,
@@ -282,34 +276,18 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 )
                 self.assertEqual(_durable_counts(fixture.app_home), prepared_counts)
                 _assert_private_material_absent(self, fixture, packet)
-            finally:
-                abandon_prepared_local_http_sequential_run(prepared=prepared)
 
     def test_web_deny_replay_is_already_decided_and_inert(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-            _web_presenter(fixture) as presenter,
-        ):
-            result = _prepare_disabled(
-                fixture,
-                authority_scope=_authority_scope(fixture),
-                shell_origin=_SHELL_ORIGIN,
-                registry=presenter.registry,
-                presenter_session_id=presenter.session.presenter_session_id,
-                approval_requirement="per_operation",
-            )
-            self.assertIs(
-                result.state,
-                SequentialRunInitialChallengePreparationState.PREPARED,
-            )
-            prepared = result.prepared
-            assert prepared is not None
-            try:
+        with _http_fixture() as fixture, _web_presenter(fixture) as presenter:
+            result = _prepare_web(fixture, presenter, presenter.session.presenter_session_id)
+            with ExitStack() as cleanup:
+                _abandon_on_exit(cleanup, result)
+                self.assertIs(
+                    result.state,
+                    SequentialRunInitialChallengePreparationState.PREPARED,
+                )
+                prepared = result.prepared
+                assert prepared is not None
                 packet = prepared.prepare_result.challenge_packet
                 challenge = _durable_challenge(fixture, packet)
                 proof = _proof(
@@ -318,12 +296,13 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                     decision=SequentialRunApprovalDecisionValue.DENY,
                 )
 
-                denied = apply_verified_web_local_http_sequential_run_decision(
+                denial = dict(
                     prepared=prepared,
                     challenge_packet=packet,
                     decision=SequentialRunApprovalDecisionValue.DENY,
                     presenter_proof=proof,
                 )
+                denied = apply_verified_web_local_http_sequential_run_decision(**denial)
                 self.assertIs(
                     denied.state,
                     SequentialRunApprovalDecisionResultState.DENIED,
@@ -339,12 +318,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 )
                 denied_counts = _durable_counts(fixture.app_home)
 
-                replay = apply_verified_web_local_http_sequential_run_decision(
-                    prepared=prepared,
-                    challenge_packet=packet,
-                    decision=SequentialRunApprovalDecisionValue.DENY,
-                    presenter_proof=proof,
-                )
+                replay = apply_verified_web_local_http_sequential_run_decision(**denial)
                 self.assertIs(
                     replay.state,
                     SequentialRunApprovalDecisionResultState.ALREADY_DECIDED,
@@ -359,54 +333,34 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                     SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
                 )
                 self.assertEqual(_durable_counts(fixture.app_home), denied_counts)
-            finally:
-                abandon_prepared_local_http_sequential_run(prepared=prepared)
 
     def test_web_approval_uncertainty_fences_retry_and_start(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-            _web_presenter(fixture) as presenter,
-        ):
-            result = _prepare_disabled(
-                fixture,
-                authority_scope=_authority_scope(fixture),
-                shell_origin=_SHELL_ORIGIN,
-                registry=presenter.registry,
-                presenter_session_id=presenter.session.presenter_session_id,
-                approval_requirement="per_operation",
-            )
-            prepared = result.prepared
-            assert prepared is not None
-            packet = prepared.prepare_result.challenge_packet
-            challenge = _durable_challenge(fixture, packet)
-            proof = _proof(
-                challenge=challenge,
-                session=presenter.session,
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
-            )
-            try:
+        with _http_fixture() as fixture, _web_presenter(fixture) as presenter:
+            result = _prepare_web(fixture, presenter, presenter.session.presenter_session_id)
+            with ExitStack() as cleanup:
+                _abandon_on_exit(cleanup, result)
+                prepared = result.prepared
+                assert prepared is not None
+                packet = prepared.prepare_result.challenge_packet
+                challenge = _durable_challenge(fixture, packet)
+                proof = _proof(
+                    challenge=challenge,
+                    session=presenter.session,
+                    decision=SequentialRunApprovalDecisionValue.APPROVE,
+                )
                 with patch.object(
                     http_initial,
                     "apply_verified_web_sequential_run_challenge_decision_with_receipt",
                     side_effect=(SequentialRunInitialChallengePersistenceOutcomeUnknownError()),
                 ) as approval_cas:
-                    uncertain = apply_verified_web_local_http_sequential_run_decision(
+                    approval = dict(
                         prepared=prepared,
                         challenge_packet=packet,
                         decision=SequentialRunApprovalDecisionValue.APPROVE,
                         presenter_proof=proof,
                     )
-                    retry = apply_verified_web_local_http_sequential_run_decision(
-                        prepared=prepared,
-                        challenge_packet=packet,
-                        decision=SequentialRunApprovalDecisionValue.APPROVE,
-                        presenter_proof=proof,
-                    )
+                    uncertain = apply_verified_web_local_http_sequential_run_decision(**approval)
+                    retry = apply_verified_web_local_http_sequential_run_decision(**approval)
                 self.assertIs(
                     uncertain.state,
                     SequentialRunApprovalDecisionResultState.OUTCOME_UNKNOWN,
@@ -426,20 +380,11 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                         challenge_packet=packet,
                         verified_authority_scope=_authority_scope(fixture),
                     )
-            finally:
-                abandon_prepared_local_http_sequential_run(prepared=prepared)
 
     def test_null_session_cli_approval_preflights_and_consumes_without_reapproval(
         self,
     ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary) / "uživatel-žluťoučký",
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with _http_fixture("uživatel-žluťoučký") as fixture, ExitStack() as cleanup:
             baseline = _durable_counts(fixture.app_home)
             result = _prepare_disabled(
                 fixture,
@@ -449,6 +394,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 presenter_session_id=None,
                 approval_requirement="run_delegated",
             )
+            _abandon_on_exit(cleanup, result)
             self.assertIs(
                 result.state,
                 SequentialRunInitialChallengePreparationState.PREPARED,
@@ -510,6 +456,10 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 prepared=prepared,
                 challenge_packet=packet,
             )
+            # Consumption transfers cleanup from the prepared challenge to live custody.
+            if initialized.live_custody is not None:
+                cleanup.pop_all()
+                cleanup.callback(initialized.live_custody._revoke_before_worker_launch)
             self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
             self.assertIsNotNone(initialized.live_custody)
             after = _durable_counts(fixture.app_home)
@@ -530,41 +480,34 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
             self.assertEqual(_durable_counts(fixture.app_home), after)
             _assert_private_material_absent(self, fixture, packet)
             assert initialized.live_custody is not None
-            initialized.live_custody._revoke_before_worker_launch()
 
     def test_http_presenter_cross_product_and_session_refusals_are_inert(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with _http_fixture() as fixture:
             baseline = _durable_counts(fixture.app_home)
             exact_scope = _authority_scope(fixture)
 
-            refused = _prepare_disabled(
-                fixture,
+            def assert_refused(**inputs):
+                refused = _prepare_disabled(fixture, **inputs)
+                with ExitStack() as cleanup:
+                    _abandon_on_exit(cleanup, refused)
+                    _assert_unavailable(self, refused)
+                    self.assertEqual(_durable_counts(fixture.app_home), baseline)
+
+            assert_refused(
                 authority_scope=f"{exact_scope}.other",
                 shell_origin=None,
                 registry=None,
                 presenter_session_id=None,
                 approval_requirement="run_delegated",
             )
-            _assert_unavailable(self, refused)
-            self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
-            refused = _prepare_disabled(
-                fixture,
+            assert_refused(
                 authority_scope=exact_scope,
                 shell_origin=None,
                 registry=None,
                 presenter_session_id=None,
                 approval_requirement="per_operation",
             )
-            _assert_unavailable(self, refused)
-            self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
             with _web_presenter(fixture) as exact:
                 for label, changes in (
@@ -572,8 +515,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                     ("session", {"presenter_session_id": str(uuid4())}),
                 ):
                     with self.subTest(label=label):
-                        refused = _prepare_disabled(
-                            fixture,
+                        assert_refused(
                             authority_scope=exact_scope,
                             shell_origin=changes.get("shell_origin", _SHELL_ORIGIN),
                             registry=exact.registry,
@@ -583,55 +525,37 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                             ),
                             approval_requirement="per_operation",
                         )
-                        _assert_unavailable(self, refused)
-                        self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
             with _web_presenter(fixture, host_generation_id=str(uuid4())) as stale:
-                refused = _prepare_disabled(
-                    fixture,
+                assert_refused(
                     authority_scope=exact_scope,
                     shell_origin=_SHELL_ORIGIN,
                     registry=stale.registry,
                     presenter_session_id=stale.session.presenter_session_id,
                     approval_requirement="per_operation",
                 )
-                _assert_unavailable(self, refused)
-                self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
             with _web_presenter(fixture, session_ttl_seconds=300) as short:
-                refused = _prepare_disabled(
-                    fixture,
+                assert_refused(
                     authority_scope=exact_scope,
                     shell_origin=_SHELL_ORIGIN,
                     registry=short.registry,
                     presenter_session_id=short.session.presenter_session_id,
                     approval_requirement="per_operation",
                 )
-                _assert_unavailable(self, refused)
-                self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
     def test_memory_bound_http_preparation_grants_private_authority(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                memory_mode="bound",
-            ) as fixture,
-        ):
-            result = _prepare_bound(
-                fixture,
-                authority_scope=_authority_scope(fixture),
-            )
-            self.assertIs(
-                result.state,
-                SequentialRunInitialChallengePreparationState.PREPARED,
-            )
-            self.assertIs(result.reason, LocalHttpSequentialRunPreparationReason.PREPARED)
-            prepared = result.prepared
-            assert prepared is not None
-            try:
+        with _http_fixture(memory_mode="bound") as fixture:
+            result = _prepare_bound(fixture)
+            with ExitStack() as cleanup:
+                _abandon_on_exit(cleanup, result)
+                self.assertIs(
+                    result.state,
+                    SequentialRunInitialChallengePreparationState.PREPARED,
+                )
+                self.assertIs(result.reason, LocalHttpSequentialRunPreparationReason.PREPARED)
+                prepared = result.prepared
+                assert prepared is not None
                 plan = prepared.prepare_result.plan.payload
                 request = prepared.prepare_result.challenge_packet.prepare_request.payload
                 self.assertEqual(plan["command_origin"], "local.http")
@@ -648,19 +572,9 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                 self.assertEqual(plan["memory_scope_id"], _MEMORY_SCOPE_ID)
                 self.assertEqual(request["memory_mode"], "bound")
                 self.assertIsNone(plan["presenter_session_id"])
-            finally:
-                abandon_prepared_local_http_sequential_run(prepared=prepared)
 
     def test_memory_vector_space_mismatch_has_closed_pre_dispatch_reason(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with _http_fixture(memory_mode="bound") as fixture, ExitStack() as cleanup:
             baseline = _durable_counts(fixture.app_home)
             with patch.object(
                 preparation_module,
@@ -669,11 +583,9 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                     MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON
                 ),
             ):
-                mismatch = _prepare_bound(
-                    fixture,
-                    authority_scope=_authority_scope(fixture),
-                )
+                mismatch = _prepare_bound(fixture)
 
+            _abandon_on_exit(cleanup, mismatch)
             self.assertIs(
                 mismatch.state,
                 SequentialRunInitialChallengePreparationState.UNAVAILABLE,
@@ -692,11 +604,9 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
                     MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON
                 ),
             ):
-                generic = _prepare_bound(
-                    fixture,
-                    authority_scope=_authority_scope(fixture),
-                )
+                generic = _prepare_bound(fixture)
 
+            _abandon_on_exit(cleanup, generic)
             _assert_unavailable(self, generic)
             self.assertEqual(_durable_counts(fixture.app_home), baseline)
 
@@ -869,11 +779,8 @@ def _prepare_disabled(
     )
 
 
-def _prepare_bound(
-    fixture: SequentialRuntimeFixture,
-    *,
-    authority_scope: str,
-):
+def _prepare_bound(fixture: SequentialRuntimeFixture):
+    authority_scope = _authority_scope(fixture)
     return prepare_memory_bound_local_http_sequential_run(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
