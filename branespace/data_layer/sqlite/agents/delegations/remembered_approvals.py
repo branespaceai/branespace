@@ -2,19 +2,20 @@
 
 from contextlib import nullcontext
 
-from branespace.data_layer.common.agent_custody.tool_invocations import approval_evidence
+from branespace.data_layer.common.agent_custody.tool_invocations import (
+    approval_evidence,
+    approval_operations,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.tools.agent.authority.approvals import (
-    TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
     ToolOperationApproval,
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_EVENT,
-    RememberedToolApproval,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.tools.approvals import (
@@ -123,67 +124,10 @@ class SQLiteRememberedToolApprovalStore:
             (principal.principal_id, principal.private_space_id),
         )
 
-    def publish(self, *, scope, record):
-        self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.common.transactions.phase import repository_write
-
-        with repository_write(self, scope):
-            if (
-                type(record) is not RememberedToolApproval
-                or record.payload["state"] != "active"
-                or self.get(record.payload["consent_id"]) is not None
-            ):
-                raise RememberedToolApprovalUnavailable("remembered_consent_publication_invalid")
-            self._require_source(record)
-            event = self._append(record)
-            self._branes.create_brane(
-                brane_id=record.payload["consent_id"],
-                brane_type=record.payload["schema_id"],
-                source_event_id=event.id,
-            )
-            if self.get(record.payload["consent_id"]) != record:
-                raise RememberedToolApprovalUnavailable("remembered_consent_readback_unconfirmed")
-            return record
-
-    def revoke(self, *, scope, expected, now):
-        self._transactions.require_active_for_connection(scope, connection=self._db)
-        from branespace.data_layer.common.transactions.phase import repository_write
-
-        if type(expected) is not RememberedToolApproval or type(now) is not str:
-            raise RememberedToolApprovalUnavailable("remembered_consent_changed")
-        with repository_write(self, scope):
-            if self.get(expected.payload["consent_id"]) != expected:
-                raise RememberedToolApprovalUnavailable("remembered_consent_changed")
-            if expected.payload["state"] == "revoked":
-                return expected
-            replacement = expected.revoke(now=now)
-            self._append(replacement)
-            if self.get(expected.payload["consent_id"]) != replacement:
-                raise RememberedToolApprovalUnavailable("remembered_consent_readback_unconfirmed")
-            return replacement
-
-    def require_operation(self, approval, *, current=False):
-        record = self.get(
-            approval.payload["remembered_approval_id"],
-            revision=None if current else approval.payload["remembered_approval_revision"],
-        )
-        if record is None:
-            raise RememberedToolApprovalUnavailable("remembered_consent_missing")
-        record.require_operation(approval)
-        return record
-
-    def _append(self, record):
-        return self._events.append(
-            event_type=REMEMBERED_TOOL_APPROVAL_EVENT,
-            source=TOOL_APPROVAL_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload={
-                "schema_version": 1,
-                "consent_id": record.payload["consent_id"],
-                "record_digest": record.digest,
-                "record": record.payload,
-            },
-        )
+    publish = approval_operations.publish_remembered
+    revoke = approval_operations.revoke_remembered
+    require_operation = approval_operations.require_remembered_operation
+    _append = approval_operations.append_remembered
 
     def _require_source(self, record):
         source = ToolOperationApproval(record.payload["source_approval"])
