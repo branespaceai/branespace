@@ -1,8 +1,9 @@
-"""Acquire every Run-to-turn identity source in one bounded native statement."""
+"""Function-tool turn consent, bounded Run lookup and binding in an admitted session."""
 
 from contextlib import closing
 from importlib import import_module
 
+from branespace.data_layer.common.agent_custody.turns.consent_reads import read_turn_consent
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
@@ -135,3 +136,19 @@ def read_run_turn_id(connection, *, dialect, job_id, run_id):
     if len(identities) > 1:
         raise ValueError("function_tool_turn_join_not_unique")
     return None if not identities else validate_uuid("turn_id", identities.pop())
+
+
+def consent_facts(self, turn_id, *, caller_session):
+    return read_turn_consent(self, turn_id, caller_session=caller_session)
+
+
+def consent_facts_for_claim(self, turn_id, *, caller_session, claimed, grants=()):
+    return read_turn_consent(
+        self, turn_id, caller_session=caller_session, hint=claimed, grants=grants
+    )
+
+
+def observed_context_selection(self, turn_id, *, caller_session):
+    from .consent_reads import observed_context_selection as read_selection
+
+    return read_selection(self, caller_session, turn_id)

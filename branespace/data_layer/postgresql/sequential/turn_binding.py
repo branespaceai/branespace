@@ -1,6 +1,6 @@
 """Bounded native facts and exact writer custody for conversation/Run binding."""
 
-from branespace.data_layer.common.agent_custody.turns.consent_reads import read_turn_consent
+from branespace.data_layer.common.agent_custody.turns import run_binding
 from branespace.data_layer.common.agent_custody.turns.function_reads import read_function_turn
 from branespace.data_layer.common.agent_custody.turns.run_binding import read_run_turn_id
 from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
@@ -55,13 +55,8 @@ class PostgreSQLFunctionToolTurnStore:
                 )
         return self._turns._current_history()
 
-    def consent_facts(self, turn_id, *, caller_session):
-        return read_turn_consent(self, turn_id, caller_session=caller_session)
-
-    def consent_facts_for_claim(self, turn_id, *, caller_session, claimed, grants=()):
-        return read_turn_consent(
-            self, turn_id, caller_session=caller_session, hint=claimed, grants=grants
-        )
+    consent_facts = run_binding.consent_facts
+    consent_facts_for_claim = run_binding.consent_facts_for_claim
 
     def by_id(self, turn_id):
         turn_id = validate_uuid("turn_id", turn_id)
@@ -97,12 +92,7 @@ class PostgreSQLFunctionToolTurnStore:
             )
             return None if identity is None else self.by_id(identity)
 
-    def observed_context_selection(self, turn_id, *, caller_session):
-        from branespace.data_layer.common.agent_custody.turns.consent_reads import (
-            observed_context_selection,
-        )
-
-        return observed_context_selection(self, caller_session, turn_id)
+    observed_context_selection = run_binding.observed_context_selection
 
     def context_events(self, turn_id):
         with history_snapshot(self._connection):

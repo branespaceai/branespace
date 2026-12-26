@@ -105,6 +105,7 @@ class InvocationGraphAdapter:
     def __init__(self, dialect, *classes):
         from branespace.data_layer.common.agent_custody.turns import (
             personal_operations,
+            run_binding,
             store_operations,
         )
         from branespace.data_layer.common.transactions.query_parts import identity as identity_facts
@@ -135,6 +136,7 @@ class InvocationGraphAdapter:
                 identity_facts,
                 self.challenges,
                 personal_operations,
+                run_binding,
                 store_operations,
                 ownership_facts,
             )

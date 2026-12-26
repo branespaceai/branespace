@@ -95,6 +95,7 @@ class ContextGraphAdapter:
     ):
         from branespace.data_layer.common.agent_custody.turns import (
             personal_operations,
+            run_binding,
             store_operations,
         )
         from branespace.data_layer.common.transactions.query_parts import (
@@ -114,7 +115,7 @@ class ContextGraphAdapter:
         # Native composition already loaded these classes; inspection loads no code.
         self.ownership = loaded_modules[classes[4].__module__]
         modules = {loaded_modules[cls.__module__] for cls in classes}
-        modules.update((personal_operations, store_operations, ownership_facts))
+        modules.update((personal_operations, run_binding, store_operations, ownership_facts))
         root = f"branespace.data_layer.{dialect}."
         modules.add(import_module(root + "runtime.exclusions"))
         if dialect == "sqlite":
