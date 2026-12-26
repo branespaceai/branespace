@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import asyncio
-import tempfile
 import unittest
 from collections.abc import Callable, Mapping
-from contextlib import closing
-from pathlib import Path
+from contextlib import ExitStack, closing, contextmanager
+from dataclasses import replace
 from typing import Any
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
@@ -55,6 +53,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.extensions.runtime_loading import mounted_fixture
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
@@ -113,13 +112,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
             ("selected_provider_plugin_id", "plugin.memory.substituted"),
             ("authority_scope_digest", "sha256:" + ("b" * 64)),
         ):
-            tampered = _event(
-                event_id=intent.id,
-                sequence=intent.sequence,
-                event_type=intent.event_type,
-                payload=dict(intent.payload) | {field_name: replacement},
-                source=intent.source,
-            )
+            tampered = replace(intent, payload=dict(intent.payload) | {field_name: replacement})
             with self.subTest(field_name=field_name), self.assertRaises(ValueError):
                 _require_effect_memory_facts(
                     _FactReader(tampered, outcome),  # type: ignore[arg-type]
@@ -127,20 +120,8 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     effect=effect,
                 )
 
-        reversed_intent = _event(
-            event_id=intent.id,
-            sequence=2,
-            event_type=intent.event_type,
-            payload=intent.payload,
-            source=intent.source,
-        )
-        reversed_outcome = _event(
-            event_id=outcome.id,
-            sequence=1,
-            event_type=outcome.event_type,
-            payload=outcome.payload,
-            source=outcome.source,
-        )
+        reversed_intent = replace(intent, sequence=2)
+        reversed_outcome = replace(outcome, sequence=1)
         with self.assertRaises(ValueError):
             _require_effect_memory_facts(
                 _FactReader(reversed_intent, reversed_outcome),  # type: ignore[arg-type]
@@ -151,215 +132,120 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
     def test_adr121_owner_rejects_substituted_claim_and_revalidator_before_memory(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
+        with _observation_fixture() as (joined, participant, observe, connection):
+            events = SQLiteEventStore(connection)
+            identity = _participant_identity(
+                participant,
+                actor_id=participant.binding.caller_plugin_id,
+                job_id=_JOB_ID,
+                run_id=_RUN_ID,
             )
-            recall_coordination = observe_coordination = None
-            connection = None
-            try:
-                _grant_plan_authorities(joined)
-                participant = joined.observe_admitted.plan.participants[0]
-                recall_coordination, observe_coordination = _prepare_joined(joined)
-                connection = connect_existing_database(
-                    database_path(joined.fixture.memory.app_home)
-                )
-                events = SQLiteEventStore(connection)
-                identity = SequentialMemoryObservationIdentity(
-                    invocation_id=_INVOCATION_ID,
-                    job_id=_JOB_ID,
-                    run_id=_RUN_ID,
-                    agent_provider_id="agent.provider",
-                    agent_provider_plugin_id=participant.binding.caller_plugin_id,
-                    binding_digest=_DIGEST,
-                    authority_scope_digest=_DIGEST,
-                    memory_observe_provider_id=participant.provider.provider_id,
-                    memory_plugin_id=participant.provider.provider_plugin_id,
-                    memory_observe_manifest_digest=(
-                        participant.provider_activation.manifest_digest
-                    ),
-                    memory_observe_runtime_artifact_revision=(
-                        participant.provider_contract.runtime_artifact_revision
-                    ),
-                    memory_observe_binding_digest=participant.binding.digest,
-                    memory_observe_authority_scope_digest=(participant.authority_scope.digest),
-                    memory_scope_digest=participant.binding.payload["memory_scope_digest"],
-                )
-                claim_payload = _observation_claim_payload(identity, recorded_at=_NOW)
-                claim = _event(
-                    event_id=_CLAIM_ID,
-                    sequence=1,
-                    event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                    payload=claim_payload,
-                    actor_id=identity.agent_provider_plugin_id,
-                )
-                original_input = ("claim-affine input",)
+            claim_payload = _observation_claim_payload(identity, recorded_at=_NOW)
+            claim = _event(
+                event_id=_CLAIM_ID,
+                sequence=1,
+                event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
+                payload=claim_payload,
+                actor_id=identity.agent_provider_plugin_id,
+            )
+            original_input = ("claim-affine input",)
 
-                def new_owner() -> SequentialADR121MemoryObserveOwner:
-                    return SequentialADR121MemoryObserveOwner(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe_coordination,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        original_input=original_input,
-                        identity=identity,
-                    )
+            def new_owner() -> SequentialADR121MemoryObserveOwner:
+                return _observe_owner(joined, observe, original_input, identity)
 
-                revalidate = _SequentialMemoryObservationClaimRevalidator(
-                    ledger=_Ledger(),
-                    identity=identity,
-                    agent_terminal_state="completed",
+            revalidate = _SequentialMemoryObservationClaimRevalidator(
+                ledger=_Ledger(),
+                identity=identity,
+                agent_terminal_state="completed",
+                claim_event=claim,
+            )
+            substituted_claim = replace(
+                claim, id="00000000-0000-4000-8000-000000000099", sequence=2
+            )
+            with self.assertRaises(SequentialMemoryObservationUnavailable):
+                new_owner().invoke_once(
+                    original_input=original_input,
+                    parent_operation_id=_INVOCATION_ID,
+                    causal_exclusion_id=_INVOCATION_ID,
+                    claim_event=substituted_claim,
+                    revalidate=revalidate,
+                )
+            with self.assertRaises(SequentialMemoryObservationUnavailable):
+                new_owner().invoke_once(
+                    original_input=original_input,
+                    parent_operation_id=_INVOCATION_ID,
+                    causal_exclusion_id=_INVOCATION_ID,
                     claim_event=claim,
+                    revalidate=lambda: None,  # type: ignore[arg-type]
                 )
-                substituted_claim = _event(
-                    event_id="00000000-0000-4000-8000-000000000099",
-                    sequence=2,
-                    event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                    payload=claim_payload,
-                    actor_id=identity.agent_provider_plugin_id,
-                )
-                with self.assertRaises(SequentialMemoryObservationUnavailable):
-                    new_owner().invoke_once(
-                        original_input=original_input,
-                        parent_operation_id=_INVOCATION_ID,
-                        causal_exclusion_id=_INVOCATION_ID,
-                        claim_event=substituted_claim,
-                        revalidate=revalidate,
+            self.assertEqual(
+                events.list_events_by_type(
+                    event_types=(
+                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
                     )
-                with self.assertRaises(SequentialMemoryObservationUnavailable):
-                    new_owner().invoke_once(
-                        original_input=original_input,
-                        parent_operation_id=_INVOCATION_ID,
-                        causal_exclusion_id=_INVOCATION_ID,
-                        claim_event=claim,
-                        revalidate=lambda: None,  # type: ignore[arg-type]
-                    )
-                self.assertEqual(
-                    events.list_events_by_type(
-                        event_types=(
-                            MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                            MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                        )
-                    ),
-                    (),
-                )
-            finally:
-                if connection is not None:
-                    connection.close()
-                if recall_coordination is not None:
-                    recall_coordination._revoke()
-                if observe_coordination is not None:
-                    observe_coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
+                ),
+                (),
+            )
 
     def test_real_sqlite_terminal_owner_claims_and_invokes_exact_adr121_observe(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
+        with _observation_fixture() as (joined, participant, observe, connection):
+            events = SQLiteEventStore(connection)
+            runtime_store = SQLiteRuntimeStore(connection)
+            transactions = SQLiteUnitOfWork(connection)
+            runtime = RuntimeService(
+                runtime=runtime_store,
+                events=events,
+                transactions=transactions,
             )
-            recall_coordination = observe_coordination = None
-            connection = None
-            try:
-                _grant_plan_authorities(joined)
-                participant = joined.observe_admitted.plan.participants[0]
-                recall_coordination, observe_coordination = _prepare_joined(joined)
-                app_home = joined.fixture.memory.app_home
-                connection = connect_existing_database(database_path(app_home))
-                events = SQLiteEventStore(connection)
-                runtime_store = SQLiteRuntimeStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
-                runtime = RuntimeService(
-                    runtime=runtime_store,
-                    events=events,
-                    transactions=transactions,
+            actor_id = participant.binding.caller_plugin_id
+            with transactions.transaction() as scope:
+                job = runtime.create_job_in_current_transaction(
+                    scope=scope,
+                    job_type=AGENT_RUN_JOB_TYPE,
+                    payload={
+                        "schema_version": 1,
+                        "payload_persisted": False,
+                        "response_data_persisted": False,
+                    },
+                    actor_id="local.node.operator",
                 )
-                actor_id = participant.binding.caller_plugin_id
-                with transactions.transaction() as scope:
-                    job = runtime.create_job_in_current_transaction(
-                        scope=scope,
-                        job_type=AGENT_RUN_JOB_TYPE,
-                        payload={
-                            "schema_version": 1,
-                            "payload_persisted": False,
-                            "response_data_persisted": False,
-                        },
-                        actor_id="local.node.operator",
-                    )
-                    job = runtime.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id="local.node.operator",
-                    )
-                    run = runtime.create_run_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        actor_id=actor_id,
-                    )
-                    run = runtime.transition_run_in_current_transaction(
-                        scope=scope,
-                        run_id=run.id,
-                        state=RunState.RUNNING,
-                        actor_id=actor_id,
-                    )
-                    run = runtime.transition_run_in_current_transaction(
-                        scope=scope,
-                        run_id=run.id,
-                        state=RunState.COMPLETED,
-                        actor_id=actor_id,
-                    )
-                    job = runtime.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.COMPLETED,
-                        actor_id="local.node.operator",
-                    )
-                identity = SequentialMemoryObservationIdentity(
-                    invocation_id=_INVOCATION_ID,
+                job = runtime.transition_job_in_current_transaction(
+                    scope=scope,
                     job_id=job.id,
+                    state=JobState.RUNNING,
+                    actor_id="local.node.operator",
+                )
+                run = runtime.create_run_in_current_transaction(
+                    scope=scope,
+                    job_id=job.id,
+                    actor_id=actor_id,
+                )
+                run = runtime.transition_run_in_current_transaction(
+                    scope=scope,
                     run_id=run.id,
-                    agent_provider_id="agent.provider",
-                    agent_provider_plugin_id=actor_id,
-                    binding_digest=_DIGEST,
-                    authority_scope_digest=_DIGEST,
-                    memory_observe_provider_id=participant.provider.provider_id,
-                    memory_plugin_id=participant.provider.provider_plugin_id,
-                    memory_observe_manifest_digest=(
-                        participant.provider_activation.manifest_digest
-                    ),
-                    memory_observe_runtime_artifact_revision=(
-                        participant.provider_contract.runtime_artifact_revision
-                    ),
-                    memory_observe_binding_digest=participant.binding.digest,
-                    memory_observe_authority_scope_digest=(participant.authority_scope.digest),
-                    memory_scope_digest=participant.binding.payload["memory_scope_digest"],
+                    state=RunState.RUNNING,
+                    actor_id=actor_id,
                 )
-                original_input = ("real Observe original input",)
-                owner = SequentialADR121MemoryObserveOwner(
-                    app_home=app_home,
-                    plugin_source_roots=(joined.fixture.memory.source_root,),
-                    mounted_runtime=joined.fixture.mounted_runtime,
-                    prepared_owner=observe_coordination,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=None,
-                    original_input=original_input,
-                    identity=identity,
+                run = runtime.transition_run_in_current_transaction(
+                    scope=scope,
+                    run_id=run.id,
+                    state=RunState.COMPLETED,
+                    actor_id=actor_id,
                 )
-                publication = joined.fixture.mounted_runtime.loading_result._publication_metadata
-                storage = self.enterContext(
-                    closing(
-                        RunStorage(
-                            publication.storage_provider,
-                            publication.history,
-                        )
-                    )
+                job = runtime.transition_job_in_current_transaction(
+                    scope=scope,
+                    job_id=job.id,
+                    state=JobState.COMPLETED,
+                    actor_id="local.node.operator",
                 )
+            identity = _participant_identity(
+                participant, actor_id=actor_id, job_id=job.id, run_id=run.id
+            )
+            original_input = ("real Observe original input",)
+            owner = _observe_owner(joined, observe, original_input, identity)
+            publication = joined.fixture.mounted_runtime.loading_result._publication_metadata
+            with closing(RunStorage(publication.storage_provider, publication.history)) as storage:
                 observation = SequentialMemoryObservation(
                     memory_mode="bound",
                     identity=identity,
@@ -393,14 +279,6 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                 self.assertEqual(len(memory_facts), 2)
                 self.assertEqual(len(observation_facts), 2)
                 self.assertNotIn("real Observe original input", repr(events.list_events()))
-            finally:
-                if connection is not None:
-                    connection.close()
-                if recall_coordination is not None:
-                    recall_coordination._revoke()
-                if observe_coordination is not None:
-                    observe_coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
     def test_disabled_mode_has_no_owner_ledger_fact_effect_or_delay(self) -> None:
         observation = SequentialMemoryObservation(
@@ -420,14 +298,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
 
     def test_bound_mode_claims_then_observes_original_input_then_records_terminal(self) -> None:
         ledger = _Ledger()
-        owner = _Owner(
-            SequentialMemoryObserveEffectResult(
-                lane_state="succeeded",
-                memory_intent_event_id=_MEMORY_INTENT_ID,
-                memory_outcome_event_id=_MEMORY_OUTCOME_ID,
-            ),
-            ledger=ledger,
-        )
+        owner = _Owner(_successful_effect(), ledger=ledger)
         observation = _bound_observation(owner=owner, ledger=ledger)
 
         result = observation.observe_known_terminal(agent_terminal_state="completed")
@@ -474,14 +345,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
 
     def test_known_observe_failure_never_rewrites_known_agent_failure(self) -> None:
         ledger = _Ledger()
-        owner = _Owner(
-            SequentialMemoryObserveEffectResult(
-                lane_state="failed",
-                memory_intent_event_id=None,
-                memory_outcome_event_id=None,
-            ),
-            ledger=ledger,
-        )
+        owner = _Owner(_failed_effect(), ledger=ledger)
 
         result = _bound_observation(owner=owner, ledger=ledger).observe_known_terminal(
             agent_terminal_state="failed"
@@ -493,14 +357,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
 
     def test_unknown_agent_outcome_revokes_without_claim_or_observe(self) -> None:
         ledger = _Ledger()
-        owner = _Owner(
-            SequentialMemoryObserveEffectResult(
-                lane_state="failed",
-                memory_intent_event_id=None,
-                memory_outcome_event_id=None,
-            ),
-            ledger=ledger,
-        )
+        owner = _Owner(_failed_effect(), ledger=ledger)
 
         result = _bound_observation(owner=owner, ledger=ledger).discard_for_unknown_agent_outcome()
 
@@ -512,14 +369,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
 
     def test_claim_uncertainty_invokes_no_observer_and_never_retries(self) -> None:
         ledger = _Ledger(claim_state="outcome_unknown")
-        owner = _Owner(
-            SequentialMemoryObserveEffectResult(
-                lane_state="succeeded",
-                memory_intent_event_id=_MEMORY_INTENT_ID,
-                memory_outcome_event_id=_MEMORY_OUTCOME_ID,
-            ),
-            ledger=ledger,
-        )
+        owner = _Owner(_successful_effect(), ledger=ledger)
         observation = _bound_observation(owner=owner, ledger=ledger)
 
         result = observation.observe_known_terminal(agent_terminal_state="cancelled")
@@ -537,14 +387,7 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
 
     def test_terminal_write_failure_after_effect_is_unknown_and_not_retried(self) -> None:
         ledger = _Ledger(terminal_state="unavailable")
-        owner = _Owner(
-            SequentialMemoryObserveEffectResult(
-                lane_state="succeeded",
-                memory_intent_event_id=_MEMORY_INTENT_ID,
-                memory_outcome_event_id=_MEMORY_OUTCOME_ID,
-            ),
-            ledger=ledger,
-        )
+        owner = _Owner(_successful_effect(), ledger=ledger)
         observation = _bound_observation(owner=owner, ledger=ledger)
 
         result = observation.observe_known_terminal(agent_terminal_state="completed")
@@ -556,6 +399,71 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
         self.assertTrue(owner.revoked)
         with self.assertRaises(SequentialMemoryObservationUnavailable):
             observation.observe_known_terminal(agent_terminal_state="completed")
+
+
+@contextmanager
+def _observation_fixture():
+    with (
+        mounted_fixture(_build_profile_fixture, recall_count=1, observe_count=1) as joined,
+        ExitStack() as cleanup,
+    ):
+        _grant_plan_authorities(joined)
+        participant = joined.observe_admitted.plan.participants[0]
+        recall, observe = _prepare_joined(joined)
+        cleanup.callback(observe._revoke)
+        cleanup.callback(recall._revoke)
+        connection = cleanup.enter_context(
+            closing(connect_existing_database(database_path(joined.fixture.memory.app_home)))
+        )
+        yield joined, participant, observe, connection
+
+
+def _participant_identity(participant, *, actor_id: str, job_id: str, run_id: str):
+    return SequentialMemoryObservationIdentity(
+        invocation_id=_INVOCATION_ID,
+        job_id=job_id,
+        run_id=run_id,
+        agent_provider_id="agent.provider",
+        agent_provider_plugin_id=actor_id,
+        binding_digest=_DIGEST,
+        authority_scope_digest=_DIGEST,
+        memory_observe_provider_id=participant.provider.provider_id,
+        memory_plugin_id=participant.provider.provider_plugin_id,
+        memory_observe_manifest_digest=(participant.provider_activation.manifest_digest),
+        memory_observe_runtime_artifact_revision=(
+            participant.provider_contract.runtime_artifact_revision
+        ),
+        memory_observe_binding_digest=participant.binding.digest,
+        memory_observe_authority_scope_digest=(participant.authority_scope.digest),
+        memory_scope_digest=participant.binding.payload["memory_scope_digest"],
+    )
+
+
+def _observe_owner(joined, observe, original_input, identity):
+    return SequentialADR121MemoryObserveOwner(
+        app_home=joined.fixture.memory.app_home,
+        plugin_source_roots=(joined.fixture.memory.source_root,),
+        mounted_runtime=joined.fixture.mounted_runtime,
+        prepared_owner=observe,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=None,
+        original_input=original_input,
+        identity=identity,
+    )
+
+
+def _successful_effect() -> SequentialMemoryObserveEffectResult:
+    return SequentialMemoryObserveEffectResult(
+        lane_state="succeeded",
+        memory_intent_event_id=_MEMORY_INTENT_ID,
+        memory_outcome_event_id=_MEMORY_OUTCOME_ID,
+    )
+
+
+def _failed_effect() -> SequentialMemoryObserveEffectResult:
+    return SequentialMemoryObserveEffectResult(
+        lane_state="failed", memory_intent_event_id=None, memory_outcome_event_id=None
+    )
 
 
 class _Owner:
