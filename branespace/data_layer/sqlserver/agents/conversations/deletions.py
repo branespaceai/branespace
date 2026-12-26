@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from branespace.data_layer.common.agent_custody.turns.deletions import (
+    deletion_turn_inventory,
+    require_archived_session,
+)
 from branespace.data_layer.common.tool_results.content import deletion_result_inventory
 from branespace.data_layer.sqlserver.agents.conversations.intake import SQLServerDirectIntakeGuard
 from branespace.data_layer.sqlserver.agents.inputs.managed import SQLServerPendingInputStore
@@ -141,19 +145,7 @@ class SQLServerAgentSessionDeletionStore:
                 {"session_id": session_id},
             )
             archive = None if archive_row is None else _event(archive_row)
-            if (
-                archive is None
-                or archive.source != "kernel.conversation.runtime"
-                or archive.event_type != "kernel.conversation.session.archived"
-                or (archive.payload.get("archived") is not True)
-            ):
-                raise AgentSessionDeletionProjectionError(
-                    "Canonical archive authority is unavailable."
-                )
-            if not bool(session["archived"]):
-                raise AgentSessionDeletionProjectionError(
-                    "agent session must be archived before permanent deletion."
-                )
+            require_archived_session(session, archive)
             turns = native_rows(
                 self._connection,
                 (
@@ -166,30 +158,7 @@ class SQLServerAgentSessionDeletionStore:
                 ),
                 (session_id,),
             )
-            if any(
-                row["state"] in {"queued", "running", "cancellation_requested"} for row in turns
-            ):
-                raise AgentSessionDeletionProjectionError(
-                    "agent session has an active turn and cannot be permanently deleted."
-                )
-            turn_ids = tuple(row["turn_id"] for row in turns)
-            message_ids = tuple(
-                message_id
-                for row in turns
-                for message_id in (row["submitted_message_id"], row["output_message_id"])
-                if message_id is not None
-            )
-            content_object_ids = tuple(
-                dict.fromkeys(
-                    object_id
-                    for row in turns
-                    for object_id in (
-                        row["submitted_content_object_id"],
-                        row["output_content_object_id"],
-                    )
-                    if object_id is not None
-                )
-            )
+            turn_ids, message_ids, content_object_ids = deletion_turn_inventory(turns)
             input_ids = tuple(
                 record["input_id"]
                 for record in native_rows(
