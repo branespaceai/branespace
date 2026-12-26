@@ -13,6 +13,8 @@ from branespace.data_layer.common.agent_custody.inputs.intake_candidates import 
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
+    next_control,
+    validated_control,
 )
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
@@ -457,42 +459,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
             (session_id, self._require().history_id),
         )
         first, latest = self._history_pair(CONTROL_EVENT, "session_id", session_id)
-        if row is None and latest is None:
-            return (dict(session_id=session_id, revision=0, paused=False, reviewed_turn_id=None), 0)
-        if row is None or latest is None:
-            raise PendingInputConflict("Personal control projection is unavailable.")
-        value = {key: row[key] for key in ("session_id", "revision", "paused", "reviewed_turn_id")}
-        value["paused"] = bool(value["paused"])
-        history_id = self._require().history_id
-        canonical = dict(latest.payload)
-        fact_history = canonical.pop("history_id", history_id)
-        self._history.require_fact_history(
-            history_id, first.sequence, last_sequence=latest.sequence, scope=self._scope
-        )
-        if (
-            fact_history != history_id
-            or first.payload.get("history_id", history_id) != history_id
-            or first.source != INPUT_SOURCE
-            or (first.actor_id != "local.node.operator")
-            or (latest.source != INPUT_SOURCE)
-            or (latest.actor_id != "local.node.operator")
-            or (latest.id != row["latest_event_id"])
-            or (canonical != value)
-            or (type(latest.payload.get("paused")) is not bool)
-            or (type(latest.payload.get("revision")) is not int)
-            or (latest.payload["revision"] < 1)
-            or (first.payload.get("revision") != 1)
-        ):
-            raise PendingInputConflict("Personal controls contradict canonical facts.")
-        if value["reviewed_turn_id"] is not None:
-            turn = self.get_turn(value["reviewed_turn_id"])
-            if (
-                turn is None
-                or turn.conversation_id != session_id
-                or turn.accepted_event_sequence >= latest.sequence
-            ):
-                raise PendingInputConflict("Personal control turn is unavailable.")
-        return (value, latest.sequence)
+        return validated_control(self, session_id, row, first, latest)
 
     @_native_operation
     def control(self, session_id):
@@ -500,20 +467,10 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def set_control(self, session_id, *, expected_revision, paused, reviewed_turn_id=None):
-        previous = self.control(session_id)
-        if (
-            type(expected_revision) is not int
-            or expected_revision != previous["revision"]
-            or type(paused) is not bool
-        ):
-            raise PendingInputConflict("Personal controls changed. Refresh before editing.")
-        if reviewed_turn_id is not None:
-            turn = self.get_turn(reviewed_turn_id)
-            if turn is None or turn.conversation_id != session_id:
-                raise PendingInputConflict("Reviewed turn is outside this conversation.")
-        value = dict(
-            session_id=session_id,
-            revision=expected_revision + 1,
+        value = next_control(
+            self,
+            session_id,
+            expected_revision=expected_revision,
             paused=paused,
             reviewed_turn_id=reviewed_turn_id,
         )

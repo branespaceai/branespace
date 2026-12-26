@@ -786,6 +786,65 @@ class PersonalInputReadAdapter:
         return tuple(sorted(sessions))
 
 
+def validated_control(store, session_id, row, first, latest):
+    if row is None and latest is None:
+        return (dict(session_id=session_id, revision=0, paused=False, reviewed_turn_id=None), 0)
+    if row is None or latest is None:
+        raise PendingInputConflict("Personal control projection is unavailable.")
+    value = {key: row[key] for key in ("session_id", "revision", "paused", "reviewed_turn_id")}
+    value["paused"] = bool(value["paused"])
+    history_id = store._require().history_id
+    canonical = dict(latest.payload)
+    fact_history = canonical.pop("history_id", history_id)
+    store._history.require_fact_history(
+        history_id, first.sequence, last_sequence=latest.sequence, scope=store._scope
+    )
+    if (
+        fact_history != history_id
+        or first.payload.get("history_id", history_id) != history_id
+        or first.source != INPUT_SOURCE
+        or (first.actor_id != "local.node.operator")
+        or (latest.source != INPUT_SOURCE)
+        or (latest.actor_id != "local.node.operator")
+        or (latest.id != row["latest_event_id"])
+        or (canonical != value)
+        or (type(latest.payload.get("paused")) is not bool)
+        or (type(latest.payload.get("revision")) is not int)
+        or (latest.payload["revision"] < 1)
+        or (first.payload.get("revision") != 1)
+    ):
+        raise PendingInputConflict("Personal controls contradict canonical facts.")
+    if value["reviewed_turn_id"] is not None:
+        turn = store.get_turn(value["reviewed_turn_id"])
+        if (
+            turn is None
+            or turn.conversation_id != session_id
+            or turn.accepted_event_sequence >= latest.sequence
+        ):
+            raise PendingInputConflict("Personal control turn is unavailable.")
+    return (value, latest.sequence)
+
+
+def next_control(store, session_id, *, expected_revision, paused, reviewed_turn_id):
+    previous = store.control(session_id)
+    if (
+        type(expected_revision) is not int
+        or expected_revision != previous["revision"]
+        or type(paused) is not bool
+    ):
+        raise PendingInputConflict("Personal controls changed. Refresh before editing.")
+    if reviewed_turn_id is not None:
+        turn = store.get_turn(reviewed_turn_id)
+        if turn is None or turn.conversation_id != session_id:
+            raise PendingInputConflict("Reviewed turn is outside this conversation.")
+    return dict(
+        session_id=session_id,
+        revision=expected_revision + 1,
+        paused=paused,
+        reviewed_turn_id=reviewed_turn_id,
+    )
+
+
 def read_personal_list(
     store, session_id, *, active, adapter, known_turns=None, include_claim_command=False
 ):
