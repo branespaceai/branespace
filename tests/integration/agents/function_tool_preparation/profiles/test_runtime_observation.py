@@ -12,11 +12,15 @@ from unittest.mock import patch
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleLoader,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.tools.native.provider_options import (
     resolve_agent_tool_provider_option,
 )
 from branespace.app.services.agents.tools.preparation import model as model_module
 from branespace.app.services.agents.tools.preparation import profile as profile_module
+from branespace.app.services.agents.tools.preparation.observations import (
+    PreparationObservations,
+)
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
@@ -29,11 +33,29 @@ from branespace.app.services.extensions.runtime.facets.agent_tool_facets import 
     AgentToolProviderOptionsResolverReference,
 )
 from branespace.app.services.extensions.runtime.loading import runtime_loading
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _retain_published_runtime_participant,
+)
+from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.agents.function_tool_preparation.observations.catalog_publication import (
     CatalogPublicationChecks,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
+
+
+def _runtime_inputs(profile):
+    return dict(
+        home=profile.home,
+        plugin_source_roots=profile.source_roots,
+        runtime_snapshot=profile.agent.generation,
+    )
+
+
+def _participant(harness, inputs, *plugin_ids):
+    return _retain_published_runtime_participant(
+        **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=plugin_ids
+    )
 
 
 class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.TestCase):
@@ -44,8 +66,6 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         return fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
 
     def test_unrelated_commit_during_cold_profile_read_allows_web_and_image_roles(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-
         harness = self.harness()
         # Let this disposable store commit while the profile holds its snapshot.
         mode = harness.connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
@@ -88,14 +108,9 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         self.assertEqual(harness.requests(), [])
 
     def test_real_writer_fences_preparation_before_commit_and_until_settlement(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
         before_commit, commit_allowed, after_commit, settle_allowed = (Event() for _ in range(4))
-        from branespace.app.runtime.storage.selection import select_core_storage
 
         with PreparationObservations.for_profile(profile) as owner:
             # Independent selection of this same store must fence the original
@@ -160,13 +175,6 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             self.assertEqual(len(reads), 4)
 
     def test_cached_profile_and_host_runtime_still_read_stored_cancellation(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-
         harness = self.harness()
         arguments = self.arguments(harness)
         prepared = prepare_function_tool_profile(**arguments)
@@ -180,13 +188,8 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
 
         warm = prepare_function_tool_profile(**arguments, _read_cancellation=cancelled)
         self.assertIs(warm._configuration, prepared._configuration)
-        runtime = warm.agent.generation
-        participant = _retain_published_runtime_participant(
-            home=warm.home,
-            plugin_source_roots=warm.source_roots,
-            runtime_snapshot=runtime,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(warm.record.document.agent_provider_plugin_id,),
+        participant = _participant(
+            harness, _runtime_inputs(warm), warm.record.document.agent_provider_plugin_id
         )
         with PreparationObservations.for_profile(warm, read_cancellation=cancelled) as owner:
             with owner.host_runtime((participant,)):
@@ -206,32 +209,12 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
                 self.fail("Cancelled preparation reached its provider callback")
 
     def test_preparation_proves_each_stage_and_never_expires_unchanged_facts(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        runtime = profile.agent.generation
-        inputs = dict(
-            home=profile.home, plugin_source_roots=profile.source_roots, runtime_snapshot=runtime
-        )
-        first = _retain_published_runtime_participant(
-            **inputs,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,),
-        )
-        second = _retain_published_runtime_participant(
-            **inputs,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(
-                profile.record.document.model_provider_plugin_id,
-                "ai.fixture.native",
-            ),
+        inputs = _runtime_inputs(profile)
+        first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
+        second = _participant(
+            harness, inputs, profile.record.document.model_provider_plugin_id, "ai.fixture.native"
         )
         counter = StorageVisitCounter()
         with (
@@ -243,7 +226,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             ) as clock,
         ):
             with owner.stage() as stage:
-                stage.runtime_namespace(runtime._publication_metadata)
+                stage.runtime_namespace(profile.agent.generation._publication_metadata)
                 self.assertEqual(
                     stage.session.agent_profile_presets.get(profile.record.preset_id),
                     profile.record,
@@ -271,21 +254,10 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             pass
 
     def test_explicit_prompt_discard_retires_metadata_in_an_open_host_scope(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        participant = _retain_published_runtime_participant(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            runtime_snapshot=profile.agent.generation,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,),
+        participant = _participant(
+            harness, _runtime_inputs(profile), profile.record.document.agent_provider_plugin_id
         )
         with (
             PreparationObservations.for_profile(profile) as owner,
@@ -300,25 +272,11 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             self.fail("Runtime metadata survived the prompt discard")
 
     def test_invalidation_during_host_scope_refreshes_without_restarting_preparation(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        inputs = dict(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            runtime_snapshot=profile.agent.generation,
-        )
-        participant = _retain_published_runtime_participant(
-            **inputs,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,),
+        inputs = _runtime_inputs(profile)
+        participant = _participant(
+            harness, inputs, profile.record.document.agent_provider_plugin_id
         )
         counter = StorageVisitCounter()
         with (
@@ -355,28 +313,10 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             self.assertEqual(counter.snapshot()["visits"], 6)
 
     def test_new_host_participants_join_the_existing_publication_cut(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        inputs = dict(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            runtime_snapshot=profile.agent.generation,
-        )
-
-        def participant(plugin):
-            return _retain_published_runtime_participant(
-                **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=(plugin,)
-            )
-
-        first = participant(profile.record.document.agent_provider_plugin_id)
+        inputs = _runtime_inputs(profile)
+        first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         counter = StorageVisitCounter()
         cancelled = []
         with (
@@ -386,8 +326,10 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             counter.capture(),
         ):
             with owner.host_runtime((first,)) as outer:
-                second = participant("ai.fixture.native")
-                third = participant(profile.record.document.model_provider_plugin_id)
+                second = _participant(harness, inputs, "ai.fixture.native")
+                third = _participant(
+                    harness, inputs, profile.record.document.model_provider_plugin_id
+                )
                 for members in ((first, second), (third,), (first, second, third)):
                     with owner.host_runtime(members) as observed:
                         self.assertIs(observed, outer)
@@ -409,10 +351,6 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
 
     def test_memory_role_preparation_joins_host_reads_but_keeps_pin_callback_reads(self):
         from branespace.app.services.agents.sessions.runtime import function_tool_preparation
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
         from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
             SequentialAgentRunMemoryMode,
         )
@@ -482,28 +420,11 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         self.assertLessEqual(measured["visits"] - after_options, 9)
 
     def test_host_scope_refresh_still_rejects_revoked_participant(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        inputs = dict(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            runtime_snapshot=profile.agent.generation,
-        )
-        first = _retain_published_runtime_participant(
-            **inputs,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,),
-        )
-        participant = _retain_published_runtime_participant(
-            **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=("ai.fixture.native",)
-        )
+        inputs = _runtime_inputs(profile)
+        first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
+        participant = _participant(harness, inputs, "ai.fixture.native")
         with (
             PreparationObservations.for_profile(profile) as owner,
             self.assertRaises(ValueError),
@@ -526,28 +447,11 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         import subprocess
         import sys
 
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        inputs = dict(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            runtime_snapshot=profile.agent.generation,
-        )
-        first = _retain_published_runtime_participant(
-            **inputs,
-            mounted_runtime=harness.mounted,
-            selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,),
-        )
-        participant = _retain_published_runtime_participant(
-            **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=("ai.fixture.native",)
-        )
+        inputs = _runtime_inputs(profile)
+        first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
+        participant = _participant(harness, inputs, "ai.fixture.native")
         with (
             PreparationObservations.for_profile(profile) as owner,
             self.assertRaises(ValueError),
@@ -582,23 +486,10 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         self.assertEqual(harness.requests(), [])
 
     def test_host_scope_refresh_failure_closes_preparation(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _retain_published_runtime_participant,
-        )
-
         harness = self.harness()
         profile = prepare_function_tool_profile(**self.arguments(harness))
-        inputs = dict(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            runtime_snapshot=profile.agent.generation,
-        )
-        participant = _retain_published_runtime_participant(
-            **inputs, mounted_runtime=harness.mounted, selected_plugin_ids=("ai.fixture.native",)
-        )
+        inputs = _runtime_inputs(profile)
+        participant = _participant(harness, inputs, "ai.fixture.native")
         with PreparationObservations.for_profile(profile) as owner:
             with (
                 self.assertRaisesRegex(ValueError, "read refused"),
@@ -643,7 +534,7 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         model_query = ModelProviderOptionsResolverReference.resolve
         native_queries, model_queries = [], []
 
-        def native_options(resolver, query, context):
+        def assert_mounted(resolver, candidates):
             self.assertTrue(
                 any(
                     resolver.resolver is item.resolver
@@ -653,25 +544,17 @@ with select_core_storage(Path(sys.argv[1])) as selected:
                         resolver.capability_name,
                     )
                     == (item.provider_id, item.provider_plugin_id, item.capability_name)
-                    for item in runtime.agent_tool_provider_option_resolvers
+                    for item in candidates
                 )
             )
+
+        def native_options(resolver, query, context):
+            assert_mounted(resolver, runtime.agent_tool_provider_option_resolvers)
             native_queries.append(resolver.capability_name)
             return native_query(resolver, query, context)
 
         def model_options(resolver, query, context):
-            self.assertTrue(
-                any(
-                    resolver.resolver is item.resolver
-                    and (
-                        resolver.provider_id,
-                        resolver.provider_plugin_id,
-                        resolver.capability_name,
-                    )
-                    == (item.provider_id, item.provider_plugin_id, item.capability_name)
-                    for item in runtime.model_provider_option_resolvers
-                )
-            )
+            assert_mounted(resolver, runtime.model_provider_option_resolvers)
             model_queries.append(resolver.provider_id)
             return model_query(resolver, query, context)
 
