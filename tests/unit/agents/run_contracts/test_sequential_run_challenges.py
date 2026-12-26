@@ -325,22 +325,7 @@ class SequentialRunChallengeTests(unittest.TestCase):
             )
 
     def test_cli_approval_consumption_and_custody_are_one_use(self) -> None:
-        packet, _, result, prepared = _fixture()
-        custody = SequentialRunChallengeTokenCustody(
-            prepare_result=result,
-            prepared_challenge=prepared,
-        )
-        decision = SequentialRunApprovalDecision(
-            challenge_packet=packet,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-        )
-        approved = approve_sequential_run_challenge(
-            prepared,
-            prepare_result=result,
-            decision=decision,
-            approval_phrase=sequential_run_cli_approval_phrase(result.plan_commitment),
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
+        packet, result, custody, approved = _approved_token_custody()
         other_packet = new_sequential_run_challenge_packet(
             challenge_id=packet.challenge_id,
             safe_computer_resource_descriptor=packet.safe_computer_resource_descriptor,
@@ -349,22 +334,8 @@ class SequentialRunChallengeTests(unittest.TestCase):
         )
         other_result = build_sequential_run_prepare_result(other_packet, result.plan)
         with self.assertRaises(SequentialRunChallengeValidationError):
-            consume_sequential_run_challenge(
-                approved,
-                prepare_result=other_result,
-                job_id=_id(20),
-                run_id=_id(21),
-                delegation_id=_id(22),
-                transitioned_at="2026-07-26T12:00:02Z",
-            )
-        consumed = consume_sequential_run_challenge(
-            approved,
-            prepare_result=result,
-            job_id=_id(20),
-            run_id=_id(21),
-            delegation_id=_id(22),
-            transitioned_at="2026-07-26T12:00:02Z",
-        )
+            _consume(approved, other_result)
+        consumed = _consume(approved, result)
         claim = custody.claim_consumed(consumed)
         self.assertEqual(claim.challenge_token_transport_value, _TOKEN_TEXT)
         self.assertTrue(custody.claimed)
@@ -550,10 +521,7 @@ class SequentialRunChallengeTests(unittest.TestCase):
             parse_sequential_run_approval_decision(decision_payload)
 
 
-def _consumable_token_custody() -> tuple[
-    SequentialRunChallengeTokenCustody,
-    SequentialRunSupervisedChallenge,
-]:
+def _approved_token_custody():
     packet, _, result, prepared = _fixture()
     custody = SequentialRunChallengeTokenCustody(
         prepare_result=result,
@@ -569,7 +537,11 @@ def _consumable_token_custody() -> tuple[
         approval_phrase=sequential_run_cli_approval_phrase(result.plan_commitment),
         transitioned_at="2026-07-26T12:00:01Z",
     )
-    return custody, consume_sequential_run_challenge(
+    return packet, result, custody, approved
+
+
+def _consume(approved, result) -> SequentialRunSupervisedChallenge:
+    return consume_sequential_run_challenge(
         approved,
         prepare_result=result,
         job_id=_id(20),
@@ -577,6 +549,14 @@ def _consumable_token_custody() -> tuple[
         delegation_id=_id(22),
         transitioned_at="2026-07-26T12:00:02Z",
     )
+
+
+def _consumable_token_custody() -> tuple[
+    SequentialRunChallengeTokenCustody,
+    SequentialRunSupervisedChallenge,
+]:
+    _, result, custody, approved = _approved_token_custody()
+    return custody, _consume(approved, result)
 
 
 if __name__ == "__main__":

@@ -227,58 +227,26 @@ class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
         }
         self.assertEqual(new_codes, old_codes | {"response_construction_changed"})
 
-        malformed = dict(challenge.payload)
-        malformed["extra"] = "forbidden"
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionSupervisedChallenge(malformed)
-        malformed = dict(challenge.payload)
-        malformed["schema_version"] = 1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionSupervisedChallenge(malformed)
-        malformed = dict(challenge.payload)
-        malformed["warning_id"] = "agent.run.warning.trusted_host_delegation.v1"
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionSupervisedChallenge(malformed)
-        malformed = dict(challenge.payload)
-        malformed["response_construction_display_digest"] = _DIGEST_1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionSupervisedChallenge(malformed)
+        for field, value in (
+            ("extra", "forbidden"),
+            ("schema_version", 1),
+            ("warning_id", "agent.run.warning.trusted_host_delegation.v1"),
+            ("response_construction_display_digest", _DIGEST_1),
+        ):
+            malformed = dict(challenge.payload)
+            malformed[field] = value
+            with self.assertRaises(SequentialRunChallengeValidationError):
+                SequentialRunResponseConstructionSupervisedChallenge(malformed)
 
     def test_approval_and_consumption_reject_valid_but_changed_construction(self) -> None:
         packet, _, result, prepared = _fixture()
-        decision = SequentialRunResponseConstructionApprovalDecision(
-            challenge_packet=packet,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-        )
+        decision = _approval_decision(packet)
         alternate_display = _display(runtime_revision=_DIGEST_8)
-        changed_payload = dict(prepared.payload)
-        changed_payload["response_construction"] = alternate_display.payload
-        changed_payload["response_construction_display_digest"] = (
-            construction.agent_run_sequential_response_construction_display_digest(
-                alternate_display
-            )
-        )
-        changed_prepared = SequentialRunResponseConstructionSupervisedChallenge(changed_payload)
+        changed_prepared = _with_display(prepared, alternate_display)
         with self.assertRaises(SequentialRunChallengeValidationError):
-            approve_sequential_run_response_construction_challenge(
-                changed_prepared,
-                prepare_result=result,
-                decision=decision,
-                approval_phrase=(
-                    sequential_run_response_construction_cli_approval_phrase(result.plan_commitment)
-                ),
-                transitioned_at="2026-07-26T12:00:01Z",
-            )
+            _approve(changed_prepared, result, decision)
 
-        approved = approve_sequential_run_response_construction_challenge(
-            prepared,
-            prepare_result=result,
-            decision=decision,
-            approval_phrase=sequential_run_response_construction_cli_approval_phrase(
-                result.plan_commitment
-            ),
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
+        approved = _approve(prepared, result, decision)
         approval_result = new_sequential_run_approval_decision_result(
             challenge_id=approved.challenge_id,
             state=SequentialRunApprovalDecisionResultState.APPROVED,
@@ -303,32 +271,11 @@ class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
             SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.RESPONSE_CONSTRUCTION_CHANGED,
         )
 
-        changed_payload = dict(approved.payload)
-        changed_payload["response_construction"] = alternate_display.payload
-        changed_payload["response_construction_display_digest"] = (
-            construction.agent_run_sequential_response_construction_display_digest(
-                alternate_display
-            )
-        )
-        changed_approved = SequentialRunResponseConstructionSupervisedChallenge(changed_payload)
+        changed_approved = _with_display(approved, alternate_display)
         with self.assertRaises(SequentialRunChallengeValidationError):
-            consume_sequential_run_response_construction_challenge(
-                changed_approved,
-                prepare_result=result,
-                job_id=_id(20),
-                run_id=_id(21),
-                delegation_id=_id(22),
-                transitioned_at="2026-07-26T12:00:02Z",
-            )
+            _consume(changed_approved, result)
 
-        consumed = consume_sequential_run_response_construction_challenge(
-            approved,
-            prepare_result=result,
-            job_id=_id(20),
-            run_id=_id(21),
-            delegation_id=_id(22),
-            transitioned_at="2026-07-26T12:00:02Z",
-        )
+        consumed = _consume(approved, result)
         self.assertEqual(consumed.state, SequentialRunSupervisedChallengeState.CONSUMED)
         with self.assertRaises(SequentialRunChallengeValidationError):
             consume_sequential_run_response_construction_challenge(
@@ -347,26 +294,8 @@ class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
             prepared_challenge=prepared,
         )
         custody.validate_snapshot(prepared)
-        approved = approve_sequential_run_response_construction_challenge(
-            prepared,
-            prepare_result=result,
-            decision=SequentialRunResponseConstructionApprovalDecision(
-                challenge_packet=packet,
-                decision=SequentialRunApprovalDecisionValue.APPROVE,
-            ),
-            approval_phrase=sequential_run_response_construction_cli_approval_phrase(
-                result.plan_commitment
-            ),
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
-        consumed = consume_sequential_run_response_construction_challenge(
-            approved,
-            prepare_result=result,
-            job_id=_id(20),
-            run_id=_id(21),
-            delegation_id=_id(22),
-            transitioned_at="2026-07-26T12:00:02Z",
-        )
+        approved = _approve(prepared, result, _approval_decision(packet))
+        consumed = _consume(approved, result)
 
         claim = custody.claim_consumed(consumed)
 
@@ -575,6 +504,45 @@ class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
         )
 
 
+def _with_display(challenge, display) -> SequentialRunResponseConstructionSupervisedChallenge:
+    payload = dict(challenge.payload)
+    payload["response_construction"] = display.payload
+    payload["response_construction_display_digest"] = (
+        construction.agent_run_sequential_response_construction_display_digest(display)
+    )
+    return SequentialRunResponseConstructionSupervisedChallenge(payload)
+
+
+def _approval_decision(packet) -> SequentialRunResponseConstructionApprovalDecision:
+    return SequentialRunResponseConstructionApprovalDecision(
+        challenge_packet=packet,
+        decision=SequentialRunApprovalDecisionValue.APPROVE,
+    )
+
+
+def _approve(prepared, result, decision) -> SequentialRunResponseConstructionSupervisedChallenge:
+    return approve_sequential_run_response_construction_challenge(
+        prepared,
+        prepare_result=result,
+        decision=decision,
+        approval_phrase=sequential_run_response_construction_cli_approval_phrase(
+            result.plan_commitment
+        ),
+        transitioned_at="2026-07-26T12:00:01Z",
+    )
+
+
+def _consume(approved, result) -> SequentialRunResponseConstructionSupervisedChallenge:
+    return consume_sequential_run_response_construction_challenge(
+        approved,
+        prepare_result=result,
+        job_id=_id(20),
+        run_id=_id(21),
+        delegation_id=_id(22),
+        transitioned_at="2026-07-26T12:00:02Z",
+    )
+
+
 def _consumable_v2_token_custody() -> tuple[
     SequentialRunResponseConstructionChallengeTokenCustody,
     SequentialRunResponseConstructionSupervisedChallenge,
@@ -584,26 +552,8 @@ def _consumable_v2_token_custody() -> tuple[
         prepare_result=result,
         prepared_challenge=prepared,
     )
-    approved = approve_sequential_run_response_construction_challenge(
-        prepared,
-        prepare_result=result,
-        decision=SequentialRunResponseConstructionApprovalDecision(
-            challenge_packet=packet,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-        ),
-        approval_phrase=sequential_run_response_construction_cli_approval_phrase(
-            result.plan_commitment
-        ),
-        transitioned_at="2026-07-26T12:00:01Z",
-    )
-    return custody, consume_sequential_run_response_construction_challenge(
-        approved,
-        prepare_result=result,
-        job_id=_id(20),
-        run_id=_id(21),
-        delegation_id=_id(22),
-        transitioned_at="2026-07-26T12:00:02Z",
-    )
+    approved = _approve(prepared, result, _approval_decision(packet))
+    return custody, _consume(approved, result)
 
 
 if __name__ == "__main__":
