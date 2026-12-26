@@ -49,7 +49,6 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.agents.runs.lifecycle import test_managed_completion as completion
 from tests.integration.agents.runs.lifecycle import test_managed_turn_admission as admission
 from tests.integration.agents.runs.lifecycle.test_storage_phases import child_context, child_intent
@@ -187,12 +186,7 @@ class PrivateDeletionContract:
                 content=body,
                 scope=scope,
             )
-            BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            ).create_relation_in_current_transaction(
+            self.graph(session).create_relation_in_current_transaction(
                 scope=scope,
                 relation_type="test.independent.content",
                 actor_id="local.node.operator",
@@ -309,6 +303,7 @@ class PrivateDeletionContract:
         with self.assertRaises(AgentSessionBusy):
             self.delete()
 
+    graph = DirectTurnContract.graph
     seed_intake = DirectTurnContract.seed_intake
 
     def test_active_or_missing_routing_projection_cannot_hide_work(self):

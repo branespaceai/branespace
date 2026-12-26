@@ -630,12 +630,7 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
         # Synthetic admitted principals for the storage contract test. OIDC
         # verification and administrator membership provisioning are separate.
         with self.provider.session() as session, session.transactions.transaction() as scope:
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            )
+            registry = self.ownership_registry(session)
             principal = registry.create_brane_in_current_transaction(
                 scope=scope,
                 brane_type=PRINCIPAL_BRANE_TYPE,
@@ -784,12 +779,7 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
     def test_conflicting_resource_ownership_facts_deny_projection_selected_owner(self) -> None:
         first, _ = self._create(self.first)
         with self.provider.session() as session, session.transactions.transaction() as transaction:
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            )
+            registry = self.ownership_registry(session)
             registry.create_relation_in_current_transaction(
                 scope=transaction,
                 relation_type=RESOURCE_OWNERSHIP_RELATION_TYPE,
@@ -887,12 +877,7 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
 
     def test_conflicting_private_space_owners_fail_closed_for_both_principals(self) -> None:
         with self.provider.session() as session, session.transactions.transaction() as transaction:
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            )
+            registry = self.ownership_registry(session)
             registry.create_relation_in_current_transaction(
                 scope=transaction,
                 relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
