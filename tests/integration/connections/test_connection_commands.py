@@ -320,7 +320,9 @@ class ConnectionCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
 
-            with self.assertRaises(ConnectionCommandError) as context:
+            with self.assertRaisesRegex(
+                ConnectionCommandError, "connection_type_id must be a lowercase dotted identifier"
+            ) as context:
                 create_connection(
                     storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
@@ -338,7 +340,9 @@ class ConnectionCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
 
-            with self.assertRaises(ConnectionCommandError) as context:
+            with self.assertRaisesRegex(
+                ConnectionCommandError, "connection_id must use conn_ plus 32 lowercase hex chars"
+            ) as context:
                 update_connection(
                     storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
