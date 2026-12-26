@@ -14,8 +14,9 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
+from threading import Thread as RealThread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -458,42 +459,62 @@ def _last_json_object(output: bytes) -> dict[str, object]:
     raise AssertionError("real CLI emitted no canonical JSON result")
 
 
+class _DeferredControlThread:
+    def __init__(self, *, target: object, **_kwargs: object) -> None:
+        self.target = target
+        self.alive = False
+
+    def start(self) -> None:
+        self.alive = True
+
+    def is_alive(self) -> bool:
+        return self.alive
+
+    def join(self, _timeout_seconds: float) -> None:
+        if not self.alive:
+            return
+        runner = RealThread(target=self.target)
+        runner.start()
+        runner.join(1.0)
+        if runner.is_alive():
+            raise AssertionError("deferred live-control thread did not settle")
+        self.alive = False
+
+
+class _ObservedCancellation(_FakeCancellation):
+    def __init__(self) -> None:
+        self.called = threading.Event()
+        super().__init__()
+
+    def cancel(self) -> None:
+        super().cancel()
+        self.called.set()
+
+
 class SequentialAgentRunLiveSignalTests(unittest.TestCase):
+    @contextmanager
+    def _live_control(self, previous_handler, set_signal):
+        with patch.object(
+            runtime_module,
+            "signal",
+            SimpleNamespace(
+                SIGINT=signal.SIGINT,
+                getsignal=lambda _signal_number: previous_handler,
+                signal=set_signal,
+            ),
+        ):
+            control = runtime_module._SequentialRunLiveSigintControl()
+            try:
+                control.start()
+                yield control
+            finally:
+                self.assertFalse(control.settle())
+
     def test_sigint_during_binding_survives_immediate_owner_settlement(self) -> None:
         previous_handler = object()
         handlers: list[object] = []
-        cancellation_called = threading.Event()
-        cancellation = _FakeCancellation()
+        cancellation = _ObservedCancellation()
         owner_thread_id = threading.get_ident()
-        real_thread_type = threading.Thread
-
-        class _DeferredControlThread:
-            def __init__(thread_self, *, target: object, **_kwargs: object) -> None:
-                thread_self.target = target
-                thread_self.alive = False
-
-            def start(thread_self) -> None:
-                thread_self.alive = True
-
-            def is_alive(thread_self) -> bool:
-                return thread_self.alive
-
-            def join(thread_self, _timeout_seconds: float) -> None:
-                if not thread_self.alive:
-                    return
-                runner = real_thread_type(target=thread_self.target)
-                runner.start()
-                runner.join(1.0)
-                if runner.is_alive():
-                    raise AssertionError("deferred live-control thread did not settle")
-                thread_self.alive = False
-
-        def cancel() -> None:
-            cancellation.call_count += 1
-            cancellation.thread_ids.append(threading.get_ident())
-            cancellation_called.set()
-
-        cancellation.cancel = cancel  # type: ignore[method-assign]
 
         def set_signal(_signal_number: int, handler: object) -> object:
             handlers.append(handler)
@@ -508,22 +529,11 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
 
         with (
             patch.object(runtime_module.threading, "Thread", _DeferredControlThread),
-            patch.object(
-                runtime_module,
-                "signal",
-                SimpleNamespace(
-                    SIGINT=signal.SIGINT,
-                    getsignal=lambda _signal_number: previous_handler,
-                    signal=set_signal,
-                ),
-            ),
+            self._live_control(previous_handler, set_signal) as control,
         ):
-            control = runtime_module._SequentialRunLiveSigintControl()
-            control.start()
             control.bind_live_cancellation(cancellation)
-            self.assertFalse(control.settle())
 
-        self.assertTrue(cancellation_called.is_set())
+        self.assertTrue(cancellation.called.is_set())
         self.assertEqual(cancellation.call_count, 1)
         self.assertEqual(len(cancellation.thread_ids), 1)
         self.assertNotEqual(cancellation.thread_ids[0], owner_thread_id)
@@ -539,23 +549,12 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
             signal_calls += 1
             raise failure
 
-        with patch.object(
-            runtime_module,
-            "signal",
-            SimpleNamespace(
-                SIGINT=signal.SIGINT,
-                getsignal=lambda _signal_number: signal.SIG_DFL,
-                signal=set_signal,
-            ),
-        ):
-            control = runtime_module._SequentialRunLiveSigintControl()
-            control.start()
+        with self._live_control(signal.SIG_DFL, set_signal) as control:
             with self.assertRaises(RuntimeError) as raised:
                 control.bind_live_cancellation(cancellation)
             self.assertIs(raised.exception, failure)
             self.assertIsNone(control._live_cancellation)
             self.assertIsNone(control._interrupt_event)
-            self.assertFalse(control.settle())
 
         self.assertEqual(signal_calls, 1)
         self.assertEqual(cancellation.call_count, 0)
@@ -564,38 +563,8 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
         previous_handler = object()
         installed_handler: object | None = None
         handlers: list[object] = []
-        cancellation_called = threading.Event()
-        cancellation = _FakeCancellation()
+        cancellation = _ObservedCancellation()
         owner_thread_id = threading.get_ident()
-        real_thread_type = threading.Thread
-
-        class _DeferredControlThread:
-            def __init__(thread_self, *, target: object, **_kwargs: object) -> None:
-                thread_self.target = target
-                thread_self.alive = False
-
-            def start(thread_self) -> None:
-                thread_self.alive = True
-
-            def is_alive(thread_self) -> bool:
-                return thread_self.alive
-
-            def join(thread_self, _timeout_seconds: float) -> None:
-                if not thread_self.alive:
-                    return
-                runner = real_thread_type(target=thread_self.target)
-                runner.start()
-                runner.join(1.0)
-                if runner.is_alive():
-                    raise AssertionError("deferred live-control thread did not settle")
-                thread_self.alive = False
-
-        def cancel() -> None:
-            cancellation.call_count += 1
-            cancellation.thread_ids.append(threading.get_ident())
-            cancellation_called.set()
-
-        cancellation.cancel = cancel  # type: ignore[method-assign]
 
         def set_signal(_signal_number: int, handler: object) -> object:
             nonlocal installed_handler
@@ -610,23 +579,12 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
 
         with (
             patch.object(runtime_module.threading, "Thread", _DeferredControlThread),
-            patch.object(
-                runtime_module,
-                "signal",
-                SimpleNamespace(
-                    SIGINT=signal.SIGINT,
-                    getsignal=lambda _signal_number: previous_handler,
-                    signal=set_signal,
-                ),
-            ),
+            self._live_control(previous_handler, set_signal) as control,
         ):
-            control = runtime_module._SequentialRunLiveSigintControl()
-            control.start()
             control.bind_live_cancellation(cancellation)
             self.assertFalse(cancellation.interrupt_event.is_set())
-            self.assertFalse(control.settle())
 
-        self.assertTrue(cancellation_called.is_set())
+        self.assertTrue(cancellation.called.is_set())
         self.assertEqual(cancellation.call_count, 1)
         self.assertEqual(len(cancellation.thread_ids), 1)
         self.assertNotEqual(cancellation.thread_ids[0], owner_thread_id)
@@ -637,39 +595,20 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
     ) -> None:
         previous_handler = object()
         handlers: list[object] = []
-        cancellation_called = threading.Event()
-        cancellation = _FakeCancellation()
+        cancellation = _ObservedCancellation()
         owner_thread_id = threading.get_ident()
 
         def set_signal(_signal_number: int, handler: object) -> object:
             handlers.append(handler)
             return previous_handler
 
-        def cancel() -> None:
-            cancellation.call_count += 1
-            cancellation.thread_ids.append(threading.get_ident())
-            cancellation_called.set()
-
-        cancellation.cancel = cancel  # type: ignore[method-assign]
-
-        with patch.object(
-            runtime_module,
-            "signal",
-            SimpleNamespace(
-                SIGINT=signal.SIGINT,
-                getsignal=lambda _signal_number: previous_handler,
-                signal=set_signal,
-            ),
-        ):
-            control = runtime_module._SequentialRunLiveSigintControl()
-            control.start()
+        with self._live_control(previous_handler, set_signal) as control:
             control.bind_live_cancellation(cancellation)
             handler = handlers[0]
             self.assertTrue(callable(handler))
             handler(signal.SIGINT, None)
             handler(signal.SIGINT, None)
-            self.assertTrue(cancellation_called.wait(1.0))
-            self.assertFalse(control.settle())
+            self.assertTrue(cancellation.called.wait(1.0))
 
         self.assertEqual(cancellation.call_count, 1)
         self.assertEqual(len(cancellation.thread_ids), 1)
@@ -685,19 +624,8 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
             handlers.append(handler)
             return previous_handler
 
-        with patch.object(
-            runtime_module,
-            "signal",
-            SimpleNamespace(
-                SIGINT=signal.SIGINT,
-                getsignal=lambda _signal_number: previous_handler,
-                signal=set_signal,
-            ),
-        ):
-            control = runtime_module._SequentialRunLiveSigintControl()
-            control.start()
+        with self._live_control(previous_handler, set_signal) as control:
             control.bind_live_cancellation(cancellation)
-            self.assertFalse(control.settle())
 
         self.assertEqual(cancellation.call_count, 0)
         self.assertIs(handlers[-1], previous_handler)
@@ -730,9 +658,6 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
         finished = threading.Event()
 
         class _SlowCancellation(_FakeCancellation):
-            def __init__(self) -> None:
-                super().__init__()
-
             def cancel(self) -> None:
                 try:
                     started.set()
@@ -753,25 +678,14 @@ class SequentialAgentRunLiveSignalTests(unittest.TestCase):
         releaser.start()
         try:
             with (
-                patch.object(
-                    runtime_module,
-                    "signal",
-                    SimpleNamespace(
-                        SIGINT=signal.SIGINT,
-                        getsignal=lambda _signal_number: previous_handler,
-                        signal=set_signal,
-                    ),
-                ),
                 patch.object(runtime_module, "_CONTROL_THREAD_JOIN_TIMEOUT_SECONDS", 0.01),
+                self._live_control(previous_handler, set_signal) as control,
             ):
-                control = runtime_module._SequentialRunLiveSigintControl()
-                control.start()
                 control.bind_live_cancellation(_SlowCancellation())
                 handler = handlers[0]
                 self.assertTrue(callable(handler))
                 handler(signal.SIGINT, None)
                 self.assertTrue(started.wait(1.0))
-                self.assertFalse(control.settle())
         finally:
             release.set()
             releaser.join(1.0)
