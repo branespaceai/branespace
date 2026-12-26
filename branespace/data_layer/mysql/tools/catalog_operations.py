@@ -73,9 +73,6 @@ from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
     CatalogOperationRecord,
-    catalog_dispatch_fact,
-    catalog_observed_fact,
-    catalog_rejected_fact,
     catalog_reservation_fact,
     replay_catalog_event,
 )
@@ -567,52 +564,10 @@ class MySQLCatalogOperationStore:
             self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
 
-    def mark_dispatch_started(
-        self, *, scope, expected: CatalogOperation, dispatched_at_epoch_ms: int
-    ):
-        return self._transition(
-            scope,
-            expected,
-            CATALOG_EVENTS[1],
-            catalog_dispatch_fact(expected, dispatched_at_epoch_ms=dispatched_at_epoch_ms),
-            require_current=True,
-        )
-
-    def observe(
-        self,
-        *,
-        scope,
-        expected: CatalogOperation,
-        response,
-        observed_at_epoch_ms: int,
-        response_admission_digest: str | None,
-    ):
-        fact = catalog_observed_fact(
-            expected,
-            response=response,
-            observed_at_epoch_ms=observed_at_epoch_ms,
-            response_admission_digest=response_admission_digest,
-        )
-        return self._transition(scope, expected, CATALOG_EVENTS[2], fact, require_current=True)
-
-    def reject(self, *, scope, expected: CatalogOperation, diagnostic_code: str):
-        return self._transition(
-            scope,
-            expected,
-            CATALOG_EVENTS[3],
-            catalog_rejected_fact(expected, diagnostic_code=diagnostic_code),
-            require_current=False,
-        )
-
-    def _transition(self, scope, expected, event_type, fact, *, require_current):
-        with self._mutation(scope):
-            if self.get(expected.record.payload["operation_id"]) != expected:
-                raise CatalogCompareAndSetLost("catalog_operation_compare_and_set_lost")
-            if require_current:
-                self._require_current(expected.record)
-            replacement = replay_catalog_event(expected, event_type, fact)
-            self._append(event_type, fact)
-            return self._readback(replacement)
+    mark_dispatch_started = operations.mark_dispatch_started
+    observe = operations.observe
+    reject = operations.reject
+    _transition = operations.transition
 
     def rebuild(self, *, scope, operation_id: str):
         require_correlation_id(operation_id)
