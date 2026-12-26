@@ -112,7 +112,7 @@ def registration_for_pair(store, registration):
     return {}
 
 
-def provenance_dependencies(implementations, graph_reader):
+def provenance_dependencies(implementations, graph_reader, *shared):
     """Capture native and shared validator implementations once at adapter import."""
     names = {
         __name__,
@@ -122,6 +122,7 @@ def provenance_dependencies(implementations, graph_reader):
         ceremony_graph_reads.__name__,
         graph_reader.__module__,
     }
+    names.update(module.__name__ for module in shared)
     names.update(cls.__module__ for cls, _ in implementations)
     bindings = []
     for name in sorted(names):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 
+from branespace.data_layer.common.authorization_journal.source import selection_operations
 from branespace.data_layer.common.authorization_journal.source.current_slot import (
     read_current_slot,
     read_current_slot_pair,
@@ -58,9 +59,6 @@ from branespace.kernel.ports.external_authorizations.selections import (
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable as RegistrationSelectionUnavailable,
 )
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionOutcomeUnknownError,
-)
 from branespace.kernel.services.connections.oauth import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
@@ -108,14 +106,8 @@ class SQLServerAuthorizationRegistrationSelectionStore:
             connection, transactions=transactions, require_origin_current=_inspection_only
         )
 
-    def get_slot(self, slot_digest):
-        with self._snapshot():
-            return self._checked_slot(slot_digest)[0]
-
-    def get_current(self, slot_digest):
-        with self._snapshot():
-            slot, records = self._checked_slot(slot_digest)
-            return None if slot.current is None else records[slot.current.registration_id][0]
+    get_slot = selection_operations.get_slot
+    get_current = selection_operations.get_current
 
     def get_current_with_registration(self, *, registration_slot_digest, selection_slot_digest):
         owners = selection_readers(self)
@@ -167,9 +159,7 @@ class SQLServerAuthorizationRegistrationSelectionStore:
     def get_approved_selection(self, journal, approval):
         return selection_for_approval(self, journal, approval, _GRAPH_READERS, _PROVENANCE_READERS)
 
-    def get_selection(self, selection_id):
-        verified = self._validated_record(selection_id)
-        return None if verified is None else verified[0]
+    get_selection = selection_operations.get_selection
 
     def _validated_record(self, selection_id, **parent):
         identity(selection_id)
@@ -202,10 +192,7 @@ class SQLServerAuthorizationRegistrationSelectionStore:
             self._require_graph(selection, event, graph=graph)
             return selection, event
 
-    def audit(self, slot_digest):
-        """Inspect complete canonical ancestry and graphs independently of bounded current reads."""
-        with self._snapshot():
-            return self._audit_slot(slot_digest)[0]
+    audit = selection_operations.audit
 
     def publish(self, *, scope, expected, selection):
         with self._mutation(scope):
@@ -615,20 +602,7 @@ class SQLServerAuthorizationRegistrationSelectionStore:
             keys=("slot_digest",),
         )
 
-    @contextmanager
-    def _boundary(self):
-        try:
-            yield
-        except (
-            TransactionOutcomeUnknownError,
-            RegistrationSelectionUnavailable,
-            RegistrationSelectionConflict,
-        ):
-            raise
-        except ExternalRegistrationConflict:
-            raise RegistrationSelectionConflict from None
-        except Exception:
-            raise RegistrationSelectionUnavailable from None
+    _boundary = selection_operations.boundary
 
     @contextmanager
     def _snapshot(self):
@@ -656,4 +630,6 @@ _GRAPH_READERS = graph_reader_implementations(
     SQLServerRelationStore,
 )
 
-_PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)
+_PROVENANCE_READERS = provenance_dependencies(
+    _GRAPH_READERS, read_registration_graph, selection_operations
+)
