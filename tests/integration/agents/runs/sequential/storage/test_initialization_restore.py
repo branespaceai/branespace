@@ -1,7 +1,5 @@
 """Actual same-deployment restore cannot revive retained consumption authority."""
 
-from dataclasses import replace
-
 from branespace.data_layer.postgresql.database.native_tools import prepare_replacement
 from tests.integration.agents.runs.sequential.storage.test_initialization import (
     SelectedInitializationContract,
@@ -14,7 +12,8 @@ class PostgreSQLInitializationRestoreTests(fixture.PostgreSQLRestoreFixture):
     export = test_native_tools.PostgreSQLNativeToolsTests.export
 
     def test_restored_approval_cannot_use_departed_history_authority(self):
-        history, namespace, departed, path, tools = self.prepare()
+        archive = self.prepare()
+        history, _, _, path, _ = archive
         selected = [self.provider(history, operator=True)]
 
         class CurrentProvider:
@@ -34,20 +33,7 @@ class PostgreSQLInitializationRestoreTests(fixture.PostgreSQLRestoreFixture):
         proof.assertTrue = self.assertTrue
         proof.arrange()
         sealed = proof.seal()
-        artifact = self.export(history, namespace, departed, path, tools)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        current = test_native_tools.restore_export(self, archive, prepare_replacement)
         # Even a newly admitted connection cannot upgrade the old in-memory seal.
         selected[0] = self.provider(current)
         result = proof.consume(sealed)

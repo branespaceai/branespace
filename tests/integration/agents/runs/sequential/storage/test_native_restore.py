@@ -2,7 +2,6 @@
 
 import tempfile
 from contextlib import ExitStack
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -34,7 +33,8 @@ class PostgreSQLSequentialRestoreTests(fixture.PostgreSQLRestoreFixture):
     export = test_native_tools.PostgreSQLNativeToolsTests.export
 
     def test_completed_lifecycle_prefix_and_delegation_roundtrip_without_new_work(self):
-        history, namespace, departed, path, tools = self.prepare()
+        archive = self.prepare()
+        history, *_ = archive
         directory = self.enterContext(tempfile.TemporaryDirectory())
         consent = consent_fixture._prepared_fixture(
             Path(directory), resources=self.enterContext(ExitStack())
@@ -99,20 +99,7 @@ class PostgreSQLSequentialRestoreTests(fixture.PostgreSQLRestoreFixture):
                     scope=scope, job_id=job.id, state=JobState.COMPLETED, actor_id="fixture"
                 )
             prefix = session.sequential_delegations.get_move_prefix(run.id)
-        artifact = self.export(history, namespace, departed, path, tools)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        current = test_native_tools.restore_export(self, archive, prepare_replacement)
         with self.provider(current).session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.sequential_challenges.get(challenge.challenge_id), consumed)
             self.assertEqual(reader.runtime.get_job(job.id), terminal_job)

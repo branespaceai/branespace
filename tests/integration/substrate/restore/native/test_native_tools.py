@@ -33,6 +33,25 @@ from tests.integration.substrate.restore.native import fixture
 from tests.integration.substrate.restore.native.native_tools_fixture import DockerPostgreSQLTools
 
 
+def restore_export(case, archive, prepare_replacement):
+    history, namespace, departed, path, tools = archive
+    artifact = case.export(history, namespace, departed, path, tools)
+    transition = replace(
+        case.transition(history, departed),
+        backup_digest=artifact.archive_digest,
+        fingerprint_digest=artifact.fingerprint.digest,
+    )
+    with namespace.restoration(expected_history=history, departed=departed) as lease:
+        with prepare_replacement(
+            lease, tools, case.operator, path, artifact.archive_digest, artifact.fingerprint
+        ) as prepared:
+            case.assertEqual(prepared.replace(), artifact.fingerprint)
+        with lease.transaction() as (_, scope):
+            current = lease.publish_history(transition, scope=scope)
+    namespace.finish_restoration(transition, current)
+    return current
+
+
 class PostgreSQLNativeToolsTests(fixture.PostgreSQLRestoreFixture):
     def prepare(self):
         history = self.enroll()

@@ -2,7 +2,6 @@
 
 import os
 import unittest
-from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
@@ -263,7 +262,8 @@ class PostgreSQLJournalRestoreTests(fixture.PostgreSQLRestoreFixture):
     export = test_native_tools.PostgreSQLNativeToolsTests.export
 
     def test_populated_journal_roundtrip_does_not_renew_old_history_authority(self):
-        history, namespace, departed, path, tools = self.prepare()
+        archive = self.prepare()
+        history, *_ = archive
 
         class JournalFixture(SelectedJournalFixture, unittest.TestCase):
             def reopen(self):
@@ -296,20 +296,7 @@ class PostgreSQLJournalRestoreTests(fixture.PostgreSQLRestoreFixture):
             invocation_id = settled.reservation.payload["invocation_id"]
         finally:
             journal.doCleanups()
-        artifact = self.export(history, namespace, departed, path, tools)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        current = test_native_tools.restore_export(self, archive, prepare_replacement)
         with self.provider(current).session(readonly=True) as reader:
             with reader.read_snapshot():
                 self.assertEqual(reader.tool_invocations.get(invocation_id), settled)

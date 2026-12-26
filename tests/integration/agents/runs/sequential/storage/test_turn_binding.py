@@ -344,7 +344,8 @@ class PostgreSQLTurnBindingRestoreTests(restore_fixture.PostgreSQLRestoreFixture
 
         from branespace.data_layer.postgresql.database.native_tools import prepare_replacement
 
-        history, namespace, departed, path, tools = self.prepare()
+        archive = self.prepare()
+        history, _, _, path, _ = archive
         selected = [self.provider(history, operator=True)]
 
         class CurrentProvider:
@@ -358,20 +359,7 @@ class PostgreSQLTurnBindingRestoreTests(restore_fixture.PostgreSQLRestoreFixture
         fixture.arrange(proof)
         with proof.provider.session() as session, session.transaction() as scope:
             _, _, consumed, bound = fixture.consume_and_bind(proof, session, scope)
-        artifact = self.export(history, namespace, departed, path, tools)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        current = test_native_tools.restore_export(self, archive, prepare_replacement)
         selected[0] = self.provider(current)
         for pin in (history, current):
             with (
