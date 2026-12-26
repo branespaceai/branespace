@@ -204,8 +204,8 @@ class ContextPreparationTests(unittest.TestCase):
 
     def setUp(self):
         self.fixture = journal_fixture.ContextJournalTests()
+        self.fixture.addCleanup = self.addCleanup
         self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
 
     def pipeline(self, *, fail_summary=False, observer_fails=False):
         fixture = self.fixture
