@@ -663,7 +663,8 @@ class PersonalTurnContract:
                     self.namespace.provision()
 
         fixture = ManagedFixture()
-        self.addCleanup(fixture.doCleanups)
+        # Report each nested cleanup failure through the running test result.
+        fixture.addCleanup = self.addCleanup
         fixture.setUp()
         managed = fixture.accept().turn
         local = self.create()
