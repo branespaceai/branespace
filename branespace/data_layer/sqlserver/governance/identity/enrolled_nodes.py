@@ -2,6 +2,10 @@
 
 from pyodbc import Connection, IntegrityError
 
+from branespace.data_layer.common.agent_custody.managed.enrollment import (
+    attempt_origin_mismatch,
+    node_origin_mismatch,
+)
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
     identity_key,
@@ -122,15 +126,7 @@ class SQLServerEnrolledNodeStore:
             row["source_event_id"],
         )
         self._current_fact(node.payload(), node.source_event_id, latest)
-        immutable = (*node.authority_scope.payload(), "node_id", "ownership_relation_id", "purpose")
-        if (
-            created.id != node.enrollment_event_id
-            or created.source != IDENTITY_EVENT_SOURCE
-            or created.payload.get("state") != "active"
-            or (created.payload.get("revision") != 1)
-            or any(created.payload.get(key) != node.payload()[key] for key in immutable)
-            or ((node.revision == 1) != (created.id == latest.id))
-        ):
+        if node_origin_mismatch(node, created, latest, IDENTITY_EVENT_SOURCE):
             raise EnrolledNodeError("Enrolled node contradicts enrollment history.")
         self._graph(
             node.node_id,
@@ -282,23 +278,7 @@ class SQLServerEnrolledNodeStore:
             row["source_event_id"],
         )
         self._current_fact(authority.payload(), authority.source_event_id, latest)
-        immutable = (
-            *binding.payload(),
-            "authority_id",
-            "node_relation_id",
-            "credential_id",
-            "verifier_digest",
-            "purpose",
-        )
-        if (
-            created.id != authority.retained_event_id
-            or created.source != IDENTITY_EVENT_SOURCE
-            or created.payload.get("intake_state") != "active"
-            or (created.payload.get("custody_state") != "unresolved")
-            or (created.payload.get("revision") != 1)
-            or any(created.payload.get(key) != authority.payload()[key] for key in immutable)
-            or ((authority.revision == 1) != (created.id == latest.id))
-        ):
+        if attempt_origin_mismatch(binding, authority, created, latest, IDENTITY_EVENT_SOURCE):
             raise EnrolledNodeError("Prior attempt authority contradicts retained history.")
         node = self.get_node(binding.node_id, scope=scope)
         if node is None or node.authority_scope != binding.authority_scope:
