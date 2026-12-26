@@ -24,9 +24,6 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.artifac
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agents.sequential_presets import (
-    create_sequential_agent_run_composition_preset_v5,
-)
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
@@ -61,10 +58,11 @@ from tests.integration.agents.sessions.test_http_sequential_presenter_preflight 
     REQUEST_PRESENTER_SESSION_ID,
     SHELL_ORIGIN,
 )
+from tests.integration.agents.sessions.test_sequential_session_acceptance import _bound_preset
 from tests.support.agents.runs.session_service import (
     CORE_PLUGIN_SOURCE_ROOT,
     TEST_COMPUTER_SELECTION_ID,
-    configured_service,
+    managed_session_service,
 )
 
 DEFAULTS = {
@@ -76,32 +74,10 @@ DEFAULTS = {
 
 class CapturedRunLimitsTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.service, preset_id, preset_revision = configured_service(Path(temporary.name))
-        self.addCleanup(self.service.close)
-        sequential = create_sequential_agent_run_composition_preset_v5(
-            home=self.service.app_home,
-            display_name="Captured limits",
-            agent_provider_id="ai.example.agent.sequential_trusted_host",
-            agent_provider_plugin_id="ai.example.agent",
-            model_provider_id="ai.example.model.default",
-            model_provider_plugin_id="ai.example.model",
-            model_id="example-model",
-            memory_mode="bound",
-            memory_plugin_id="ai.example.memory",
-            memory_recall_provider_id="ai.example.memory.recall",
-            memory_observe_provider_id="ai.example.memory.observe",
-            memory_scope_id="default",
-            computer_selection_id=TEST_COMPUTER_SELECTION_ID,
-            image_generation_provider_id=None,
-            image_generation_provider_plugin_id=None,
-            image_generation_model_id=None,
-            web_search_provider_id=None,
-            web_search_provider_plugin_id=None,
-            web_search_model_id=None,
-            command_origin="local.cli",
-        ).preset
+        self.service, preset_id, preset_revision = self.enterContext(managed_session_service())
+        sequential = _bound_preset(
+            self.service, display_name="Captured limits", tools_profile=False
+        )
         self.control = _Control()
         endpoint = AppAgentSessionEndpoint(
             service=self.service, worker=None, sequential_control=self.control
