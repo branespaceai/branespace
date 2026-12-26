@@ -20,7 +20,10 @@ from branespace.data_layer.common.authorization_journal.source.remote_current im
 )
 from branespace.data_layer.common.authorization_journal.source.remote_graph import (
     read_source_graph,
+    replay_source_row,
     require_source_brane,
+    require_source_history_parent,
+    require_source_page,
     require_source_relation,
     source_graph_eligible,
 )
@@ -43,7 +46,6 @@ from branespace.kernel.domain.substrate.connections import (
     parse_connection_created_payload,
     validate_connection_id,
 )
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
@@ -52,7 +54,6 @@ from branespace.kernel.domain.tools.remote.sources import (
     REMOTE_SOURCE_EVENTS,
     CustomRemoteSource,
     remote_source_event_payload,
-    replay_remote_source_event,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.ports.tools.remote_sources import (
@@ -158,12 +159,7 @@ class MySQLRemoteSourceStore:
     def list_page(self, *, limit: int, after_source_id: str | None = None):
         """Page canonical source identities and verify every selected projection."""
         with self._read_boundary():
-            if type(limit) is not int or not 1 <= limit <= 257:
-                raise ValueError
-            if after_source_id is not None and (
-                type(after_source_id) is not str or not 1 <= len(after_source_id) <= 255
-            ):
-                raise ValueError
+            require_source_page(limit, after_source_id)
             rows = native_rows(
                 self._connection,
                 (
@@ -277,19 +273,9 @@ class MySQLRemoteSourceStore:
                     "local.node.operator",
                 ):
                     raise RemoteSourcePersistenceError("remote_source_lineage_invalid")
-                replacement = replay_remote_source_event(
-                    current,
-                    event.event_type,
-                    parse_bounded_json(row["payload_json"], maximum_bytes=16384),
-                )
-                if replacement.source_brane_id != source_brane_id:
-                    raise RemoteSourcePersistenceError("remote_source_lineage_invalid")
+                replacement = replay_source_row(current, source_brane_id, event, row)
                 connection_event = self._connection_creation(replacement.connection_id)
-                if (
-                    connection_event.id != replacement.connection_created_event_id
-                    or connection_event.sequence >= event.sequence
-                ):
-                    raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
+                require_source_history_parent(replacement, event, connection_event)
                 if current is None or current.relation_digest != replacement.relation_digest:
                     relation_event = event.id
                 current, latest = (replacement, event.id)

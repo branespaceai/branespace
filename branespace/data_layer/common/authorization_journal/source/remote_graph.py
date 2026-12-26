@@ -18,9 +18,11 @@ from branespace.data_layer.common.transactions.canonical_commands import (
 from branespace.data_layer.common.transactions.observations import native_readers_match
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.substrate.connections import CONNECTION_CREATED_EVENT_TYPE
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_CONNECTION_RELATION,
+    replay_remote_source_event,
 )
 from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
 
@@ -169,6 +171,34 @@ def require_source_relation(source, event_id, relation):
         relation.schema_version,
     ) != (REMOTE_SOURCE_CONNECTION_RELATION, source.relation_participants, event_id, 1.0, 1):
         raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+
+
+def require_source_page(limit, after_source_id):
+    if type(limit) is not int or not 1 <= limit <= 257:
+        raise ValueError
+    if after_source_id is not None and (
+        type(after_source_id) is not str or not 1 <= len(after_source_id) <= 255
+    ):
+        raise ValueError
+
+
+def replay_source_row(current, source_brane_id, event, row):
+    replacement = replay_remote_source_event(
+        current,
+        event.event_type,
+        parse_bounded_json(row["payload_json"], maximum_bytes=16_384),
+    )
+    if replacement.source_brane_id != source_brane_id:
+        raise RemoteSourcePersistenceError("remote_source_lineage_invalid")
+    return replacement
+
+
+def require_source_history_parent(replacement, event, connection_event):
+    if (
+        connection_event.id != replacement.connection_created_event_id
+        or connection_event.sequence >= event.sequence
+    ):
+        raise RemoteSourcePersistenceError("remote_source_connection_lineage_invalid")
 
 
 def _one(rows, *, optional=False):
