@@ -148,3 +148,26 @@ def require_drained_writer_exclusion(case):
     second = case.namespace.start_service()
     case.addCleanup(second.close)
     case.assertGreater(second.stamp.generation, first.stamp.generation)
+
+
+def require_held_archive(case, lease, path, artifact, prepare_replacement):
+    with (
+        case.assertRaises(CoreStorageUnavailable),
+        prepare_replacement(
+            lease,
+            archive_path=path,
+            expected_archive_digest="0" * 64,
+            expected_fingerprint=artifact.fingerprint,
+        ),
+    ):
+        case.fail("a corrupt archive was prepared")
+    with prepare_replacement(
+        lease,
+        archive_path=path,
+        expected_archive_digest=artifact.archive_digest,
+        expected_fingerprint=artifact.fingerprint,
+    ) as prepared:
+        path.write_bytes(b"replaced after preparation")
+        case.assertEqual(prepared.replace(), artifact.fingerprint)
+        with case.assertRaises(CoreStorageUnavailable):
+            prepared.replace()

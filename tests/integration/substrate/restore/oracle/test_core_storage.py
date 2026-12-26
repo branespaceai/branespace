@@ -14,6 +14,7 @@ from tests.integration.conversations.test_private_conversation_storage import (
 )
 from tests.integration.substrate.restore.contracts.recovery import (
     require_drained_writer_exclusion,
+    require_held_archive,
     require_replacement_history,
     require_service_thread_handoff,
 )
@@ -367,26 +368,7 @@ class OracleNativeRecoveryTests(OracleRestoreFixture):
         ):
             artifact = export_core(snapshot, path)
         with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with (
-                self.assertRaises(CoreStorageUnavailable),
-                prepare_replacement(
-                    lease,
-                    archive_path=path,
-                    expected_archive_digest="0" * 64,
-                    expected_fingerprint=artifact.fingerprint,
-                ),
-            ):
-                self.fail("a corrupt archive was prepared")
-            with prepare_replacement(
-                lease,
-                archive_path=path,
-                expected_archive_digest=artifact.archive_digest,
-                expected_fingerprint=artifact.fingerprint,
-            ) as prepared:
-                path.write_bytes(b"replaced after preparation")
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-                with self.assertRaises(CoreStorageUnavailable):
-                    prepared.replace()
+            require_held_archive(self, lease, path, artifact, prepare_replacement)
         self.assertEqual(namespace.inspect()[1], "draining")
 
     def test_replacement_publishes_new_history_and_never_replays_newer_work(self):
