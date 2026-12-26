@@ -12,7 +12,6 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.authorizations.ceremony.sources import (
     OAuthDiscoverySourceUnavailable,
     inspect_oauth_discovery_source,
@@ -28,9 +27,6 @@ from branespace.kernel.services.connections.oauth._protocol.resource_bindings im
     OAuthEndpointProjection,
     OAuthResourceEndpointBinding,
     OAuthResourceIndicator,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_STEWARD_PLUGIN_ID,
 )
 from tests.integration.extensions.authorization.registration import (
     test_source_setup as setup_fixture,
@@ -175,6 +171,7 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
         setup_fixture.OAuthSourceSetupTests.setUpClass.__func__(cls)
 
     setUp = setup_fixture.OAuthSourceSetupTests.setUp
+    disable_steward = setup_fixture.OAuthSourceSetupTests.disable_steward
     commands_for = setup_fixture.OAuthSourceSetupTests.commands_for
     new_connection = setup_fixture.OAuthSourceSetupTests.new_connection
     registration_command = setup_fixture.OAuthSourceSetupTests.registration_command
@@ -301,12 +298,7 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
 
     def test_canonical_deactivation_rejects_an_unchanged_mounted_profile(self):
         source, *_ = self.selected()
-        disable_plugin(
-            home=self.home,
-            plugin_id=OAUTH_STEWARD_PLUGIN_ID,
-            command_origin="local.cli",
-            plugin_source_roots=self.roots,
-        )
+        self.disable_steward()
         self.assertTrue(self.runtime.authorization_profiles)
         with self.assertRaises(OAuthDiscoverySourceUnavailable):
             self.resolve(source)

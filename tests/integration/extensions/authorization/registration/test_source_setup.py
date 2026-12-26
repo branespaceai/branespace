@@ -521,13 +521,16 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before)
         self.assertFalse(self.commands.create(**self.body).duplicate)
 
-    def test_canonical_steward_deactivation_fences_an_unchanged_mounted_snapshot(self):
+    def disable_steward(self):
         disable_plugin(
             home=self.home,
             plugin_id=OAUTH_STEWARD_PLUGIN_ID,
             command_origin="local.cli",
             plugin_source_roots=self.roots,
         )
+
+    def test_canonical_steward_deactivation_fences_an_unchanged_mounted_snapshot(self):
+        self.disable_steward()
         before = last_event_sequence(self.home)
         self.assertTrue(self.runtime.authorization_profiles)
         with self.assertRaises(CustomRemoteSourceCommandError):
@@ -561,12 +564,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(updated.revision, source.revision + 1)
         self.assertNotEqual(updated.content.digest, source.content.digest)
         self.assertEqual(updated.relation_digest, source.relation_digest)
-        disable_plugin(
-            home=self.home,
-            plugin_id=OAUTH_STEWARD_PLUGIN_ID,
-            command_origin="local.cli",
-            plugin_source_roots=self.roots,
-        )
+        self.disable_steward()
         before = last_event_sequence(self.home)
         with self.assertRaises(CustomRemoteSourceCommandError):
             self.commands.update(
@@ -829,12 +827,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         ):
             _select_first_revision(commands, source)
         self.assertEqual(last_event_sequence(self.home), before)
-        disable_plugin(
-            home=self.home,
-            plugin_id=OAUTH_STEWARD_PLUGIN_ID,
-            command_origin="local.cli",
-            plugin_source_roots=self.roots,
-        )
+        self.disable_steward()
         before = last_event_sequence(self.home)
         with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
             _select_first_revision(commands, source)
