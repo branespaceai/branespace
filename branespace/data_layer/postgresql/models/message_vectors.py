@@ -120,6 +120,13 @@ class PostgreSQLMessageVectorStore:
             )
         )
 
+    def _descriptor(self, job_id):
+        return self._row(
+            "SELECT s.* FROM relevance_vector_spaces s "
+            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
+            (job_id,),
+        )
+
     def count(self, *, job_id):
         self._require_readable()
         require_page(job_id, None, 1)
@@ -141,11 +148,7 @@ class PostgreSQLMessageVectorStore:
         require_candidates(job_id, vector_space, candidates)
         if not candidates:
             return ()
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
         if descriptor is None or space_from_row(descriptor) != vector_space:
             raise MessageVectorStorageError(
                 "Exact message vector generation or space is unavailable."
@@ -166,11 +169,7 @@ class PostgreSQLMessageVectorStore:
     def read_lexical_page(self, *, job_id, after_message_id=None, limit=32):
         self._require_readable()
         require_page(job_id, after_message_id, limit)
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
         if descriptor is None:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         comparison = ">=" if after_message_id is None else ">"
@@ -194,11 +193,7 @@ class PostgreSQLMessageVectorStore:
     def read_page(self, *, job_id, after_message_id=None, limit=32):
         self._require_readable()
         require_page(job_id, after_message_id, limit)
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
         if descriptor is None:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         vector_space = space_from_row(descriptor)
@@ -221,11 +216,7 @@ class PostgreSQLMessageVectorStore:
     def read_facet_page(self, *, job_id, after=None, limit=32):
         self._require_readable()
         require_facet_page(job_id, after, limit)
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%s",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
         if descriptor is None:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         space = space_from_row(descriptor)
