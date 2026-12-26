@@ -34,6 +34,8 @@ from branespace.data_layer.common.authorization_journal.source.selection_operati
     checked_selection_graph,
     ensure_selection_graph,
     publish_selection,
+    registration_owner_matches,
+    require_selection_connection,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -53,9 +55,6 @@ from branespace.data_layer.mysql.tools.registrations import MySQLAuthorizationRe
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationSlot,
-)
-from branespace.kernel.domain.substrate.connections import (
-    connection_binding_digest,
 )
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionConflict as RegistrationSelectionConflict,
@@ -176,17 +175,7 @@ class MySQLAuthorizationRegistrationSelectionStore:
             observations is not None
             and self._transactions._connection is self._connection
             and type(self._registrations) is MySQLAuthorizationRegistrationStore
-            and self._registrations._connection is self._connection
-            and self._registrations._transactions is self._transactions
-            and set(vars(self._registrations))
-            == {
-                "_connection",
-                "_transactions",
-                "_require_origin_current",
-                "_events",
-                "_branes",
-                "_relations",
-            }
+            and registration_owner_matches(self)
             and type(self) is MySQLAuthorizationRegistrationSelectionStore
             and not any(
                 name in vars(self)
@@ -317,18 +306,7 @@ class MySQLAuthorizationRegistrationSelectionStore:
         connection, revision = MySQLConnectionStore(
             self._connection, self._transactions
         ).get_active_with_event_revision(value["connection_id"])
-        if (
-            revision,
-            connection_binding_digest(connection),
-            connection.connection_type_id,
-            connection.connection_type_digest,
-        ) != (
-            value["connection_revision"],
-            value["connection_binding_digest"],
-            value["connection_type_id"],
-            value["connection_type_declaration_digest"],
-        ):
-            raise RegistrationSelectionConflict
+        require_selection_connection(value, connection, revision)
 
     def _require_historical_parents(
         self, selection, event, *, registrations=None, parents=None, paired_registration=None

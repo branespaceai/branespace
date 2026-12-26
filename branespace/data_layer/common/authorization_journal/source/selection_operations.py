@@ -6,6 +6,7 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
+from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionConflict,
     RegistrationSelectionUnavailable,
@@ -23,6 +24,22 @@ from branespace.kernel.services.connections.oauth._journals.selection_events imp
 )
 
 from .selection_history import publication_relation_mismatch
+
+
+def registration_owner_matches(store):
+    return (
+        store._registrations._connection is store._connection
+        and store._registrations._transactions is store._transactions
+        and set(vars(store._registrations))
+        == {
+            "_connection",
+            "_transactions",
+            "_require_origin_current",
+            "_events",
+            "_branes",
+            "_relations",
+        }
+    )
 
 
 def get_slot(self, slot_digest):
@@ -61,6 +78,21 @@ def boundary(self):
         raise RegistrationSelectionConflict from None
     except Exception:
         raise RegistrationSelectionUnavailable from None
+
+
+def require_selection_connection(value, connection, revision):
+    if (
+        revision,
+        connection_binding_digest(connection),
+        connection.connection_type_id,
+        connection.connection_type_digest,
+    ) != (
+        value["connection_revision"],
+        value["connection_binding_digest"],
+        value["connection_type_id"],
+        value["connection_type_declaration_digest"],
+    ):
+        raise RegistrationSelectionConflict
 
 
 def publish_selection(store, scope, expected, selection, *, from_append):
