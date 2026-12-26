@@ -8,6 +8,7 @@ from branespace.kernel.domain.extensions.registry_sources import (
     PluginRegistryTrustedKey,
     validate_plugin_registry_source_id,
 )
+from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
     PluginRegistrySourceStoreRevisionConflict,
@@ -69,6 +70,37 @@ def prior_for_tombstone(
             "registry source tombstone changed its retained document."
         )
     return current
+
+
+def _history(self, source_id):
+    try:
+        return self._validated_history(source_id)
+    except PluginRegistrySourceValidationError, EventValidationError:
+        raise PluginRegistrySourceProjectionError(
+            "Registry canonical history is invalid."
+        ) from None
+
+
+def _require_pending(self, record, current):
+    penultimate, latest = self._history(record.source_id)
+    if penultimate != current or latest != record:
+        raise PluginRegistrySourceProjectionError(
+            "Registry projection mutation lacks its exact canonical transition."
+        )
+
+
+def _required_projection(self, source_id):
+    current = self._projection(source_id)
+    if current is None:
+        raise PluginRegistrySourceProjectionError("Registry projection record is missing.")
+    return current
+
+
+def projection_from_row(store, row) -> PluginRegistrySourceRecord | None:
+    try:
+        return None if row is None else store._record_from_row(row)
+    except PluginRegistrySourceValidationError:
+        raise PluginRegistrySourceProjectionError("Registry projection is invalid.") from None
 
 
 def checked_projection(store, source_id: str) -> PluginRegistrySourceRecord | None:

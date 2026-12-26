@@ -23,7 +23,6 @@ from branespace.kernel.domain.extensions.registry_sources import (
     validate_plugin_registry_source_id,
     validate_plugin_registry_source_revision,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
     PluginRegistrySourceStoreRevisionConflict,
@@ -155,13 +154,7 @@ class PostgreSQLPluginRegistrySourceStore:
     def _require_write(self):
         self._transactions.require_writable(self._connection)
 
-    def _history(self, source_id):
-        try:
-            return self._validated_history(source_id)
-        except PluginRegistrySourceValidationError, EventValidationError:
-            raise PluginRegistrySourceProjectionError(
-                "Registry canonical history is invalid."
-            ) from None
+    _history = registry._history
 
     def _validated_history(self, source_id):
         previous = None
@@ -182,27 +175,15 @@ class PostgreSQLPluginRegistrySourceStore:
                 previous = validate_registry_source_transition(previous, event_from_row(row))
                 after = row["sequence"]
 
-    def _require_pending(self, record, current):
-        penultimate, latest = self._history(record.source_id)
-        if penultimate != current or latest != record:
-            raise PluginRegistrySourceProjectionError(
-                "Registry projection mutation lacks its exact canonical transition."
-            )
+    _require_pending = registry._require_pending
 
     def _projection(self, source_id):
         row = self._connection.execute(
             _SOURCE_SELECT + " WHERE source_id = %s", (source_id,)
         ).fetchone()
-        try:
-            return None if row is None else self._record_from_row(row)
-        except PluginRegistrySourceValidationError:
-            raise PluginRegistrySourceProjectionError("Registry projection is invalid.") from None
+        return registry.projection_from_row(self, row)
 
-    def _required_projection(self, source_id):
-        current = self._projection(source_id)
-        if current is None:
-            raise PluginRegistrySourceProjectionError("Registry projection record is missing.")
-        return current
+    _required_projection = registry._required_projection
 
     def get(self, source_id: str) -> PluginRegistrySourceRecord | None:
         source_id = validate_plugin_registry_source_id(source_id)
