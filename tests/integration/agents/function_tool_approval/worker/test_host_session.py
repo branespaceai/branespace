@@ -10,7 +10,7 @@ import copy
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from threading import Event
 from unittest.mock import patch
 
@@ -41,7 +41,7 @@ class HostedWorkerFixture:
 
     def setUp(self):
         self.h = FunctionToolWorkerHostSessionTests()
-        self.addCleanup(self.h.doCleanups)
+        self.h.addCleanup = self.enterContext(ExitStack()).callback
         self.h.setUp(maximum_calls=self.maximum_calls)
         self.f, self.host = self.h.f, self.h.host
 
@@ -56,7 +56,7 @@ class HostedWorkerFixture:
 class FunctionToolWorkerHostSessionTests(unittest.TestCase):
     def setUp(self, *, maximum_calls=32):
         live = live_fixture.FunctionToolLiveCurrentnessTests()
-        self.addCleanup(live.doCleanups)
+        live.addCleanup = self.enterContext(ExitStack()).callback
         live.setUp(maximum_calls=maximum_calls)
         self.f, self.live = live.f, live.live
         self.host = FunctionToolWorkerHostSession(

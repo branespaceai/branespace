@@ -12,7 +12,7 @@ import json
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
@@ -159,7 +159,7 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
         self.currentness_initializer = currentness_initializer
         self.session_id = str(uuid4())
         self.base = remote_fixture.RemoteFunctionToolExecutionTests()
-        self.addCleanup(self.base.doCleanups)
+        self.base.addCleanup = self.enterContext(ExitStack()).callback
         with patch.object(model_fixture, "WORKER_SOURCE", WORKER_SOURCE):
             self.base.setUp(
                 remote_only=True,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
@@ -96,7 +97,7 @@ def revoke_context_grant(h, authority):
 class FunctionToolLiveCurrentnessTests(unittest.TestCase):
     def setUp(self, *, maximum_calls=32):
         self.f = fixture.RemoteFunctionToolWorkerTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp(currentness_initializer=self.currentness, maximum_calls=maximum_calls)
 
     def currentness(self, h, profile, computer, worker, session_id):
