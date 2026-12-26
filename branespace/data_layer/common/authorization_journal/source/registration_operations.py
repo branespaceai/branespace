@@ -18,6 +18,7 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
     replay_registration_event,
     retirement_event,
 )
+from branespace.kernel.services.connections.oauth._protocol.values import parse_protocol_json
 
 from .selection_history import historical_registration_records
 
@@ -138,3 +139,19 @@ def rebuild(self, *, scope, slot_digest):
         if self.get_slot(slot_digest) != slot:
             raise RegistrationPersistenceUnavailable
         return slot
+
+
+def replay_registration_row(store, current, records, row, event):
+    if event.source != REGISTRATION_EVENT_SOURCE:
+        raise RegistrationPersistenceUnavailable
+    payload = parse_protocol_json(row["payload_json"].encode("utf-8"), maximum_bytes=65536)
+    current, registration = replay_registration_event(current, event.event_type, payload)
+    if registration is not None:
+        store._require_actor(registration, event.actor_id)
+        identity = registration.payload["registration_id"]
+        if identity in records:
+            raise RegistrationPersistenceUnavailable
+        records[identity] = (registration, event)
+    elif event.actor_id != "local.node.operator":
+        raise RegistrationPersistenceUnavailable
+    return current

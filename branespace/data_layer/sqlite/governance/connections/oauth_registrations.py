@@ -19,6 +19,9 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     provenance_readers_match,
     read_provenance,
 )
+from branespace.data_layer.common.authorization_journal.source.registration_operations import (
+    replay_registration_row,
+)
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
     publication_relation_mismatch,
     publications,
@@ -63,7 +66,6 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
-    parse_protocol_json,
 )
 
 
@@ -252,18 +254,7 @@ class SQLiteAuthorizationRegistrationStore:
         )
         for row in rows:
             event = event_from_row(row)
-            if event.source != REGISTRATION_EVENT_SOURCE:
-                raise RegistrationPersistenceUnavailable
-            payload = parse_protocol_json(row["payload_json"].encode("utf-8"), maximum_bytes=65_536)
-            current, registration = replay_registration_event(current, event.event_type, payload)
-            if registration is not None:
-                self._require_actor(registration, event.actor_id)
-                identity = registration.payload["registration_id"]
-                if identity in records:
-                    raise RegistrationPersistenceUnavailable
-                records[identity] = (registration, event)
-            elif event.actor_id != "local.node.operator":
-                raise RegistrationPersistenceUnavailable
+            current = replay_registration_row(self, current, records, row, event)
             last = event
         published = self._publications(records)
         if any(published[identity] != fact for identity, (_, fact) in records.items()):
