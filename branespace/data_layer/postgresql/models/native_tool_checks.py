@@ -5,6 +5,11 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.agent_custody.graph_sets.native_tool_checks import (
+    _invalid,
+    decode_check_receipt,
+    require_supported_model,
+)
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.substrate.graph import PostgreSQLBraneStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
@@ -12,7 +17,6 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     postgresql_read_snapshot,
 )
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
@@ -42,15 +46,8 @@ from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
     NativeToolCheckUnavailable as NativeToolCheckUnavailable,
 )
 from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
-    validate_native_tool_check_record as _record,
-)
-from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
     validate_native_tool_check_scope as _scope,
 )
-
-
-def _invalid():
-    return NativeToolCheckUnavailable("native_tool_check_unavailable")
 
 
 class PostgreSQLNativeToolCheckStore:
@@ -154,14 +151,7 @@ class PostgreSQLNativeToolCheckStore:
             models = set()
             for row in rows:
                 current, terminal = self._read(row["operation_id"])
-                if (
-                    current is None
-                    or not terminal
-                    or (model_id is not None and current["scope"]["model_id"] != model_id)
-                    or current["state"] != "supported"
-                    or current["scope"]["route_digest"] != route_digest
-                ):
-                    raise _invalid()
+                require_supported_model(current, terminal, route_digest, model_id)
                 models.add(current["scope"]["model_id"])
             return frozenset(models)
 
@@ -174,38 +164,7 @@ class PostgreSQLNativeToolCheckStore:
             (_DISPATCHED, _SETTLED, operation_id),
         ).fetchall()
         brane = self._branes.get_brane(operation_id)
-        if not rows:
-            if brane is not None:
-                raise _invalid()
-            return None, False
-        if (
-            len(rows) > 2
-            or brane is None
-            or (brane.brane_type != _BRANE_TYPE or brane.source_event_id != rows[0]["id"])
-        ):
-            raise _invalid()
-        records = []
-        for index, row in enumerate(rows):
-            if (
-                row["event_type"] != (_DISPATCHED if index == 0 else _SETTLED)
-                or row["source"] != _SOURCE
-                or row["actor_id"] != _ACTOR
-                or index
-                and row["sequence"] <= rows[index - 1]["sequence"]
-            ):
-                raise _invalid()
-            try:
-                record = _record(
-                    parse_bounded_json(row["payload_json"], maximum_bytes=8_192), operation_id
-                )
-            except TypeError, ValueError:
-                raise _invalid() from None
-            if not index and record["state"] != "outcome_unknown":
-                raise _invalid()
-            if index and any(record[key] != records[0][key] for key in ("scope", "scope_digest")):
-                raise _invalid()
-            records.append(record)
-        return records[-1], len(rows) == 2
+        return decode_check_receipt(operation_id, rows, brane)
 
     def _append(self, event_type, record):
         return self._events.append(
