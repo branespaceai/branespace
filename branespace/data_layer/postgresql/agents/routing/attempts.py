@@ -5,6 +5,7 @@ from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
     one_attempt,
     relation_fields,
     require_routing_target,
+    scalar_attempt,
 )
 from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
 from branespace.data_layer.common.transactions.phase import repository_write
@@ -21,7 +22,6 @@ from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_SOURCE,
     RoutingAttempt,
     RoutingAttemptConflict,
-    require_routing_attempt_facts,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.values.primitives import (
@@ -66,26 +66,7 @@ class PostgreSQLRoutingAttemptStore:
                 ).fetchall()
             )
             brane = self._branes.get_brane(attempt_id)
-            if row is None and not events and brane is None:
-                return None
-            if row is None or not events or brane is None:
-                raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
-            try:
-                current = require_routing_attempt_facts(events)
-                projected = decode(row["payload_json"])
-            except (TypeError, ValueError) as error:
-                raise RoutingAttemptConflict("routing_attempt_lineage_invalid") from error
-            if (
-                current.attempt_id != attempt_id
-                or brane.brane_type != ROUTING_ATTEMPT_BRANE
-                or brane.source_event_id != events[0].id
-                or not RoutingReadAdapter.projection_matches(row, current, events, projected)
-            ):
-                raise RoutingAttemptConflict("routing_attempt_projection_invalid")
-            self._require_relation(current, "conversation", current.session_id, events[0].id)
-            if current.turn_id is not None:
-                self._require_relation(current, "turn", current.turn_id, events[-1].id)
-            return current
+            return scalar_attempt(self, attempt_id, row, events, brane, decode=decode)
 
     def _records(self, projected, canonical, values=(), *, limit=2, descending=False):
         # Only caller-owned constants enter predicates. Values remain bound.

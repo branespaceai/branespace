@@ -36,6 +36,30 @@ def one_attempt(records):
     return records[0] if records else None
 
 
+def scalar_attempt(store, attempt_id, row, events, brane, *, decode):
+    """Check a server's scalar facts and links inside its original read snapshot."""
+    if row is None and not events and brane is None:
+        return None
+    if row is None or not events or brane is None:
+        raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
+    try:
+        current = require_routing_attempt_facts(events)
+        projected = decode(row["payload_json"])
+    except (TypeError, ValueError) as error:
+        raise RoutingAttemptConflict("routing_attempt_lineage_invalid") from error
+    if (
+        current.attempt_id != attempt_id
+        or brane.brane_type != ROUTING_ATTEMPT_BRANE
+        or brane.source_event_id != events[0].id
+        or not RoutingReadAdapter.projection_matches(row, current, events, projected)
+    ):
+        raise RoutingAttemptConflict("routing_attempt_projection_invalid")
+    store._require_relation(current, "conversation", current.session_id, events[0].id)
+    if current.turn_id is not None:
+        store._require_relation(current, "turn", current.turn_id, events[-1].id)
+    return current
+
+
 def relation_fields(self, record, role, target_id, event_id):
     return dict(
         relation_id=str(uuid5(UUID(record.attempt_id), role)),
