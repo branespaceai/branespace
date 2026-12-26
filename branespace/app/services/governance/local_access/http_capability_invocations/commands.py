@@ -85,8 +85,10 @@ def invoke_capability_from_local_http(
     | None = None,
 ) -> LocalHttpCapabilityInvocationResult:
     unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
+    if unsupported_reason is None and capability_name == MODEL_INFER_CAPABILITY_NAME:
+        unsupported_reason = LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON
     if unsupported_reason is not None:
-        return LocalHttpCapabilityInvocationResult(
+        return _result_before_reservation(
             command_name=CAPABILITY_INVOCATION_COMMAND,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             caller_plugin_id=caller_plugin_id,
@@ -94,43 +96,6 @@ def invoke_capability_from_local_http(
             requested_provider_id=provider_id,
             result_state="command_denied",
             result_reason=unsupported_reason,
-            idempotency_state=None,
-            idempotency_reason=None,
-            idempotency_record_state=None,
-            idempotency_failure_category=None,
-            idempotency_failure_reason=None,
-            invocation_state=None,
-            invocation_reason=None,
-            request_envelope=None,
-            response_envelope=None,
-            trace_state=None,
-            trace_reason=None,
-            trace_event_id=None,
-            trace_event_sequence=None,
-        )
-
-    if capability_name == MODEL_INFER_CAPABILITY_NAME:
-        return LocalHttpCapabilityInvocationResult(
-            command_name=CAPABILITY_INVOCATION_COMMAND,
-            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            requested_provider_id=provider_id,
-            result_state="command_denied",
-            result_reason=LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
-            idempotency_state=None,
-            idempotency_reason=None,
-            idempotency_record_state=None,
-            idempotency_failure_category=None,
-            idempotency_failure_reason=None,
-            invocation_state=None,
-            invocation_reason=None,
-            request_envelope=None,
-            response_envelope=None,
-            trace_state=None,
-            trace_reason=None,
-            trace_event_id=None,
-            trace_event_sequence=None,
         )
 
     if storage_provider is None:
@@ -151,7 +116,7 @@ def invoke_capability_from_local_http(
 
     request = prepared.request_envelope
     if not isinstance(request, CapabilityInvocationRequestEnvelope):
-        return LocalHttpCapabilityInvocationResult(
+        return _result_before_reservation(
             command_name=preparation.command_name,
             command_origin=preparation.command_origin,
             caller_plugin_id=preparation.caller_plugin_id,
@@ -159,19 +124,6 @@ def invoke_capability_from_local_http(
             requested_provider_id=preparation.requested_provider_id,
             result_state="handler_missing",
             result_reason="prepared invocation did not include a request envelope.",
-            idempotency_state=None,
-            idempotency_reason=None,
-            idempotency_record_state=None,
-            idempotency_failure_category=None,
-            idempotency_failure_reason=None,
-            invocation_state=None,
-            invocation_reason=None,
-            request_envelope=None,
-            response_envelope=None,
-            trace_state=None,
-            trace_reason=None,
-            trace_event_id=None,
-            trace_event_sequence=None,
         )
 
     scope = CommandIdempotencyScope(
@@ -362,7 +314,7 @@ def finalize_idempotency(
 
 
 def result_from_preparation(*, preparation: Any) -> LocalHttpCapabilityInvocationResult:
-    return LocalHttpCapabilityInvocationResult(
+    return _result_before_reservation(
         command_name=preparation.command_name,
         command_origin=preparation.command_origin,
         caller_plugin_id=preparation.caller_plugin_id,
@@ -370,6 +322,27 @@ def result_from_preparation(*, preparation: Any) -> LocalHttpCapabilityInvocatio
         requested_provider_id=preparation.requested_provider_id,
         result_state=preparation.preparation_state,
         result_reason=preparation.preparation_reason,
+    )
+
+
+def _result_before_reservation(
+    *,
+    command_name: str,
+    command_origin: str,
+    caller_plugin_id: str,
+    capability_name: str,
+    requested_provider_id: str | None,
+    result_state: str,
+    result_reason: str,
+) -> LocalHttpCapabilityInvocationResult:
+    return LocalHttpCapabilityInvocationResult(
+        command_name=command_name,
+        command_origin=command_origin,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        requested_provider_id=requested_provider_id,
+        result_state=result_state,
+        result_reason=result_reason,
         idempotency_state=None,
         idempotency_reason=None,
         idempotency_record_state=None,
