@@ -1,10 +1,12 @@
 """Canonical resource ownership from bounded projection and evidence rows."""
 
+import json
 from types import MappingProxyType
 
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
     ResourceAuthorityError,
+    ResourceOwnership,
 )
 from branespace.kernel.domain.substrate.branes import (
     Brane,
@@ -64,3 +66,27 @@ def require_ownership_records(ownership, records, *, decode_event) -> Brane:
     if created.sequence >= event.sequence:
         raise ResourceAuthorityError("Resource ownership precedes its canonical resource.")
     return resource
+
+
+def ownership_coordinates(ownership: ResourceOwnership) -> dict[str, str]:
+    return {
+        "resource_id": ownership.resource_id,
+        "relation_id": ownership.ownership_relation_id,
+        "event_id": ownership.source_event_id,
+    }
+
+
+def ownership_page_parameters(ownerships: tuple[ResourceOwnership, ...]) -> dict[str, str] | None:
+    if (
+        type(ownerships) is not tuple
+        or len(ownerships) > 101
+        or any(type(value) is not ResourceOwnership for value in ownerships)
+        or len({value.resource_id for value in ownerships}) != len(ownerships)
+    ):
+        raise ResourceAuthorityError("Resource ownership page is invalid.")
+    if not ownerships:
+        return None
+    return {
+        "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
+        "wanted": json.dumps([ownership_coordinates(value) for value in ownerships]),
+    }

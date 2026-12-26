@@ -1,6 +1,5 @@
 """Indexed private-resource projections; existence alone is never authority."""
 
-import json
 import sqlite3
 from contextlib import closing
 
@@ -12,6 +11,8 @@ from branespace.data_layer.common.transactions.query_parts import owned_resource
 from branespace.data_layer.common.transactions.query_parts.ownership import (
     _FACT_COLUMNS,
     _FACT_SELECT,
+    ownership_coordinates,
+    ownership_page_parameters,
     require_ownership_records,
 )
 from branespace.data_layer.sqlite.runtime.exclusions import excluded_conversation_ids
@@ -24,9 +25,7 @@ from branespace.kernel.domain.governance.identity import (
     ResourceAuthorityError,
     ResourceOwnership,
 )
-from branespace.kernel.domain.substrate.branes import (
-    Brane,
-)
+from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _OWNED_RESOURCE_QUERY = owned_resource_statement(
@@ -187,28 +186,9 @@ class SQLiteResourceOwnershipStore:
     def _require_ownership_facts(
         self, ownerships: tuple[ResourceOwnership, ...]
     ) -> tuple[Brane, ...]:
-        if (
-            type(ownerships) is not tuple
-            or len(ownerships) > 101
-            or any(type(value) is not ResourceOwnership for value in ownerships)
-            or len({value.resource_id for value in ownerships}) != len(ownerships)
-        ):
-            raise ResourceAuthorityError("Resource ownership page is invalid.")
-        if not ownerships:
+        parameters = ownership_page_parameters(ownerships)
+        if parameters is None:
             return ()
-        parameters = {
-            "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
-            "wanted": json.dumps(
-                [
-                    {
-                        "resource_id": value.resource_id,
-                        "relation_id": value.ownership_relation_id,
-                        "event_id": value.source_event_id,
-                    }
-                    for value in ownerships
-                ]
-            ),
-        }
         grouped = {value.resource_id: [] for value in ownerships}
         records = read_observed_record(
             self,
@@ -231,9 +211,7 @@ class SQLiteResourceOwnershipStore:
     def _require_ownership_fact(self, ownership: ResourceOwnership) -> Brane:
         parameters = {
             "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
-            "resource_id": ownership.resource_id,
-            "relation_id": ownership.ownership_relation_id,
-            "event_id": ownership.source_event_id,
+            **ownership_coordinates(ownership),
         }
         records = self._connection.execute(_FACT_QUERY, parameters).fetchall()
         return self._require_ownership_records(ownership, records)
