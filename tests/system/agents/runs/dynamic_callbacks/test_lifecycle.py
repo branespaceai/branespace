@@ -20,7 +20,9 @@ from tests.system.agents.runs.dynamic_callbacks.operation import (
     revoke_dynamic_agent_operation_authority,
 )
 from tests.system.agents.runs.dynamic_callbacks.preparation_fixture import (
+    CountingModelHandler,
     build_dynamic_agent_preparation_fixture,
+    build_granted_dynamic_agent_fixture,
 )
 from tests.system.agents.runs.dynamic_callbacks.proof import (
     invoke_dynamic_agent_callback_proof,
@@ -65,11 +67,9 @@ class DynamicAgentCallbackLifecycleProofTests(
                         "usage": {},
                     }
 
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
                 child_results: list[object] = []
 
                 def agent_handler(
@@ -118,8 +118,7 @@ class DynamicAgentCallbackLifecycleProofTests(
 
     def test_initialization_has_no_move_and_no_core_resource_policy_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
             result = invoke_dynamic_agent_callback_proof(
                 fixture,
@@ -201,11 +200,9 @@ class DynamicAgentCallbackLifecycleProofTests(
                         raise RuntimeError("private provider detail")
                     return {}
 
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
 
                 def agent_handler(
                     _request: object,
@@ -241,23 +238,11 @@ class DynamicAgentCallbackLifecycleProofTests(
     def test_handler_failure_and_invalid_final_result_fail_parents_without_retry(self) -> None:
         for mode in ("handler_raised", "invalid_final_result"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
-                provider_call_count = 0
+                model_handler = CountingModelHandler()
 
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
-
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
 
                 def agent_handler(
                     _request: object,
@@ -280,7 +265,7 @@ class DynamicAgentCallbackLifecycleProofTests(
                 expected_count = 0 if mode == "handler_raised" else 1
                 self.assertEqual(result.invocation_state, "failed")
                 self.assertEqual(result.completed_move_count, expected_count)
-                self.assertEqual(provider_call_count, expected_count)
+                self.assertEqual(model_handler.call_count, expected_count)
                 self.assertEqual(inspection["job"]["state"], "failed")
                 self.assertEqual(inspection["run"]["state"], "failed")
                 self.assertEqual(inspection["move_count"], expected_count)
@@ -312,17 +297,7 @@ class DynamicAgentCallbackLifecycleProofTests(
             self.assert_no_lifecycle_rows(fixture.app_home)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            provider_call_count = 0
-
-            def model_handler(_payload: object) -> object:
-                nonlocal provider_call_count
-                provider_call_count += 1
-                return {
-                    "schema_version": 1,
-                    "output": [{"type": "text", "text": "transient"}],
-                    "stop_reason": "complete",
-                    "usage": {},
-                }
+            model_handler = CountingModelHandler()
 
             fixture = build_dynamic_agent_preparation_fixture(
                 Path(tmpdir),
@@ -353,7 +328,7 @@ class DynamicAgentCallbackLifecycleProofTests(
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.completed_move_count, 1)
-            self.assertEqual(provider_call_count, 1)
+            self.assertEqual(model_handler.call_count, 1)
             self.assertEqual(inspection["move_count"], 1)
             self.assertEqual(inspection["moves"][0]["state"], "completed")
             self.assertEqual(inspection["job"]["state"], "failed")
@@ -365,17 +340,7 @@ class DynamicAgentCallbackLifecycleProofTests(
             ("before_finalization", 1, True),
         ):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
-                provider_call_count = 0
-
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
+                model_handler = CountingModelHandler()
 
                 fixture = build_dynamic_agent_preparation_fixture(
                     Path(tmpdir),
@@ -426,7 +391,7 @@ class DynamicAgentCallbackLifecycleProofTests(
 
                 self.assertEqual(result.invocation_state, "failed")
                 self.assertEqual(result.completed_move_count, expected_completed)
-                self.assertEqual(provider_call_count, expected_completed)
+                self.assertEqual(model_handler.call_count, expected_completed)
                 self.assertEqual(inspection["job"]["state"], "failed")
                 self.assertEqual(inspection["run"]["state"], "failed")
                 self.assertEqual(inspection["move_count"], 1)
@@ -438,23 +403,11 @@ class DynamicAgentCallbackLifecycleProofTests(
     def test_malformed_callback_and_duplicate_child_facts_fail_without_reinvocation(self) -> None:
         for mode in ("malformed_callback", "duplicate_child"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
-                provider_call_count = 0
+                model_handler = CountingModelHandler()
 
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
-
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
                 duplicated = False
 
                 def fault_hook(
@@ -507,7 +460,7 @@ class DynamicAgentCallbackLifecycleProofTests(
                 self.assertEqual(result.invocation_state, "failed")
                 self.assertEqual(result.completed_move_count, 0)
                 self.assertEqual(
-                    provider_call_count,
+                    model_handler.call_count,
                     0 if mode == "malformed_callback" else 1,
                 )
                 self.assertEqual(inspection["moves"][0]["state"], "failed")
@@ -520,25 +473,13 @@ class DynamicAgentCallbackLifecycleProofTests(
     def test_cross_thread_and_reentrant_use_fail_before_move_allocation(self) -> None:
         for mode in ("cross_thread", "reentrant"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
-                provider_call_count = 0
+                model_handler = CountingModelHandler()
                 retained: dict[str, DynamicAgentProofContext] = {}
                 abuse_errors: list[BaseException] = []
 
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
-
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
                 reentered = False
 
                 def fault_hook(
@@ -597,31 +538,17 @@ class DynamicAgentCallbackLifecycleProofTests(
 
                 self.assertEqual(result.invocation_state, "failed")
                 self.assertEqual(result.completed_move_count, 0)
-                self.assertEqual(provider_call_count, 0)
+                self.assertEqual(model_handler.call_count, 0)
                 self.assertEqual(inspection["move_count"], 0)
                 self.assertEqual(len(abuse_errors), 1)
                 self.assertIsInstance(abuse_errors[0], DynamicAgentCallbackUnavailable)
 
     def test_retained_context_is_denial_only_after_terminalization(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            provider_call_count = 0
+            model_handler = CountingModelHandler()
             retained: dict[str, DynamicAgentProofContext] = {}
 
-            def model_handler(_payload: object) -> object:
-                nonlocal provider_call_count
-                provider_call_count += 1
-                return {
-                    "schema_version": 1,
-                    "output": [{"type": "text", "text": "transient"}],
-                    "stop_reason": "complete",
-                    "usage": {},
-                }
-
-            fixture = build_dynamic_agent_preparation_fixture(
-                Path(tmpdir),
-                model_handler=model_handler,
-            )
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir), model_handler=model_handler)
 
             def agent_handler(
                 _request: object,
@@ -647,7 +574,7 @@ class DynamicAgentCallbackLifecycleProofTests(
             after = self.inspect_result(result)
 
             self.assertEqual(result.invocation_state, "completed")
-            self.assertEqual(provider_call_count, 1)
+            self.assertEqual(model_handler.call_count, 1)
             self.assertEqual(before, after)
 
 

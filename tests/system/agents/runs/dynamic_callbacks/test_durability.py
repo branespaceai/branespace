@@ -13,11 +13,9 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from tests.system.agents.runs.dynamic_callbacks.controller import (
     DynamicAgentProofContext,
 )
-from tests.system.agents.runs.dynamic_callbacks.operation import (
-    grant_dynamic_agent_operation_authorities,
-)
 from tests.system.agents.runs.dynamic_callbacks.preparation_fixture import (
-    build_dynamic_agent_preparation_fixture,
+    CountingModelHandler,
+    build_granted_dynamic_agent_fixture,
 )
 from tests.system.agents.runs.dynamic_callbacks.proof import (
     invoke_dynamic_agent_callback_proof,
@@ -51,8 +49,7 @@ class DynamicAgentCallbackDurabilityProofTests(
             ("job_completion_body", "failed", 1, 1),
         ):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-                grant_dynamic_agent_operation_authorities(fixture)
+                fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
                 def fault_hook(
                     candidate: str,
@@ -102,23 +99,11 @@ class DynamicAgentCallbackDurabilityProofTests(
         )
         for stage, parent_state, move_count, active_move_state, handler_mode in cases:
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
-                provider_call_count = 0
+                model_handler = CountingModelHandler()
 
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
-
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
 
                 def fault_hook(
                     candidate: str,
@@ -154,7 +139,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                 self.assertEqual(inspection["run"]["state"], parent_state)
                 self.assertEqual(inspection["move_count"], move_count)
                 self.assertEqual(inspection["active_move_state"], active_move_state)
-                self.assertLessEqual(provider_call_count, 1)
+                self.assertLessEqual(model_handler.call_count, 1)
                 if parent_state == "running":
                     self.assertIsNone(inspection["closure"])
 
@@ -175,23 +160,11 @@ class DynamicAgentCallbackDurabilityProofTests(
             expected_provider_calls,
         ) in cases:
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
-                provider_call_count = 0
+                model_handler = CountingModelHandler()
 
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
-
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
 
                 def fault_hook(
                     candidate: str,
@@ -223,7 +196,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                 inspection = self.inspect_result(result)
 
                 self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertEqual(provider_call_count, expected_provider_calls)
+                self.assertEqual(model_handler.call_count, expected_provider_calls)
                 self.assertEqual(inspection["job"]["state"], parent_state)
                 self.assertEqual(inspection["run"]["state"], parent_state)
                 self.assertEqual(inspection["move_count"], move_count)
@@ -233,8 +206,7 @@ class DynamicAgentCallbackDurabilityProofTests(
 
     def test_real_post_commit_read_failures_are_outcome_unknown_without_closure(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
             with patch.object(
                 SQLiteRuntimeStore,
@@ -262,23 +234,11 @@ class DynamicAgentCallbackDurabilityProofTests(
                 self.subTest(failure_readback=failure_readback),
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
-                provider_call_count = 0
+                model_handler = CountingModelHandler()
 
-                def model_handler(_payload: object) -> object:
-                    nonlocal provider_call_count
-                    provider_call_count += 1
-                    return {
-                        "schema_version": 1,
-                        "output": [{"type": "text", "text": "transient"}],
-                        "stop_reason": "complete",
-                        "usage": {},
-                    }
-
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
                 original_get_move = SQLiteRuntimeStore.get_move
                 post_commit_read_count = 0
 
@@ -318,7 +278,7 @@ class DynamicAgentCallbackDurabilityProofTests(
 
                 inspection = self.inspect_result(result)
                 self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertEqual(provider_call_count, expected_provider_calls)
+                self.assertEqual(model_handler.call_count, expected_provider_calls)
                 self.assertEqual(inspection["job"]["state"], "running")
                 self.assertEqual(inspection["run"]["state"], "running")
                 self.assertEqual(inspection["move_count"], 1)
@@ -327,8 +287,7 @@ class DynamicAgentCallbackDurabilityProofTests(
 
     def test_confirmed_failure_closure_body_rollback_does_not_guess_a_retry(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
             def fault_hook(stage: str, _ordinal: int | None) -> None:
                 if stage == "failure_fact_body":
@@ -360,11 +319,9 @@ class DynamicAgentCallbackDurabilityProofTests(
 
                 else:
                     model_handler = None
-                fixture = build_dynamic_agent_preparation_fixture(
-                    Path(tmpdir),
-                    model_handler=model_handler,
+                fixture = build_granted_dynamic_agent_fixture(
+                    Path(tmpdir), model_handler=model_handler
                 )
-                grant_dynamic_agent_operation_authorities(fixture)
 
                 def fault_hook(
                     stage: str,
@@ -407,8 +364,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                 self.subTest(state="success", callback_count=callback_count),
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
-                fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-                grant_dynamic_agent_operation_authorities(fixture)
+                fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
                 def successful_agent(
                     _request: object,
@@ -436,8 +392,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                 )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
             def zero_move_failure(
                 _request: object,
@@ -456,8 +411,7 @@ class DynamicAgentCallbackDurabilityProofTests(
             self.assertEqual(output["job"]["state"], "failed")
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
             def prefix_then_failed_active(
                 _request: object,
@@ -483,8 +437,7 @@ class DynamicAgentCallbackDurabilityProofTests(
             )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
             def interrupt_third_allocation(stage: str, ordinal: int | None) -> None:
                 if stage == "move_allocation_after_commit" and ordinal == 3:
@@ -517,8 +470,7 @@ class DynamicAgentCallbackDurabilityProofTests(
 
     def test_fresh_process_inspector_rejects_exact_evidence_tampering(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir) / "baseline")
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir) / "baseline")
 
             def two_move_agent(
                 _request: object,
@@ -600,11 +552,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                     "usage": {},
                 }
 
-            fixture = build_dynamic_agent_preparation_fixture(
-                Path(tmpdir),
-                model_handler=model_handler,
-            )
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir), model_handler=model_handler)
 
             def agent_handler(
                 _request: object,
@@ -664,11 +612,9 @@ class DynamicAgentCallbackDurabilityProofTests(
                     "usage": {},
                 }
 
-            fixture = build_dynamic_agent_preparation_fixture(
-                Path(tmpdir),
-                model_handler=successful_model,
+            fixture = build_granted_dynamic_agent_fixture(
+                Path(tmpdir), model_handler=successful_model
             )
-            grant_dynamic_agent_operation_authorities(fixture)
 
             def successful_agent(
                 _request: object,
@@ -721,11 +667,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                     )
                 )
 
-            fixture = build_dynamic_agent_preparation_fixture(
-                Path(tmpdir),
-                model_handler=failing_model,
-            )
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir), model_handler=failing_model)
 
             result = invoke_dynamic_agent_callback_proof(
                 fixture,

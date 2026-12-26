@@ -47,6 +47,7 @@ from tests.system.agents.runs.dynamic_callbacks.operation import (
     TEST_SECOND_MODEL_RUNTIME_REVISION,
     DynamicAgentPreparationFixture,
     _exact_one,
+    grant_dynamic_agent_operation_authorities,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -227,6 +228,30 @@ def build_dynamic_agent_preparation_fixture(
         model_id=TEST_MODEL_ID,
         model_provider_manifest_path=selected_provider_path,
     )
+
+
+def build_granted_dynamic_agent_fixture(
+    root: Path,
+    *,
+    model_handler: Callable[[Any], Any] | None = None,
+) -> DynamicAgentPreparationFixture:
+    fixture = build_dynamic_agent_preparation_fixture(root, model_handler=model_handler)
+    grant_dynamic_agent_operation_authorities(fixture)
+    return fixture
+
+
+class CountingModelHandler:
+    def __init__(self) -> None:
+        self.call_count = 0
+
+    def __call__(self, _payload: object) -> object:
+        self.call_count += 1
+        return {
+            "schema_version": 1,
+            "output": [{"type": "text", "text": "transient"}],
+            "stop_reason": "complete",
+            "usage": {},
+        }
 
 
 def _base_manifest(
