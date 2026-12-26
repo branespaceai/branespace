@@ -156,6 +156,7 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
         publisher = hub.answer_snapshot_publisher_for(
             session_id=self.turn.conversation_id, turn_id=self.turn.turn_id
         )
+        self.addCleanup(publisher.close)
         result = execute_function_tool_cli_turn(custody, answer_snapshot_publisher=publisher)
         self.assertEqual(hub.snapshot(session_id=self.turn.conversation_id, after_by_turn={}), ())
         self.assertFalse(publisher._active)
@@ -180,6 +181,14 @@ class SelectedConstructionFixture(SelectedWorkerFixture):
         if output != ANSWER:
             self.assertNotIn(ANSWER.encode(), content)
         return provenance[0]
+
+
+def _track_operator():
+    return patch.object(
+        flow,
+        "_invoke_bound_construction_operator",
+        wraps=flow._invoke_bound_construction_operator,
+    )
 
 
 class SelectedConstructionContract(SelectedConstructionFixture):
@@ -267,6 +276,16 @@ class SelectedConstructionContract(SelectedConstructionFixture):
             "completed",
         )
 
+    def _assert_reveal_blocked(self, publish):
+        with (
+            patch.object(construction.FunctionToolTurnConstruction, "publish", publish),
+            _track_operator() as operator,
+        ):
+            turn = self.execute()
+        self.assertEqual(turn.reason_code, "function_tool_response_withheld")
+        self.assertIsNone(turn.output_message_id)
+        operator.assert_not_called()
+
     def assert_withheld(self, change):
         publish = construction.FunctionToolTurnConstruction.publish
 
@@ -274,18 +293,7 @@ class SelectedConstructionContract(SelectedConstructionFixture):
             change(owner)
             return publish(owner, **options)
 
-        with (
-            patch.object(construction.FunctionToolTurnConstruction, "publish", changed),
-            patch.object(
-                flow,
-                "_invoke_bound_construction_operator",
-                wraps=flow._invoke_bound_construction_operator,
-            ) as operator,
-        ):
-            turn = self.execute()
-        self.assertEqual(turn.reason_code, "function_tool_response_withheld")
-        self.assertIsNone(turn.output_message_id)
-        operator.assert_not_called()
+        self._assert_reveal_blocked(changed)
         with self.assertRaises(RuntimeError):
             execute_function_tool_cli_turn(self.custody)
         self.assertEqual(len(self.source.requests()), 1)
@@ -310,28 +318,23 @@ class SelectedConstructionContract(SelectedConstructionFixture):
 
         self.assert_withheld(change)
 
-    def test_disabled_filter_after_run_completion_cannot_receive_the_answer(self):
-        def change(owner):
-            disable_plugin(
-                home=self.home,
-                plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
-                command_origin="local.cli",
-                storage_provider=self.reopen(),
-            )
+    def _disable_filter(self, _):
+        disable_plugin(
+            home=self.home,
+            plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
+            command_origin="local.cli",
+            storage_provider=self.reopen(),
+        )
 
-        self.assert_withheld(change)
+    def test_disabled_filter_after_run_completion_cannot_receive_the_answer(self):
+        self.assert_withheld(self._disable_filter)
 
     def test_unselected_filter_change_does_not_block_explicit_empty_stack(self):
         self.selection["operator_provider_ids"] = []
         publish = construction.FunctionToolTurnConstruction.publish
 
         def changed(owner, **options):
-            disable_plugin(
-                home=self.home,
-                plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
-                command_origin="local.cli",
-                storage_provider=self.reopen(),
-            )
+            self._disable_filter(owner)
             return publish(owner, **options)
 
         with patch.object(construction.FunctionToolTurnConstruction, "publish", changed):
@@ -358,18 +361,7 @@ class SelectedConstructionContract(SelectedConstructionFixture):
                 with self.reopen().session() as writer, writer.transaction() as scope:
                     writer.ownership.create(ownership, scope=scope)
 
-        with (
-            patch.object(construction.FunctionToolTurnConstruction, "publish", missing),
-            patch.object(
-                flow,
-                "_invoke_bound_construction_operator",
-                wraps=flow._invoke_bound_construction_operator,
-            ) as operator,
-        ):
-            turn = self.execute()
-        self.assertEqual(turn.reason_code, "function_tool_response_withheld")
-        self.assertIsNone(turn.output_message_id)
-        operator.assert_not_called()
+        self._assert_reveal_blocked(missing)
 
     def test_changed_observation_after_gate_is_rejected_inside_publication_transaction(self):
         def change(turn):
@@ -384,25 +376,10 @@ class SelectedConstructionContract(SelectedConstructionFixture):
         self.assert_changed_before_commit(change)
 
     def test_filter_disabled_after_gate_cannot_publish_through_the_writer(self):
-        def change(turn):
-            disable_plugin(
-                home=self.home,
-                plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
-                command_origin="local.cli",
-                storage_provider=self.reopen(),
-            )
-
-        self.assert_changed_before_commit(change)
+        self.assert_changed_before_commit(self._disable_filter)
 
     def test_bound_memory_filter_revocation_before_publication_blocks_output(self):
-        self.assert_changed_before_commit(
-            lambda turn: disable_plugin(
-                home=self.home,
-                plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
-                command_origin="local.cli",
-                storage_provider=self.reopen(),
-            )
-        )
+        self.assert_changed_before_commit(self._disable_filter)
 
     def assert_changed_before_commit(self, change):
         custody = self.consume()
@@ -421,11 +398,7 @@ class SelectedConstructionContract(SelectedConstructionFixture):
                 "branespace.app.services.agents.sessions.personal.sequential_completion."
                 "prepare_text_blocks_content"
             ) as store,
-            patch.object(
-                flow,
-                "_invoke_bound_construction_operator",
-                wraps=flow._invoke_bound_construction_operator,
-            ) as operator,
+            _track_operator() as operator,
         ):
             turn = self.execute(custody)
         self.assertEqual(turn.state.value, "outcome_unknown")
@@ -451,11 +424,7 @@ class SelectedConstructionContract(SelectedConstructionFixture):
 
         with (
             patch.object(completion, "sequential_turn_session", lose),
-            patch.object(
-                flow,
-                "_invoke_bound_construction_operator",
-                wraps=flow._invoke_bound_construction_operator,
-            ) as operator,
+            _track_operator() as operator,
         ):
             turn = self.execute()
         self.assert_completed(turn, "Before [link removed] after")
