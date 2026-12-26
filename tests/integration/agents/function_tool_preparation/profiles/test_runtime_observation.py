@@ -59,11 +59,12 @@ def _participant(harness, inputs, *plugin_ids):
 
 
 class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.TestCase):
+    arguments = fixture.FunctionToolProfilePreparationTests.arguments
+    prepared_profile = fixture.FunctionToolProfilePreparationTests.prepared_profile
+    assert_no_effects = fixture.FunctionToolProfilePreparationTests.assert_no_effects
+
     def harness(self, *, native=True):
         return fixture.FunctionToolProfilePreparationTests.harness(self, native=native)
-
-    def arguments(self, harness):
-        return fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
 
     def test_unrelated_commit_during_cold_profile_read_allows_web_and_image_roles(self):
         harness = self.harness()
@@ -108,8 +109,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         self.assertEqual(harness.requests(), [])
 
     def test_real_writer_fences_preparation_before_commit_and_until_settlement(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         before_commit, commit_allowed, after_commit, settle_allowed = (Event() for _ in range(4))
 
         with PreparationObservations.for_profile(profile) as owner:
@@ -209,8 +209,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
                 self.fail("Cancelled preparation reached its provider callback")
 
     def test_preparation_proves_each_stage_and_never_expires_unchanged_facts(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         inputs = _runtime_inputs(profile)
         first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         second = _participant(
@@ -254,8 +253,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             pass
 
     def test_explicit_prompt_discard_retires_metadata_in_an_open_host_scope(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         participant = _participant(
             harness, _runtime_inputs(profile), profile.record.document.agent_provider_plugin_id
         )
@@ -272,8 +270,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             self.fail("Runtime metadata survived the prompt discard")
 
     def test_invalidation_during_host_scope_refreshes_without_restarting_preparation(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         inputs = _runtime_inputs(profile)
         participant = _participant(
             harness, inputs, profile.record.document.agent_provider_plugin_id
@@ -313,8 +310,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             self.assertEqual(counter.snapshot()["visits"], 6)
 
     def test_new_host_participants_join_the_existing_publication_cut(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         inputs = _runtime_inputs(profile)
         first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         counter = StorageVisitCounter()
@@ -420,8 +416,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         self.assertLessEqual(measured["visits"] - after_options, 9)
 
     def test_host_scope_refresh_still_rejects_revoked_participant(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         inputs = _runtime_inputs(profile)
         first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         participant = _participant(harness, inputs, "ai.fixture.native")
@@ -450,8 +445,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         import subprocess
         import sys
 
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         inputs = _runtime_inputs(profile)
         first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         participant = _participant(harness, inputs, "ai.fixture.native")
@@ -492,8 +486,7 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         self.assertEqual(harness.requests(), [])
 
     def test_host_scope_refresh_failure_closes_preparation(self):
-        harness = self.harness()
-        profile = prepare_function_tool_profile(**self.arguments(harness))
+        harness, profile = self.prepared_profile()
         inputs = _runtime_inputs(profile)
         participant = _participant(harness, inputs, "ai.fixture.native")
         with PreparationObservations.for_profile(profile) as owner:
@@ -596,9 +589,7 @@ with select_core_storage(Path(sys.argv[1])) as selected:
             self.assertIsNotNone(resolve_agent_tool_provider_option(**direct_options))
             self.assertEqual(Counter(native_queries), {"image.generate": 3, "web.search": 1})
             prepared.require_current()
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_retained_profile_checks_reuse_configuration_without_model_callbacks(self):
         harness = self.harness(native=False)
@@ -636,9 +627,7 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         self.assertIs(current.agent.model.handler, retained_model.handler)
         self.assertIsNone(prepared.image_generation)
         self.assertIsNone(prepared.web_search)
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_next_checkpoint_detects_disabled_native_plugin(self):
         harness = self.harness()
@@ -692,8 +681,7 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         self.assertFalse(harness.computer_calls.exists())
 
     def test_forged_retained_binding_cannot_change_the_immutable_configuration(self):
-        harness = self.harness()
-        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        harness, prepared = self.prepared_profile()
         before = harness.events.list_events()
         binding = prepared.agent.model.binding_context
         original_digest = binding.binding_digest
@@ -721,6 +709,4 @@ with select_core_storage(Path(sys.argv[1])) as selected:
         finally:
             binding.__dict__["binding_digest"] = original_digest
         prepared.require_current()
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
