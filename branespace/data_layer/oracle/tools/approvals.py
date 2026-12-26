@@ -131,17 +131,9 @@ class OracleToolOperationApprovalStore:
                 "SELECT * FROM agent_tool_operation_approvals WHERE approval_id = :1",
                 (approval_id,),
             )
-            if canonical is None:
-                if row is not None:
-                    raise ToolApprovalPersistenceError("approval_event_lineage_missing")
-                return None
-            self._require_brane(approval_id, first, canonical.payload["schema_id"])
-            if canonical.delegated:
-                self._delegations.require_operation(canonical)
-            if canonical.remembered:
-                self._remembered.require_operation(canonical)
-            self._require_projection(row, canonical, latest)
-            return canonical
+            return self._checked_approval(row, canonical, latest, first, approval_id)
+
+    _checked_approval = approval_operations.checked_approval
 
     def source_event_id(self, approval: ToolOperationApproval) -> str:
         if type(approval) is not ToolOperationApproval:
