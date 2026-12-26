@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -119,8 +119,6 @@ class SelectedPluginCliContract:
         self.assertFalse(self.runtime_marker.exists())
 
     def faulted_install(self, *, unknown):
-        selected = select_core_storage(self.home)
-        provider = selected.plugin_configuration_storage()
         attempts = []
 
         class FaultedProvider:
@@ -141,9 +139,15 @@ class SelectedPluginCliContract:
                     session.transaction = interrupted_transaction
                     yield session
 
-        owner = SimpleNamespace(plugin_configuration_storage=FaultedProvider, close=selected.close)
-        with patch("branespace.app.cli.main.select_core_storage", return_value=owner):
-            result = LocalCliTestCase.run_cli(self, self.arguments("install"))
+        with ExitStack() as storage:
+            selected = storage.enter_context(select_core_storage(self.home))
+            provider = selected.plugin_configuration_storage()
+            # CLI dispatch closes the selection. Retain the same cleanup until it takes over.
+            owner = SimpleNamespace(
+                plugin_configuration_storage=FaultedProvider, close=storage.close
+            )
+            with patch("branespace.app.cli.main.select_core_storage", return_value=owner):
+                result = LocalCliTestCase.run_cli(self, self.arguments("install"))
         self.assertEqual(attempts, [True])
         self.assertEqual(result[0], 1)
         self.assertEqual(result[1], "")
@@ -228,6 +232,36 @@ class BranespaceCliTests(LocalCliTestCase):
             plugin_source_args("install", self.home, self.sources, self.plugin_id)
         )
 
+    def _init_enabled_provider(self, *, resolve_paths: bool) -> None:
+        write_manifest(
+            self.manifest,
+            plugin_id=self.plugin_id,
+            name="Fixture Provider",
+            entrypoints={"python": "fixture_runtime:Plugin"},
+        )
+        self.init_cli_home(self.home)
+        install_lifecycle_record(
+            self.home,
+            plugin_id=self.plugin_id,
+            name="Fixture Provider",
+            state=PluginLifecycleState.ENABLED,
+            source_root=str(self.sources.resolve() if resolve_paths else self.sources),
+            manifest_path=str(self.manifest.resolve() if resolve_paths else self.manifest),
+        )
+
+    def _change_state(self, action: str, *, initial: PluginLifecycleState) -> str:
+        self.init_cli_home(self.home)
+        install_lifecycle_record(self.home, plugin_id=self.plugin_id, state=initial)
+        return self.assert_cli_success(
+            ["plugins", action, self.plugin_id, "--home", str(self.home)]
+        )
+
+    def _assert_lifecycle(self, state: PluginLifecycleState, events: tuple[str, ...]) -> None:
+        records, event_types = lifecycle_records_and_event_types(self.home)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].state, state)
+        self.assertEqual(event_types, events)
+
     def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
         source_only_manifest = self.sources / "fixture.source_only" / "plugin.json"
         write_manifest(self.manifest, plugin_id=self.plugin_id, name="Fixture Provider")
@@ -264,21 +298,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_plugins_list_reports_current_activation_from_events_and_source_digest(
         self,
     ) -> None:
-        write_manifest(
-            self.manifest,
-            plugin_id=self.plugin_id,
-            name="Fixture Provider",
-            entrypoints={"python": "fixture_runtime:Plugin"},
-        )
-        self.init_cli_home(self.home)
-        install_lifecycle_record(
-            self.home,
-            plugin_id=self.plugin_id,
-            name="Fixture Provider",
-            state=PluginLifecycleState.ENABLED,
-            source_root=str(self.sources.resolve()),
-            manifest_path=str(self.manifest.resolve()),
-        )
+        self._init_enabled_provider(resolve_paths=True)
         self.assert_cli_success(
             plugin_source_args("activate", self.home, self.sources, self.plugin_id)
         )
@@ -292,21 +312,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_plugins_list_reports_malformed_activation_events_as_unavailable(
         self,
     ) -> None:
-        write_manifest(
-            self.manifest,
-            plugin_id=self.plugin_id,
-            name="Fixture Provider",
-            entrypoints={"python": "fixture_runtime:Plugin"},
-        )
-        self.init_cli_home(self.home)
-        install_lifecycle_record(
-            self.home,
-            plugin_id=self.plugin_id,
-            name="Fixture Provider",
-            state=PluginLifecycleState.ENABLED,
-            source_root=str(self.sources),
-            manifest_path=str(self.manifest),
-        )
+        self._init_enabled_provider(resolve_paths=False)
         append_malformed_activation_event(self.home, plugin_id=self.plugin_id)
 
         stdout = self.assert_cli_success(plugin_source_args("list", self.home, self.sources))
@@ -459,76 +465,36 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(event_types, ())
 
     def test_plugins_enable_persists_enabled_state_and_event(self) -> None:
-        self.init_cli_home(self.home)
-        install_lifecycle_record(self.home, plugin_id=self.plugin_id)
-
-        stdout = self.assert_cli_success(
-            ["plugins", "enable", self.plugin_id, "--home", str(self.home)]
-        )
+        stdout = self._change_state("enable", initial=PluginLifecycleState.INSTALLED)
 
         self.assertIn("Enabled plugin: ai.branespace.fixture.provider", stdout)
         self.assertIn("state: enabled", stdout)
         self.assertIn("enabled: yes", stdout)
         self.assertIn("activated: no", stdout)
         self.assertIn("runtime_loaded: no", stdout)
-        records, event_types = lifecycle_records_and_event_types(self.home)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0].state, PluginLifecycleState.ENABLED)
-        self.assertEqual(event_types, ("kernel.plugin.enabled",))
+        self._assert_lifecycle(PluginLifecycleState.ENABLED, ("kernel.plugin.enabled",))
 
     def test_plugins_enable_is_idempotent_without_duplicate_event(self) -> None:
-        self.init_cli_home(self.home)
-        install_lifecycle_record(
-            self.home,
-            plugin_id=self.plugin_id,
-            state=PluginLifecycleState.ENABLED,
-        )
-
-        stdout = self.assert_cli_success(
-            ["plugins", "enable", self.plugin_id, "--home", str(self.home)]
-        )
+        stdout = self._change_state("enable", initial=PluginLifecycleState.ENABLED)
 
         self.assertIn("Plugin already enabled: ai.branespace.fixture.provider", stdout)
-        records, event_types = lifecycle_records_and_event_types(self.home)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0].state, PluginLifecycleState.ENABLED)
-        self.assertEqual(event_types, ())
+        self._assert_lifecycle(PluginLifecycleState.ENABLED, ())
 
     def test_plugins_disable_persists_disabled_state_and_event(self) -> None:
-        self.init_cli_home(self.home)
-        install_lifecycle_record(
-            self.home,
-            plugin_id=self.plugin_id,
-            state=PluginLifecycleState.ENABLED,
-        )
-
-        stdout = self.assert_cli_success(
-            ["plugins", "disable", self.plugin_id, "--home", str(self.home)]
-        )
+        stdout = self._change_state("disable", initial=PluginLifecycleState.ENABLED)
 
         self.assertIn("Disabled plugin: ai.branespace.fixture.provider", stdout)
         self.assertIn("state: disabled", stdout)
         self.assertIn("enabled: no", stdout)
         self.assertIn("activated: no", stdout)
         self.assertIn("runtime_loaded: no", stdout)
-        records, event_types = lifecycle_records_and_event_types(self.home)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0].state, PluginLifecycleState.DISABLED)
-        self.assertEqual(event_types, ("kernel.plugin.disabled",))
+        self._assert_lifecycle(PluginLifecycleState.DISABLED, ("kernel.plugin.disabled",))
 
     def test_plugins_disable_installed_plugin_is_idempotent_without_event(self) -> None:
-        self.init_cli_home(self.home)
-        install_lifecycle_record(self.home, plugin_id=self.plugin_id)
-
-        stdout = self.assert_cli_success(
-            ["plugins", "disable", self.plugin_id, "--home", str(self.home)]
-        )
+        stdout = self._change_state("disable", initial=PluginLifecycleState.INSTALLED)
 
         self.assertIn("Plugin already disabled: ai.branespace.fixture.provider", stdout)
-        records, event_types = lifecycle_records_and_event_types(self.home)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0].state, PluginLifecycleState.INSTALLED)
-        self.assertEqual(event_types, ())
+        self._assert_lifecycle(PluginLifecycleState.INSTALLED, ())
 
     def test_plugins_enable_missing_plugin_fails_without_event(self) -> None:
         self.init_cli_home(self.home)
