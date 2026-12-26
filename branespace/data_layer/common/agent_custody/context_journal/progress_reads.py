@@ -142,6 +142,7 @@ def read_progress_events(
         adapter.ownership._FACT_COLUMNS,
         operation_id,
         publication=publication,
+        writer_entry=entry is not None,
     )
     components = installed_fact_components(dialect)
     if not fixed_fact_program(components):
@@ -275,6 +276,7 @@ def _parts(
     publication,
     turn_lookup=False,
     include_status=True,
+    writer_entry=False,
 ):
     def table(name):
         return f"[__core__].[{name}]" if dialect == "sqlserver" else name
@@ -372,11 +374,15 @@ def _parts(
     kinds = {"progress_status_kind": CONTEXT_OPERATION_STATUS}
     if publication:
         kinds["progress_start_kind"] = CONTEXT_OPERATION_STARTED
+    status_query = (
+        f"SELECT id,sequence FROM {table('events')} "
+        f"WHERE event_type IN ({','.join(bind(name) for name in kinds)}) AND {matching}"
+    )
+    if writer_entry:
+        # One excess row forces full replay without crowding out the storage evidence.
+        status_query = bounded(status_query, _MAXIMUM_ROWS + 1)
     status = (
-        [
-            f"progress_status AS (SELECT id,sequence FROM {table('events')} "
-            f"WHERE event_type IN ({','.join(bind(name) for name in kinds)}) AND {matching})"
-        ],
+        [f"progress_status AS ({status_query})"],
         [
             "SELECT 'progress_status' AS record_role,id AS record_key,sequence AS record_position FROM progress_status"
         ],

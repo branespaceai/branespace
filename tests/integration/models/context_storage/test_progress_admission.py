@@ -23,6 +23,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
     TransactionScopeError,
 )
+from branespace.kernel.services.branes.local_identity import LocalIdentityBootstrap
 from tests.integration.models.context import test_journal
 
 
@@ -89,6 +90,32 @@ class SQLiteContextProgressAdmissionTests(unittest.TestCase):
         self.assertEqual(received, self.journal.read_status())
         self.assertEqual(replace(received, revision=None), self.progress)
         self.assertEqual(len(self._events()), len(self.before) + 1)
+
+    def test_pinned_writer_replays_progress_beyond_the_fixed_read_limit(self):
+        previous = self.before[-1]
+        with self.provider.session() as session, session.transaction() as scope:
+            # Include the local identity rows in the same bounded read as the statuses.
+            LocalIdentityBootstrap(
+                identities=session.local_identity,
+                registry=test_journal._registry(session),
+                events=session.events,
+                transactions=session.transactions,
+            ).ensure_in_current_transaction(scope=scope)
+            history = session.history.current()
+            for _ in range(300):
+                session.events.append(
+                    event_type=previous.event_type,
+                    actor_id=previous.actor_id,
+                    source=previous.source,
+                    payload=dict(previous.payload),
+                )
+        self.journal.provider = replace(self.provider, expected_history=history)
+        written = self.journal.record_progress(self.progress)
+        self.assertEqual(replace(written, revision=None), self.progress)
+        with self.assertRaisesRegex(ContextBudgetError, "cannot move backwards"):
+            self.journal.record_progress(replace(self.progress, phase="measuring"))
+        self.assertEqual(self.journal.read_status(), written)
+        self.assertEqual(len(self._events()), len(self.before) + 301)
 
     def test_saturated_writer_stops_after_two_expiries(self):
         with (

@@ -533,7 +533,8 @@ def writer_entry_records(owner, components, parts, bound):
         observed, identity=history.identity, revision=session._expected_revision, history=history
     )
     if len(payload) > bound:
-        raise CoreStorageUnavailable("Fixed command inputs exceed their bounded row set.")
+        # Discard the whole read. The writer must reacquire admission before falling back.
+        return NotImplemented
     return observed, tuple(payload)
 
 
