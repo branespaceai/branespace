@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
@@ -50,6 +50,13 @@ from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
+def own_case(test, case):
+    # Late registrations stay in the child's original cleanup slot. A nested
+    # doCleanups() can return False without failing the running test.
+    case.addCleanup = test.enterContext(ExitStack()).callback
+    return case
+
+
 def _assert_initialized(case):
     if case.initialized.custody is not None:
         case.addCleanup(case.initialized.custody.close)
@@ -83,8 +90,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             FunctionToolWebInitialOwnerTests,
         )
 
-        self.f = FunctionToolWebInitialOwnerTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f = own_case(self, FunctionToolWebInitialOwnerTests())
         setup_context_worker(
             self.f, type(self.f).setUp, expand_tool_result=False, context_limit=context_limit
         )
@@ -297,8 +303,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
 
 class FunctionToolCoordinatorTests(unittest.TestCase):
     def setUp(self, *, public_submission=None):
-        self.f = fixture.FunctionToolInitialAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f = own_case(self, fixture.FunctionToolInitialAuthorityTests())
         if public_submission is None:
             setup_context_worker(
                 self.f,

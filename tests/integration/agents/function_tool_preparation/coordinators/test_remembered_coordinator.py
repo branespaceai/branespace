@@ -81,8 +81,7 @@ class RememberedCliCoordinatorTests(unittest.TestCase):
             )
             owner.addCleanup(owner.grants.close)
 
-        second = fixture.FunctionToolCoordinatorTests()
-        self.addCleanup(second.doCleanups)
+        second = fixture.own_case(self, fixture.FunctionToolCoordinatorTests())
         with patch.object(
             authority_fixture.RemoteFunctionToolAuthorityTests, "setUp", same_home_setup
         ):

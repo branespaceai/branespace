@@ -54,8 +54,7 @@ class MixedFunctionToolConversationTests(unittest.TestCase):
                 ],
             )
 
-        scenario = coordinator.FunctionToolCoordinatorTests()
-        self.addCleanup(scenario.doCleanups)
+        scenario = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         with (
             patch.object(declarations, "declaration", declaration),
             patch.object(options, "declaration", declaration),

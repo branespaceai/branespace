@@ -52,8 +52,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
             test_memory as memory,
         )
 
-        scenario = memory.FunctionToolMemoryTests()
-        self.addCleanup(scenario.doCleanups)
+        scenario = coordinator.own_case(self, memory.FunctionToolMemoryTests())
         prepare = memory.prepare_function_tool_cli_turn
         with patch.object(
             memory,
@@ -76,7 +75,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
 
         scenario = web.FunctionToolWebHttpWorkerTests()
         scenario.expect_answer_snapshot = False
-        self.addCleanup(scenario.doCleanups)
+        coordinator.own_case(self, scenario)
         scenario.setUp()
         submit = web._HttpControls.submit
         read_initial = scenario.initial
@@ -125,8 +124,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
             scenario.test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
 
     def scenario(self, *, operator=False, fails=False):
-        scenario = coordinator.FunctionToolCoordinatorTests()
-        self.addCleanup(scenario.doCleanups)
+        scenario = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         prepare = initial.prepare_function_tool_cli_turn
 
         def selected(**values):

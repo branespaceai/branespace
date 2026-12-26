@@ -53,7 +53,7 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
         self.http = http_fixture.FunctionToolWebHttpWorkerTests(
             "test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow"
         )
-        self.addCleanup(self.http.doCleanups)
+        self.http.addCleanup = self.enterContext(ExitStack()).callback
         harness = profile_fixture.FunctionToolProfilePreparationTests.harness
 
         def native_harness(owner, **values):

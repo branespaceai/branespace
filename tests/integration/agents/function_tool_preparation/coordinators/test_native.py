@@ -86,8 +86,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         if computer["response"]["outcome"] != "cancelled":
             raise RuntimeError("unexpected synthetic computer result")""",
         )
-        fixture = submission.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture = coordinator.own_case(self, submission.FunctionToolHostedWebEndpointTests())
         with patch.object(worker, "WORKER_SOURCE", source):
             fixture.setUp()
         lanes = SequentialHttpServerExecutionLanes()
@@ -203,8 +202,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         if computer["allowance_remaining"] != 0:
             raise RuntimeError("computer allowance was not consumed")""",
         )
-        fixture = coordinator.FunctionToolCoordinatorTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         with patch.object(worker, "WORKER_SOURCE", source):
             fixture.setUp()
         gates = ComputerExecutionProcessGates()
@@ -266,8 +264,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
             raise RuntimeError("native image did not return")
         base = base + context.seal_transient_blocks(({"type": "text", "text": native["answer"]},))""",
         )
-        fixture = coordinator.FunctionToolCoordinatorTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         with (
             patch.object(
                 profile.FunctionToolProfilePreparationTests,

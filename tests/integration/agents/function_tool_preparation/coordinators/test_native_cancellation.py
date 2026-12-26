@@ -58,8 +58,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-        fixture = coordinator.FunctionToolCoordinatorTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         with (
             patch.object(worker, "WORKER_SOURCE", source),
             patch.object(profile, "_write_computer_plugin", cancellable_provider),
@@ -128,8 +127,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
             "        transcript = result.transcript\n"
             '        context.search_bound_web(query="synthetic native query")',
         )
-        fixture = coordinator.FunctionToolCoordinatorTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         with (
             patch.object(
                 profile.FunctionToolProfilePreparationTests,

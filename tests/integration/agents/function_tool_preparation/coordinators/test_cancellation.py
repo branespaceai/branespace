@@ -34,8 +34,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 class FunctionToolCancellationTests(unittest.TestCase):
     def setUp(self):
-        self.f = fixture.FunctionToolCoordinatorTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f = fixture.own_case(self, fixture.FunctionToolCoordinatorTests())
         self.f.setUp()
         self.turn = self.f.initialized.custody._turn
         self.home = self.f.f.prepared.profile.home
@@ -227,8 +226,7 @@ class FunctionToolCancellationTests(unittest.TestCase):
 
 class FunctionToolComposedModelCancellationTests(unittest.TestCase):
     def test_cancel_at_composed_model_delivery_withholds_settled_proposal(self):
-        case = FunctionToolCancellationTests()
-        self.addCleanup(case.doCleanups)
+        case = fixture.own_case(self, FunctionToolCancellationTests())
         source = fixture.worker_fixture.WORKER_SOURCE.replace(
             "context.invoke_bound_tool_model_inference(",
             "context.invoke_bound_composed_tool_model_inference(",

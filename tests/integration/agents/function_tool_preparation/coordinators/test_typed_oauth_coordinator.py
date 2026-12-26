@@ -52,7 +52,7 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
     def setUpClass(cls):
         # The two real typed providers have independent stewards and authority.
         cls.template = type("TypedRunOAuthTemplate", (oauth.TypedOAuthSourceTests,), {})
-        cls.addClassCleanup(cls.template.doClassCleanups)
+        cls.template.addClassCleanup = cls.addClassCleanup
         with (
             patch.object(oauth, "STEWARD", "ai.branespace.fixture.oauth_documents"),
             patch.object(contributions, "STEWARD", "ai.branespace.fixture.oauth_documents"),
@@ -105,7 +105,7 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
             durable_quarantined_physical_resource_lock_ids=(),
         )[0].descriptor.resource_reference
         base = self.oauth = self.template()
-        self.addCleanup(base.doCleanups)
+        coordinator.own_case(self, base)
         base.home, base.roots, base.runtime = h.home, (h.root,), runtime
         base.storage_provider = runtime._publication_metadata.storage_provider
         base.connection = base.new_connection()

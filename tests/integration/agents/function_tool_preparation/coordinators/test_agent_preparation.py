@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -34,7 +35,7 @@ from tests.support.extensions.contract_sidecars import base_manifest_data
 class FunctionToolAgentPreparationTests(unittest.TestCase):
     def harness(self, **values):
         harness = fixture.FunctionToolModelMoveTests()
-        self.addCleanup(harness.doCleanups)
+        harness.addCleanup = self.enterContext(ExitStack()).callback
         harness.setUp(**values)
         return harness
 
