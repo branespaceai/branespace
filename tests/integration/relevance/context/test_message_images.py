@@ -44,6 +44,7 @@ def text_space():
 
 class GeneratedMessageImageTests(unittest.TestCase):
     graph = staticmethod(SelectedMessageImageContract.graph)
+    generated_message = SelectedMessageImageContract.generated_message
 
     def setUp(self):
         sources.SQLiteSelectedSourcesTests.setUp(self)
@@ -61,14 +62,8 @@ class GeneratedMessageImageTests(unittest.TestCase):
             ),
         )
 
-    def open(self, *, readonly=False):
-        return self.projection_storage.open(readonly=readonly)
-
-    def generated_message(self):
-        return SelectedMessageImageContract.generated_message(self)
-
-    def prepared(self, space):
-        return SimpleNamespace(
+    def materialize(self, change, space):
+        prepared = SimpleNamespace(
             source=self.source,
             provider_plan=SimpleNamespace(
                 document_embedding_child=SimpleNamespace(
@@ -76,17 +71,18 @@ class GeneratedMessageImageTests(unittest.TestCase):
                 )
             ),
         )
+        return _materialize_message(
+            self.home, prepared, change, source_storage=self.projection_storage
+        )
 
     def test_generated_image_and_text_remain_attached_to_the_producing_message(self):
         change, artifact, raw = self.generated_message()
         material, provenance = read_message_image(
-            storage=self, app_home=self.home, source=change.source, position=1
+            storage=self.projection_storage, app_home=self.home, source=change.source, position=1
         )
         self.assertEqual(base64.b64decode(material["data_base64_chunks"][0]), raw)
         self.assertEqual(provenance["artifact_version_id"], artifact.artifact_version_id)
-        items, tombstones, _ = _materialize_message(
-            self.home, self.prepared(vector_space()), change, source_storage=self
-        )
+        items, tombstones, _ = self.materialize(change, vector_space())
         self.assertEqual(len(items), 2)
         self.assertEqual(len(tombstones), 3)
         self.assertEqual(items[1]["target"], change.source.reference)
@@ -99,9 +95,7 @@ class GeneratedMessageImageTests(unittest.TestCase):
             "branespace.app.services.relevance.maintenance.materialization.read_message_image",
             side_effect=AssertionError("text model read an image"),
         ):
-            items, tombstones, _ = _materialize_message(
-                self.home, self.prepared(text_space()), change, source_storage=self
-            )
+            items, tombstones, _ = self.materialize(change, text_space())
         self.assertEqual(len(items), 1)
         self.assertEqual(len(tombstones), 4)
         with self.storage.session() as session, session.transaction():
@@ -117,9 +111,7 @@ class GeneratedMessageImageTests(unittest.TestCase):
             through_revision=feed.current_revision()[0],
             limit=10,
         )
-        items, tombstones, _ = _materialize_message(
-            self.home, self.prepared(vector_space()), changes[-1], source_storage=self
-        )
+        items, tombstones, _ = self.materialize(changes[-1], vector_space())
         self.assertEqual(items, ())
         self.assertEqual(len(tombstones), 5)
 
@@ -129,6 +121,4 @@ class GeneratedMessageImageTests(unittest.TestCase):
             "DELETE FROM relations WHERE relation_type='core.artifact.has_version'"
         )
         with self.assertRaises(ResourceAuthorityError):
-            _materialize_message(
-                self.home, self.prepared(vector_space()), change, source_storage=self
-            )
+            self.materialize(change, vector_space())
