@@ -15,6 +15,7 @@ from branespace.data_layer.common.agent_custody.turns.store_operations import (
     latest_for_history,
     require_history_projections,
     require_initial_turn,
+    require_queued_acceptance,
     validate_history_page,
     validate_turn_page,
 )
@@ -72,19 +73,7 @@ class PostgreSQLAgentSessionTurnStore:
     def insert_queued(self, record, *, attachment_relation_ids=()):
         self._transactions.require_writable(self._connection)
         require_initial_turn(record, attachment_relation_ids)
-        history = self._current_history()
-        accepted = self._accepted(record.turn_id)
-        history_id = self._accepted_history(record, accepted, history)
-        if history_id != history.history_id:
-            raise AgentSessionTurnValidationError(
-                "Prior-history turns cannot acquire new execution."
-            )
-        if (
-            record.latest_event_id != accepted["id"]
-            or record.latest_event_sequence != accepted["sequence"]
-        ):
-            raise AgentSessionTurnValidationError("Initial turn differs from its accepted event.")
-        self._active_records(record.conversation_id, history, exclude_turn_id=record.turn_id)
+        history_id = require_queued_acceptance(self, record)
         require_attachment_facts(
             self._connection, self._transactions, record, attachment_relation_ids
         )

@@ -97,6 +97,21 @@ def require_initial_turn(record, attachment_relation_ids):
         )
 
 
+def require_queued_acceptance(store, record):
+    history = store._current_history()
+    accepted = store._accepted(record.turn_id)
+    history_id = store._accepted_history(record, accepted, history)
+    if history_id != history.history_id:
+        raise AgentSessionTurnValidationError("Prior-history turns cannot acquire new execution.")
+    if (
+        record.latest_event_id != accepted["id"]
+        or record.latest_event_sequence != accepted["sequence"]
+    ):
+        raise AgentSessionTurnValidationError("Initial turn differs from its accepted event.")
+    store._active_records(record.conversation_id, history, exclude_turn_id=record.turn_id)
+    return history_id
+
+
 def mark_running(
     self, *, turn_id, expected_revision, generation_id, event_id, event_sequence, timestamp
 ):
