@@ -50,13 +50,11 @@ from tests.support.capabilities.invocation import (
     FAILING_CAPABILITY_NAME,
     HOSTILE_RETURN_CALLER_PLUGIN_ID,
     HOSTILE_RETURN_CAPABILITY_NAME,
-    HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
     InvocationRecordingVault,
     context_invocation_inputs,
     failing_invocation_home,
+    hostile_return_invocation_home,
     write_caller_fixture_for_capability,
-    write_hostile_return_caller_fixture,
-    write_hostile_return_provider_fixture,
 )
 from tests.support.capabilities.invocation_traces import (
     CALLER_PLUGIN_ID,
@@ -307,21 +305,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
     def test_hostile_response_invalid_trace_excludes_provider_controlled_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_hostile_return_provider_fixture(plugin_source_root)
-            write_hostile_return_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                HOSTILE_RETURN_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = hostile_return_invocation_home(Path(tmpdir))
 
             result = invoke_capability_provider_with_trace(
                 storage_provider=pinned_sqlite_provider(app_home),

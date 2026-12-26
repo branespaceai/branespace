@@ -518,13 +518,19 @@ def write_hostile_return_provider_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
-def write_hostile_return_caller_fixture(source_root: Path) -> Path:
-    return write_caller_fixture_for_capability(
-        source_root,
+def hostile_return_invocation_home(root: Path) -> tuple[Path, Path]:
+    home = initialized_home(root)
+    source = root / "plugins"
+    write_hostile_return_provider_fixture(source)
+    write_caller_fixture_for_capability(
+        source,
         plugin_dir_name="hostile_return_caller",
         plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
         capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
     )
+    install_enable_activate_plugin(home, HOSTILE_RETURN_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_plugin(home, HOSTILE_RETURN_CALLER_PLUGIN_ID, source)
+    return home, source
 
 
 def write_caller_fixture_for_capability(
