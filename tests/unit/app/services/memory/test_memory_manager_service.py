@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 import uuid
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,11 +62,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
 
         operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.READ))
         with (
-            self._service() as service,
-            _PatchedInvocation(
-                handler=handler,
-                operation=operation,
-            ),
+            _service() as service,
+            _patched_invocation(handler=handler, operation=operation),
         ):
             response = service.query(
                 MemoryItemsQueryRequest.from_payload(
@@ -87,8 +86,7 @@ class MemoryManagerServiceTests(unittest.TestCase):
 
         def handler(request, context):
             self.assertEqual(request.action_id, action_id)
-            context.provider_database.with_transaction(lambda _session: None)
-            return {"schema_version": 1, "outcome": "forgotten"}
+            return _forget_handler(request, context)
 
         operation = _Operation(
             _snapshot(
@@ -97,21 +95,11 @@ class MemoryManagerServiceTests(unittest.TestCase):
             )
         )
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=handler, operation=operation),
             self.assertRaises(MemoryManagerOutcomeUnknown),
         ):
-            service.forget(
-                MemoryItemForgetRequest.from_payload(
-                    {
-                        "schema_version": 1,
-                        "action_id": action_id,
-                        "memory_id": "memory-1",
-                        "memory_scope_id": "scope-1",
-                        "expected_revision": 1,
-                    }
-                )
-            )
+            service.forget(_forget_request(action_id))
 
         self.assertTrue(operation.revoked)
         self.assertEqual(
@@ -137,8 +125,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
             raise RuntimeError("sentinel-private-handler-detail")
 
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=handler, operation=operation),
             self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
         ):
             service.forget(_forget_request(action_id))
@@ -160,8 +148,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
             }
 
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=handler, operation=operation),
             self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
         ):
             service.forget(_forget_request(action_id))
@@ -173,14 +161,10 @@ class MemoryManagerServiceTests(unittest.TestCase):
         action_id = str(uuid.uuid4())
         operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.WRITE))
 
-        def handler(_request, context):
-            context.provider_database.with_transaction(lambda _session: None)
-            return {"schema_version": 1, "outcome": "forgotten"}
-
         with (
-            self._service() as service,
-            _PatchedInvocation(
-                handler=handler,
+            _service() as service,
+            _patched_invocation(
+                handler=_forget_handler,
                 operation=operation,
                 revalidate_side_effect=(None, RuntimeError("sentinel-private-route-detail")),
             ),
@@ -200,13 +184,9 @@ class MemoryManagerServiceTests(unittest.TestCase):
             )
         )
 
-        def handler(_request, context):
-            context.provider_database.with_transaction(lambda _session: None)
-            return {"schema_version": 1, "outcome": "forgotten"}
-
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=_forget_handler, operation=operation),
             self.assertRaises(MemoryManagerOutcomeUnknown),
         ):
             service.forget(_forget_request(action_id))
@@ -222,13 +202,9 @@ class MemoryManagerServiceTests(unittest.TestCase):
             )
         )
 
-        def handler(_request, context):
-            context.provider_database.with_transaction(lambda _session: None)
-            return {"schema_version": 1, "outcome": "forgotten"}
-
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=_forget_handler, operation=operation),
             self.assertRaises(MemoryManagerUnavailable),
         ):
             service.forget(_forget_request(action_id))
@@ -239,13 +215,9 @@ class MemoryManagerServiceTests(unittest.TestCase):
         action_id = str(uuid.uuid4())
         operation = _FreezeFailureOperation()
 
-        def handler(_request, context):
-            context.provider_database.with_transaction(lambda _session: None)
-            return {"schema_version": 1, "outcome": "forgotten"}
-
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=_forget_handler, operation=operation),
             self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
         ):
             service.forget(_forget_request(action_id))
@@ -264,8 +236,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
             return {"schema_version": 1, "outcome": "forgotten"}
 
         with (
-            self._service() as service,
-            _PatchedInvocation(
+            _service() as service,
+            _patched_invocation(
                 handler=handler,
                 operation=operation,
                 revalidate_side_effect=RuntimeError("sentinel-private-route-detail"),
@@ -286,8 +258,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
             return {"schema_version": 1, "items": [], "private": "sentinel-secret"}
 
         with (
-            self._service() as service,
-            _PatchedInvocation(handler=handler, operation=operation),
+            _service() as service,
+            _patched_invocation(handler=handler, operation=operation),
             self.assertRaises(MemoryManagerUnavailable) as raised,
         ):
             service.query(MemoryItemsQueryRequest.from_payload({"schema_version": 1, "limit": 1}))
@@ -303,8 +275,8 @@ class MemoryManagerServiceTests(unittest.TestCase):
             with self.subTest(plugin_ids=plugin_ids):
                 operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.READ))
                 with (
-                    _ServiceFixture(plugin_ids, selected) as service,
-                    _PatchedInvocation(
+                    _service(plugin_ids, selected) as service,
+                    _patched_invocation(
                         handler=lambda request, context: {"schema_version": 1, "items": []},
                         operation=operation,
                     ),
@@ -320,31 +292,22 @@ class MemoryManagerServiceTests(unittest.TestCase):
 
     def test_legacy_query_refuses_ambiguous_provider_ownership(self):
         with (
-            _ServiceFixture(("example.memory", "other.memory")) as service,
+            _service(("example.memory", "other.memory")) as service,
             self.assertRaises(MemoryManagerUnavailable),
         ):
             service.query(MemoryItemsQueryRequest.from_payload({"schema_version": 1, "limit": 1}))
 
-    def _service(self):
-        return _ServiceFixture()
 
-
-class _ServiceFixture:
-    def __init__(self, plugin_ids=("ai.branespace.memory.local_vector",), selected_plugin_id=None):
-        self.plugin_ids = plugin_ids
-        self.selected_plugin_id = selected_plugin_id
-
-    def __enter__(self) -> MemoryManagerService:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        root = Path(self._temporary_directory.name)
-        self._home = root / "home"
-        self._source_root = root / "plugins"
-        self._home.mkdir()
-        self._source_root.mkdir()
+@contextmanager
+def _service(plugin_ids=("ai.branespace.memory.local_vector",), selected_plugin_id=None):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        home = root / "home"
+        source_root = root / "plugins"
+        home.mkdir()
+        source_root.mkdir()
         registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=tuple(
-                ActivePluginDescriptor(plugin_id) for plugin_id in self.plugin_ids
-            ),
+            active_plugins=tuple(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
             providers=tuple(
                 ActiveCapabilityProviderDescriptor(
                     provider_id=f"{plugin_id}.{suffix}",
@@ -352,7 +315,7 @@ class _ServiceFixture:
                     capability_name=capability,
                     risk_class="high",
                 )
-                for plugin_id in self.plugin_ids
+                for plugin_id in plugin_ids
                 for capability, suffix in (
                     ("memory.items.query", "items_query"),
                     ("memory.item.forget", "item_forget"),
@@ -361,21 +324,21 @@ class _ServiceFixture:
         )
         registry.seal()
         mounted = mount_plugin_runtime(
-            home=self._home,
+            home=home,
             loading_result=replace(
                 PluginRuntimeLoadingResult.empty(), active_capabilities=registry
             ),
-            source_roots=(self._source_root,),
+            source_roots=(source_root,),
         )
-        return MemoryManagerService(
-            app_home=self._home,
-            plugin_source_roots=(self._source_root,),
-            mounted_runtime=mounted,
-            provider_plugin_id=self.selected_plugin_id,
-        )
-
-    def __exit__(self, *_exc_info: object) -> None:
-        self._temporary_directory.cleanup()
+        try:
+            yield MemoryManagerService(
+                app_home=home,
+                plugin_source_roots=(source_root,),
+                mounted_runtime=mounted,
+                provider_plugin_id=selected_plugin_id,
+            )
+        finally:
+            asyncio.run(mounted.stop())
 
 
 class _Operation:
@@ -416,62 +379,48 @@ class _FreezeFailureOperation(_Operation):
         raise RuntimeError("sentinel-private-freeze-detail")
 
 
-class _PatchedInvocation:
-    def __init__(
-        self,
-        *,
-        handler,
-        operation: _Operation,
-        revalidate_side_effect: object = None,
-    ) -> None:
-        self._handler = handler
-        self._operation = operation
-        self._revalidate_side_effect = revalidate_side_effect
+@contextmanager
+def _patched_invocation(*, handler, operation: _Operation, revalidate_side_effect: object = None):
+    module = "branespace.app.services.memory.management.service"
 
-    def __enter__(self):
-        module = "branespace.app.services.memory.management.service"
-
-        def prepare(
-            *, mounted_runtime, provider_id, capability_name, operation_binding_digest, **_
-        ):
-            registry = mounted_runtime.loading_result.active_capabilities
-            (provider,) = (
-                item
-                for item in registry.descriptors_for(capability_name)
-                if item.provider_id == provider_id
-            )
-            self._operation.prepared_provider_id = provider_id
-            return SimpleNamespace(
-                binding=SimpleNamespace(
-                    provider_plugin_id=provider.provider_plugin_id,
-                    capability_name=provider.capability_name,
-                    operation_binding_digest=operation_binding_digest,
-                )
-            )
-
-        def open_database(_prepared, *, corpus_binding):
-            self._operation.corpus_binding = corpus_binding
-            return self._operation
-
-        self._patches = (
-            patch(
-                f"{module}._seal_exact_provider_runtime_route",
-                return_value=SimpleNamespace(_handler_callable=self._handler),
-            ),
-            patch(
-                f"{module}._revalidate_exact_provider_runtime_route",
-                side_effect=self._revalidate_side_effect,
-            ),
-            patch(f"{module}._prepare_memory_provider_database", side_effect=prepare),
-            patch(f"{module}._open_memory_provider_database", side_effect=open_database),
+    def prepare(*, mounted_runtime, provider_id, capability_name, operation_binding_digest, **_):
+        registry = mounted_runtime.loading_result.active_capabilities
+        (provider,) = (
+            item
+            for item in registry.descriptors_for(capability_name)
+            if item.provider_id == provider_id
         )
-        for active_patch in self._patches:
-            active_patch.start()
-        return self
+        operation.prepared_provider_id = provider_id
+        return SimpleNamespace(
+            binding=SimpleNamespace(
+                provider_plugin_id=provider.provider_plugin_id,
+                capability_name=provider.capability_name,
+                operation_binding_digest=operation_binding_digest,
+            )
+        )
 
-    def __exit__(self, *_exc_info: object) -> None:
-        for active_patch in reversed(self._patches):
-            active_patch.stop()
+    def open_database(_prepared, *, corpus_binding):
+        operation.corpus_binding = corpus_binding
+        return operation
+
+    with (
+        patch(
+            f"{module}._seal_exact_provider_runtime_route",
+            return_value=SimpleNamespace(_handler_callable=handler),
+        ),
+        patch(
+            f"{module}._revalidate_exact_provider_runtime_route",
+            side_effect=revalidate_side_effect,
+        ),
+        patch(f"{module}._prepare_memory_provider_database", side_effect=prepare),
+        patch(f"{module}._open_memory_provider_database", side_effect=open_database),
+    ):
+        yield
+
+
+def _forget_handler(_request, context):
+    context.provider_database.with_transaction(lambda _session: None)
+    return {"schema_version": 1, "outcome": "forgotten"}
 
 
 def _snapshot(
