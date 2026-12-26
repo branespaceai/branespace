@@ -78,8 +78,7 @@ class MemoryOperationHistoryContract:
 
     def decoded(self):
         module = import_module(type(self.events).__module__)
-        name = "event_from_row" if ".sqlite." in module.__name__ else "_event"
-        return patch.object(module, name, wraps=getattr(module, name))
+        return patch.object(module, "read_stored_event", wraps=module.read_stored_event)
 
     def read(self):
         return invocation_events._facts_for_operation_id(
