@@ -110,6 +110,18 @@ def sign_proof(key, unsigned):
     )
 
 
+def _insert_prompt_connection(store, marker, name):
+    store.create(
+        connection_id="conn_" + marker * 32,
+        display_name=name,
+        connection_type_id="fixture.prompt",
+        declaring_plugin_id="fixture.prompt",
+        connection_type_digest="sha256:" + marker * 64,
+        settings={},
+        secret_refs={},
+    )
+
+
 class ToolInvocationJournalTests(unittest.TestCase):
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
@@ -345,6 +357,21 @@ class ToolInvocationJournalTests(unittest.TestCase):
             }
         )
 
+    def assert_move_completed(self, result):
+        self.assertEqual(
+            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
+            MoveState.COMPLETED,
+        )
+
+    def assert_next_reservation_refused(self, reason):
+        self.next_proposal()
+        approved = self.approve()
+        before = tuple(event.id for event in self.events.list_events())
+        with self.assertRaisesRegex(ToolInvocationPersistenceError, reason):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+
     def test_reservation_consumption_fence_and_known_success_are_atomic_and_content_free(self):
         seal = self.journal.reserve(approval=self.approve_via_presenter(), arguments=ARGUMENTS)
         initial = self.journal.inspect(seal)
@@ -372,10 +399,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         )
         self.assertEqual(result.revision, 3)
         self.assertEqual(result.settlement["settlement"], "succeeded")
-        self.assertEqual(
-            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
-            MoveState.COMPLETED,
-        )
+        self.assert_move_completed(result)
         self.assertEqual(
             [
                 event.event_type
@@ -465,10 +489,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         result = self.journal.settle(seal, observation=self.observation(stage="dispatch"))
         self.assertIsNone(result.dispatch)
         self.assertEqual(result.settlement["effect_certainty"], "no_effect")
-        self.assertEqual(
-            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
-            MoveState.COMPLETED,
-        )
+        self.assert_move_completed(result)
 
     def test_restart_after_dispatch_preserves_unknown_running_prefix_and_no_replay(self):
         seal = self.reserve()
@@ -500,17 +521,8 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.journal.mark_dispatch_started(seal)
         result = self.journal.settle(seal, observation=self.observation())
         self.assertEqual(result.settlement["settlement"], "failed")
-        self.assertEqual(
-            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
-            MoveState.COMPLETED,
-        )
-        self.next_proposal()
-        approved = self.approve()
-        before = tuple(event.id for event in self.events.list_events())
-        with self.assertRaisesRegex(ToolInvocationPersistenceError, "budget_exhausted"):
-            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
-        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
-        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assert_move_completed(result)
+        self.assert_next_reservation_refused("budget_exhausted")
 
     def test_confirmed_failure_stops_subsequent_calls_with_known_completed_move(self):
         self.configure(effect="non_idempotent_write")
@@ -518,10 +530,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.journal.mark_dispatch_started(seal)
         result = self.journal.settle(seal, observation=self.observation(confirmed=True))
         self.assertEqual(result.settlement["recovery"], "stop")
-        self.assertEqual(
-            self.runtime_store.get_move(result.reservation.payload["move_id"]).state,
-            MoveState.COMPLETED,
-        )
+        self.assert_move_completed(result)
         self.next_proposal()
         with self.assertRaisesRegex(ToolInvocationJournalError, "reservation_unavailable"):
             self.journal.reserve(approval=self.approve(), arguments=ARGUMENTS)
@@ -552,13 +561,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
                 dict(self.observation().payload) | {"recovery": "tool_disabled_for_run"}
             ),
         )
-        self.next_proposal()
-        approved = self.approve()
-        before = tuple(event.id for event in self.events.list_events())
-        with self.assertRaisesRegex(ToolInvocationPersistenceError, "tool_disabled_for_run"):
-            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
-        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
-        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assert_next_reservation_refused("tool_disabled_for_run")
         self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 3)
 
     def test_waiting_for_authority_cannot_consume_an_expired_approval(self):
@@ -852,14 +855,8 @@ class ToolInvocationJournalTests(unittest.TestCase):
         original = SQLiteToolInvocationStore.create_reserved
 
         def changed(store, **arguments):
-            SQLiteConnectionStore(store._connection).create(
-                connection_id="conn_" + "c" * 32,
-                display_name="Changed inside invocation",
-                connection_type_id="fixture.prompt",
-                declaring_plugin_id="fixture.prompt",
-                connection_type_digest="sha256:" + "c" * 64,
-                settings={},
-                secret_refs={},
+            _insert_prompt_connection(
+                SQLiteConnectionStore(store._connection), "c", "Changed inside invocation"
             )
             return original(store, **arguments)
 
@@ -882,14 +879,8 @@ class ToolInvocationJournalTests(unittest.TestCase):
         def changed(*arguments):
             if not changed_once:
                 changed_once.append(True)
-                SQLiteConnectionStore(connection[0]).create(
-                    connection_id="conn_" + "d" * 32,
-                    display_name="Changed native helper",
-                    connection_type_id="fixture.prompt",
-                    declaring_plugin_id="fixture.prompt",
-                    connection_type_digest="sha256:" + "d" * 64,
-                    settings={},
-                    secret_refs={},
+                _insert_prompt_connection(
+                    SQLiteConnectionStore(connection[0]), "d", "Changed native helper"
                 )
             return original(*arguments)
 
