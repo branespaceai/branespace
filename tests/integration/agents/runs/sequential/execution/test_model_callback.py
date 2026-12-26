@@ -48,10 +48,8 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_JOB_TYPE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
@@ -61,7 +59,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
@@ -72,8 +70,10 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
+    _start_profile_run,
+)
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
@@ -592,41 +592,13 @@ def _model_harness(root: Path | None = None, *, memory_mode: str = "disabled"):
         runtime_store = SQLiteRuntimeStore(connection)
         events = SQLiteEventStore(connection)
         relations = SQLiteRelationStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        runtime = RuntimeService(
-            runtime=runtime_store,
+        job, run = _start_profile_run(
+            connection,
+            runtime_store=runtime_store,
             events=events,
-            transactions=transactions,
+            execution_profile=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+            actor_id=PROVIDER_ONE_PLUGIN_ID,
         )
-        with transactions.transaction() as scope:
-            job = runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type=AGENT_RUN_JOB_TYPE,
-                payload={
-                    "schema_version": 1,
-                    "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-                    "payload_persisted": False,
-                    "response_data_persisted": False,
-                },
-                actor_id="local.node.operator",
-            )
-            job = runtime.transition_job_in_current_transaction(
-                scope=scope,
-                job_id=job.id,
-                state=JobState.RUNNING,
-                actor_id="local.node.operator",
-            )
-            run = runtime.create_run_in_current_transaction(
-                scope=scope,
-                job_id=job.id,
-                actor_id=PROVIDER_ONE_PLUGIN_ID,
-            )
-            run = runtime.transition_run_in_current_transaction(
-                scope=scope,
-                run_id=run.id,
-                state=RunState.RUNNING,
-                actor_id=PROVIDER_ONE_PLUGIN_ID,
-            )
 
         storage = resources.enter_context(
             closing(RunStorage(publication.storage_provider, publication.history))

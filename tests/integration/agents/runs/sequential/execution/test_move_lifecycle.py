@@ -444,6 +444,52 @@ class _Harness:
         )
 
 
+def _start_profile_run(
+    connection,
+    *,
+    runtime_store: SQLiteRuntimeStore,
+    events: SQLiteEventStore,
+    execution_profile: str,
+    actor_id: str,
+):
+    transactions = SQLiteUnitOfWork(connection)
+    runtime = RuntimeService(
+        runtime=runtime_store,
+        events=events,
+        transactions=transactions,
+    )
+    with transactions.transaction() as scope:
+        job = runtime.create_job_in_current_transaction(
+            scope=scope,
+            job_type=AGENT_RUN_JOB_TYPE,
+            payload={
+                "schema_version": 1,
+                "execution_profile": execution_profile,
+                "payload_persisted": False,
+                "response_data_persisted": False,
+            },
+            actor_id="local.node.operator",
+        )
+        job = runtime.transition_job_in_current_transaction(
+            scope=scope,
+            job_id=job.id,
+            state=JobState.RUNNING,
+            actor_id="local.node.operator",
+        )
+        run = runtime.create_run_in_current_transaction(
+            scope=scope,
+            job_id=job.id,
+            actor_id=actor_id,
+        )
+        run = runtime.transition_run_in_current_transaction(
+            scope=scope,
+            run_id=run.id,
+            state=RunState.RUNNING,
+            actor_id=actor_id,
+        )
+    return job, run
+
+
 @contextmanager
 def _lifecycle_harness(
     root: Path,
@@ -455,41 +501,13 @@ def _lifecycle_harness(
     with closing(connect_existing_database(database_path(app_home))) as connection:
         runtime_store = SQLiteRuntimeStore(connection)
         events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        runtime = RuntimeService(
-            runtime=runtime_store,
+        job, run = _start_profile_run(
+            connection,
+            runtime_store=runtime_store,
             events=events,
-            transactions=transactions,
+            execution_profile=execution_profile,
+            actor_id=_ACTOR_ID,
         )
-        with transactions.transaction() as scope:
-            job = runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type=AGENT_RUN_JOB_TYPE,
-                payload={
-                    "schema_version": 1,
-                    "execution_profile": execution_profile,
-                    "payload_persisted": False,
-                    "response_data_persisted": False,
-                },
-                actor_id="local.node.operator",
-            )
-            job = runtime.transition_job_in_current_transaction(
-                scope=scope,
-                job_id=job.id,
-                state=JobState.RUNNING,
-                actor_id="local.node.operator",
-            )
-            run = runtime.create_run_in_current_transaction(
-                scope=scope,
-                job_id=job.id,
-                actor_id=_ACTOR_ID,
-            )
-            run = runtime.transition_run_in_current_transaction(
-                scope=scope,
-                run_id=run.id,
-                state=RunState.RUNNING,
-                actor_id=_ACTOR_ID,
-            )
         with run_storage(app_home) as storage:
             session = _SessionPredicate(storage, memory_allowed=memory_allowed)
             yield _Harness(
