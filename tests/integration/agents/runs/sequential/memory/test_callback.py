@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import asyncio
-import tempfile
 import unittest
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack, closing
 from dataclasses import replace
-from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
@@ -62,6 +60,7 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.agents.sequential.storage import run_storage
+from tests.support.extensions.runtime_loading import mounted_fixture
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
@@ -87,6 +86,37 @@ _RUNTIME_REVISION = "sha256:" + ("b" * 64)
 _NOW = "2026-08-01T12:00:00Z"
 
 
+def _start_memory_run(runtime: RuntimeService, *, scope: TransactionScope, actor_id: str):
+    job = runtime.create_job_in_current_transaction(
+        scope=scope,
+        job_type=AGENT_RUN_JOB_TYPE,
+        payload={
+            "schema_version": 1,
+            "payload_persisted": False,
+            "response_data_persisted": False,
+        },
+        actor_id="local.node.operator",
+    )
+    job = runtime.transition_job_in_current_transaction(
+        scope=scope,
+        job_id=job.id,
+        state=JobState.RUNNING,
+        actor_id="local.node.operator",
+    )
+    run = runtime.create_run_in_current_transaction(
+        scope=scope,
+        job_id=job.id,
+        actor_id=actor_id,
+    )
+    run = runtime.transition_run_in_current_transaction(
+        scope=scope,
+        run_id=run.id,
+        state=RunState.RUNNING,
+        actor_id=actor_id,
+    )
+    return job, run
+
+
 class SequentialAgentMemoryCallbackTests(unittest.TestCase):
     def test_recall_binds_delegation_revision_from_move_admission(self) -> None:
         ledger = _Ledger()
@@ -107,184 +137,149 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
         )
 
     def test_real_adr121_custody_uses_one_sqlite_t1_and_t2_fact_pair(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
+        with (
+            mounted_fixture(_build_profile_fixture, recall_count=1, observe_count=1) as joined,
+            ExitStack() as cleanup,
+        ):
+            _grant_plan_authorities(joined)
+            participant = joined.recall_admitted.plan.participants[0]
+            _seed_corpus_item(
+                joined,
+                participant.provider.provider_plugin_id,
+                _marker(1),
             )
-            recall_coordination = observe_coordination = None
-            connection = None
-            try:
-                _grant_plan_authorities(joined)
-                participant = joined.recall_admitted.plan.participants[0]
-                _seed_corpus_item(
-                    joined,
-                    participant.provider.provider_plugin_id,
-                    _marker(1),
-                )
-                recall_coordination, observe_coordination = _prepare_joined(joined)
-                app_home = joined.fixture.memory.app_home
-                connection = connect_existing_database(database_path(app_home))
-                events = SQLiteEventStore(connection)
-                relations = SQLiteRelationStore(connection)
-                runtime_store = SQLiteRuntimeStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
-                runtime = RuntimeService(
-                    runtime=runtime_store,
-                    events=events,
-                    transactions=transactions,
-                )
-                actor_id = participant.binding.caller_plugin_id
-                with transactions.transaction() as scope:
-                    job = runtime.create_job_in_current_transaction(
-                        scope=scope,
-                        job_type=AGENT_RUN_JOB_TYPE,
-                        payload={
-                            "schema_version": 1,
-                            "payload_persisted": False,
-                            "response_data_persisted": False,
-                        },
-                        actor_id="local.node.operator",
-                    )
-                    job = runtime.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id="local.node.operator",
-                    )
-                    run = runtime.create_run_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        actor_id=actor_id,
-                    )
-                    run = runtime.transition_run_in_current_transaction(
-                        scope=scope,
-                        run_id=run.id,
-                        state=RunState.RUNNING,
-                        actor_id=actor_id,
-                    )
+            recall_coordination, observe_coordination = _prepare_joined(joined)
+            cleanup.callback(observe_coordination._revoke)
+            cleanup.callback(recall_coordination._revoke)
+            app_home = joined.fixture.memory.app_home
+            connection = cleanup.enter_context(
+                closing(connect_existing_database(database_path(app_home)))
+            )
+            events = SQLiteEventStore(connection)
+            relations = SQLiteRelationStore(connection)
+            runtime_store = SQLiteRuntimeStore(connection)
+            transactions = SQLiteUnitOfWork(connection)
+            runtime = RuntimeService(
+                runtime=runtime_store,
+                events=events,
+                transactions=transactions,
+            )
+            actor_id = participant.binding.caller_plugin_id
+            with transactions.transaction() as scope:
+                job, run = _start_memory_run(runtime, scope=scope, actor_id=actor_id)
 
-                def revalidate() -> None:
-                    return None
+            def revalidate() -> None:
+                return None
 
-                storage = self.enterContext(run_storage(app_home))
-                session = _SQLiteSession(storage)
-                lifecycle = SequentialAgentMoveLifecycleOwner(
-                    job=job,
-                    run=run,
-                    actor_id=actor_id,
-                    storage=storage,
-                    session=session,
-                )
-                identity = SequentialMemoryRecallIdentity(
-                    invocation_id=_INVOCATION_ID,
-                    run_id=run.id,
-                    agent_provider_id="agent.provider",
-                    agent_provider_plugin_id=actor_id,
-                    binding_digest=_DIGEST,
-                    authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
-                    authority_scope_digest=_DIGEST,
-                    delegation_id=_DELEGATION_ID,
-                    delegation_scope_digest=_DIGEST,
-                    delegation_revision_at_admission=1,
-                    memory_provider_id=participant.provider.provider_id,
-                    memory_plugin_id=participant.provider.provider_plugin_id,
-                    memory_binding_digest=participant.binding.digest,
-                    memory_authority_scope_digest=participant.authority_scope.digest,
-                )
-                owner = SequentialADR121MemoryRecallOwner(
-                    app_home=app_home,
-                    plugin_source_roots=(joined.fixture.memory.source_root,),
-                    mounted_runtime=joined.fixture.mounted_runtime,
-                    prepared_owner=recall_coordination,
-                    storage=storage,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=None,
-                    revalidate=revalidate,
-                )
-                facts = SequentialMemoryRecallFacts(
-                    identity=identity,
-                    owner=owner,
-                    storage=storage,
-                )
-                callback = SequentialMemoryRecallCallback(
-                    memory_mode="bound",
-                    identity=identity,
-                    original_input=("real SQLite original input",),
-                    owner=owner,
-                    lifecycle=lifecycle,
-                    facts=facts,
-                    revalidate=revalidate,
-                )
+            storage = cleanup.enter_context(run_storage(app_home))
+            session = _SQLiteSession(storage)
+            lifecycle = SequentialAgentMoveLifecycleOwner(
+                job=job,
+                run=run,
+                actor_id=actor_id,
+                storage=storage,
+                session=session,
+            )
+            identity = SequentialMemoryRecallIdentity(
+                invocation_id=_INVOCATION_ID,
+                run_id=run.id,
+                agent_provider_id="agent.provider",
+                agent_provider_plugin_id=actor_id,
+                binding_digest=_DIGEST,
+                authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
+                authority_scope_digest=_DIGEST,
+                delegation_id=_DELEGATION_ID,
+                delegation_scope_digest=_DIGEST,
+                delegation_revision_at_admission=1,
+                memory_provider_id=participant.provider.provider_id,
+                memory_plugin_id=participant.provider.provider_plugin_id,
+                memory_binding_digest=participant.binding.digest,
+                memory_authority_scope_digest=participant.authority_scope.digest,
+            )
+            owner = SequentialADR121MemoryRecallOwner(
+                app_home=app_home,
+                plugin_source_roots=(joined.fixture.memory.source_root,),
+                mounted_runtime=joined.fixture.mounted_runtime,
+                prepared_owner=recall_coordination,
+                storage=storage,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=None,
+                revalidate=revalidate,
+            )
+            facts = SequentialMemoryRecallFacts(
+                identity=identity,
+                owner=owner,
+                storage=storage,
+            )
+            callback = SequentialMemoryRecallCallback(
+                memory_mode="bound",
+                identity=identity,
+                original_input=("real SQLite original input",),
+                owner=owner,
+                lifecycle=lifecycle,
+                facts=facts,
+                revalidate=revalidate,
+            )
 
-                acknowledge = SequentialMemoryRecallFacts.acknowledge_intent_commit
-                acknowledgements = []
+            acknowledge = SequentialMemoryRecallFacts.acknowledge_intent_commit
+            acknowledgements = []
 
-                def require_exact_committed_intent(current, *, move, intent):
-                    self.assertIs(current, facts)
-                    with self.assertRaises(SequentialMemoryRecallUnavailable):
-                        owner.invoke_once(
-                            original_input=("premature disclosure",),
-                            move_id=move.id,
-                            intent_event_id=intent.intent_event_id,
-                            revalidate=revalidate,
-                        )
-                    with self.assertRaises(SequentialMemoryRecallUnavailable):
-                        acknowledge(
-                            current, move=move, intent=replace(intent, intent_event_id=_INTENT_ID)
-                        )
+            def require_exact_committed_intent(current, *, move, intent):
+                self.assertIs(current, facts)
+                with self.assertRaises(SequentialMemoryRecallUnavailable):
+                    owner.invoke_once(
+                        original_input=("premature disclosure",),
+                        move_id=move.id,
+                        intent_event_id=intent.intent_event_id,
+                        revalidate=revalidate,
+                    )
+                with self.assertRaises(SequentialMemoryRecallUnavailable):
+                    acknowledge(
+                        current, move=move, intent=replace(intent, intent_event_id=_INTENT_ID)
+                    )
+                acknowledge(current, move=move, intent=intent)
+                with self.assertRaises(SequentialMemoryRecallUnavailable):
                     acknowledge(current, move=move, intent=intent)
-                    with self.assertRaises(SequentialMemoryRecallUnavailable):
-                        acknowledge(current, move=move, intent=intent)
-                    acknowledgements.append(intent.intent_event_id)
+                acknowledgements.append(intent.intent_event_id)
 
-                with patch.object(
-                    SequentialMemoryRecallFacts,
-                    "acknowledge_intent_commit",
-                    require_exact_committed_intent,
-                ):
-                    result = callback.recall()
-                self.assertEqual(len(acknowledgements), 1)
+            with patch.object(
+                SequentialMemoryRecallFacts,
+                "acknowledge_intent_commit",
+                require_exact_committed_intent,
+            ):
+                result = callback.recall()
+            self.assertEqual(len(acknowledgements), 1)
 
-                memory_events = events.list_events_by_type(
-                    event_types=(
-                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    )
+            memory_events = events.list_events_by_type(
+                event_types=(
+                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
                 )
-                moves = runtime_store.list_moves_for_run(run.id)
-                memory_relations = tuple(
-                    relation
-                    for relation in relations.list_relations_for_target_by_types(
-                        target_type="move",
-                        target_id=moves[0].id,
-                        relation_types=(SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,),
-                        limit=10,
-                    )
-                    if relation.relation_type == SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE
+            )
+            moves = runtime_store.list_moves_for_run(run.id)
+            memory_relations = tuple(
+                relation
+                for relation in relations.list_relations_for_target_by_types(
+                    target_type="move",
+                    target_id=moves[0].id,
+                    relation_types=(SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,),
+                    limit=10,
                 )
-                self.assertEqual(result.state, "contributed")
-                self.assertEqual(tuple(item.text for item in result.items), (_marker(1),))
-                self.assertEqual(
-                    tuple(event.event_type for event in memory_events),
-                    (
-                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    ),
-                )
-                self.assertEqual(len(moves), 1)
-                self.assertIs(moves[0].state, MoveState.COMPLETED)
-                self.assertEqual(len(memory_relations), 1)
-                self.assertNotIn("real SQLite original input", repr(memory_events))
-            finally:
-                if connection is not None:
-                    connection.close()
-                if recall_coordination is not None:
-                    recall_coordination._revoke()
-                if observe_coordination is not None:
-                    observe_coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
+                if relation.relation_type == SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE
+            )
+            self.assertEqual(result.state, "contributed")
+            self.assertEqual(tuple(item.text for item in result.items), (_marker(1),))
+            self.assertEqual(
+                tuple(event.event_type for event in memory_events),
+                (
+                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                ),
+            )
+            self.assertEqual(len(moves), 1)
+            self.assertIs(moves[0].state, MoveState.COMPLETED)
+            self.assertEqual(len(memory_relations), 1)
+            self.assertNotIn("real SQLite original input", repr(memory_events))
 
     def test_contributed_recall_uses_original_input_and_atomic_fact_hooks(self) -> None:
         ledger = _Ledger()

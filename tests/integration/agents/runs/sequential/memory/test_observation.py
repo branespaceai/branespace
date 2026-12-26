@@ -33,7 +33,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operation_authority import (
@@ -60,6 +59,8 @@ from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
 )
+
+from .test_callback import _start_memory_run
 
 _INVOCATION_ID = "00000000-0000-4000-8000-000000000001"
 _JOB_ID = "00000000-0000-4000-8000-000000000002"
@@ -399,33 +400,7 @@ def _terminal_observation():
         )
         actor_id = participant.binding.caller_plugin_id
         with transactions.transaction() as scope:
-            job = runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type=AGENT_RUN_JOB_TYPE,
-                payload={
-                    "schema_version": 1,
-                    "payload_persisted": False,
-                    "response_data_persisted": False,
-                },
-                actor_id="local.node.operator",
-            )
-            job = runtime.transition_job_in_current_transaction(
-                scope=scope,
-                job_id=job.id,
-                state=JobState.RUNNING,
-                actor_id="local.node.operator",
-            )
-            run = runtime.create_run_in_current_transaction(
-                scope=scope,
-                job_id=job.id,
-                actor_id=actor_id,
-            )
-            run = runtime.transition_run_in_current_transaction(
-                scope=scope,
-                run_id=run.id,
-                state=RunState.RUNNING,
-                actor_id=actor_id,
-            )
+            job, run = _start_memory_run(runtime, scope=scope, actor_id=actor_id)
             run = runtime.transition_run_in_current_transaction(
                 scope=scope,
                 run_id=run.id,
