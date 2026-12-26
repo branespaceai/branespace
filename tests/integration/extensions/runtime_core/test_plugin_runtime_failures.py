@@ -18,6 +18,10 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from tests.integration.extensions.runtime_core.runtime_fixtures import (
+    handlerless_provider_source,
+    write_chat_manifest,
+)
 from tests.support.extensions.runtime_loading import (
     activate_plugins,
     append_activation_success,
@@ -42,11 +46,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "broken_runtime",
                 "def register(context):\n    raise RuntimeError('fixture boom')\n",
             )
-            manifest_path = write_manifest(
-                plugin_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.broken",
-                entrypoint="broken_runtime:register",
-                provides=("model.chat.infer",),
+            manifest_path = write_chat_manifest(
+                plugin_dir, "ai.branespace.fixture.broken", "broken_runtime:register"
             )
             activate_plugins(app_home, manifest_path)
 
@@ -67,23 +68,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             write_runtime_module(
                 plugin_dir,
                 "invalid_provider_runtime",
-                "\n".join(
-                    [
-                        "def register(context):",
-                        "    context.provide_capability(",
-                        f"        provider_id='{plugin_id}',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                handlerless_provider_source(plugin_id),
             )
-            manifest_path = write_manifest(
-                plugin_dir / "plugin.json",
-                plugin_id=plugin_id,
-                entrypoint="invalid_provider_runtime:register",
-                provides=("model.chat.infer",),
+            manifest_path = write_chat_manifest(
+                plugin_dir, plugin_id, "invalid_provider_runtime:register"
             )
             activate_plugins(app_home, manifest_path)
 
@@ -114,17 +102,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             write_runtime_module(
                 valid_dir,
                 "runtime",
-                "\n".join(
-                    [
-                        "def register(context):",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.valid_malformed_guard.chat',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                handlerless_provider_source("fixture.valid_malformed_guard.chat"),
             )
             write_runtime_module(
                 malformed_dir,
@@ -138,17 +116,11 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 ),
             )
             manifest_paths = (
-                write_manifest(
-                    valid_dir / "plugin.json",
-                    plugin_id="ai.branespace.fixture.valid_malformed_guard",
-                    entrypoint="runtime:register",
-                    provides=("model.chat.infer",),
+                write_chat_manifest(
+                    valid_dir, "ai.branespace.fixture.valid_malformed_guard", "runtime:register"
                 ),
-                write_manifest(
-                    malformed_dir / "plugin.json",
-                    plugin_id="ai.branespace.fixture.malformed_descriptor",
-                    entrypoint="runtime:register",
-                    provides=("model.chat.infer",),
+                write_chat_manifest(
+                    malformed_dir, "ai.branespace.fixture.malformed_descriptor", "runtime:register"
                 ),
             )
             activate_plugins(app_home, *manifest_paths)
@@ -413,11 +385,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "activated_runtime",
                 "raise AssertionError('fixture import boom')\n",
             )
-            manifest_path = write_manifest(
-                plugin_root / "runtime-inert" / "plugin.json",
-                plugin_id="ai.branespace.fixture.runtime_inert",
-                entrypoint="activated_runtime:register",
-                provides=("model.chat.infer",),
+            manifest_path = write_chat_manifest(
+                plugin_root / "runtime-inert",
+                "ai.branespace.fixture.runtime_inert",
+                "activated_runtime:register",
             )
             manifest = load_manifest(manifest_path)
             with closing(connect_database(database_path(app_home))) as connection:
