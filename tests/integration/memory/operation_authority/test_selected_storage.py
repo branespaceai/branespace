@@ -13,7 +13,6 @@ from branespace.app.services.memory.operation_authority import authority_checks,
 from branespace.app.services.memory.operation_authority import authority_commands as owner
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.memory.operations import operation_plans as fixtures
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
@@ -257,7 +256,7 @@ class MemoryAuthorityStorageContract:
 
 class SQLiteMemoryAuthorityStorageTests(MemoryAuthorityStorageContract, unittest.TestCase):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
@@ -266,18 +265,5 @@ class SQLiteMemoryAuthorityStorageTests(MemoryAuthorityStorageContract, unittest
     "disposable PostgreSQL was not explicitly supplied",
 )
 class PostgreSQLMemoryAuthorityStorageTests(MemoryAuthorityStorageContract, unittest.TestCase):
-    reopen = native.PostgreSQLConversationStorageTests.reopen
-
-    def setUp(self):
-        native.PostgreSQLConversationStorageTests.setUp(self)
-        self.addCleanup(self.drop_namespace)
-
-    def drop_namespace(self):
-        from psycopg import sql
-
-        from branespace.data_layer.postgresql.database.connection import open_connection
-
-        with open_connection(self.destination) as connection:
-            connection.execute(
-                sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.destination.namespace))
-            )
+    setUp = runtime_fixture.PostgreSQLRuntimeStorageTests.setUp
+    reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
