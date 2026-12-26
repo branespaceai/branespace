@@ -1,16 +1,16 @@
 """Native selected-database custody of exact structured content."""
 
-from branespace.data_layer.common.transactions import content_batches
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
 )
-from branespace.data_layer.common.transactions.content_batches import (
+from branespace.data_layer.common.transactions.phase import (
+    repository_write,
+)
+from branespace.data_layer.common.transactions.query_parts import content_batches
+from branespace.data_layer.common.transactions.query_parts.content_batches import (
     read_content_batch,
     require_aligned_rows,
     selector_values,
-)
-from branespace.data_layer.common.transactions.phase import (
-    repository_write,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.kernel.domain.substrate.objects import (

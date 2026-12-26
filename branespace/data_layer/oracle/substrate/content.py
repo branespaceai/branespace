@@ -2,17 +2,17 @@
 
 from oracledb import DB_TYPE_CLOB
 
-from branespace.data_layer.common.transactions import content_batches
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
 )
-from branespace.data_layer.common.transactions.content_batches import (
+from branespace.data_layer.common.transactions.phase import (
+    repository_write,
+)
+from branespace.data_layer.common.transactions.query_parts import content_batches
+from branespace.data_layer.common.transactions.query_parts.content_batches import (
     read_content_batch,
     require_aligned_rows,
     selector_values,
-)
-from branespace.data_layer.common.transactions.phase import (
-    repository_write,
 )
 from branespace.data_layer.oracle.database.statements import _raw_json_text, execute, row
 from branespace.kernel.domain.substrate.objects import (
