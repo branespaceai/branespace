@@ -6,7 +6,8 @@ import pymysql
 
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     GRANT_KEY,
-    scoped_grant_payload,
+    scoped_grant_evidence,
+    scoped_grant_fields,
 )
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     INDEXED_GRANT_COLUMNS as GRANT_COLUMNS,
@@ -28,12 +29,10 @@ from branespace.data_layer.mysql.governance.permissions.queries import (
 )
 from branespace.kernel.domain.governance.permissions import require_non_empty, validate_risk_class
 from branespace.kernel.domain.governance.scoped_permissions import (
-    SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
-    ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
     validate_scoped_grant_status,
 )
@@ -270,32 +269,13 @@ class MySQLScopedPermissionGrantStore:
 
 
 def _record_from_row(row):
-    fields = (
-        "caller_plugin_id",
-        "capability_name",
-        "risk_class",
-        "authority_scope_schema_id",
-        "authority_scope_digest",
-        "granted_by",
-        "granted_at",
-        "status",
-        "revoked_by",
-        "revoked_at",
-    )
     return ScopedPermissionGrantRecord(
-        **{name: row[name] for name in fields}, authority_scope=decode(row["authority_scope_json"])
+        **scoped_grant_fields(row), authority_scope=decode(row["authority_scope_json"])
     )
 
 
 def _require_canonical_record(record, row):
-    if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
-        raise ValueError
-    expected = scoped_grant_payload(record)
-    status = (
-        ScopedPermissionGrantStatus.ACTIVE
-        if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
-        else ScopedPermissionGrantStatus.REVOKED
-    )
+    expected, status = scoped_grant_evidence(record, row)
     if decode(row["payload_json"]) != expected or record.status is not status:
         raise ValueError
 

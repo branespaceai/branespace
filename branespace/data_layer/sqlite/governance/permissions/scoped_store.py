@@ -9,7 +9,7 @@ from typing import Any
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     GRANT_COLUMNS,
     GRANT_KEY,
-    scoped_grant_payload,
+    scoped_grant_evidence,
 )
 from branespace.data_layer.common.transactions.observations import prompt_history_command
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
@@ -25,7 +25,6 @@ from branespace.kernel.domain.governance.permissions import (
     validate_risk_class,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
-    SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
     ScopedPermissionGrant,
@@ -486,15 +485,8 @@ class SQLiteScopedPermissionGrantStore:
 
 
 def _require_canonical_record(record, row):
-    if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
-        raise ValueError
-    expected = scoped_grant_payload(record)
-    expected_status = (
-        ScopedPermissionGrantStatus.ACTIVE
-        if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
-        else ScopedPermissionGrantStatus.REVOKED
-    )
-    if decode_json(row["payload_json"]) != expected or record.status is not expected_status:
+    expected, status = scoped_grant_evidence(record, row)
+    if decode_json(row["payload_json"]) != expected or record.status is not status:
         raise ValueError
 
 

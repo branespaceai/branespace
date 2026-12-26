@@ -17,6 +17,11 @@ from branespace.kernel.domain.governance.permissions import (
     parse_permission_grant_audit_payload,
     require_non_empty,
 )
+from branespace.kernel.domain.governance.scoped_permissions import (
+    SCOPED_PERMISSION_EVENT_SOURCE,
+    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+    ScopedPermissionGrantStatus,
+)
 from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 
 _KEYS = ("caller_plugin_id", "capability_name", "risk_class")
@@ -62,6 +67,23 @@ def scoped_grant_payload(record):
         "authority_scope_digest": record.authority_scope_digest,
         "authority_scope": record.authority_scope,
     }
+
+
+def scoped_grant_fields(row):
+    fields = (*GRANT_KEY, "granted_by", "granted_at", "status", "revoked_by", "revoked_at")
+    return {name: row[name] for name in fields}
+
+
+def scoped_grant_evidence(record, row):
+    if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
+        raise ValueError
+    expected = scoped_grant_payload(record)
+    status = (
+        ScopedPermissionGrantStatus.ACTIVE
+        if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+        else ScopedPermissionGrantStatus.REVOKED
+    )
+    return expected, status
 
 
 def _limit(value):
