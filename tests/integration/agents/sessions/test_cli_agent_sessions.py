@@ -41,63 +41,40 @@ from tests.support.substrate.cli import LocalCliTestCase
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
+@contextmanager
+def _session_options():
+    with managed_session_service() as (service, preset_id, preset_revision):
+        common = [
+            "--home",
+            str(service.app_home),
+            "--plugin-source-root",
+            str(CORE_PLUGIN_SOURCE_ROOT),
+        ]
+        yield common, [*common, "--preset-id", preset_id, "--preset-revision", preset_revision]
+
+
 class CliDurableAgentSessionTests(LocalCliTestCase):
+    def _write_session(self, *args: str, key: str):
+        return self.run_cli(["agent-sessions", *args, "--idempotency-key", key])
+
     def test_rename_archive_restore_cancel_and_watch_use_the_durable_service(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            common = [
-                "--home",
-                str(service.app_home),
-                "--plugin-source-root",
-                str(CORE_PLUGIN_SOURCE_ROOT),
-            ]
-            _, created, _ = self.run_cli(
-                [
-                    "agent-sessions",
-                    "create",
-                    *common,
-                    "--idempotency-key",
-                    "cli-lifecycle-create",
-                ]
-            )
+        with _session_options() as (common, preset):
+            _, created, _ = self._write_session("create", *common, key="cli-lifecycle-create")
             session_id = _required_value(created, "session_id")
-            _, submitted, _ = self.run_cli(
-                [
-                    "agent-sessions",
-                    "submit",
-                    session_id,
-                    *common,
-                    "--preset-id",
-                    preset_id,
-                    "--preset-revision",
-                    preset_revision,
-                    "--goal-text",
-                    "Queue then cancel.",
-                    "--idempotency-key",
-                    "cli-lifecycle-submit",
-                ]
+            _, submitted, _ = self._write_session(
+                "submit",
+                session_id,
+                *preset,
+                "--goal-text",
+                "Queue then cancel.",
+                key="cli-lifecycle-submit",
             )
             turn_id = _required_value(submitted, "turn_id")
-            rename = self.run_cli(
-                [
-                    "agent-sessions",
-                    "rename",
-                    session_id,
-                    "CLI durable session",
-                    *common,
-                    "--idempotency-key",
-                    "cli-lifecycle-rename",
-                ]
+            rename = self._write_session(
+                "rename", session_id, "CLI durable session", *common, key="cli-lifecycle-rename"
             )
-            cancel = self.run_cli(
-                [
-                    "agent-sessions",
-                    "cancel",
-                    session_id,
-                    turn_id,
-                    *common,
-                    "--idempotency-key",
-                    "cli-lifecycle-cancel",
-                ]
+            cancel = self._write_session(
+                "cancel", session_id, turn_id, *common, key="cli-lifecycle-cancel"
             )
             watch = self.run_cli(
                 [
@@ -112,27 +89,13 @@ class CliDurableAgentSessionTests(LocalCliTestCase):
                     "1",
                 ]
             )
-            archive = self.run_cli(
-                [
-                    "agent-sessions",
-                    "archive",
-                    session_id,
-                    *common,
-                    "--idempotency-key",
-                    "cli-lifecycle-archive",
-                ]
+            archive = self._write_session(
+                "archive", session_id, *common, key="cli-lifecycle-archive"
             )
             hidden = self.run_cli(["agent-sessions", "list", *common])
             retained = self.run_cli(["agent-sessions", "list", *common, "--include-archived"])
-            restore = self.run_cli(
-                [
-                    "agent-sessions",
-                    "restore",
-                    session_id,
-                    *common,
-                    "--idempotency-key",
-                    "cli-lifecycle-restore",
-                ]
+            restore = self._write_session(
+                "restore", session_id, *common, key="cli-lifecycle-restore"
             )
 
         for code, _stdout, stderr in (rename, cancel, watch, archive, hidden, retained, restore):
@@ -147,53 +110,25 @@ class CliDurableAgentSessionTests(LocalCliTestCase):
         self.assertIn("archived: false", restore[1])
 
     def test_create_submit_list_and_show_share_the_core_service(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            common = [
-                "--home",
-                str(service.app_home),
-                "--plugin-source-root",
-                str(CORE_PLUGIN_SOURCE_ROOT),
-            ]
-
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "agent-sessions",
-                    "create",
-                    *common,
-                    "--idempotency-key",
-                    "cli-session-create",
-                ]
+        with _session_options() as (common, preset):
+            create_code, create_stdout, create_stderr = self._write_session(
+                "create", *common, key="cli-session-create"
             )
             session_id = _required_value(create_stdout, "session_id")
-            submit_code, submit_stdout, submit_stderr = self.run_cli(
-                [
-                    "agent-sessions",
-                    "submit",
-                    session_id,
-                    *common,
-                    "--preset-id",
-                    preset_id,
-                    "--preset-revision",
-                    preset_revision,
-                    "--model-id",
-                    "cli-model",
-                    "--goal-text",
-                    "Continue after the CLI exits.",
-                    "--idempotency-key",
-                    "cli-session-submit",
-                ]
+            submit_code, submit_stdout, submit_stderr = self._write_session(
+                "submit",
+                session_id,
+                *preset,
+                "--model-id",
+                "cli-model",
+                "--goal-text",
+                "Continue after the CLI exits.",
+                key="cli-session-submit",
             )
             turn_id = _required_value(submit_stdout, "turn_id")
             list_code, list_stdout, list_stderr = self.run_cli(["agent-sessions", "list", *common])
             show_code, show_stdout, show_stderr = self.run_cli(
-                [
-                    "agent-sessions",
-                    "show",
-                    session_id,
-                    *common,
-                    "--after-sequence",
-                    "0",
-                ]
+                ["agent-sessions", "show", session_id, *common, "--after-sequence", "0"]
             )
             turn_code, turn_stdout, turn_stderr = self.run_cli(
                 ["agent-sessions", "turn", session_id, turn_id, *common]
