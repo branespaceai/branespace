@@ -41,7 +41,7 @@ def _id(ordinal: int) -> str:
 class SequentialGeneratedArtifactHandoffTests(unittest.TestCase):
     def test_registered_strict_success_is_claimable_once_and_nonserializable(self) -> None:
         handoff = SequentialGeneratedArtifactHandoff()
-        draft = _draft("generated.png", b"image bytes")
+        draft = _draft()
         with tempfile.TemporaryDirectory() as temporary:
             workspace = AgentSessionOperationWorkspace.prepare(
                 home=ensure_home(Path(temporary) / ".branespace"),
@@ -65,21 +65,10 @@ class SequentialGeneratedArtifactHandoffTests(unittest.TestCase):
                     artifacts=AgentRunNativeImageArtifactDrafts((draft,)),
                 )
             )
-            self.assertEqual(
-                handoff.claim_proven_success(
-                    invocation_id=_id(1),
-                    job_id=_id(2),
-                    run_id=_id(3),
-                ),
-                (draft,),
-            )
+            self.assertEqual(_claim(handoff), (draft,))
             self.assertIsNone(handoff.expected_operation_workspace(invocation_id=_id(1)))
         with self.assertRaises(RuntimeError):
-            handoff.claim_proven_success(
-                invocation_id=_id(1),
-                job_id=_id(2),
-                run_id=_id(3),
-            )
+            _claim(handoff)
         with self.assertRaises(TypeError):
             pickle.dumps(handoff)
 
@@ -91,17 +80,11 @@ class SequentialGeneratedArtifactHandoffTests(unittest.TestCase):
                 invocation_id=_id(1),
                 job_id=_id(2),
                 run_id=_id(3),
-                artifacts=AgentRunNativeImageArtifactDrafts(
-                    (_draft("generated.png", b"image bytes"),)
-                ),
+                artifacts=AgentRunNativeImageArtifactDrafts((_draft(),)),
             )
         )
         with self.assertRaises(RuntimeError):
-            handoff.claim_proven_success(
-                invocation_id=_id(1),
-                job_id=_id(2),
-                run_id=_id(3),
-            )
+            _claim(handoff)
 
     def test_registered_handoff_rejects_unsealed_generated_artifact_provenance(self) -> None:
         handoff = SequentialGeneratedArtifactHandoff()
@@ -112,33 +95,17 @@ class SequentialGeneratedArtifactHandoffTests(unittest.TestCase):
                 invocation_id=_id(1),
                 job_id=_id(2),
                 run_id=_id(3),
-                artifacts=(_draft("generated.png", b"image bytes"),),  # type: ignore[arg-type]
+                artifacts=(_draft(),),  # type: ignore[arg-type]
             )
         with self.assertRaises(RuntimeError):
-            handoff.claim_proven_success(
-                invocation_id=_id(1),
-                job_id=_id(2),
-                run_id=_id(3),
-            )
+            _claim(handoff)
 
     def test_failed_and_cancelled_runs_discard_generated_drafts_without_claiming(self) -> None:
-        prepared = SimpleNamespace(
-            session=SimpleNamespace(
-                job=SimpleNamespace(id=_id(2)),
-                run=SimpleNamespace(id=_id(3)),
-            )
-        )
+        prepared = _prepared()
         for state, agent_state in (("failed", "failed"), ("cancelled", "cancelled")):
             with self.subTest(state=state):
                 custody = _image_custody()
-                observation = SequentialMemoryObservation(
-                    memory_mode="disabled",
-                    identity=None,
-                    original_input=("make an image",),
-                    owner=None,
-                    ledger=None,
-                    clock=lambda: "2026-08-29T00:00:00Z",
-                )
+                observation = _disabled_observation()
                 result = _result_after_terminalization(
                     prepared=prepared,  # type: ignore[arg-type]
                     terminal=SequentialTerminalizationResult(
@@ -202,12 +169,16 @@ class SequentialGeneratedArtifactHandoffTests(unittest.TestCase):
             custody.claim_after_success()
 
 
-def _draft(display_name: str, content: bytes) -> AgentRunArtifactDraft:
+def _claim(handoff: SequentialGeneratedArtifactHandoff) -> AgentRunNativeImageArtifactDrafts:
+    return handoff.claim_proven_success(invocation_id=_id(1), job_id=_id(2), run_id=_id(3))
+
+
+def _draft() -> AgentRunArtifactDraft:
     return AgentRunArtifactDraft(
         position=1,
-        display_name=display_name,
+        display_name="generated.png",
         media_type="image/png",
-        content=b"\x89PNG\r\n\x1a\n" + content,
+        content=b"\x89PNG\r\n\x1a\nimage bytes",
     )
 
 

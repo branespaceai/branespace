@@ -170,12 +170,7 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
         request = _request()
         request["metadata"] = _conversation_metadata()
 
-        semantic_input = AgentRunSequentialWorkerSemanticInput(
-            request=request,
-            provider_context=_provider_context(),
-            run_id=str(uuid4()),
-            session_id=str(uuid4()),
-        )
+        semantic_input = _semantic_input(request=request)
 
         metadata = semantic_input.request["metadata"]
         self.assertEqual(
@@ -205,12 +200,7 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
                 self.subTest(key=key, fields=tuple(context)),
                 self.assertRaises(AgentRunSequentialContractValidationError),
             ):
-                AgentRunSequentialWorkerSemanticInput(
-                    request={**_request(), "metadata": {**metadata, key: context}},
-                    provider_context=_provider_context(),
-                    run_id=str(uuid4()),
-                    session_id=str(uuid4()),
-                )
+                _semantic_input(request={**_request(), "metadata": {**metadata, key: context}})
 
     def test_semantic_input_uses_the_canonical_computer_plan_validator(self) -> None:
         context = _provider_context()
@@ -219,12 +209,7 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
         context["computer_plan"] = computer_plan
 
         with self.assertRaisesRegex(ValueError, "computer plan is invalid"):
-            AgentRunSequentialWorkerSemanticInput(
-                request=_request(),
-                provider_context=context,
-                run_id=str(uuid4()),
-                session_id=str(uuid4()),
-            )
+            _semantic_input(provider_context=context)
 
     def test_function_tool_round_budget_round_trips_and_legacy_omission_is_explicit(self) -> None:
         for values in (
@@ -241,15 +226,9 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
                 self.assertEqual(semantic_input.provider_context["maximum_model_rounds"], expected)
                 with self.assertRaises(TypeError):
                     semantic_input.provider_context["maximum_model_rounds"] = 1  # type: ignore[index]
-                parent, child = socket.socketpair()
-                self.addCleanup(parent.close)
-                self.addCleanup(child.close)
-                identity = replace(_identity(), execution_profile=FUNCTION_TOOLS_PROFILE)
-                deadline = time.monotonic_ns() + 2_000_000_000
-                _send_semantic_start(
-                    parent, identity, semantic_input, deadline_monotonic_ns=deadline
+                received = _round_trip_start(
+                    semantic_input, execution_profile=FUNCTION_TOOLS_PROFILE
                 )
-                received = _receive_semantic_start(child, identity, deadline_monotonic_ns=deadline)
                 self.assertEqual(received.provider_context["maximum_model_rounds"], expected)
 
     def test_legacy_round_metadata_does_not_follow_a_new_initial_policy_default(self) -> None:
@@ -284,22 +263,9 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
     def test_computer_allowance_above_sixteen_round_trips_without_losing_precision(self) -> None:
         for allowance in (1, 16, 17, MAX_EXACT_INTEGER):
             with self.subTest(allowance=allowance):
-                context = _provider_context()
-                context["computer_plan"] = {
-                    **context["computer_plan"],  # type: ignore[dict-item]
-                    "allowance_total": allowance,
-                }
+                context = _provider_context(allowance_total=allowance)
                 semantic_input = _semantic_input(provider_context=context)
-                parent, child = socket.socketpair()
-                self.addCleanup(parent.close)
-                self.addCleanup(child.close)
-                identity = _identity()
-                deadline = time.monotonic_ns() + 2_000_000_000
-
-                _send_semantic_start(
-                    parent, identity, semantic_input, deadline_monotonic_ns=deadline
-                )
-                received = _receive_semantic_start(child, identity, deadline_monotonic_ns=deadline)
+                received = _round_trip_start(semantic_input)
 
                 received_allowance = received.provider_context["computer_plan"]["allowance_total"]
                 self.assertEqual(received_allowance, allowance)
@@ -309,11 +275,7 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
     def test_computer_allowance_rejects_nonpositive_noninteger_and_inexact_values(self) -> None:
         for allowance in (True, False, 0, -1, 1.5, 17.0, MAX_EXACT_INTEGER + 1, "17", None):
             with self.subTest(allowance=allowance):
-                context = _provider_context()
-                context["computer_plan"] = {
-                    **context["computer_plan"],  # type: ignore[dict-item]
-                    "allowance_total": allowance,
-                }
+                context = _provider_context(allowance_total=allowance)
                 with self.assertRaises(ValueError):
                     _semantic_input(provider_context=context)
 
@@ -472,39 +434,28 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
         self.assertGreater(len(stream.sent), 65_536)
 
     def test_semantic_frame_exact_limit_is_accepted_and_one_byte_over_rejects(self) -> None:
-        probe = _RecordingSocket()
-        _send_frame(
-            probe,
-            kind="fixture",
-            body={"value": ""},
-            deadline_monotonic_ns=None,
-            max_frame_bytes=_MAX_SEMANTIC_FRAME_BYTES,
-        )
-        envelope_overhead = len(probe.sent) - 4
-        exact_text = "x" * (_MAX_SEMANTIC_FRAME_BYTES - envelope_overhead)
-        exact = _RecordingSocket()
-
-        _send_frame(
-            exact,
-            kind="fixture",
-            body={"value": exact_text},
-            deadline_monotonic_ns=None,
-            max_frame_bytes=_MAX_SEMANTIC_FRAME_BYTES,
-        )
-
-        self.assertEqual(
-            int.from_bytes(exact.sent[:4], "big"),
-            _MAX_SEMANTIC_FRAME_BYTES,
-        )
-        self.assertEqual(len(exact.sent), _MAX_SEMANTIC_FRAME_BYTES + 4)
-        with self.assertRaisesRegex(ValueError, "frame is out of bounds"):
+        def frame(text: str) -> bytes:
+            stream = _RecordingSocket()
             _send_frame(
-                _RecordingSocket(),
+                stream,
                 kind="fixture",
-                body={"value": exact_text + "x"},
+                body={"value": text},
                 deadline_monotonic_ns=None,
                 max_frame_bytes=_MAX_SEMANTIC_FRAME_BYTES,
             )
+            return stream.sent
+
+        envelope_overhead = len(frame("")) - 4
+        exact_text = "x" * (_MAX_SEMANTIC_FRAME_BYTES - envelope_overhead)
+        exact = frame(exact_text)
+
+        self.assertEqual(
+            int.from_bytes(exact[:4], "big"),
+            _MAX_SEMANTIC_FRAME_BYTES,
+        )
+        self.assertEqual(len(exact), _MAX_SEMANTIC_FRAME_BYTES + 4)
+        with self.assertRaisesRegex(ValueError, "frame is out of bounds"):
+            frame(exact_text + "x")
 
     def test_named_request_settings_and_provider_result_limits_fail_closed(self) -> None:
         oversized_context = _provider_context()
@@ -514,12 +465,7 @@ class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):
             "settings": {"opaque": "x" * 1_048_576},
         }
         with self.assertRaisesRegex(ValueError, "worker settings is out of bounds"):
-            AgentRunSequentialWorkerSemanticInput(
-                request=_request(),
-                provider_context=oversized_context,
-                run_id=str(uuid4()),
-                session_id=str(uuid4()),
-            )
+            _semantic_input(provider_context=oversized_context)
 
         oversized_result = AgentRunProviderResult.from_payload(
             {
@@ -573,14 +519,27 @@ def _identity() -> _AgentRunSequentialWorkerIdentity:
 
 
 def _semantic_input(
-    *, provider_context: dict[str, object] | None = None
+    *, request: dict[str, object] | None = None, provider_context: dict[str, object] | None = None
 ) -> AgentRunSequentialWorkerSemanticInput:
     return AgentRunSequentialWorkerSemanticInput(
-        request=_request(),
+        request=_request() if request is None else request,
         provider_context=_provider_context() if provider_context is None else provider_context,
         run_id=str(uuid4()),
         session_id=str(uuid4()),
     )
+
+
+def _round_trip_start(
+    semantic_input: AgentRunSequentialWorkerSemanticInput, *, execution_profile: str | None = None
+) -> AgentRunSequentialWorkerSemanticInput:
+    parent, child = socket.socketpair()
+    with parent, child:
+        identity = _identity()
+        if execution_profile is not None:
+            identity = replace(identity, execution_profile=execution_profile)
+        deadline = time.monotonic_ns() + 2_000_000_000
+        _send_semantic_start(parent, identity, semantic_input, deadline_monotonic_ns=deadline)
+        return _receive_semantic_start(child, identity, deadline_monotonic_ns=deadline)
 
 
 def _request() -> dict[str, object]:
@@ -631,7 +590,7 @@ def _conversation_metadata() -> dict[str, object]:
     }
 
 
-def _provider_context() -> dict[str, object]:
+def _provider_context(*, allowance_total: object = 1) -> dict[str, object]:
     return {
         "schema_id": "agent.run.sequential.provider_context.v1",
         "schema_version": 1,
@@ -663,7 +622,7 @@ def _provider_context() -> dict[str, object]:
                     "executable": "/bin/printf",
                 }
             ],
-            "allowance_total": 1,
+            "allowance_total": allowance_total,
             "delegation_expires_at": "2026-08-01T12:00:00Z",
             "principal_class": "current_user",
             "computer_output_flow_id": (
