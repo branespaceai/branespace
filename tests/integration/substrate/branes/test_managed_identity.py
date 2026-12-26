@@ -60,6 +60,11 @@ class SelectedIdentityCommandContract:
             arguments.extend(("--expected-revision", str(revision)))
         return self.run_cli(arguments)
 
+    def _select_identity(self):
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.key = ExternalIdentityKey("company", "https://id.example.test", "Alice")
+        self.actor = read_local_identity(self.home).principal_id
+
     def test_selected_cli_preserves_private_identity_and_canonical_operator_attribution(self):
         before = self.counts()
         self.assertEqual(self.command("inspect")[0], 1)
@@ -174,9 +179,7 @@ class ManagedIdentityIntegrationTests(SelectedIdentityCommandContract, LocalCliT
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name) / "operator"
         self.assertEqual(self.run_cli(["init", "--home", str(self.home)])[0], 0)
-        self.provider = select_core_storage(self.home).conversation_storage()
-        self.key = ExternalIdentityKey("company", "https://id.example.test", "Alice")
-        self.actor = read_local_identity(self.home).principal_id
+        self._select_identity()
 
     @contextmanager
     def binding_failure(self):
@@ -401,9 +404,7 @@ class PostgreSQLManagedIdentityIntegrationTests(
         self.enterContext(
             patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
         )
-        self.provider = select_core_storage(self.home).conversation_storage()
-        self.key = ExternalIdentityKey("company", "https://id.example.test", "Alice")
-        self.actor = read_local_identity(self.home).principal_id
+        self._select_identity()
 
     def run_cli(self, arguments):
         result = subprocess.run(
