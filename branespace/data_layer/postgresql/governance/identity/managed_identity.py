@@ -5,6 +5,7 @@ from psycopg import Connection
 from branespace.data_layer.common.agent_custody.managed.membership import (
     membership_from_binding,
     require_latest_membership,
+    require_membership_owner,
 )
 from branespace.data_layer.postgresql.governance.identity.resource_ownership import (
     PostgreSQLResourceOwnershipStore,
@@ -12,9 +13,6 @@ from branespace.data_layer.postgresql.governance.identity.resource_ownership imp
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.substrate.graph import PostgreSQLRelationStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.kernel.domain.governance.identity import (
-    PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-)
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_PROVISIONED,
     MEMBERSHIP_ACTIVATED,
@@ -23,9 +21,7 @@ from branespace.kernel.domain.governance.managed_identity import (
     ManagedIdentityError,
     ManagedMembership,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 
 class PostgreSQLManagedIdentityStore:
@@ -84,24 +80,7 @@ class PostgreSQLManagedIdentityStore:
                 relation.source_event_id
             )
         )
-        require_relation_fact(
-            relation,
-            relation_source,
-            relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-            participants=(
-                RelationParticipant(
-                    "owner", RelationTargetType.BRANE, membership.principal_scope.principal_id, 1
-                ),
-                RelationParticipant(
-                    "space",
-                    RelationTargetType.BRANE,
-                    membership.principal_scope.private_space_id,
-                    2,
-                ),
-            ),
-        )
-        if relation_source is None or relation_source.sequence >= binding.sequence:
-            raise ManagedIdentityError("Managed identity graph provenance needs repair.")
+        require_membership_owner(membership, binding, relation, relation_source)
         return membership
 
     def create_membership(self, membership: ManagedMembership, *, scope: TransactionScope) -> None:

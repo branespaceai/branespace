@@ -13,6 +13,8 @@ from branespace.kernel.domain.governance.managed_identity import (
     ManagedIdentityError,
     ManagedMembership,
 )
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.managed_identity import require_membership_history
 
 _MEMBERSHIP_COLUMNS = (
@@ -72,6 +74,30 @@ def require_latest_membership(membership, binding, latest):
         or (membership.revision == 1 and membership.state != "active")
     ):
         raise ManagedIdentityError("Managed membership contradicts current history.")
+
+
+def require_membership_owner(membership, binding, relation, relation_source):
+    require_relation_fact(
+        relation,
+        relation_source,
+        relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                "owner",
+                RelationTargetType.BRANE,
+                membership.principal_scope.principal_id,
+                1,
+            ),
+            RelationParticipant(
+                "space",
+                RelationTargetType.BRANE,
+                membership.principal_scope.private_space_id,
+                2,
+            ),
+        ),
+    )
+    if relation_source is None or relation_source.sequence >= binding.sequence:
+        raise ManagedIdentityError("Managed identity graph provenance needs repair.")
 
 
 def read_membership(components, connection, key, history):
