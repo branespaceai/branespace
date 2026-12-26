@@ -16,18 +16,21 @@ from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
 from tests.contract.tools.agent.test_definition_validation_work import binding_set
 
 
+def image_custody(case, *, image_model_id="fixture-image"):
+    custody = RunOperationCustody(
+        saved_bindings=binding_set(("remote",)),
+        run_binding_digest="sha256:" + "a" * 64,
+        operations=bound_operation_definitions(
+            computer=False, image=True, web=False, acquisition=False, skills=False
+        ),
+        image_model_id=image_model_id,
+    )
+    case.addCleanup(custody.close)
+    return custody
+
+
 class UnifiedImageArgumentsTests(unittest.TestCase):
-    def custody(self, *, image_model_id="fixture-image"):
-        custody = RunOperationCustody(
-            saved_bindings=binding_set(("remote",)),
-            run_binding_digest="sha256:" + "a" * 64,
-            operations=bound_operation_definitions(
-                computer=False, image=True, web=False, acquisition=False, skills=False
-            ),
-            image_model_id=image_model_id,
-        )
-        self.addCleanup(custody.close)
-        return custody
+    custody = image_custody
 
     def propose(self, custody, name, *, prompt="Synthetic image"):
         return custody.admit(

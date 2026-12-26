@@ -5,10 +5,6 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.tools.unified_execution.catalogue import (
-    bound_operation_definitions,
-)
-from branespace.app.services.agents.tools.unified_execution.custody import RunOperationCustody
 from branespace.app.services.agents.tools.unified_execution.diagnostics import (
     report_proposal_rejection,
 )
@@ -16,7 +12,7 @@ from branespace.kernel.domain.models.model_inference_tools import ModelUnifiedTo
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     ImageGenerationContractValidationError,
 )
-from tests.contract.tools.agent.test_definition_validation_work import binding_set
+from tests.integration.agents.function_tools.unified.test_image_arguments import image_custody
 
 LOGGER = "branespace.app.services.agents.tools.unified_execution.diagnostics"
 OWNER = "branespace.app.services.agents.tools.unified_execution.custody.ImageGenerationRequest"
@@ -26,15 +22,7 @@ PRIVATE = "private content must not reach diagnostics"
 class UnifiedProposalDiagnosticTests(unittest.TestCase):
     def setUp(self):
         self.move = str(uuid4())
-        self.custody = RunOperationCustody(
-            saved_bindings=binding_set(("remote",)),
-            run_binding_digest="sha256:" + "a" * 64,
-            operations=bound_operation_definitions(
-                computer=False, image=True, web=False, acquisition=False, skills=False
-            ),
-            image_model_id="fixture-image",
-        )
-        self.addCleanup(self.custody.close)
+        self.custody = image_custody(self)
 
     def admit(self, arguments):
         return self.custody.admit(
