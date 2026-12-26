@@ -102,7 +102,8 @@ class SQLiteRemoteSourceStore:
             heads = tuple(
                 event_from_row(value)
                 for value in self._connection.execute(
-                    "SELECT * FROM events WHERE remote_source_id = ? ORDER BY sequence DESC LIMIT 4",
+                    "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
+                    "FROM events WHERE remote_source_id = ? ORDER BY sequence DESC LIMIT 4",
                     (source_brane_id,),
                 ).fetchall()
             )
@@ -115,7 +116,8 @@ class SQLiteRemoteSourceStore:
                 raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
             first = event_from_row(
                 self._connection.execute(
-                    "SELECT * FROM events WHERE remote_source_id = ? ORDER BY sequence LIMIT 1",
+                    "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
+                    "FROM events WHERE remote_source_id = ? ORDER BY sequence LIMIT 1",
                     (source_brane_id,),
                 ).fetchone()
             )
@@ -277,7 +279,8 @@ class SQLiteRemoteSourceStore:
         rows = _rows
         if rows is None:
             rows = self._connection.execute(
-                "SELECT * FROM events WHERE oauth_connection_id = ? AND event_type = ? "
+                "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
+                "FROM events WHERE oauth_connection_id = ? AND event_type = ? "
                 "ORDER BY sequence LIMIT 2",
                 (connection_id, CONNECTION_CREATED_EVENT_TYPE),
             ).fetchall()
