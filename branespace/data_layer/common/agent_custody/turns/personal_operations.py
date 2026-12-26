@@ -143,6 +143,32 @@ def list_interrupted_remote_turns(self, *, principal_scope, allowed_profiles, li
         return tuple(selected)
 
 
+def active_personal_turn(
+    self, conversation_id, principal_scope, allowed_profiles, scope, *, dialect
+):
+    with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+        conversation_id = validate_uuid("conversation_id", conversation_id)
+        if self._ownership.get_owned(conversation_id, principal_scope) is None:
+            raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
+        from branespace.data_layer.common.agent_custody.turns.candidates import (
+            active_conversation_candidates,
+        )
+
+        records = active_conversation_candidates(
+            self, principal_scope, current, scope, conversation_id, dialect=dialect
+        )
+        active = [
+            record
+            for record in records
+            if record is not None
+            and record.conversation_id == conversation_id
+            and record.state in {"queued", "running", "cancellation_requested"}
+        ]
+        if len(active) > 1:
+            raise AgentSessionTurnValidationError("Conversation has conflicting active turns.")
+        return active[0] if active else None
+
+
 def read_inventory_record(self, turn_id, principal_scope, current, ownership):
     return self._read_owned_inventory_record(turn_id, principal_scope, current, ownership)
 

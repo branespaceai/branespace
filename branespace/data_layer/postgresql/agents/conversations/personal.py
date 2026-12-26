@@ -11,7 +11,10 @@ from branespace.data_layer.common.agent_custody.turns.candidates import (
     conversation_candidate_query,
     conversation_inventory_query,
 )
-from branespace.data_layer.common.agent_custody.turns.personal_operations import select_worker_turns
+from branespace.data_layer.common.agent_custody.turns.personal_operations import (
+    active_personal_turn,
+    select_worker_turns,
+)
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
@@ -380,27 +383,9 @@ class PostgreSQLPersonalTurnStore:
     def active_for_conversation(
         self, conversation_id, *, principal_scope, allowed_profiles, scope=None
     ):
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            conversation_id = validate_uuid("conversation_id", conversation_id)
-            if self._ownership.get_owned(conversation_id, principal_scope) is None:
-                raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-            from branespace.data_layer.common.agent_custody.turns.candidates import (
-                active_conversation_candidates,
-            )
-
-            records = active_conversation_candidates(
-                self, principal_scope, current, scope, conversation_id, dialect="postgresql"
-            )
-            active = [
-                record
-                for record in records
-                if record is not None
-                and record.conversation_id == conversation_id
-                and record.state in {"queued", "running", "cancellation_requested"}
-            ]
-            if len(active) > 1:
-                raise AgentSessionTurnValidationError("Conversation has conflicting active turns.")
-            return active[0] if active else None
+        return active_personal_turn(
+            self, conversation_id, principal_scope, allowed_profiles, scope, dialect="postgresql"
+        )
 
     def _conversation_rows(
         self, conversation_id, *, after_sequence, before_sequence, limit, terminal
