@@ -24,6 +24,7 @@ from branespace.app.services.agents.runs.sequential.http.commands.metadata_class
     _classified_lifecycle,
     _displayed_plan_fields,
     _record,
+    _start_lifecycle_correlates,
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
@@ -389,46 +390,9 @@ def _lifecycle_correlates(
     classified: SequentialAgentRunInspection,
     value: SequentialHttpConstructionStartIdempotencyInput,
 ) -> bool:
-    inspection = rows.inspection
-    record = classified.record
-    if inspection is None or record is None:
-        return False
-    payload = challenge.payload
-    scope = inspection.delegation.scope.payload
-    common = (
-        "challenge_id",
-        "invocation_id",
-        "actor_id",
-        "command_origin",
-        "authority_scope",
-        "execution_profile",
-        "agent_binding_digest",
-        "computer_binding_digest",
-        "physical_resource_lock_id",
-        "policy_digest",
-        "limits_digest",
-        "predicate_count",
-        "plan_commitment",
-        "computer_output_flow_id",
-        "concurrency",
-        "issued_at",
-        "approved_at",
-        "consumed_at",
-    )
-    return (
-        rows.correlated_job_ids == (payload["job_id"],)
-        and all(payload[field] == scope[field] for field in common)
-        and payload["computer_allowance"] == scope["allowance_total"]
-        and payload["job_id"] == record["job_id"] == inspection.job.id
-        and payload["run_id"] == record["run_id"] == inspection.run.id
-        and payload["delegation_id"]
-        == record["delegation_id"]
-        == inspection.delegation.delegation_id
-        and record["invocation_id"] == value.invocation_id
-        and scope["agent_binding_digest"] == value.binding_digest
-        and scope["plan_commitment"] == value.plan_commitment
-        and _challenge_correlates(challenge, value=value)
-    )
+    return _start_lifecycle_correlates(
+        challenge, rows=rows, classified=classified, value=value
+    ) and _challenge_correlates(challenge, value=value)
 
 
 def _lifecycle_state(

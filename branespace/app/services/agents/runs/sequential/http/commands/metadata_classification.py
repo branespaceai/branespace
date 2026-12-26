@@ -25,12 +25,16 @@ from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
     sequential_inspection_snapshot_from_rows,
     validate_sequential_inspection_move_chunk,
 )
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialObservationLaneState,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
+    SequentialHttpConstructionStartIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -445,11 +449,12 @@ def _start_challenge_correlates(
 
 
 def _start_lifecycle_correlates(
-    challenge: SequentialRunSupervisedChallenge,
+    challenge: SequentialRunSupervisedChallenge
+    | SequentialRunResponseConstructionSupervisedChallenge,
     *,
     rows: SequentialHttpStartMetadataRows,
     classified: SequentialAgentRunInspection,
-    value: SequentialHttpStartIdempotencyInput,
+    value: SequentialHttpStartIdempotencyInput | SequentialHttpConstructionStartIdempotencyInput,
 ) -> bool:
     inspection = rows.inspection
     record = classified.record
