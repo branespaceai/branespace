@@ -533,6 +533,15 @@ class _MemoryRecallContextController:
                 raise _context_unavailable() from None
             self._active_generation_confirmation_in_transaction = True
 
+    def _inspect_participant(self) -> _CurrentMemoryRecallParticipant:
+        return _inspect_current_participant(
+            app_home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            participant=self._participant,
+            input_owner=self._input_owner,
+        )
+
     def _database_failure_state(self, *, provider_work_failed: bool) -> str:
         try:
             self._runtime_scope.ensure_active()
@@ -546,22 +555,12 @@ class _MemoryRecallContextController:
                     if profile_state is _CurrentMemoryRecallState.DENIED
                     else "unavailable"
                 )
-            with self._lock:
-                existing = self._failure_state
-            if existing is not None:
-                return existing
-            return "provider_failed" if provider_work_failed else "unavailable"
-        current = _inspect_current_participant(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            mounted_runtime=self._mounted_runtime,
-            participant=self._participant,
-            input_owner=self._input_owner,
-        )
-        if current.state is _CurrentMemoryRecallState.DENIED:
-            return "authority_denied"
-        if current.state is not _CurrentMemoryRecallState.READY:
-            return "unavailable"
+        else:
+            current = self._inspect_participant()
+            if current.state is _CurrentMemoryRecallState.DENIED:
+                return "authority_denied"
+            if current.state is not _CurrentMemoryRecallState.READY:
+                return "unavailable"
         with self._lock:
             existing = self._failure_state
         if existing is not None:
@@ -703,13 +702,7 @@ class _MemoryRecallContextController:
                     self._mark_failure_locked("unavailable")
                 return "unavailable"
             return self._check_embedding_in_flight()
-        current = _inspect_current_participant(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            mounted_runtime=self._mounted_runtime,
-            participant=self._participant,
-            input_owner=self._input_owner,
-        )
+        current = self._inspect_participant()
         if current.state is not _CurrentMemoryRecallState.READY:
             return (
                 _OUTER_AUTHORITY_DENIED

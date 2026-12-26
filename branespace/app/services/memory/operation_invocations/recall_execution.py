@@ -49,7 +49,6 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
     _CurrentMemoryRecallState,
     _inspect_current_participant,
     _inspect_outer_revalidation,
-    _inspect_profile_revalidation,
     _MemoryRecallContextController,
     _MemoryRecallParticipantInvocationResult,
     _MemoryRecallProviderContext,
@@ -347,13 +346,9 @@ def _run_memory_recall_profile_participant(
     # Provider entry remains fresh. The caller owns settlement and destination
     # disclosure; standalone fanout retains its own final reveal observation.
     if proven_intent is None:
-        initial_state = _inspect_profile_revalidation(profile_revalidation)
-        if initial_state is not _CurrentMemoryRecallState.READY:
-            return _result(
-                "authority_denied"
-                if initial_state is _CurrentMemoryRecallState.DENIED
-                else "unavailable"
-            )
+        initial_state = _profile_revalidation_result_state(profile_revalidation)
+        if initial_state is not None:
+            return _result(initial_state)
 
     materialized = (
         admitted_lane if type(admitted_lane) is _MaterializedMemoryRecallParticipant else None
