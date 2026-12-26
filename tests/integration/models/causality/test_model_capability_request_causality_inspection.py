@@ -124,10 +124,13 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            relation_id = create_malformed_model_anchor_relation(
+            relation_id = create_sqlite_relation(
                 app_home,
-                model_event_id=model_event.id,
-                trace_event_id=trace_event.id,
+                relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+                participants=(
+                    _event_participant("wrong_model_role", model_event.id, position=1),
+                    _event_participant("capability_invocation_event", trace_event.id, position=2),
+                ),
             )
 
             result = inspect_model_invocation_capability_request_links(
@@ -149,11 +152,14 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
             extra_event = append_model_invocation_event(app_home, terminal_state="completed")
-            relation_id = create_extra_participant_model_anchor_relation(
+            relation_id = create_sqlite_relation(
                 app_home,
-                model_event_id=model_event.id,
-                trace_event_id=trace_event.id,
-                extra_event_id=extra_event.id,
+                relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+                participants=(
+                    _event_participant("model_invocation_event", model_event.id, position=1),
+                    _event_participant("capability_invocation_event", trace_event.id, position=2),
+                    _event_participant("extra", extra_event.id, position=3),
+                ),
             )
 
             result = inspect_model_invocation_capability_request_links(
@@ -170,62 +176,9 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
         )
 
 
-def create_malformed_model_anchor_relation(
-    app_home: Path,
-    *,
-    model_event_id: str,
-    trace_event_id: str,
-) -> str:
-    return create_sqlite_relation(
-        app_home,
-        relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-        participants=(
-            RelationParticipant(
-                role="wrong_model_role",
-                target_type=RelationTargetType.EVENT,
-                target_id=model_event_id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="capability_invocation_event",
-                target_type=RelationTargetType.EVENT,
-                target_id=trace_event_id,
-                position=2,
-            ),
-        ),
-    )
-
-
-def create_extra_participant_model_anchor_relation(
-    app_home: Path,
-    *,
-    model_event_id: str,
-    trace_event_id: str,
-    extra_event_id: str,
-) -> str:
-    return create_sqlite_relation(
-        app_home,
-        relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-        participants=(
-            RelationParticipant(
-                role="model_invocation_event",
-                target_type=RelationTargetType.EVENT,
-                target_id=model_event_id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="capability_invocation_event",
-                target_type=RelationTargetType.EVENT,
-                target_id=trace_event_id,
-                position=2,
-            ),
-            RelationParticipant(
-                role="extra",
-                target_type=RelationTargetType.EVENT,
-                target_id=extra_event_id,
-                position=3,
-            ),
-        ),
+def _event_participant(role: str, event_id: str, *, position: int) -> RelationParticipant:
+    return RelationParticipant(
+        role=role, target_type=RelationTargetType.EVENT, target_id=event_id, position=position
     )
 
 
