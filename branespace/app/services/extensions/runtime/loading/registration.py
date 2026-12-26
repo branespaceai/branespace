@@ -358,15 +358,10 @@ class RuntimeRegistrationContext(
         connection_type_id: str | None = None,
     ) -> None:
         normalized_provider_id = require_non_empty("provider_id", provider_id)
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise ValueError("model inference authority provider is not registered exactly once.")
-        if matching_providers[0].capability_name != MODEL_INFER_CAPABILITY_NAME:
+        if provider.capability_name != MODEL_INFER_CAPABILITY_NAME:
             raise ValueError("model inference authority provider must provide model.infer.")
         if any(
             authority.provider_id == normalized_provider_id
@@ -443,17 +438,11 @@ class RuntimeRegistrationContext(
         connection_type_id: str | None = None,
     ) -> None:
         normalized_provider_id = require_non_empty("provider_id", provider_id)
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "model embedding authority provider is not registered exactly once."
             )
-        provider = matching_providers[0]
         if provider.capability_name != MODEL_EMBED_CAPABILITY_NAME:
             raise CapabilityRegistrationError(
                 "model embedding authority provider must provide model.embed."
@@ -517,21 +506,12 @@ class RuntimeRegistrationContext(
         provider_id: str,
         resolver: Callable[[Any, Any], Any],
     ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        normalized_provider_id = _registration_provider_id(provider_id)
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "model provider options provider is not registered exactly once."
             )
-        provider = matching_providers[0]
         if provider.capability_name not in {
             MODEL_INFER_CAPABILITY_NAME,
             MODEL_EMBED_CAPABILITY_NAME,
@@ -561,21 +541,12 @@ class RuntimeRegistrationContext(
         provider_id: str,
         resolver: Callable[[Any, Any], Any],
     ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        normalized_provider_id = _registration_provider_id(provider_id)
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "model provider account catalog provider is not registered exactly once."
             )
-        provider = matching_providers[0]
         if provider.capability_name not in {
             MODEL_INFER_CAPABILITY_NAME,
             MODEL_EMBED_CAPABILITY_NAME,
@@ -605,21 +576,12 @@ class RuntimeRegistrationContext(
         provider_id: str,
         resolver: Callable[[Any, Any], Any],
     ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        normalized_provider_id = _registration_provider_id(provider_id)
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "Memory active-generation pin provider is not registered exactly once."
             )
-        provider = matching_providers[0]
         if provider.capability_name not in _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES:
             raise CapabilityRegistrationError(
                 "Memory active-generation pin provider must provide memory.observe, "
@@ -719,17 +681,12 @@ class RuntimeRegistrationContext(
             raise CapabilityRegistrationError(
                 "model inference downstream execution profile is not supported."
             )
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "model inference downstream requirement provider is not registered exactly once."
             )
-        if matching_providers[0].capability_name != MODEL_INFER_CAPABILITY_NAME:
+        if provider.capability_name != MODEL_INFER_CAPABILITY_NAME:
             raise CapabilityRegistrationError(
                 "model inference downstream requirement provider must provide model.infer."
             )
@@ -768,23 +725,14 @@ class RuntimeRegistrationContext(
         provider_id: str,
         execution_profile: str,
     ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
+        normalized_provider_id = _registration_provider_id(provider_id)
         if execution_profile not in AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES:
             raise CapabilityRegistrationError("agent run execution profile is not supported.")
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "agent run model requirement provider is not registered exactly once."
             )
-        provider = matching_providers[0]
         if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
             raise CapabilityRegistrationError(
                 "agent run model requirement provider must provide agent.run."
@@ -852,25 +800,16 @@ class RuntimeRegistrationContext(
         provider_id: str,
         execution_profile: str = AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     ) -> None:
-        try:
-            normalized_provider_id = require_non_empty("provider_id", provider_id)
-        except ValueError as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
+        normalized_provider_id = _registration_provider_id(provider_id)
         if execution_profile != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
             raise CapabilityRegistrationError(
                 "agent run Memory-aware execution profile is not supported."
             )
-        matching_providers = tuple(
-            descriptor
-            for descriptor in self._provider_descriptors
-            if descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
-        )
-        if len(matching_providers) != 1:
+        provider = _single_provider(self, normalized_provider_id)
+        if provider is None:
             raise CapabilityRegistrationError(
                 "agent run Memory-aware requirement provider is not registered exactly once."
             )
-        provider = matching_providers[0]
         if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
             raise CapabilityRegistrationError(
                 "agent run Memory-aware requirement provider must provide agent.run."
@@ -962,3 +901,22 @@ class RuntimeRegistrationContext(
         self._app_lifecycle_hook_descriptors.append(descriptor)
         if handler_ref is not None:
             self._app_lifecycle_hook_handlers.append(handler_ref)
+
+
+def _registration_provider_id(provider_id: str) -> str:
+    try:
+        return require_non_empty("provider_id", provider_id)
+    except ValueError as exc:
+        raise CapabilityRegistrationError(str(exc)) from exc
+
+
+def _single_provider(
+    context: RuntimeRegistrationContext, provider_id: str
+) -> ActiveCapabilityProviderDescriptor | None:
+    matches = tuple(
+        descriptor
+        for descriptor in context._provider_descriptors
+        if descriptor.provider_id == provider_id
+        and descriptor.provider_plugin_id == context.plugin_id
+    )
+    return matches[0] if len(matches) == 1 else None
