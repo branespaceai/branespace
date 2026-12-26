@@ -322,14 +322,16 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             inputs = context_invocation_inputs(Path(tmpdir))
+            vault = InvocationRecordingVault({})
 
             result = invoke_capability_provider(
                 **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                vault=InvocationRecordingVault({}),
+                vault=vault,
             )
 
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(
             result.provider_error_reason,

@@ -265,15 +265,17 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
     def test_context_secret_resolution_failure_trace_is_secret_free(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             inputs = context_invocation_inputs(Path(tmpdir))
+            vault = InvocationRecordingVault({})
 
             result = invoke_capability_provider_with_trace(
                 **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload={},
-                vault=InvocationRecordingVault({}),
+                vault=vault,
             )
             trace_event = read_events(inputs["home"])[-1]
 
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
         self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
         self.assertNotIn("OPENAI_API_KEY", result.trace_reason or "")
@@ -300,6 +302,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
                 storage_provider=pinned_sqlite_provider(inputs["home"]), home=inputs["home"]
             )
 
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
         self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
         self.assertEqual(trace_event.payload["invocation_state"], "provider_failed")
