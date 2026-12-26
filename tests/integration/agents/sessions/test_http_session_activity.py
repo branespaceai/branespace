@@ -72,7 +72,6 @@ from tests.integration.agents.sessions.http_session_fixtures import (
 )
 from tests.support.agents.runs.session_service import (
     _BlockingSuccessfulAgentRunCommand,
-    configured_service,
     managed_session_service,
 )
 
@@ -111,6 +110,24 @@ def _collect_stream(
     return asyncio.run(run())
 
 
+def _submit_stream_turn(endpoint, preset_id, preset_revision, *, key, text):
+    created = endpoint.create(
+        authority_scope="test:agent-sessions",
+        idempotency_key=f"{key}-create",
+    )
+    session_id = created.session.session_id
+    submitted = endpoint.submit_turn(
+        session_id=session_id,
+        preset_id=preset_id,
+        preset_revision=preset_revision,
+        model_id=None,
+        text_blocks=(text,),
+        authority_scope="test:agent-sessions",
+        idempotency_key=f"{key}-submit",
+    )
+    return session_id, submitted
+
+
 class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_browser_projection_can_disconnect_while_core_finishes_and_a_fresh_client_reopens(
         self,
@@ -129,8 +146,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             app = route_app(AppAgentSessionEndpoint(service=service, worker=None))
 
             async def exercise() -> tuple[str, str, dict[str, object]]:
-                await worker.start()
                 try:
+                    await worker.start()
                     with closing(TestClient(app)) as first_client:
                         created = first_client.post(
                             PATH,
@@ -188,7 +205,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                     await worker.stop()
 
             # Browser lifetimes do not stop the server's admission owner.
-            with TestClient(app):
+            with closing(TestClient(app)) as owner, owner:
                 session_id, turn_id, reopened = asyncio.run(exercise())
 
         self.assertEqual(reopened["session"]["session_id"], session_id)
@@ -387,19 +404,12 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 worker=None,
                 activity_hub=activity_hub,
             )
-            created = endpoint.create(
-                authority_scope="test:agent-sessions",
-                idempotency_key="idle-stream-create",
-            )
-            session_id = created.session.session_id
-            submitted = endpoint.submit_turn(
-                session_id=session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Finish and close the live projection.",),
-                authority_scope="test:agent-sessions",
-                idempotency_key="idle-stream-submit",
+            session_id, submitted = _submit_stream_turn(
+                endpoint,
+                preset_id,
+                preset_revision,
+                key="idle-stream",
+                text="Finish and close the live projection.",
             )
             activity_hub.publish(
                 session_id=session_id,
@@ -429,19 +439,12 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     ) -> None:
         with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            created = endpoint.create(
-                authority_scope="test:agent-sessions",
-                idempotency_key="active-stream-create",
-            )
-            session_id = created.session.session_id
-            submitted = endpoint.submit_turn(
-                session_id=session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Stay live until Core settles.",),
-                authority_scope="test:agent-sessions",
-                idempotency_key="active-stream-submit",
+            session_id, submitted = _submit_stream_turn(
+                endpoint,
+                preset_id,
+                preset_revision,
+                key="active-stream",
+                text="Stay live until Core settles.",
             )
             initial = endpoint.get(session_id=session_id, limit=100, after_sequence=None)
 
@@ -665,23 +668,14 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
 
 class SessionStreamRequestDrainTests(unittest.TestCase):
     def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        service, preset_id, preset_revision = configured_service(Path(directory.name))
-        self.addCleanup(service.close)
+        service, preset_id, preset_revision = self.enterContext(managed_session_service())
         endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-        created = endpoint.create(
-            authority_scope="test:agent-sessions", idempotency_key="drain-create"
-        )
-        self.session_id = created.session.session_id
-        endpoint.submit_turn(
-            session_id=self.session_id,
-            preset_id=preset_id,
-            preset_revision=preset_revision,
-            model_id=None,
-            text_blocks=("Wait for an authoritative lifecycle result.",),
-            authority_scope="test:agent-sessions",
-            idempotency_key="drain-submit",
+        self.session_id, _ = _submit_stream_turn(
+            endpoint,
+            preset_id,
+            preset_revision,
+            key="drain",
+            text="Wait for an authoritative lifecycle result.",
         )
         self.initial = endpoint.get(session_id=self.session_id, limit=100, after_sequence=None)
         self.endpoint = SimpleNamespace(

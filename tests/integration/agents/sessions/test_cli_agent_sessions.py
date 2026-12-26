@@ -7,10 +7,8 @@ import re
 import shutil
 import signal
 import sys
-import tempfile
 from contextlib import ExitStack, contextmanager
 from json import dumps, loads
-from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
@@ -36,7 +34,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tools.execution import test_model_moves as tool_model
 from tests.support.agents.runs.session_service import (
     CORE_PLUGIN_SOURCE_ROOT,
-    configured_service,
+    managed_session_service,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.substrate.cli import LocalCliTestCase
@@ -45,9 +43,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 class CliDurableAgentSessionTests(LocalCliTestCase):
     def test_rename_archive_restore_cancel_and_watch_use_the_durable_service(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            self.addCleanup(service.close)
+        with managed_session_service() as (service, preset_id, preset_revision):
             common = [
                 "--home",
                 str(service.app_home),
@@ -151,9 +147,7 @@ class CliDurableAgentSessionTests(LocalCliTestCase):
         self.assertIn("archived: false", restore[1])
 
     def test_create_submit_list_and_show_share_the_core_service(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            self.addCleanup(service.close)
+        with managed_session_service() as (service, preset_id, preset_revision):
             common = [
                 "--home",
                 str(service.app_home),
