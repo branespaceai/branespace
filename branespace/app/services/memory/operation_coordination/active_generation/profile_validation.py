@@ -389,15 +389,8 @@ class _MemoryProfileValidationMixin(
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
     ) -> None:
         """Authenticate retained pair custody without refreshing runtime metadata."""
-        try:
-            if (
-                _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
-                or expected_state not in {"prepared", "revoked"}
-                or prepared_owner is None
-                or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
-                or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
-            ):
-                raise _pin_unavailable()
+
+        def require_pair_link() -> None:
             with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
                 if (
                     self._VolatileMemoryProfilePlanCoordinationCapsule__state != expected_state
@@ -418,6 +411,17 @@ class _MemoryProfileValidationMixin(
                     )
                 ):
                     raise _pin_unavailable()
+
+        try:
+            if (
+                _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
+                or expected_state not in {"prepared", "revoked"}
+                or prepared_owner is None
+                or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+                or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
+            ):
+                raise _pin_unavailable()
+            require_pair_link()
             if expected_state == "prepared":
                 self._validate_finalized_profile_caller(
                     final_plan=final_plan,
@@ -429,26 +433,7 @@ class _MemoryProfileValidationMixin(
                 # Retired plans retain identity, not live caller/participant authority.
                 execution_identity._revalidate_plan_structure(final_plan)
                 self._validate_static_custody()
-            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
-                if (
-                    self._VolatileMemoryProfilePlanCoordinationCapsule__state != expected_state
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
-                    is not prepared_owner
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
-                    is not execution_identity
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
-                    is not final_plan
-                    or (
-                        expected_state == "prepared"
-                        and (
-                            self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
-                            is not caller_seal
-                            or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
-                            is not participant_seals
-                        )
-                    )
-                ):
-                    raise _pin_unavailable()
+            require_pair_link()
         except _MemoryActiveGenerationPinUnavailable:
             if expected_state == "prepared":
                 self._revoke_no_raise()
