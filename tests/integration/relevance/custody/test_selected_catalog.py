@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage import selection
 from branespace.app.server.features.relevance_federation.composition import (
     AppRelevanceFederationEndpoint,
 )
@@ -124,6 +124,7 @@ class SelectedCatalogContract:
                 ),
             ),
         )
+        self.addCleanup(lambda: asyncio.run(fixture.stop()))
         actual = load_plugin_runtime_providers(
             home=self.home, plugin_source_roots=(self.root,), storage_provider=self.storage
         )
@@ -133,7 +134,6 @@ class SelectedCatalogContract:
         self.mounted = mount_plugin_runtime(
             home=self.home, source_roots=(self.root,), loading_result=loading
         )
-        self.addCleanup(lambda: asyncio.run(fixture.stop()))
         self.addCleanup(lambda runtime=self.mounted: asyncio.run(runtime.stop()))
         self.owner = ProductionRelevanceQueryService(
             app_home=self.home,
@@ -142,9 +142,15 @@ class SelectedCatalogContract:
         )
         self.addCleanup(self.owner._settlement_recovery.stop)
 
-    def test_actual_activation_and_message_revision_reach_authorization_inspection(self):
+    def prepare_route(self):
         self.prepare()
-        route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        return self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+
+    def route_is_current(self, source):
+        return self.owner._route_scope_is_current(source, route=source.resolution.sealed_route)
+
+    def test_actual_activation_and_message_revision_reach_authorization_inspection(self):
+        route = self.prepare_route()
         result = self.owner.inspect_authorization(
             focus_session_id=self.focus, focus_turn_id=None, caller_coordinate="local-node:test"
         )
@@ -176,8 +182,7 @@ class SelectedCatalogContract:
             return tuple((event.id, event.event_type) for event in session.events.list_events())
 
     def test_actual_http_inspection_tracks_canonical_grant_and_revocation_without_writes(self):
-        self.prepare()
-        route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        route = self.prepare_route()
         scope = route.authority_scope
         key = dict(
             caller_plugin_id="ai.branespace.shell.spatial",
@@ -211,8 +216,7 @@ class SelectedCatalogContract:
         self.assertEqual(response.json()["routes"][0]["state"], "permission_needed")
 
     def test_source_edit_keeps_loaded_route_and_explicit_disable_invalidates_it(self):
-        self.prepare()
-        route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        route = self.prepare_route()
         sealed = route.resolution.sealed_route
         self.assertTrue(self.owner._route_scope_is_current(route, route=sealed))
         path = self.source_root / "plugin.json"
@@ -231,8 +235,7 @@ class SelectedCatalogContract:
         self.assertFalse(self.owner._route_scope_is_current(route, route=sealed))
 
     def test_runtime_catalog_uses_published_declarations_but_observes_disable(self):
-        self.prepare()
-        original = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        original = self.prepare_route()
         with patch.object(
             catalog,
             "discover_source_plugins",
@@ -241,20 +244,10 @@ class SelectedCatalogContract:
             self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), original)
             disable_plugin(**self.arguments)
             self.assertIsNone(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID))
-            self.assertFalse(
-                self.owner._route_scope_is_current(
-                    original,
-                    route=original.resolution.sealed_route,
-                )
-            )
+            self.assertFalse(self.route_is_current(original))
 
     def test_source_inspection_does_not_resolve_unrelated_routes(self):
-        from dataclasses import replace
-
-        from branespace.app.services.relevance.sources import catalog
-
-        self.prepare()
-        route = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        route = self.prepare_route()
         unrelated = replace(route.source, source_plugin_id="example.unrelated")
         with (
             patch.object(
@@ -265,23 +258,16 @@ class SelectedCatalogContract:
             ) as resolve,
         ):
             self.assertEqual(self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID), route)
-            self.assertTrue(
-                self.owner._route_scope_is_current(route, route=route.resolution.sealed_route)
-            )
+            self.assertTrue(self.route_is_current(route))
             self.assertIsNone(self.owner.inspect_source("example.absent"))
         self.assertEqual([call.args[0] for call in resolve.call_args_list], [route.source] * 2)
 
     def test_message_growth_advances_watermark_without_changing_corpus_identity(self):
-        self.prepare()
-        first = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        first = self.prepare_route()
         self.message(self.focus, text="Next synthetic message")
         second = self.owner.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
-        self.assertFalse(
-            self.owner._route_scope_is_current(first, route=first.resolution.sealed_route)
-        )
-        self.assertTrue(
-            self.owner._route_scope_is_current(second, route=second.resolution.sealed_route)
-        )
+        self.assertFalse(self.route_is_current(first))
+        self.assertTrue(self.route_is_current(second))
         a, b = first.scope_facts.host_source_coordinate, second.scope_facts.host_source_coordinate
         self.assertEqual(b.corpus_revision, a.corpus_revision + 1)
         self.assertEqual(a.stable_identity_digest, b.stable_identity_digest)
@@ -453,8 +439,8 @@ class SQLiteSelectedCatalogTests(SelectedCatalogContract, unittest.TestCase):
 
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
-        self.storage = select_core_storage(self.home).conversation_storage()
+        selection.initialize_selected_core(self.home)
+        self.storage = self.enterContext(selection.conversation_storage_scope(self.home))
 
 
 class PostgreSQLSelectedCatalogTests(SelectedCatalogContract, PostgreSQLRestoreFixture):
