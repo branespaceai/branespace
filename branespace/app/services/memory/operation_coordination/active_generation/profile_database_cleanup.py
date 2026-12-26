@@ -40,7 +40,6 @@ from .binding_resolution import (
     _revoke_admitted_lanes_no_raise,
     _validate_memory_profile_provider_database_snapshot,
 )
-from .lane_state import _require_memory_profile_database_cleanup_lane_identity
 
 
 class _MemoryProfileDatabaseCleanupMixin:
@@ -108,18 +107,12 @@ class _MemoryProfileDatabaseCleanupMixin:
 
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
-        custody = self._profile_lane_database_cleanup_custody(
+        _custody = self._profile_lane_database_cleanup_custody(
             prepared_owner=prepared_owner,
             lane_custody=lane_custody,
             participant_seal=participant_seal,
             ordinal=ordinal,
-        )
-        _require_memory_profile_database_cleanup_lane_identity(
-            custody=custody,
-            lane_custody=lane_custody,
             admitted_lane=admitted_lane,
-            recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
-            observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
         )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
@@ -254,18 +247,12 @@ class _MemoryProfileDatabaseCleanupMixin:
             )
         ):
             raise _pin_unavailable()
-        custody = self._profile_lane_database_cleanup_custody(
+        _custody = self._profile_lane_database_cleanup_custody(
             prepared_owner=prepared_owner,
             lane_custody=lane_custody,
             participant_seal=participant_seal,
             ordinal=ordinal,
-        )
-        _require_memory_profile_database_cleanup_lane_identity(
-            custody=custody,
-            lane_custody=lane_custody,
             admitted_lane=admitted_lane,
-            recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
-            observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
         )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
@@ -534,18 +521,12 @@ class _MemoryProfileDatabaseCleanupMixin:
                 )
             ):
                 return False
-            custody = self._profile_lane_database_cleanup_custody(
+            _custody = self._profile_lane_database_cleanup_custody(
                 prepared_owner=prepared_owner,
                 lane_custody=lane_custody,
                 participant_seal=participant_seal,
                 ordinal=ordinal,
-            )
-            _require_memory_profile_database_cleanup_lane_identity(
-                custody=custody,
-                lane_custody=lane_custody,
                 admitted_lane=admitted_lane,
-                recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
-                observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
             )
             with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
                 database_custodies = object.__getattribute__(

@@ -55,6 +55,8 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
 from .admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
+    _AdmittedMemoryObserveLane,
+    _AdmittedMemoryRecallLane,
     _MemoryProfileLaneAdmission,
     _MemoryProfileLaneAdmissionCustody,
     _MemoryProfilePreparedCoordinationOwner,
@@ -67,6 +69,7 @@ from .binding_resolution import (
     _revoke_admitted_lanes_no_raise,
     _validate_memory_profile_provider_database_snapshot,
 )
+from .lane_state import _require_memory_profile_database_cleanup_lane_identity
 from .profile_currentness import _MemoryProfileCurrentnessMixin
 from .profile_database_cleanup import _MemoryProfileSelectedCleanupMixin
 
@@ -319,8 +322,12 @@ class _MemoryProfileValidationMixin(
         lane_custody: object,
         participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
         ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
     ) -> _MemoryProfileLaneAdmissionCustody:
-        """Validate immutable cleanup identity after live authority is gone."""
+        """Check the immutable lane identity even after live authority is gone.
+
+        Callers retain the custody through cleanup if the capsule retires in parallel.
+        """
 
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             lane_custodies = (
@@ -358,6 +365,13 @@ class _MemoryProfileValidationMixin(
             final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
         if final_plan.participants[ordinal] is not custody.participant:
             raise _pin_unavailable()
+        _require_memory_profile_database_cleanup_lane_identity(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+            recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
+            observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+        )
         return custody
 
     def _revoke_no_raise(self) -> None:
