@@ -44,6 +44,38 @@ STAMP = "2026-10-06T12:00:00.000Z"
 LATER = "2026-10-06T12:00:01.000Z"
 
 
+def _remote_turn(case, profile):
+    return case.create(
+        profile,
+        origin="remote.channel",
+        actor="remote.channel:" + "a" * 64,
+        claim_generation=str(uuid4()),
+    )
+
+
+def _append_cancellation(
+    session,
+    turn_id,
+    conversation_id,
+    *,
+    previous_revision=1,
+    source=AGENT_SESSION_TURN_EVENT_SOURCE,
+):
+    session.events.append(
+        event_type="kernel.conversation.turn.cancelled",
+        source=source,
+        actor_id="local.node.operator",
+        payload=turn_event_payload(
+            {
+                "turn_id": turn_id,
+                "conversation_id": conversation_id,
+                "previous_revision": previous_revision,
+                "reason_code": "operator_cancelled",
+            }
+        ),
+    )
+
+
 class PersonalTurnContract:
     def initialize(self):
         with self.storage.session() as session, session.transaction() as scope:
@@ -280,13 +312,16 @@ class PersonalTurnContract:
         ):
             session.personal_turns.next_queued(**self.args())
 
+    def _delete_projection(self, session, turn):
+        session._connection.execute(
+            "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
+            (turn.turn_id,),
+        )
+
     def test_missing_projection_and_forged_inactive_projection_fail_closed(self):
         turn = self.create()
         with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
-                (turn.turn_id,),
-            )
+            self._delete_projection(session, turn)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             with self.assertRaises(AgentSessionTurnValidationError):
                 session.personal_turns.next_queued(**self.args())
@@ -317,10 +352,7 @@ class PersonalTurnContract:
                     (LATER, turn.turn_id),
                 )
             else:
-                session._connection.execute(
-                    "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
-                    (turn.turn_id,),
-                )
+                self._delete_projection(session, turn)
             session.events.append(
                 event_type="kernel.conversation.turn." + event_type,
                 source=source,
@@ -382,29 +414,25 @@ class PersonalTurnContract:
 
     def test_missing_terminal_pages_preserve_live_order_and_validate_late_damage(self):
         first, running, later = self.create(), self.claim(self.create()), self.create()
+
+        def append_unprojected_pair(
+            session, template, turn_id, *, cancellation_source=AGENT_SESSION_TURN_EVENT_SOURCE
+        ):
+            session.events.append(
+                event_type="kernel.conversation.turn.accepted",
+                source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=template | {"turn_id": turn_id, "submitted_message_id": str(uuid4())},
+            )
+            _append_cancellation(
+                session, turn_id, first.conversation_id, source=cancellation_source
+            )
+
         with self.storage.session() as session, session.transaction():
             template = dict(session.events.get_event(first.accepted_event_id).payload)
             for number in range(101):
                 turn_id = f"00000000-0000-4000-8000-{number:012x}"
-                session.events.append(
-                    event_type="kernel.conversation.turn.accepted",
-                    source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=template | {"turn_id": turn_id, "submitted_message_id": str(uuid4())},
-                )
-                session.events.append(
-                    event_type="kernel.conversation.turn.cancelled",
-                    source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=turn_event_payload(
-                        {
-                            "turn_id": turn_id,
-                            "conversation_id": first.conversation_id,
-                            "previous_revision": 1,
-                            "reason_code": "operator_cancelled",
-                        }
-                    ),
-                )
+                append_unprojected_pair(session, template, turn_id)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.personal_turns.next_queued(**self.args()), first)
             self.assertEqual(
@@ -418,24 +446,8 @@ class PersonalTurnContract:
             )
         with self.storage.session() as session, session.transaction():
             turn_id = "ffffffff-ffff-4fff-8fff-ffffffffffff"
-            session.events.append(
-                event_type="kernel.conversation.turn.accepted",
-                source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=template | {"turn_id": turn_id, "submitted_message_id": str(uuid4())},
-            )
-            session.events.append(
-                event_type="kernel.conversation.turn.cancelled",
-                source="invalid.test.source",
-                actor_id="local.node.operator",
-                payload=turn_event_payload(
-                    {
-                        "turn_id": turn_id,
-                        "conversation_id": first.conversation_id,
-                        "previous_revision": 1,
-                        "reason_code": "operator_cancelled",
-                    }
-                ),
+            append_unprojected_pair(
+                session, template, turn_id, cancellation_source="invalid.test.source"
             )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             for read in (
@@ -457,23 +469,10 @@ class PersonalTurnContract:
     def test_missing_terminal_ninth_fact_is_not_ignored(self):
         turn = self.create()
         with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
-                (turn.turn_id,),
-            )
+            self._delete_projection(session, turn)
             for revision in range(1, 9):
-                session.events.append(
-                    event_type="kernel.conversation.turn.cancelled",
-                    source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=turn_event_payload(
-                        {
-                            "turn_id": turn.turn_id,
-                            "conversation_id": turn.conversation_id,
-                            "previous_revision": revision,
-                            "reason_code": "operator_cancelled",
-                        }
-                    ),
+                _append_cancellation(
+                    session, turn.turn_id, turn.conversation_id, previous_revision=revision
                 )
         with (
             self.storage.session(readonly=True) as session,
@@ -605,30 +604,7 @@ class PersonalTurnContract:
 
     def test_cancelled_history_and_missing_inventory_projection(self):
         turn = self.create()
-        with self.storage.session() as session, session.transaction() as scope:
-            event = session.events.append(
-                event_type="kernel.conversation.turn.cancelled",
-                source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=turn_event_payload(
-                    {
-                        "turn_id": turn.turn_id,
-                        "conversation_id": turn.conversation_id,
-                        "previous_revision": 1,
-                        "reason_code": "operator_cancelled",
-                        "dispatched": False,
-                    }
-                ),
-            )
-            cancelled = session.personal_turns.mark_cancelled(
-                **self.args(scope),
-                turn_id=turn.turn_id,
-                expected_revision=1,
-                expected_state=turn.state,
-                event_id=event.id,
-                event_sequence=event.sequence,
-                timestamp=LATER,
-            )
+        cancelled = self._cancel_for_history(turn)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(
                 session.personal_turns.history_before(
@@ -640,10 +616,7 @@ class PersonalTurnContract:
                 (cancelled,),
             )
         with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
-                (turn.turn_id,),
-            )
+            self._delete_projection(session, turn)
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertIsNone(session.personal_turns.next_queued(**self.args()))
             self.assertEqual(session.personal_turns.list_running(limit=100, **self.args()), ())
@@ -823,12 +796,7 @@ class PersonalTurnContract:
     def test_remote_restart_evidence_preserves_retained_actor_without_new_claim(self):
         from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 
-        remote = self.create(
-            FUNCTION_TOOLS_PROFILE,
-            origin="remote.channel",
-            actor="remote.channel:" + "a" * 64,
-            claim_generation=str(uuid4()),
-        )
+        remote = _remote_turn(self, FUNCTION_TOOLS_PROFILE)
         local = self.create()
         with self.storage.session() as session, session.transaction() as scope:
             self.assertEqual(
@@ -846,12 +814,7 @@ class PersonalTurnContract:
     def test_remote_recovery_requires_private_principal_and_active_writer_scope(self):
         from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 
-        remote = self.create(
-            FUNCTION_TOOLS_PROFILE,
-            origin="remote.channel",
-            actor="remote.channel:" + "a" * 64,
-            claim_generation=str(uuid4()),
-        )
+        remote = _remote_turn(self, FUNCTION_TOOLS_PROFILE)
         with self.storage.session() as session:
             with session.transaction() as scope:
                 arguments = dict(
@@ -874,15 +837,7 @@ class PersonalTurnContract:
     def test_remote_recovery_is_bounded_ordered_and_rejects_missing_projection(self):
         from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 
-        first, second = (
-            self.create(
-                FUNCTION_TOOLS_PROFILE,
-                origin="remote.channel",
-                actor="remote.channel:" + "a" * 64,
-                claim_generation=str(uuid4()),
-            )
-            for _ in range(2)
-        )
+        first, second = (_remote_turn(self, FUNCTION_TOOLS_PROFILE) for _ in range(2))
         with self.storage.session() as session, session.transaction() as scope:
             arguments = dict(
                 principal_scope=self.principal,
@@ -893,10 +848,7 @@ class PersonalTurnContract:
             self.assertEqual(
                 session.personal_turns.list_interrupted_remote_turns(**arguments), (first,)
             )
-            session._connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
-                (second.turn_id,),
-            )
+            self._delete_projection(session, second)
             with self.assertRaises(AgentSessionTurnValidationError):
                 session.personal_turns.list_interrupted_remote_turns(**arguments)
 
@@ -955,18 +907,12 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
         closed = self._cancel_for_history(turn)
         self.assertFalse(self.storage.queued_turn_work_available())
         with self.storage.session() as session, session.transaction():
-            session.events.append(
-                event_type="kernel.conversation.turn.cancelled",
+            _append_cancellation(
+                session,
+                closed.turn_id,
+                closed.conversation_id,
+                previous_revision=2,
                 source="invalid.source",
-                actor_id="local.node.operator",
-                payload=turn_event_payload(
-                    {
-                        "turn_id": closed.turn_id,
-                        "conversation_id": closed.conversation_id,
-                        "previous_revision": 2,
-                        "reason_code": "operator_cancelled",
-                    }
-                ),
             )
         self.assertTrue(self.storage.queued_turn_work_available())
 
