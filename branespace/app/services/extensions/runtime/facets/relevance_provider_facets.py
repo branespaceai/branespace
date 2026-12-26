@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+import inspect
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from functools import wraps
 from typing import Any, NoReturn, final
 
 from branespace.app.runtime.plugins.artifacts import (
@@ -9,6 +11,7 @@ from branespace.app.runtime.plugins.artifacts import (
 )
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
+    runtime_import_scope,
 )
 from branespace.kernel.domain.extensions.plugins import validate_version
 from branespace.kernel.domain.extensions.relevance_declarations import (
@@ -896,6 +899,40 @@ def _vector_space_digests(value: object) -> tuple[str, ...]:
             "relevance host vector spaces must not contain duplicates."
         )
     return tuple(sorted(values))
+
+
+def _retained_relevance_handler(
+    handler: Callable[[Any, Any], Any],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot,
+) -> Callable[[Any, Any], Any]:
+    if inspect.iscoroutinefunction(handler):
+
+        @wraps(handler)
+        async def invoke_async(request: Any, context: Any) -> Any:
+            with runtime_import_scope(
+                module_name,
+                manifest_path=manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+                retained_callable=handler,
+            ):
+                return await handler(request, context)
+
+        return invoke_async
+
+    @wraps(handler)
+    def invoke(request: Any, context: Any) -> Any:
+        with runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+            retained_callable=handler,
+        ):
+            return handler(request, context)
+
+    return invoke
 
 
 __all__ = (

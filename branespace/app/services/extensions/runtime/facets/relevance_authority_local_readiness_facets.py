@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import inspect
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from functools import wraps
 from typing import Any, NoReturn, final
 
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
-    runtime_import_scope,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.relevance.query_v1 import (
@@ -32,6 +29,7 @@ from .relevance_provider_facets import (
     RelevanceProviderRouteSupport,
     RelevanceProviderRuntimeDeclaration,
     RelevanceProviderRuntimeFacet,
+    _retained_relevance_handler,
 )
 
 RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID = "relevance.query.authority_local.readiness.v1"
@@ -343,7 +341,7 @@ def materialize_relevance_authority_local_readiness_runtime_facets(
             raise RelevanceAuthorityLocalReadinessFacetValidationError(
                 "relevance readiness must originate from its provider artifact subset."
             )
-        retained[provider_id] = _retained_readiness_handler(
+        retained[provider_id] = _retained_relevance_handler(
             declaration.handler,
             module_name=entrypoint_module_name,
             manifest_path=runtime_manifest_path,
@@ -513,40 +511,6 @@ def _validate_materialization_runtime(
             raise RelevanceAuthorityLocalReadinessFacetValidationError(
                 "relevance readiness provider facet does not match activation."
             )
-
-
-def _retained_readiness_handler(
-    handler: RelevanceAuthorityLocalReadinessHandler,
-    *,
-    module_name: str,
-    manifest_path: str,
-    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot,
-) -> RelevanceAuthorityLocalReadinessHandler:
-    if inspect.iscoroutinefunction(handler):
-
-        @wraps(handler)
-        async def invoke_async(request: Any, context: Any) -> Any:
-            with runtime_import_scope(
-                module_name,
-                manifest_path=manifest_path,
-                runtime_artifact_snapshot=runtime_artifact_snapshot,
-                retained_callable=handler,
-            ):
-                return await handler(request, context)
-
-        return invoke_async
-
-    @wraps(handler)
-    def invoke(request: Any, context: Any) -> Any:
-        with runtime_import_scope(
-            module_name,
-            manifest_path=manifest_path,
-            runtime_artifact_snapshot=runtime_artifact_snapshot,
-            retained_callable=handler,
-        ):
-            return handler(request, context)
-
-    return invoke
 
 
 def _same_object_tuple(left: object, right: object) -> bool:
