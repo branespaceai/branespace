@@ -389,45 +389,25 @@ class SequentialAgentComputerCallback:
                 response=result.value.response,
             )
         except SequentialComputerOperationApprovalDenied as exc:
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             raise SequentialComputerCallbackUnavailable(
                 "authority_denied", "computer_operation_approval_denied"
             ) from exc
         except SequentialComputerOperationDelegationExpired as exc:
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             raise SequentialComputerCallbackUnavailable(
                 "protocol_invalid", "computer_delegation_expired"
             ) from exc
         except SequentialComputerOperationApprovalExpired as exc:
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             raise SequentialComputerCallbackUnavailable(
                 "unavailable", "computer_operation_approval_expired"
             ) from exc
         except SequentialComputerOperationApprovalCancelled as exc:
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             raise SequentialComputerCallbackApprovalCancelled() from exc
         except SequentialComputerOperationApprovalUnavailable as exc:
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             self._invalidate_known_pre_t1_approval(
                 approval_custody,
                 facts=facts,
@@ -438,11 +418,7 @@ class SequentialAgentComputerCallback:
             ) from exc
         except SequentialComputerOperationApprovalOutcomeUnknown as exc:
             self._poisoned = True
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             raise SequentialMoveOutcomeUnknown(
                 "sequential computer operation approval outcome is uncertain."
             ) from exc
@@ -451,11 +427,7 @@ class SequentialAgentComputerCallback:
             if facts is not None and facts.t2_confirmed:
                 self._close_confirmed_t2(physical, resource, preparation)
             else:
-                self._quarantine_outcome_unknown(
-                    physical=physical,
-                    resource=resource,
-                    preparation=preparation,
-                )
+                self._quarantine_outcome_unknown(physical, resource, preparation)
             raise
         except SequentialMoveLifecycleUnavailable as exc:
             self._poisoned = True
@@ -464,11 +436,7 @@ class SequentialAgentComputerCallback:
                 raise SequentialComputerCallbackUnavailable(
                     "cancelled", "binding_or_authority_changed"
                 ) from exc
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             if facts is not None and facts.failure_code == "computer_delegation_expired":
                 t1_recorded_at = facts.t1_recorded_at
                 if t1_recorded_at is None:
@@ -502,11 +470,7 @@ class SequentialAgentComputerCallback:
             ) from exc
         except SequentialComputerCallbackUnavailable:
             self._poisoned = True
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             self._invalidate_known_pre_t1_approval(
                 approval_custody,
                 facts=facts,
@@ -518,19 +482,11 @@ class SequentialAgentComputerCallback:
             if facts is not None and (
                 facts.t1_confirmed or facts.provider_started or facts.t2_attempted
             ):
-                self._quarantine_outcome_unknown(
-                    physical=physical,
-                    resource=resource,
-                    preparation=preparation,
-                )
+                self._quarantine_outcome_unknown(physical, resource, preparation)
                 raise SequentialMoveOutcomeUnknown(
                     "sequential computer callback outcome is uncertain."
                 ) from exc
-            self._cleanup_proven_pre_t1(
-                physical=physical,
-                resource=resource,
-                preparation=preparation,
-            )
+            self._cleanup_proven_pre_t1(physical, resource, preparation)
             self._invalidate_known_pre_t1_approval(
                 approval_custody,
                 facts=facts,
@@ -779,17 +735,14 @@ class SequentialAgentComputerCallback:
 
     def _cleanup_proven_pre_t1(
         self,
-        *,
         physical: PhysicalResourceGateOperationHandoff | None,
         resource: ComputerResourceOperationHandoff | None,
         preparation: SequentialComputerOperationPreparation | None,
     ) -> None:
-        resource_closed = resource is None
         try:
             if resource is not None:
                 resource.close_proven_pre_t1()
-                resource_closed = True
-            if resource_closed and physical is not None:
+            if physical is not None:
                 physical.close_proven_pre_t1()
         except BaseException:
             self._retained_custody.append((physical, resource, preparation))
@@ -809,7 +762,6 @@ class SequentialAgentComputerCallback:
 
     def _quarantine_outcome_unknown(
         self,
-        *,
         physical: PhysicalResourceGateOperationHandoff | None,
         resource: ComputerResourceOperationHandoff | None,
         preparation: SequentialComputerOperationPreparation | None,
