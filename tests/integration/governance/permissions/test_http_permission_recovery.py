@@ -5,7 +5,9 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.services.governance.permissions.commands import revoke_permission
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase
 from tests.support.capabilities.admission import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -190,6 +192,41 @@ class HttpPermissionRecoverySurfaceTests(PermissionHttpTestCase):
         self.assertEqual(event_types(app_home), before_event_types)
         self.assertEqual(command_idempotency_rows(app_home), ())
         self.assertEqual(capability_invocation_trace_events(app_home), ())
+
+    def test_mounted_inspections_follow_recovery_and_cli_revocation(self) -> None:
+        home = initialized_permission_gate_home(self.new_root())
+        client = self._mounted_client(home)
+        subject = {
+            "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
+            "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
+        }
+
+        def inspect(state: str, allowed: bool) -> None:
+            before = event_types(home)
+            decision = client.get("/api/v1/permission-decisions/inspect", params=subject)
+            prompt = client.get(
+                "/api/v1/permission-promptability/system-gate", headers=AUTHORIZATION
+            )
+            self.assertEqual(decision.status_code, 200)
+            self.assertEqual(prompt.status_code, 200)
+            self.assertIs(decision.json()["allowed"], allowed)
+            body = prompt.json()
+            self.assertEqual(body["effective_grant_state"], state)
+            self.assertIs(body["permission_allowed"], allowed)
+            self.assertEqual(body["promptability"], "not_promptable" if allowed else "promptable")
+            self.assertEqual(event_types(home), before)
+
+        inspect("absent", False)
+        recovered = client.post(RECOVERY_PATH, headers=AUTHORIZATION)
+        self.assertEqual(recovered.status_code, 200)
+        self.assertEqual(recovered.json()["recovery_state"], "recovered")
+        inspect("active", True)
+        revoke_permission(
+            home=home, **subject, risk_class="high", command_origin=LOCAL_CLI_COMMAND_ORIGIN
+        )
+        inspect("revoked", False)
+        self.assertEqual(capability_invocation_trace_events(home), ())
+        self.assertEqual(command_idempotency_rows(home), ())
 
     def test_recovery_endpoint_enables_resubmitted_permission_gate_invocation(
         self,
