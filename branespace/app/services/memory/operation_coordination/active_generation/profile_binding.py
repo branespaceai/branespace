@@ -296,62 +296,6 @@ class _MemoryProfileBindingMixin:
             self._revoke_join_candidate_no_raise(caller_seal)
             raise
 
-    def _revalidate_joined_profile_coordination(
-        self,
-        *,
-        binding: AgentRunMemoryAwareBinding,
-        authority_scope: AgentRunMemoryAwareAuthorityScope,
-        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
-        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
-        | tuple[_MemoryObserveParticipantCallerSeal, ...],
-    ) -> None:
-        """Legacy ADR-121 adapter for an already joined capsule."""
-
-        try:
-            execution_identity, _ = self._legacy_caller_and_plan(
-                binding, authority_scope, caller_seal
-            )
-            self._revalidate_joined_profile_coordination_execution_identity(
-                execution_identity=execution_identity,
-                caller_seal=caller_seal,
-                participant_seals=participant_seals,
-            )
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
-            raise
-
-    def _revalidate_joined_profile_coordination_execution_identity(
-        self,
-        *,
-        execution_identity: _MemoryProfileCallerExecutionIdentity,
-        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
-        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
-        | tuple[_MemoryObserveParticipantCallerSeal, ...],
-    ) -> None:
-        try:
-            self._revalidate_profile_coordination_snapshot(
-                expected_state="joined",
-                prepared_owner=None,
-                execution_identity=execution_identity,
-                caller_seal=caller_seal,
-                participant_seals=participant_seals,
-            )
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
-            raise
-
     def _bind_prepared_profile_coordination(
         self,
         *,
