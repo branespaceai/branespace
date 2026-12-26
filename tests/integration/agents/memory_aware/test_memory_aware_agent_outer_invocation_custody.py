@@ -4,10 +4,8 @@ import asyncio
 import copy
 import json
 import pickle
-import tempfile
 import unittest
-from contextlib import suppress
-from pathlib import Path
+from contextlib import contextmanager, suppress
 from threading import Thread
 from unittest.mock import patch
 
@@ -39,67 +37,57 @@ class MemoryAwareAgentOuterInvocationCustodyTests(unittest.TestCase):
     def test_ready_custody_quiesces_before_observe_and_final_release_revokes_prebinding(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            try:
-                prebinding, _binding, custody, execution_owner = _bound_custody(fixture)
-                runtime_scope = _runtime_scope(custody)
+        with fixtures._outer_fixture() as fixture:
+            prebinding, _binding, custody, execution_owner = _bound_custody(fixture)
+            runtime_scope = _runtime_scope(custody)
 
-                custody._quiesce_for_postterminal_observe(
-                    _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
-                    execution_owner=execution_owner,
-                )
+            custody._quiesce_for_postterminal_observe(
+                _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
+                execution_owner=execution_owner,
+            )
 
-                self.assertEqual(_custody_state(custody), "observe_pending")
-                self.assertFalse(runtime_scope.active)
+            self.assertEqual(_custody_state(custody), "observe_pending")
+            self.assertFalse(runtime_scope.active)
+            prebinding._revalidate_currentness()
+
+            custody._release()
+            custody._release()
+            self.assertEqual(_custody_state(custody), "released")
+            self.assertFalse(runtime_scope.active)
+            with self.assertRaisesRegex(
+                _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
+            ):
                 prebinding._revalidate_currentness()
-
-                custody._release()
-                custody._release()
-                self.assertEqual(_custody_state(custody), "released")
-                self.assertFalse(runtime_scope.active)
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
-                ):
-                    prebinding._revalidate_currentness()
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
 
     def test_invoked_custody_quiesces_without_retaining_handler_runtime_fence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            try:
-                prebinding, binding, custody, execution_owner = _bound_custody(fixture)
-                with self.assertRaisesRegex(AssertionError, "agent must not be invoked"):
-                    custody._invoke_agent_handler(
-                        _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
-                        execution_owner=execution_owner,
-                        request=_request(),
-                        context=_context(binding),
-                    )
-                self.assertEqual(_custody_state(custody), "invoked")
-
-                custody._quiesce_for_postterminal_observe(
+        with fixtures._outer_fixture() as fixture:
+            prebinding, binding, custody, execution_owner = _bound_custody(fixture)
+            with self.assertRaisesRegex(AssertionError, "agent must not be invoked"):
+                custody._invoke_agent_handler(
                     _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
                     execution_owner=execution_owner,
+                    request=_request(),
+                    context=_context(binding),
                 )
+            self.assertEqual(_custody_state(custody), "invoked")
 
-                self.assertEqual(_custody_state(custody), "observe_pending")
-                self.assertFalse(_runtime_scope(custody).active)
-                prebinding._revalidate_currentness()
-                custody._release()
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            custody._quiesce_for_postterminal_observe(
+                _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
+                execution_owner=execution_owner,
+            )
+
+            self.assertEqual(_custody_state(custody), "observe_pending")
+            self.assertFalse(_runtime_scope(custody).active)
+            prebinding._revalidate_currentness()
+            custody._release()
 
     def test_post_quiescence_custody_rejects_every_handler_fence_operation(self) -> None:
         for operation in ("currentness", "run", "invoke"):
-            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = fixtures._build_fixture(Path(tmpdir))
+            with self.subTest(operation=operation), fixtures._outer_fixture() as fixture:
                 called = False
-                custody = None
-                try:
-                    prebinding, binding, custody, execution_owner = _bound_custody(fixture)
+                prebinding, binding, custody, execution_owner = _bound_custody(fixture)
+                with _release_on_exit(custody):
                     custody._quiesce_for_postterminal_observe(
                         _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
                         execution_owner=execution_owner,
@@ -133,19 +121,12 @@ class MemoryAwareAgentOuterInvocationCustodyTests(unittest.TestCase):
                     self.assertFalse(_runtime_scope(custody).active)
                     with self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable):
                         prebinding._revalidate_currentness()
-                finally:
-                    if custody is not None:
-                        with suppress(BaseException):
-                            custody._release()
-                    asyncio.run(fixture.mounted_runtime.stop())
 
     def test_quiescence_rejects_wrong_guard_owner_and_thread_fail_closed(self) -> None:
         for mismatch in ("guard", "owner", "thread"):
-            with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = fixtures._build_fixture(Path(tmpdir))
-                custody = None
-                try:
-                    prebinding, _binding, custody, execution_owner = _bound_custody(fixture)
+            with self.subTest(mismatch=mismatch), fixtures._outer_fixture() as fixture:
+                prebinding, _binding, custody, execution_owner = _bound_custody(fixture)
+                with _release_on_exit(custody):
                     guard = (
                         object()
                         if mismatch == "guard"
@@ -171,21 +152,14 @@ class MemoryAwareAgentOuterInvocationCustodyTests(unittest.TestCase):
                     self.assertFalse(_runtime_scope(custody).active)
                     with self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable):
                         prebinding._revalidate_currentness()
-                finally:
-                    if custody is not None:
-                        with suppress(BaseException):
-                            custody._release()
-                    asyncio.run(fixture.mounted_runtime.stop())
 
     def test_quiescence_preserves_runtime_scope_revoke_base_exception_and_cleans_up(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            custody = None
+        with fixtures._outer_fixture() as fixture:
             fatal = _CustodyFatal()
-            try:
-                prebinding, _binding, custody, execution_owner = _bound_custody(fixture)
+            prebinding, _binding, custody, execution_owner = _bound_custody(fixture)
+            with _release_on_exit(custody):
                 runtime_scope = _runtime_scope(custody)
                 with (
                     patch.object(type(runtime_scope), "revoke", side_effect=fatal),
@@ -203,19 +177,12 @@ class MemoryAwareAgentOuterInvocationCustodyTests(unittest.TestCase):
                 custody._release()
                 self.assertEqual(_custody_state(custody), "released")
                 self.assertFalse(runtime_scope.active)
-            finally:
-                if custody is not None:
-                    with suppress(BaseException):
-                        custody._release()
-                asyncio.run(fixture.mounted_runtime.stop())
 
     def test_final_release_preserves_base_exception_and_can_retry_scope_cleanup(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            custody = None
+        with fixtures._outer_fixture() as fixture:
             fatal = _CustodyFatal()
-            try:
-                prebinding, _binding, custody, _execution_owner = _bound_custody(fixture)
+            prebinding, _binding, custody, _execution_owner = _bound_custody(fixture)
+            with _release_on_exit(custody):
                 runtime_scope = _runtime_scope(custody)
                 with (
                     patch.object(type(runtime_scope), "revoke", side_effect=fatal),
@@ -231,119 +198,94 @@ class MemoryAwareAgentOuterInvocationCustodyTests(unittest.TestCase):
                 custody._release()
                 self.assertEqual(_custody_state(custody), "released")
                 self.assertFalse(runtime_scope.active)
-            finally:
-                if custody is not None:
-                    with suppress(BaseException):
-                        custody._release()
-                asyncio.run(fixture.mounted_runtime.stop())
 
     def test_runtime_stop_revokes_exact_custody_currentness(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            try:
-                prebinding = fixtures._prepare(fixture)
-                binding = fixtures._zero_lane_binding(fixture)
-                authority_scope = _zero_lane_authority_scope(fixture, binding)
-                custody = prebinding._claim_outer_invocation_custody(
-                    binding=binding,
-                    authority_scope=authority_scope,
-                    initiator=_local_initiator(),
-                )
+        with fixtures._outer_fixture() as fixture:
+            _, _, _, custody = _claim_custody(fixture)
 
-                asyncio.run(fixture.mounted_runtime.stop())
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
-                ):
-                    custody._revalidate_currentness()
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            asyncio.run(fixture.mounted_runtime.stop())
+            with self.assertRaisesRegex(
+                _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
+            ):
+                custody._revalidate_currentness()
 
     def test_claim_and_handler_invocation_are_one_use_and_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            try:
-                prebinding = fixtures._prepare(fixture)
-                binding = fixtures._zero_lane_binding(fixture)
-                authority_scope = _zero_lane_authority_scope(fixture, binding)
-                custody = prebinding._claim_outer_invocation_custody(
+        with fixtures._outer_fixture() as fixture:
+            prebinding, binding, authority_scope, custody = _claim_custody(fixture)
+            runtime_scope = _runtime_scope(custody)
+            self.assertTrue(runtime_scope.active)
+
+            with self.assertRaisesRegex(
+                _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
+            ):
+                prebinding._claim_outer_invocation_custody(
                     binding=binding,
                     authority_scope=authority_scope,
                     initiator=_local_initiator(),
                 )
-                runtime_scope = object.__getattribute__(
-                    custody,
-                    "_AgentRunMemoryAwareOuterInvocationCustody__runtime_scope",
-                )
-                self.assertTrue(runtime_scope.active)
-
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
-                ):
-                    prebinding._claim_outer_invocation_custody(
-                        binding=binding,
-                        authority_scope=authority_scope,
-                        initiator=_local_initiator(),
-                    )
-                self.assertFalse(runtime_scope.active)
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
-                ):
-                    custody._revalidate_currentness()
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            self.assertFalse(runtime_scope.active)
+            with self.assertRaisesRegex(
+                _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                f"^{AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON}$",
+            ):
+                custody._revalidate_currentness()
 
     def test_custody_is_opaque_noncopyable_and_nonserializable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fixtures._build_fixture(Path(tmpdir))
-            try:
-                prebinding = fixtures._prepare(fixture)
-                binding = fixtures._zero_lane_binding(fixture)
-                custody = prebinding._claim_outer_invocation_custody(
-                    binding=binding,
-                    authority_scope=_zero_lane_authority_scope(fixture, binding),
-                    initiator=_local_initiator(),
-                )
+        with fixtures._outer_fixture() as fixture:
+            _, _, _, custody = _claim_custody(fixture)
 
-                rendered = repr(custody)
-                self.assertNotIn(fixtures.AGENT_PROVIDER_ID, rendered)
-                self.assertNotIn(fixtures.MODEL_PROVIDER_ID, rendered)
-                self.assertNotIn("sha256:", rendered)
-                self.assertNotIn("0x", rendered)
-                self.assertFalse(hasattr(custody, "__dict__"))
-                for operation in (
-                    lambda: copy.copy(custody),
-                    lambda: copy.deepcopy(custody),
-                    lambda: pickle.dumps(custody),
-                    lambda: json.dumps(custody),
-                ):
-                    with self.assertRaises(TypeError):
-                        operation()
-                custody._release()
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            rendered = repr(custody)
+            self.assertNotIn(fixtures.AGENT_PROVIDER_ID, rendered)
+            self.assertNotIn(fixtures.MODEL_PROVIDER_ID, rendered)
+            self.assertNotIn("sha256:", rendered)
+            self.assertNotIn("0x", rendered)
+            self.assertFalse(hasattr(custody, "__dict__"))
+            for operation in (
+                lambda: copy.copy(custody),
+                lambda: copy.deepcopy(custody),
+                lambda: pickle.dumps(custody),
+                lambda: json.dumps(custody),
+            ):
+                with self.assertRaises(TypeError):
+                    operation()
+            custody._release()
 
 
 def _local_initiator() -> AgentRunInitiator:
     return AgentRunInitiator.for_local_operator(command_origin=LOCAL_CLI_COMMAND_ORIGIN)
 
 
-def _bound_custody(fixture: fixtures._Fixture):
+def _claim_custody(fixture: fixtures._Fixture):
     prebinding = fixtures._prepare(fixture)
     binding = fixtures._zero_lane_binding(fixture)
+    authority_scope = _zero_lane_authority_scope(fixture, binding)
     custody = prebinding._claim_outer_invocation_custody(
         binding=binding,
-        authority_scope=_zero_lane_authority_scope(fixture, binding),
+        authority_scope=authority_scope,
         initiator=_local_initiator(),
     )
+    return prebinding, binding, authority_scope, custody
+
+
+def _bound_custody(fixture: fixtures._Fixture):
+    prebinding, binding, _, custody = _claim_custody(fixture)
     execution_owner = object.__new__(_PreparedAgentRunMemoryAwareExecution)
     custody._bind_execution_owner(
         _guard=memory_aware_bindings._OUTER_EXECUTION_OWNER_GUARD,
         execution_owner=execution_owner,
     )
     return prebinding, binding, custody, execution_owner
+
+
+@contextmanager
+def _release_on_exit(custody):
+    try:
+        yield
+    finally:
+        with suppress(BaseException):
+            custody._release()
 
 
 def _runtime_scope(custody):
