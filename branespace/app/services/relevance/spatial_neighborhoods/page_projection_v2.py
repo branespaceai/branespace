@@ -28,7 +28,6 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2 import (
 )
 from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
-    message_content_payload_from_bytes,
 )
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
@@ -55,6 +54,7 @@ from .dtos_v2 import (
     SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_PROJECTION_SCHEMA_VERSION,
     SpatialSemanticNeighborhoodV2Result,
 )
+from .materialization import _read_text
 from .provider_v2 import _ProviderSelection
 from .queries import (
     SpatialSemanticNeighborhoodConflict,
@@ -272,7 +272,11 @@ def _materialize_records_in_snapshot(
                     session_id=record.session_id,
                     turn_id=record.turn_id,
                     role=role,
-                    text=_read_text(MessageContentReader(objects, message_id), object_id),
+                    text=_read_text(
+                        MessageContentReader(objects, message_id),
+                        object_id,
+                        max_bytes=MAX_SPATIAL_V2_CONTENT_OBJECT_BYTES,
+                    ),
                     created_at=created_at,
                     event_sequence=event_sequence,
                     session_title=record.session_title,
@@ -321,17 +325,6 @@ def _focus_batches(
     if batch:
         batches.append(tuple(batch))
     return tuple(batches)
-
-
-def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
-    content = objects.get_bounded(
-        ObjectId(content_object_id),
-        max_bytes=MAX_SPATIAL_V2_CONTENT_OBJECT_BYTES,
-    )
-    if content is None:
-        raise ValueError("message content exceeds the closed object bound.")
-    payload = message_content_payload_from_bytes(content)
-    return "\n\n".join(block["text"] for block in payload["blocks"])
 
 
 def _public_node(item: _MaterializedMessage) -> SpatialSemanticNeighborhoodNode:

@@ -68,6 +68,7 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
 from branespace.app.services.relevance.spatial_neighborhoods.candidates import (
     SpatialCandidateAccess,
 )
+from branespace.app.services.relevance.spatial_neighborhoods.materialization import _read_text
 from branespace.app.services.relevance.spatial_neighborhoods.provider_invocation import (
     _ProviderDurableLifecycleInspector,
     _ProviderInvoker,
@@ -86,7 +87,6 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
-    MAX_SPATIAL_CONTENT_OBJECT_BYTES,
     MAX_SPATIAL_FOCUS_TURNS,
 )
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
@@ -109,10 +109,8 @@ from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
 )
 from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
-    message_content_payload_from_bytes,
 )
 from branespace.kernel.domain.substrate.objects import (
-    ObjectId,
     ObjectIdValidationError,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
@@ -890,17 +888,6 @@ class SpatialSemanticRecordNeighborhoodService:
             records=records,
             edges=edges,
         )
-
-
-def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
-    content = objects.get_bounded(
-        ObjectId(content_object_id),
-        max_bytes=MAX_SPATIAL_CONTENT_OBJECT_BYTES,
-    )
-    if content is None:
-        raise ValueError("message content exceeds the closed object bound.")
-    payload = message_content_payload_from_bytes(content)
-    return "\n\n".join(block["text"] for block in payload["blocks"])
 
 
 def _conversation_watermark(snapshot: SpatialSemanticCandidateSnapshot) -> int:

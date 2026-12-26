@@ -15,12 +15,10 @@ from branespace.app.services.extensions.domain_records.dtos import (
 from branespace.app.services.extensions.domain_records.semantic_authorities import (
     EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK,
 )
+from branespace.app.services.relevance.spatial_neighborhoods.materialization import _read_text
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
-)
-from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
-    MAX_SPATIAL_CONTENT_OBJECT_BYTES,
 )
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2 import (
     MAX_SPATIAL_RECORD_V2_CANDIDATE_ITEMS,
@@ -35,7 +33,6 @@ from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2 impor
 )
 from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
-    message_content_payload_from_bytes,
 )
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
@@ -276,17 +273,6 @@ def _materialize_record_items(
 
 def _record_watermark(snapshot: DomainRecordSemanticSnapshot) -> str:
     return snapshot.corpus_watermark or EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK
-
-
-def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
-    content = objects.get_bounded(
-        ObjectId(content_object_id),
-        max_bytes=MAX_SPATIAL_CONTENT_OBJECT_BYTES,
-    )
-    if content is None:
-        raise ValueError("message content exceeds the closed object bound.")
-    payload = message_content_payload_from_bytes(content)
-    return "\n\n".join(block["text"] for block in payload["blocks"])
 
 
 def _page_item(

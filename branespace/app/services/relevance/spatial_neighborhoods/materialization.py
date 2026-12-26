@@ -1,4 +1,4 @@
-"""Bounded local text and presentation for one-shot spatial candidates."""
+"""Bounded local text and presentation for spatial candidates."""
 
 import re
 from collections.abc import Mapping
@@ -118,10 +118,15 @@ def materialize_records_in_snapshot(
     return tuple(items), truncated
 
 
-def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
+def _read_text(
+    objects: MessageContentReader,
+    content_object_id: str,
+    *,
+    max_bytes: int = MAX_SPATIAL_CONTENT_OBJECT_BYTES,
+) -> str:
     content = objects.get_bounded(
         ObjectId(content_object_id),
-        max_bytes=MAX_SPATIAL_CONTENT_OBJECT_BYTES,
+        max_bytes=max_bytes,
     )
     if content is None:
         raise ValueError("message content exceeds the closed object bound.")
