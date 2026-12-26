@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,10 +36,17 @@ from tests.support.memory.operations import operation_database as database_fixtu
 from tests.support.memory.operations import operation_plans as plan_fixtures
 
 
+@contextmanager
+def _database_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with fixture.runtime:
+            yield fixture, tmpdir
+
+
 class MemoryOperationAuthorityCheckTests(unittest.TestCase):
     def test_recall_inspection_distinguishes_ready_denied_and_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             participant = database_fixtures._recall_participant(fixture)
 
             self.assertIs(
@@ -69,8 +77,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_recall_inspection_maps_malformed_or_failed_reads_to_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             participant = database_fixtures._recall_participant(fixture)
             database_fixtures._grant_exact_authority(fixture, participant)
 
@@ -105,8 +112,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                 )
 
     def test_recall_inspection_validates_participant_before_reading_authority(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             observe = database_fixtures._observe_participant(fixture)
 
             with patch.object(
@@ -122,8 +128,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
             read_snapshot.assert_not_called()
 
     def test_observe_inspection_distinguishes_ready_denied_and_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             participant = database_fixtures._observe_participant(fixture)
 
             self.assertIs(
@@ -153,8 +158,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
             )
 
     def test_observe_and_recall_gates_read_one_exact_high_risk_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             participants = (
                 database_fixtures._observe_participant(fixture),
                 database_fixtures._recall_participant(fixture),
@@ -214,8 +218,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                 _require_current_memory_recall_authority,
             ),
         ):
-            with self.subTest(gate=gate.__name__), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+            with self.subTest(gate=gate.__name__), _database_fixture() as (fixture, _):
                 participant = participant_factory(fixture)
 
                 _assert_authority_unavailable(
@@ -242,8 +245,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                 revoke_memory_recall_authority,
             ),
         ):
-            with self.subTest(gate=gate.__name__), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+            with self.subTest(gate=gate.__name__), _database_fixture() as (fixture, _):
                 participant = participant_factory(fixture)
                 arguments = _authority_arguments(fixture, participant)
 
@@ -263,8 +265,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_read_and_snapshot_shape_failures_are_fixed_and_sanitized(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, tmpdir):
             participant = database_fixtures._observe_participant(fixture)
             database_fixtures._grant_exact_authority(fixture, participant)
             private_detail = f"PRIVATE {tmpdir} scoped-grant detail"
@@ -302,8 +303,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
             self.assertNotIn(tmpdir, repr(raised))
 
     def test_exact_stored_scope_payload_is_required_not_only_its_lookup_key(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             participant = database_fixtures._observe_participant(fixture)
             database_fixtures._grant_exact_authority(fixture, participant)
             captured: list[ScopedPermissionGrantRecord] = []
@@ -356,8 +356,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                 )
 
     def test_cross_operation_and_non_exact_participant_types_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             observe = database_fixtures._observe_participant(fixture)
             recall = database_fixtures._recall_participant(fixture)
 
@@ -377,8 +376,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                     )
 
     def test_ordinary_failures_suppress_cause_while_base_exceptions_propagate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, _):
             participant = database_fixtures._observe_participant(fixture)
             database_fixtures._grant_exact_authority(fixture, participant)
 
