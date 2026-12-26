@@ -32,7 +32,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-    AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
     AgentSessionTurnState,
@@ -545,47 +544,7 @@ class MySQLAgentSessionTurnStore:
             raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
         return values[0]
 
-    def _accepted_history(self, record, accepted, history, *, last_sequence=None):
-        try:
-            payload = json.loads(accepted["payload_json"])
-            if (
-                accepted["source"] != AGENT_SESSION_TURN_EVENT_SOURCE
-                or accepted["event_type"] != "kernel.conversation.turn.accepted"
-                or accepted["id"] != record.accepted_event_id
-                or accepted["sequence"] != record.accepted_event_sequence
-            ):
-                raise ValueError
-            for field in (
-                "turn_id",
-                "conversation_id",
-                "submitted_message_id",
-                "submitted_content_object_id",
-                "execution_profile",
-                "command_origin",
-            ):
-                if payload[field] != getattr(record, field):
-                    raise ValueError
-            if "managed" in payload:
-                managed = payload["managed"]
-                if (
-                    record.command_origin != "managed.http"
-                    or managed["store_id"] != history.identity.store_id
-                    or accepted["actor_id"] != managed["principal_id"]
-                ):
-                    raise ValueError
-                history_id = validate_uuid("history_id", managed["history_id"])
-            else:
-                if record.command_origin == "managed.http":
-                    raise ValueError
-                history_id = history.identity.history_id
-            self._history.require_fact_history(
-                history_id, accepted["sequence"], last_sequence=last_sequence
-            )
-            return history_id
-        except KeyError, TypeError, ValueError:
-            raise AgentSessionTurnValidationError(
-                "Turn acceptance history is unavailable."
-            ) from None
+    _accepted_history = store_operations.accepted_history
 
     def list_for_conversation(self, *, conversation_id, limit, after_sequence=None):
         conversation_id = validate_uuid("conversation_id", conversation_id)
