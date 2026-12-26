@@ -5,7 +5,7 @@ import pickle
 import tempfile
 import unittest
 from pathlib import Path
-from threading import RLock, Thread
+from threading import Thread
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
@@ -66,21 +66,6 @@ def _claimed_launch(live: SequentialRunResponseConstructionConsumedLiveCustody):
     live._claim_for_worker_launch(destination=destination)
     destination._claim_for_preparation()
     return destination._preparation_inputs()
-
-
-class _CancelOnSecondEntryLock:
-    def __init__(self) -> None:
-        self._lock = RLock()
-        self._entries = 0
-
-    def __enter__(self) -> None:
-        self._entries += 1
-        if self._entries == 2:
-            raise KeyboardInterrupt
-        self._lock.acquire()
-
-    def __exit__(self, *_error: object) -> None:
-        self._lock.release()
 
 
 class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase):
