@@ -25,10 +25,27 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
+_EVENT_DIGEST_FIELDS = (
+    "sequence",
+    "id",
+    "event_type",
+    "actor_id",
+    "source",
+    "payload_json",
+    "created_at",
+)
+
 
 def _uuid(value):
     if type(value) is not str or str(UUID(value)) != value:
         raise CoreStorageUnavailable("Retained work identity is invalid.")
+
+
+def _require_backup_prefix(backup_history_id, backup_event_id, backup_event_sequence):
+    _uuid(backup_history_id)
+    _uuid(backup_event_id)
+    if type(backup_event_sequence) is not int or backup_event_sequence < 1:
+        raise CoreStorageUnavailable("Backup prefix is invalid.")
 
 
 def _work(event, history_id, event_digest):

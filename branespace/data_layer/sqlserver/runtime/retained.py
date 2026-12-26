@@ -4,9 +4,10 @@ import hashlib
 from contextlib import closing
 
 from branespace.data_layer.common.runtime.retained import (
+    _EVENT_DIGEST_FIELDS,
+    _require_backup_prefix,
     _retain_deletion,
     _retain_work,
-    _uuid,
     _validated_deletion,
 )
 from branespace.data_layer.sqlserver.database.snapshot import SQLServerSnapshot, _part, _value
@@ -78,10 +79,7 @@ def capture_retained_tail(snapshot, *, backup_history_id, backup_event_id, backu
     connection, history = (snapshot._connection, snapshot.history)
     transactions = snapshot._transactions
     SQLServerHistoryReader(connection, transactions).require_current(history)
-    _uuid(backup_history_id)
-    _uuid(backup_event_id)
-    if type(backup_event_sequence) is not int or backup_event_sequence < 1:
-        raise CoreStorageUnavailable("Backup prefix is invalid.")
+    _require_backup_prefix(backup_history_id, backup_event_id, backup_event_sequence)
     _require_query_custody(snapshot, transactions)
     events = SQLServerEventStore(connection, transactions)
     backup_event = events.get_event(backup_event_id)
@@ -116,15 +114,7 @@ def capture_retained_tail(snapshot, *, backup_history_id, backup_event_id, backu
             if event.sequence <= previous:
                 raise CoreStorageUnavailable("Retained event order is inconsistent.")
             event_digest = hashlib.sha256()
-            for name in (
-                "sequence",
-                "id",
-                "event_type",
-                "actor_id",
-                "source",
-                "payload_json",
-                "created_at",
-            ):
+            for name in _EVENT_DIGEST_FIELDS:
                 _part(event_digest, _value(row[name]))
             _part(digest, event_digest.digest())
             count, previous = (count + 1, event.sequence)
