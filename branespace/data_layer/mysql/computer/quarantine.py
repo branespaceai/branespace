@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from pymysql import Error
 
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
+    _admitted_intent_fact,
     _reservation_matches_operation,
     _run_intent_from_event,
     _run_intent_matches_operation,
@@ -455,23 +456,13 @@ class MySQLComputerQuarantineReader:
         authority_id = _require_uuid("intent authority_id", event.payload.get("authority_id"))
         challenge = self._admission_records.get_challenge(challenge_id)
         authority = self._admission_records.get_authority(authority_id)
-        if challenge is None or authority is None:
-            raise ComputerExecutionPersistenceError(
-                "canonical computer execution intent lacks its admission records."
-            )
-        try:
-            fact = parse_computer_execution_intent_fact(
-                event.payload, challenge=challenge, authority=authority
-            )
-        except ComputerExecutionFactValidationError as exc:
-            raise ComputerExecutionPersistenceError(
-                "canonical computer execution intent is invalid."
-            ) from exc
-        if event.actor_id != fact.actor_id or intent_event_id != event.id:
-            raise ComputerExecutionPersistenceError(
-                "canonical computer execution intent identity is invalid."
-            )
-        return fact
+        return _admitted_intent_fact(
+            event,
+            intent_event_id,
+            challenge=challenge,
+            authority=authority,
+            parse_intent=parse_computer_execution_intent_fact,
+        )
 
     def validate_terminal_fact(
         self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact

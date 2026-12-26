@@ -267,6 +267,31 @@ def encode_canonical_json(value, *, ensure_ascii=False):
     )
 
 
+def _admitted_intent_fact(
+    event: Event,
+    intent_event_id: str,
+    *,
+    challenge: ComputerSupervisedChallenge | None,
+    authority: ComputerSupervisedAuthority | None,
+    parse_intent,
+) -> ComputerExecutionIntentFact:
+    if challenge is None or authority is None:
+        raise ComputerExecutionPersistenceError(
+            "canonical computer execution intent lacks its admission records."
+        )
+    try:
+        fact = parse_intent(event.payload, challenge=challenge, authority=authority)
+    except ComputerExecutionFactValidationError as exc:
+        raise ComputerExecutionPersistenceError(
+            "canonical computer execution intent is invalid."
+        ) from exc
+    if event.actor_id != fact.actor_id or intent_event_id != event.id:
+        raise ComputerExecutionPersistenceError(
+            "canonical computer execution intent identity is invalid."
+        )
+    return fact
+
+
 def _terminal_evidence_for_operation(
     events,
     *,
