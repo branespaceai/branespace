@@ -3,37 +3,33 @@
 import sqlite3
 
 from branespace.data_layer.common.agent_custody.managed.enrollment import (
-    attempt_origin_mismatch,
     attempt_projection_values,
+    authority_scope,
+    checked_attempt,
+    checked_node,
     credential_mismatch,
-    node_origin_mismatch,
     node_projection_values,
+    require_current_fact,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.identity.managed import SQLiteManagedIdentityStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
+from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE
 from branespace.kernel.domain.governance.managed_identity import (
-    ATTEMPT_AUTHORITY_BRANE_TYPE,
     ATTEMPT_AUTHORITY_CHANGED,
     ATTEMPT_AUTHORITY_RETAINED,
-    ATTEMPT_NODE_RELATION,
-    NODE_BRANE_TYPE,
     NODE_CHANGED,
     NODE_ENROLLED,
-    NODE_OWNERSHIP_RELATION,
     EnrolledNodeDenied,
     EnrolledNodeError,
     ExternalIdentityKey,
     NodeAuthorityScope,
     NodeEnrollment,
     PriorAttemptAuthority,
-    PriorAttemptBinding,
     _node_uuid,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -75,42 +71,7 @@ class SQLiteEnrolledNodeStore:
             "SELECT * FROM enrolled_nodes WHERE node_id = ?", (node_id,)
         ).fetchone()
         created, latest = self._history(NODE_ENROLLED, NODE_CHANGED, "node_id", node_id)
-        if row is None and created is None and latest is None:
-            return None
-        if row is None or created is None or latest is None:
-            raise EnrolledNodeError("Enrolled node projection needs repair.")
-        node = NodeEnrollment(
-            row["node_id"],
-            row["ownership_relation_id"],
-            self._scope(row),
-            row["credential_id"],
-            row["verifier_digest"],
-            row["state"],
-            row["revision"],
-            row["enrollment_event_id"],
-            row["source_event_id"],
-        )
-        self._current_fact(node.payload(), node.source_event_id, latest)
-        if node_origin_mismatch(node, created, latest, IDENTITY_EVENT_SOURCE):
-            raise EnrolledNodeError("Enrolled node contradicts enrollment history.")
-        self._graph(
-            node.node_id,
-            NODE_BRANE_TYPE,
-            node.ownership_relation_id,
-            NODE_OWNERSHIP_RELATION,
-            (
-                RelationParticipant(
-                    "owner",
-                    RelationTargetType.BRANE,
-                    node.authority_scope.principal_scope.principal_id,
-                    1,
-                ),
-                RelationParticipant("node", RelationTargetType.BRANE, node.node_id, 2),
-            ),
-            created.sequence,
-        )
-        self._credential_fact(node.credential_id, node.verifier_digest, node.node_id, "new_work")
-        return node
+        return checked_node(self, row, created, latest)
 
     def find_node_by_credential(
         self, credential_id: str, *, scope: TransactionScope
@@ -188,57 +149,7 @@ class SQLiteEnrolledNodeStore:
         created, latest = self._history(
             ATTEMPT_AUTHORITY_RETAINED, ATTEMPT_AUTHORITY_CHANGED, "authority_id", authority_id
         )
-        if row is None and created is None and latest is None:
-            return None
-        if row is None or created is None or latest is None:
-            raise EnrolledNodeError("Prior attempt projection needs repair.")
-        binding = PriorAttemptBinding(
-            self._scope(row),
-            row["node_id"],
-            row["operation_id"],
-            row["attempt_id"],
-            row["origin_generation"],
-            row["evidence_contract"],
-        )
-        authority = PriorAttemptAuthority(
-            row["authority_id"],
-            row["node_relation_id"],
-            binding,
-            row["credential_id"],
-            row["verifier_digest"],
-            row["intake_state"],
-            row["custody_state"],
-            row["revision"],
-            row["retained_event_id"],
-            row["source_event_id"],
-        )
-        self._current_fact(authority.payload(), authority.source_event_id, latest)
-        if attempt_origin_mismatch(binding, authority, created, latest, IDENTITY_EVENT_SOURCE):
-            raise EnrolledNodeError("Prior attempt authority contradicts retained history.")
-        # Enrollment revocation does not erase already-dispatched attempt custody.
-        node = self.get_node(binding.node_id, scope=scope)
-        if node is None or node.authority_scope != binding.authority_scope:
-            raise EnrolledNodeError("Prior attempt has inconsistent origin identity.")
-        self._graph(
-            authority.authority_id,
-            ATTEMPT_AUTHORITY_BRANE_TYPE,
-            authority.node_relation_id,
-            ATTEMPT_NODE_RELATION,
-            (
-                RelationParticipant("node", RelationTargetType.BRANE, binding.node_id, 1),
-                RelationParticipant(
-                    "authority", RelationTargetType.BRANE, authority.authority_id, 2
-                ),
-            ),
-            created.sequence,
-        )
-        self._credential_fact(
-            authority.credential_id,
-            authority.verifier_digest,
-            binding.node_id,
-            "prior_attempt_evidence",
-        )
-        return authority
+        return checked_attempt(self, row, created, latest, scope=scope)
 
     def list_attempts_for_operation(self, operation_id, *, scope):
         self._active(scope)
@@ -343,21 +254,11 @@ class SQLiteEnrolledNodeStore:
 
     @staticmethod
     def _current_fact(payload, source_event_id, latest):
-        if (
-            latest.source != IDENTITY_EVENT_SOURCE
-            or latest.id != source_event_id
-            or latest.payload != payload
-        ):
-            raise EnrolledNodeError("Executor authority contradicts current canonical history.")
+        return require_current_fact(payload, source_event_id, latest)
 
     @staticmethod
     def _scope(row):
-        return NodeAuthorityScope(
-            row["store_id"],
-            row["history_id"],
-            row["context_id"],
-            PrincipalScope(row["principal_id"], row["private_space_id"]),
-        )
+        return authority_scope(row)
 
     def _register(self, credential_id, digest, node_id, purpose, source_event_id):
         try:
