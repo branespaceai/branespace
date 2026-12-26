@@ -2,20 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import tempfile
 import unittest
 from dataclasses import fields, replace
-from pathlib import Path
 from unittest import mock
 
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as memory_operation_plans
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
-from branespace.app.services.extensions.runtime import (
-    ProviderContractSidecarResult,
-    ProviderHandlerReference,
-)
+from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryQueryEmbeddingDependency,
@@ -46,8 +41,8 @@ from tests.support.memory.operations.operation_plans import (
     PROVIDER_TWO_PLUGIN_ID,
     _activation,
     _assert_unavailable,
-    _build_fixture,
     _observe_selection,
+    _plan_fixture,
     _prepare_observe_participant,
     _prepare_observe_plan,
     _prepare_recall_participant,
@@ -69,10 +64,33 @@ from tests.support.memory.operations.operation_plans import (
 )
 
 
+def _prepare_first_observe(fixture):
+    selection = _observe_selection(fixture, provider_number=1, ordinal=1)
+    return selection, _prepare_observe_participant(fixture, selection)
+
+
+def _handler_reference(provider, handler):
+    return ProviderHandlerReference(
+        provider_id=provider.provider_id,
+        provider_plugin_id=provider.provider_plugin_id,
+        capability_name=provider.capability_name,
+        handler=handler,
+    )
+
+
+def _with_caller_drift(runtime, caller):
+    return replace(
+        runtime,
+        activated_manifest_digests=tuple(
+            replace(item, manifest_digest="sha256:" + "f" * 64) if item == caller else item
+            for item in runtime.activated_manifest_digests
+        ),
+    )
+
+
 class MemoryOperationPlanTests(unittest.TestCase):
     def test_zero_one_two_plans_preserve_explicit_execution_order_and_lane_identity(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             zero = _prepare_observe_plan(fixture, ())
             first = _observe_selection(fixture, provider_number=1, ordinal=7, required=True)
             second = _observe_selection(fixture, provider_number=2, ordinal=2, required=False)
@@ -98,8 +116,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_recall_plan_excludes_unselected_active_providers_and_preserves_order(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             second = _recall_selection(fixture, provider_number=2, ordinal=9, required=False)
 
             zero = _prepare_recall_plan(fixture, ())
@@ -116,8 +133,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_participant_and_plan_rederive_and_revalidate(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             observe_selection = _observe_selection(fixture, provider_number=1, ordinal=3)
             recall_selection = _recall_selection(fixture, provider_number=1, ordinal=4)
             observe = _prepare_observe_participant(fixture, observe_selection)
@@ -140,8 +156,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
     def test_prebinding_runtime_evidence_is_dependency_free_and_final_resolution_keeps_owner_gate(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             source = memory_operation_plans._source_evidence(
                 home=fixture.app_home,
                 source_roots=(fixture.source_root,),
@@ -237,8 +252,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
         )
         self.assertNotIn("profile", validate_caller_source.casefold())
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             source = memory_operation_plans._source_evidence(
                 home=fixture.app_home,
                 source_roots=(fixture.source_root,),
@@ -272,41 +286,33 @@ class MemoryOperationPlanTests(unittest.TestCase):
     def test_exact_sidecar_selection_allows_unrelated_sidecar_and_rejects_wrong_or_duplicate_exact(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            selection = _observe_selection(fixture, provider_number=1, ordinal=1)
-            prepared = _prepare_observe_participant(fixture, selection)
+        with _plan_fixture() as fixture:
+            selection, prepared = _prepare_first_observe(fixture)
             exact = prepared.provider_contract
-            unrelated = ProviderContractSidecarResult(
-                provider_id=exact.provider_id,
-                provider_plugin_id=exact.provider_plugin_id,
-                capability_name=exact.capability_name,
-                activated_manifest_digest=exact.activated_manifest_digest,
-                runtime_artifact_revision=exact.runtime_artifact_revision,
+            unrelated = replace(
+                exact,
                 steward_plugin_id="ai.branespace.fixture.unrelated_contract_steward",
                 contract_id="fixture.memory.unrelated.contract.v1",
                 contract_digest="sha256:" + "a" * 64,
             )
-            runtime_with_unrelated = replace(
-                fixture.runtime,
-                provider_contract_sidecars=(
-                    *fixture.runtime.provider_contract_sidecars,
-                    unrelated,
-                ),
-                plugin_results=tuple(
-                    replace(
-                        result,
-                        provider_contract_sidecars=(
-                            *result.provider_contract_sidecars,
-                            unrelated,
-                        ),
-                    )
-                    if result == prepared.provider_load_result
-                    else result
-                    for result in fixture.runtime.plugin_results
-                ),
-            )
 
+            def with_sidecars(update):
+                runtime = fixture.runtime
+                return replace(
+                    runtime,
+                    provider_contract_sidecars=update(runtime.provider_contract_sidecars),
+                    plugin_results=tuple(
+                        replace(
+                            result,
+                            provider_contract_sidecars=update(result.provider_contract_sidecars),
+                        )
+                        if result == prepared.provider_load_result
+                        else result
+                        for result in runtime.plugin_results
+                    ),
+                )
+
+            runtime_with_unrelated = with_sidecars(lambda items: (*items, unrelated))
             resolved = _prepare_observe_participant(
                 replace(fixture, runtime=runtime_with_unrelated),
                 selection,
@@ -314,24 +320,8 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(resolved.provider_contract, exact)
 
             wrong = replace(exact, contract_digest="sha256:" + "b" * 64)
-            wrong_runtime = replace(
-                fixture.runtime,
-                provider_contract_sidecars=tuple(
-                    wrong if sidecar == exact else sidecar
-                    for sidecar in fixture.runtime.provider_contract_sidecars
-                ),
-                plugin_results=tuple(
-                    replace(
-                        result,
-                        provider_contract_sidecars=tuple(
-                            wrong if sidecar == exact else sidecar
-                            for sidecar in result.provider_contract_sidecars
-                        ),
-                    )
-                    if result == prepared.provider_load_result
-                    else result
-                    for result in fixture.runtime.plugin_results
-                ),
+            wrong_runtime = with_sidecars(
+                lambda items: tuple(wrong if item == exact else item for item in items)
             )
             duplicate_runtime = replace(
                 fixture.runtime,
@@ -357,8 +347,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
     def test_prebinding_runtime_evidence_revalidation_rejects_caller_and_handler_drift(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             source = memory_operation_plans._source_evidence(
                 home=fixture.app_home,
                 source_roots=(fixture.source_root,),
@@ -380,24 +369,11 @@ class MemoryOperationPlanTests(unittest.TestCase):
             async def replacement_handler(request, context):
                 return {"schema_version": 1, "items": []}
 
-            caller_drift = replace(
-                fixture.runtime,
-                activated_manifest_digests=tuple(
-                    replace(item, manifest_digest="sha256:" + "f" * 64)
-                    if item == evidence.caller_activation
-                    else item
-                    for item in fixture.runtime.activated_manifest_digests
-                ),
-            )
+            caller_drift = _with_caller_drift(fixture.runtime, evidence.caller_activation)
             handler_drift = replace(
                 fixture.runtime,
                 provider_handlers=tuple(
-                    ProviderHandlerReference(
-                        provider_id=item.provider_id,
-                        provider_plugin_id=item.provider_plugin_id,
-                        capability_name=item.capability_name,
-                        handler=replacement_handler,
-                    )
+                    _handler_reference(item, replacement_handler)
                     if item.provider_id == evidence.provider.provider_id
                     else item
                     for item in fixture.runtime.provider_handlers
@@ -426,8 +402,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
     def test_plan_rejects_duplicate_over_limit_non_tuple_and_mixed_operation_selections(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             first = _observe_selection(fixture, provider_number=1, ordinal=1)
             same_provider = replace(first, participant_ordinal=2)
             second = _observe_selection(fixture, provider_number=2, ordinal=1)
@@ -467,10 +442,8 @@ class MemoryOperationPlanTests(unittest.TestCase):
     def test_current_caller_provider_sidecar_loaded_result_and_handler_drift_fail_closed(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            selection = _observe_selection(fixture, provider_number=1, ordinal=1)
-            prepared = _prepare_observe_participant(fixture, selection)
+        with _plan_fixture() as fixture:
+            selection, prepared = _prepare_first_observe(fixture)
             caller_activation = _activation(fixture, CALLER_PLUGIN_ID)
             selected_handler = prepared.handler
 
@@ -480,27 +453,14 @@ class MemoryOperationPlanTests(unittest.TestCase):
             handler_drift = replace(
                 fixture.runtime,
                 provider_handlers=tuple(
-                    ProviderHandlerReference(
-                        provider_id=item.provider_id,
-                        provider_plugin_id=item.provider_plugin_id,
-                        capability_name=item.capability_name,
-                        handler=replacement_handler,
-                    )
+                    _handler_reference(item, replacement_handler)
                     if item == selected_handler
                     else item
                     for item in fixture.runtime.provider_handlers
                 ),
             )
             invalid_runtimes = (
-                replace(
-                    fixture.runtime,
-                    activated_manifest_digests=tuple(
-                        replace(item, manifest_digest="sha256:" + "f" * 64)
-                        if item == caller_activation
-                        else item
-                        for item in fixture.runtime.activated_manifest_digests
-                    ),
-                ),
+                _with_caller_drift(fixture.runtime, caller_activation),
                 replace(
                     fixture.runtime,
                     active_capabilities=_registry_without_provider(
@@ -563,24 +523,15 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_revalidation_rejects_a_substituted_prepared_handler(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            prepared = _prepare_observe_participant(
-                fixture,
-                _observe_selection(fixture, provider_number=1, ordinal=1),
-            )
+        with _plan_fixture() as fixture:
+            _, prepared = _prepare_first_observe(fixture)
 
             async def substituted_handler(request, context):
                 raise AssertionError("substituted handler must never run")
 
             forged = replace(
                 prepared,
-                handler=ProviderHandlerReference(
-                    provider_id=prepared.provider.provider_id,
-                    provider_plugin_id=prepared.provider.provider_plugin_id,
-                    capability_name=prepared.provider.capability_name,
-                    handler=substituted_handler,
-                ),
+                handler=_handler_reference(prepared.provider, substituted_handler),
             )
             self.assertNotEqual(forged.handler, prepared.handler)
             _assert_unavailable(
@@ -590,8 +541,7 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_stale_embedding_child_is_rejected_while_model_free_profiles_remain_valid(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             owner = _activation(fixture, PROVIDER_ONE_PLUGIN_ID)
             stale_child = MemoryQueryEmbeddingDependency(_stale_embedding_binding(owner))
             stale_dependency = MemoryDependencyProfile.for_recall(
@@ -621,12 +571,8 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_prepared_participant_rejects_selection_binding_inconsistency(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            prepared = _prepare_observe_participant(
-                fixture,
-                _observe_selection(fixture, provider_number=1, ordinal=1),
-            )
+        with _plan_fixture() as fixture:
+            _, prepared = _prepare_first_observe(fixture)
             changed_selection = replace(
                 prepared.selection,
                 memory_scope=MemoryScopeProfile("fixture.memory.scope.changed.v1"),
@@ -652,10 +598,8 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_tampered_active_runtime_artifact_stage_fails_current_rederivation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            selection = _observe_selection(fixture, provider_number=1, ordinal=1)
-            prepared = _prepare_observe_participant(fixture, selection)
+        with _plan_fixture() as fixture:
+            _, prepared = _prepare_first_observe(fixture)
             activation = prepared.provider_activation
             assert activation.runtime_artifact_revision is not None
             staged = verify_plugin_runtime_artifact_stage(
@@ -712,12 +656,8 @@ class MemoryOperationPlanTests(unittest.TestCase):
         self.assertFalse(handler_field.repr)
         self.assertFalse(handler_field.compare)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            prepared = _prepare_observe_participant(
-                fixture,
-                _observe_selection(fixture, provider_number=1, ordinal=1),
-            )
+        with _plan_fixture() as fixture:
+            _, prepared = _prepare_first_observe(fixture)
             self.assertNotIn("handler", repr(prepared))
             self.assertNotIn("provider call sentinel", repr(prepared))
             self.assertFalse(hasattr(prepared, "__dict__"))
