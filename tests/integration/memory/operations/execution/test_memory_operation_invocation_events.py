@@ -152,14 +152,7 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
                 self.subTest(binding=binding, scope=scope),
                 self.assertRaises(MemoryOperationInvocationValidationError),
             ):
-                memory_operation_intent_payload(
-                    operation_id=_OPERATION_ID,
-                    parent_operation_id=_PARENT_OPERATION_ID,
-                    binding=binding,
-                    authority_scope=scope,
-                    payload_persisted=False,
-                    response_data_persisted=False,
-                )
+                memory_operation_intent_payload(**_fact_arguments(binding, scope))
 
     def test_intent_parser_rejects_unknown_missing_and_non_object_payloads(self) -> None:
         payload = dict(memory_operation_intent_payload(**observe_fact_arguments()))
@@ -292,13 +285,7 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
     def test_observe_success_records_only_the_closed_disposition(self) -> None:
         for disposition in ("retained", "declined"):
             with self.subTest(disposition=disposition):
-                payload = memory_operation_outcome_payload(
-                    **observe_fact_arguments(),
-                    outcome_state="success",
-                    outcome_reason=MEMORY_OBSERVE_SUCCEEDED_REASON,
-                    recall_item_count=None,
-                    observe_disposition=disposition,
-                )
+                payload = _observe_success(disposition)
                 self.assertEqual(payload["observe_disposition"], disposition)
                 self.assertIsNone(payload["recall_item_count"])
                 self.assertEqual(parse_memory_operation_outcome_payload(payload), payload)
@@ -309,24 +296,12 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
                 self.subTest(invalid=invalid),
                 self.assertRaises(MemoryOperationInvocationValidationError),
             ):
-                memory_operation_outcome_payload(
-                    **observe_fact_arguments(),
-                    outcome_state="success",
-                    outcome_reason=MEMORY_OBSERVE_SUCCEEDED_REASON,
-                    recall_item_count=None,
-                    observe_disposition=invalid,
-                )
+                _observe_success(invalid)
 
     def test_recall_success_records_only_a_bounded_item_count(self) -> None:
         for count in (0, MEMORY_RECALL_MAX_ITEM_COUNT):
             with self.subTest(count=count):
-                payload = memory_operation_outcome_payload(
-                    **recall_fact_arguments(),
-                    outcome_state="success",
-                    outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                    recall_item_count=count,
-                    observe_disposition=None,
-                )
+                payload = _recall_success(count)
                 self.assertEqual(payload["recall_item_count"], count)
                 self.assertIsNone(payload["observe_disposition"])
 
@@ -335,13 +310,7 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
                 self.subTest(invalid=invalid),
                 self.assertRaises(MemoryOperationInvocationValidationError),
             ):
-                memory_operation_outcome_payload(
-                    **recall_fact_arguments(),
-                    outcome_state="success",
-                    outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                    recall_item_count=invalid,
-                    observe_disposition=None,
-                )
+                _recall_success(invalid)
 
     def test_failure_unknown_and_omission_outcomes_use_a_closed_honest_matrix(self) -> None:
         shared_failures = (
@@ -353,51 +322,29 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
         for identity in (observe_fact_arguments(), recall_fact_arguments()):
             for reason in shared_failures:
                 with self.subTest(binding=identity["binding"], reason=reason):
-                    payload = memory_operation_outcome_payload(
-                        **identity,
-                        outcome_state="failed",
-                        outcome_reason=reason,
-                        recall_item_count=None,
-                        observe_disposition=None,
-                    )
+                    payload = _outcome_without_result(identity, "failed", reason)
                     self.assertEqual(payload["outcome_state"], "failed")
                     self.assertEqual(payload["outcome_reason"], reason)
 
-            payload = memory_operation_outcome_payload(
-                **identity,
-                outcome_state="outcome_unknown",
-                outcome_reason=MEMORY_OPERATION_PROVIDER_OUTCOME_UNKNOWN_REASON,
-                recall_item_count=None,
-                observe_disposition=None,
+            payload = _outcome_without_result(
+                identity, "outcome_unknown", MEMORY_OPERATION_PROVIDER_OUTCOME_UNKNOWN_REASON
             )
             self.assertEqual(payload["outcome_state"], "outcome_unknown")
 
-        reveal_denied = memory_operation_outcome_payload(
-            **recall_fact_arguments(),
-            outcome_state="failed",
-            outcome_reason=MEMORY_RECALL_REVEAL_DENIED_REASON,
-            recall_item_count=None,
-            observe_disposition=None,
+        reveal_denied = _outcome_without_result(
+            recall_fact_arguments(), "failed", MEMORY_RECALL_REVEAL_DENIED_REASON
         )
         self.assertEqual(reveal_denied["outcome_reason"], MEMORY_RECALL_REVEAL_DENIED_REASON)
 
-        omitted = memory_operation_outcome_payload(
-            **observe_fact_arguments(),
-            outcome_state="omitted",
-            outcome_reason=MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON,
-            recall_item_count=None,
-            observe_disposition=None,
+        omitted = _outcome_without_result(
+            observe_fact_arguments(), "omitted", MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON
         )
         self.assertEqual(omitted["outcome_state"], "omitted")
         self.assert_metadata_only(omitted)
 
     def test_persistence_denied_omission_is_a_standalone_effect_free_lane_fact(self) -> None:
-        omitted = memory_operation_outcome_payload(
-            **observe_fact_arguments(),
-            outcome_state="omitted",
-            outcome_reason=MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON,
-            recall_item_count=None,
-            observe_disposition=None,
+        omitted = _outcome_without_result(
+            observe_fact_arguments(), "omitted", MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON
         )
 
         self.assertEqual(omitted["outcome_state"], "omitted")
@@ -474,15 +421,7 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
                 )
 
     def test_outcome_parser_is_closed_and_revalidates_all_identity_fields(self) -> None:
-        payload = dict(
-            memory_operation_outcome_payload(
-                **recall_fact_arguments(),
-                outcome_state="success",
-                outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                recall_item_count=1,
-                observe_disposition=None,
-            )
-        )
+        payload = dict(_recall_success(1))
         self.assertEqual(frozenset(payload), MEMORY_OPERATION_OUTCOME_PAYLOAD_FIELDS)
 
         invalid_payloads = (
@@ -501,13 +440,7 @@ class MemoryOperationInvocationEventTests(unittest.TestCase):
 
     def test_forbidden_semantic_and_private_values_cannot_enter_closed_facts(self) -> None:
         intent = memory_operation_intent_payload(**observe_fact_arguments())
-        outcome = memory_operation_outcome_payload(
-            **recall_fact_arguments(),
-            outcome_state="success",
-            outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-            recall_item_count=2,
-            observe_disposition=None,
-        )
+        outcome = _recall_success(2)
         for payload in (intent, outcome):
             self.assert_metadata_only(payload)
 
@@ -603,28 +536,55 @@ def recall_binding(**overrides: object) -> MemoryRecallBinding:
     return MemoryRecallBinding.from_parts(**values)
 
 
-def observe_fact_arguments(**binding_overrides: object) -> dict[str, object]:
-    binding = observe_binding(**binding_overrides)
+def _fact_arguments(binding, authority_scope) -> dict[str, object]:
     return {
         "operation_id": _OPERATION_ID,
         "parent_operation_id": _PARENT_OPERATION_ID,
         "binding": binding,
-        "authority_scope": MemoryObserveAuthorityScope.from_binding(binding),
+        "authority_scope": authority_scope,
         "payload_persisted": False,
         "response_data_persisted": False,
     }
+
+
+def observe_fact_arguments(**binding_overrides: object) -> dict[str, object]:
+    binding = observe_binding(**binding_overrides)
+    return _fact_arguments(binding, MemoryObserveAuthorityScope.from_binding(binding))
 
 
 def recall_fact_arguments(**binding_overrides: object) -> dict[str, object]:
     binding = recall_binding(**binding_overrides)
-    return {
-        "operation_id": _OPERATION_ID,
-        "parent_operation_id": _PARENT_OPERATION_ID,
-        "binding": binding,
-        "authority_scope": MemoryRecallAuthorityScope.from_binding(binding),
-        "payload_persisted": False,
-        "response_data_persisted": False,
-    }
+    return _fact_arguments(binding, MemoryRecallAuthorityScope.from_binding(binding))
+
+
+def _observe_success(disposition):
+    return memory_operation_outcome_payload(
+        **observe_fact_arguments(),
+        outcome_state="success",
+        outcome_reason=MEMORY_OBSERVE_SUCCEEDED_REASON,
+        recall_item_count=None,
+        observe_disposition=disposition,
+    )
+
+
+def _recall_success(count):
+    return memory_operation_outcome_payload(
+        **recall_fact_arguments(),
+        outcome_state="success",
+        outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
+        recall_item_count=count,
+        observe_disposition=None,
+    )
+
+
+def _outcome_without_result(identity, state, reason):
+    return memory_operation_outcome_payload(
+        **identity,
+        outcome_state=state,
+        outcome_reason=reason,
+        recall_item_count=None,
+        observe_disposition=None,
+    )
 
 
 if __name__ == "__main__":
