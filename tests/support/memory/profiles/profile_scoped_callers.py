@@ -15,6 +15,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _begin_memory_observe_profile_caller_construction,
     _begin_memory_recall_profile_caller_construction,
@@ -63,6 +64,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_DETERMINISTIC_TEST,
     ModelInferenceAuthorityScope,
 )
+from tests.support.extensions.runtime_loading import mount_handoff, mounted_fixture
 from tests.support.memory.operations.operation_plans import (
     _base_manifest,
     _observe_selection,
@@ -123,11 +125,17 @@ def _build_fixture(
         home=memory.app_home,
         plugin_source_roots=(memory.source_root,),
     )
-    mounted_runtime = mount_plugin_runtime(
-        home=memory.app_home,
-        loading_result=runtime,
-        source_roots=(memory.source_root,),
-    )
+    with runtime_result_handoff(runtime, owned=True):
+        mounted_runtime = mount_plugin_runtime(
+            home=memory.app_home,
+            loading_result=runtime,
+            source_roots=(memory.source_root,),
+        )
+    with mount_handoff(mounted_runtime):
+        return _prepare_profile(memory, runtime, mounted_runtime)
+
+
+def _prepare_profile(memory, runtime, mounted_runtime) -> _Fixture:
     outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
         home=memory.app_home,
         plugin_source_roots=(memory.source_root,),
@@ -210,6 +218,10 @@ def _build_fixture(
         observe_plan=observe_plan,
     )
     return replace(partial, binding=binding, authority_scope=authority_scope)
+
+
+def _profile_fixture(build=_build_fixture, **options):
+    return mounted_fixture(build, **options)
 
 
 def _write_outer_plugins(source_root: Path) -> None:

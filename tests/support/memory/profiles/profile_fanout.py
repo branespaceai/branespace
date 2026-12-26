@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.memory.memory_operation_invocations import (
@@ -66,8 +67,9 @@ def _build_profile_fixture(
         fixture = _ORIGINAL_PLAN_FIXTURE(
             root, configure_fixture_before_activation=configure_generation_providers, **kwargs
         )
-        initialize_generations(fixture)
-        return fixture
+        with runtime_result_handoff(fixture.runtime, owned=True):
+            initialize_generations(fixture)
+            return fixture
 
     with (
         patch.object(profile_fixtures, "_build_memory_plan_fixture", side_effect=build_memory),

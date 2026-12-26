@@ -42,6 +42,7 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import 
 from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_plan_admission import _profile_recall_selections
 
@@ -74,6 +75,15 @@ def _build_join_fixture(
         root,
         with_memory_provider_databases=with_memory_provider_databases,
     )
+    with mount_handoff(fixture.mounted_runtime):
+        return _join_profile(
+            fixture, recall_count, observe_count, no_persistence_observe, sequential_contract
+        )
+
+
+def _join_profile(
+    fixture, recall_count, observe_count, no_persistence_observe, sequential_contract
+) -> _JoinFixture:
     if sequential_contract and (recall_count != 1 or observe_count != 1):
         raise ValueError("the sequential Memory fixture requires one Recall and one Observe.")
     recall_selections = _profile_recall_selections(fixture, count=recall_count)
