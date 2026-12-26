@@ -94,13 +94,9 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("unexpected network")),
             patch("socket.socket.connect", side_effect=AssertionError("unexpected network")),
         ):
-            home, source, mounted, vault, wire_path = self._fixture(Path(directory), name)
-            try:
-                self._observe_and_recall(home, source, mounted, vault, name, wire_path)
-            finally:
-                asyncio.run(mounted.stop())
+            self._exercise_staged(Path(directory), name)
 
-    def _fixture(self, root, name):
+    def _exercise_staged(self, root, name):
         home = initialized_home(root)
         source = root / "plugins"
         for item in ("core.memory", "core.models", "core.tools"):
@@ -183,10 +179,9 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
                     plugin_source_roots=(source,),
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
-            return home, source, mounted, vault, wire_path
-        except BaseException:
+            self._observe_and_recall(home, source, mounted, vault, name, wire_path)
+        finally:
             asyncio.run(mounted.stop())
-            raise
 
     def _observe_and_recall(self, home, source, mounted, vault, name, wire_path):
         common = dict(home=home, plugin_source_roots=(source,), mounted_runtime=mounted)
