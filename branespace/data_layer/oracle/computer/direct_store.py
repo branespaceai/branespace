@@ -29,8 +29,11 @@ from branespace.data_layer.common.sequential.challenge_transitions import (
 from branespace.data_layer.oracle.computer.direct_evidence import OracleDirectComputerEvidence
 from branespace.data_layer.oracle.computer.records import (
     _AUTHORITY_COLUMNS,
+    _AUTHORITY_COLUMNS_SQL,
     _CHALLENGE_COLUMNS,
+    _CHALLENGE_COLUMNS_SQL,
     _OPERATION_COLUMNS,
+    _OPERATION_COLUMNS_SQL,
     _authority_from_required_row,
     _authority_from_row,
     _challenge_from_required_row,
@@ -93,12 +96,8 @@ class OracleComputerExecutionStore:
         exact_id = _require_uuid("challenge_id", challenge_id)
         row = native_row(
             self._connection,
-            "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, command_origin, "
-            "authority_scope, presenter_id, approval_method, host_generation_id, resource_reference, "
-            "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
-            "fingerprint, request_schema_id, warning_id, issued_at, expires_at, state_changed_at, "
-            "approved_at, consumed_at, authority_id, operation_id, invalidation_code FROM "
-            "computer_supervised_challenges WHERE challenge_id = :1",
+            f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
+            "challenge_id = :1",
             (exact_id,),
         )
         return None if row is None else _challenge_from_row(row)
@@ -129,18 +128,13 @@ class OracleComputerExecutionStore:
             row = mutate_returning(
                 self._connection,
                 self._transactions,
-                "INSERT INTO computer_supervised_authorities ( schema_id, authority_id, authority_form, "
-                "actor_id, command_origin, authority_scope, presenter_id, approval_method, challenge_id, "
-                "operation_id, host_generation_id, binding_digest, policy_digest, limits_digest, "
-                "plan_commitment, approved_at, consumed_at, expires_at, authority_digest ) VALUES (:1, :2, :3, "
-                ":4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19)",
+                f"INSERT INTO computer_supervised_authorities ( {_AUTHORITY_COLUMNS_SQL} ) VALUES "
+                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18,"
+                " :19)",
                 _payload_values(payload, _AUTHORITY_COLUMNS),
                 select=(
-                    "SELECT schema_id, authority_id, authority_form, actor_id, command_origin, "
-                    "authority_scope, presenter_id, approval_method, challenge_id, operation_id, "
-                    "host_generation_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
-                    "approved_at, consumed_at, expires_at, authority_digest FROM "
-                    "computer_supervised_authorities WHERE authority_id=:2"
+                    f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
+                    "authority_id=:2"
                 ),
                 select_bindings=("2",),
                 deleting=False,
@@ -160,10 +154,8 @@ class OracleComputerExecutionStore:
         exact_id = _require_uuid("authority_id", authority_id)
         row = native_row(
             self._connection,
-            "SELECT schema_id, authority_id, authority_form, actor_id, command_origin, authority_scope, "
-            "presenter_id, approval_method, challenge_id, operation_id, host_generation_id, binding_digest,"
-            " policy_digest, limits_digest, plan_commitment, approved_at, consumed_at, expires_at, "
-            "authority_digest FROM computer_supervised_authorities WHERE authority_id = :1",
+            f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
+            "authority_id = :1",
             (exact_id,),
         )
         return None if row is None else _authority_from_row(row)
@@ -177,21 +169,12 @@ class OracleComputerExecutionStore:
             row = mutate_returning(
                 self._connection,
                 self._transactions,
-                "INSERT INTO computer_execution_operations ( schema_id, operation_id, profile_id, state, "
-                "actor_id, command_name, command_origin, authority_scope, challenge_id, authority_id, "
-                "authority_digest, binding_digest, policy_digest, limits_digest, plan_commitment, "
-                "physical_resource_lock_id, request_schema_id, warning_id, http_idempotency_request_digest, "
-                "intent_event_id, terminal_event_id, provider_outcome, created_at, updated_at ) VALUES (:1, :2,"
-                " :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, "
-                ":23, :24)",
+                f"INSERT INTO computer_execution_operations ( {_OPERATION_COLUMNS_SQL} ) VALUES "
+                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18,"
+                " :19, :20, :21, :22, :23, :24)",
                 _payload_values(payload, _OPERATION_COLUMNS),
                 select=(
-                    "SELECT schema_id, operation_id, profile_id, state, actor_id, command_name, "
-                    "command_origin, authority_scope, challenge_id, authority_id, authority_digest, "
-                    "binding_digest, policy_digest, limits_digest, plan_commitment, "
-                    "physical_resource_lock_id, request_schema_id, warning_id, "
-                    "http_idempotency_request_digest, intent_event_id, terminal_event_id, "
-                    "provider_outcome, created_at, updated_at FROM computer_execution_operations WHERE "
+                    f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
                     "operation_id=:2"
                 ),
                 select_bindings=("2",),
@@ -247,12 +230,7 @@ class OracleComputerExecutionStore:
             "= :3, updated_at = :4 WHERE operation_id = :5 AND state = :6 AND updated_at = :7",
             direct_store.terminal_update_values(exact_expected, exact_replacement),
             select=(
-                "SELECT schema_id, operation_id, profile_id, state, actor_id, command_name, "
-                "command_origin, authority_scope, challenge_id, authority_id, authority_digest, "
-                "binding_digest, policy_digest, limits_digest, plan_commitment, "
-                "physical_resource_lock_id, request_schema_id, warning_id, "
-                "http_idempotency_request_digest, intent_event_id, terminal_event_id, "
-                "provider_outcome, created_at, updated_at FROM computer_execution_operations WHERE "
+                f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
                 "operation_id=:5"
             ),
             select_bindings=("5",),
@@ -287,11 +265,8 @@ class OracleComputerExecutionStore:
         exact_id = _require_uuid("operation_id", operation_id)
         row = native_row(
             self._connection,
-            "SELECT schema_id, operation_id, profile_id, state, actor_id, command_name, command_origin, "
-            "authority_scope, challenge_id, authority_id, authority_digest, binding_digest, policy_digest, "
-            "limits_digest, plan_commitment, physical_resource_lock_id, request_schema_id, warning_id, "
-            "http_idempotency_request_digest, intent_event_id, terminal_event_id, provider_outcome, "
-            "created_at, updated_at FROM computer_execution_operations WHERE operation_id = :1",
+            f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE operation_id"
+            " = :1",
             (exact_id,),
         )
         return None if row is None else _operation_from_row(row)
@@ -354,21 +329,12 @@ class OracleComputerExecutionStore:
             row = mutate_returning(
                 self._connection,
                 self._transactions,
-                "INSERT INTO computer_supervised_challenges ( schema_id, challenge_id, profile_id, state, "
-                "actor_id, command_name, command_origin, authority_scope, presenter_id, approval_method, "
-                "host_generation_id, resource_reference, physical_resource_lock_id, binding_digest, "
-                "policy_digest, limits_digest, plan_commitment, fingerprint, request_schema_id, warning_id, "
-                "issued_at, expires_at, state_changed_at, approved_at, consumed_at, authority_id, operation_id,"
-                " invalidation_code ) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15,"
-                " :16, :17, :18, :19, :20, :21, :22, :23, :24, :25, :26, :27, :28)",
+                f"INSERT INTO computer_supervised_challenges ( {_CHALLENGE_COLUMNS_SQL} ) VALUES "
+                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18,"
+                " :19, :20, :21, :22, :23, :24, :25, :26, :27, :28)",
                 _payload_values(payload, _CHALLENGE_COLUMNS),
                 select=(
-                    "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, "
-                    "command_origin, authority_scope, presenter_id, approval_method, host_generation_id, "
-                    "resource_reference, physical_resource_lock_id, binding_digest, policy_digest, "
-                    "limits_digest, plan_commitment, fingerprint, request_schema_id, warning_id, "
-                    "issued_at, expires_at, state_changed_at, approved_at, consumed_at, authority_id, "
-                    "operation_id, invalidation_code FROM computer_supervised_challenges WHERE "
+                    f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
                     "challenge_id=:2"
                 ),
                 select_bindings=("2",),
@@ -399,12 +365,7 @@ class OracleComputerExecutionStore:
             "challenge_id = :8 AND state = :9 AND state_changed_at = :10",
             direct_store.challenge_update_values(expected, replacement),
             select=(
-                "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, "
-                "command_origin, authority_scope, presenter_id, approval_method, host_generation_id, "
-                "resource_reference, physical_resource_lock_id, binding_digest, policy_digest, "
-                "limits_digest, plan_commitment, fingerprint, request_schema_id, warning_id, "
-                "issued_at, expires_at, state_changed_at, approved_at, consumed_at, authority_id, "
-                "operation_id, invalidation_code FROM computer_supervised_challenges WHERE "
+                f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
                 "challenge_id=:8"
             ),
             select_bindings=("8",),

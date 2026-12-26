@@ -29,9 +29,9 @@ _revalidate_authority = execution_records._revalidate_authority
 _revalidate_operation = execution_records._revalidate_operation
 _require_sha256 = execution_records._require_sha256
 
-_CHALLENGE_COLUMNS_SQL = ",\n                ".join(_CHALLENGE_COLUMNS)
-_AUTHORITY_COLUMNS_SQL = ",\n                ".join(_AUTHORITY_COLUMNS)
-_OPERATION_COLUMNS_SQL = ",\n                ".join(_OPERATION_COLUMNS)
+_CHALLENGE_COLUMNS_SQL = ", ".join(_CHALLENGE_COLUMNS)
+_AUTHORITY_COLUMNS_SQL = ", ".join(_AUTHORITY_COLUMNS)
+_OPERATION_COLUMNS_SQL = ", ".join(_OPERATION_COLUMNS)
 
 
 class OracleComputerAdmissionReader:
@@ -41,12 +41,8 @@ class OracleComputerAdmissionReader:
     def get_challenge(self, challenge_id):
         row = native_row(
             self._connection,
-            "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, command_origin, "
-            "authority_scope, presenter_id, approval_method, host_generation_id, resource_reference, "
-            "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
-            "fingerprint, request_schema_id, warning_id, issued_at, expires_at, state_changed_at, "
-            "approved_at, consumed_at, authority_id, operation_id, invalidation_code FROM "
-            "computer_supervised_challenges WHERE challenge_id = :1",
+            f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
+            "challenge_id = :1",
             (_require_uuid("challenge_id", challenge_id),),
         )
         return None if row is None else _challenge_from_row(row)
@@ -54,10 +50,8 @@ class OracleComputerAdmissionReader:
     def get_authority(self, authority_id):
         row = native_row(
             self._connection,
-            "SELECT schema_id, authority_id, authority_form, actor_id, command_origin, authority_scope, "
-            "presenter_id, approval_method, challenge_id, operation_id, host_generation_id, binding_digest,"
-            " policy_digest, limits_digest, plan_commitment, approved_at, consumed_at, expires_at, "
-            "authority_digest FROM computer_supervised_authorities WHERE authority_id = :1",
+            f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
+            "authority_id = :1",
             (_require_uuid("authority_id", authority_id),),
         )
         return None if row is None else _authority_from_row(row)

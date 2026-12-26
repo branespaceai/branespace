@@ -29,8 +29,11 @@ from branespace.data_layer.common.sequential.challenge_transitions import (
 from branespace.data_layer.sqlserver.computer.direct_evidence import SQLServerDirectComputerEvidence
 from branespace.data_layer.sqlserver.computer.records import (
     _AUTHORITY_COLUMNS,
+    _AUTHORITY_COLUMNS_SQL,
     _CHALLENGE_COLUMNS,
+    _CHALLENGE_COLUMNS_SQL,
     _OPERATION_COLUMNS,
+    _OPERATION_COLUMNS_SQL,
     _authority_from_required_row,
     _authority_from_row,
     _challenge_from_required_row,
@@ -98,13 +101,8 @@ class SQLServerComputerExecutionStore:
         row = native_row(
             self._connection,
             (
-                "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, "
-                "command_origin, authority_scope, presenter_id, approval_method, "
-                "host_generation_id, resource_reference, physical_resource_lock_id, "
-                "binding_digest, policy_digest, limits_digest, plan_commitment, fingerprint, "
-                "request_schema_id, warning_id, issued_at, expires_at, state_changed_at, "
-                "approved_at, consumed_at, authority_id, operation_id, invalidation_code FROM "
-                "computer_supervised_challenges WHERE challenge_id = %(1)s"
+                f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
+                "challenge_id = %(1)s"
             ),
             (exact_id,),
         )
@@ -137,22 +135,15 @@ class SQLServerComputerExecutionStore:
                 self._connection,
                 self._transactions,
                 (
-                    "INSERT INTO computer_supervised_authorities ( schema_id, authority_id, "
-                    "authority_form, actor_id, command_origin, authority_scope, presenter_id, "
-                    "approval_method, challenge_id, operation_id, host_generation_id, "
-                    "binding_digest, policy_digest, limits_digest, plan_commitment, "
-                    "approved_at, consumed_at, expires_at, authority_digest ) VALUES (%(1)s, "
-                    "%(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, "
-                    "%(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, %(19)s)"
+                    f"INSERT INTO computer_supervised_authorities ( {_AUTHORITY_COLUMNS_SQL} ) "
+                    "VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, "
+                    "%(10)s, %(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, "
+                    "%(19)s)"
                 ),
                 _payload_values(payload, _AUTHORITY_COLUMNS),
                 select=(
-                    "SELECT schema_id, authority_id, authority_form, actor_id, "
-                    "command_origin, authority_scope, presenter_id, approval_method, "
-                    "challenge_id, operation_id, host_generation_id, binding_digest, "
-                    "policy_digest, limits_digest, plan_commitment, approved_at, "
-                    "consumed_at, expires_at, authority_digest FROM "
-                    "computer_supervised_authorities WHERE authority_id=%(2)s"
+                    f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
+                    "authority_id=%(2)s"
                 ),
                 select_bindings=("2",),
                 deleting=False,
@@ -173,11 +164,8 @@ class SQLServerComputerExecutionStore:
         row = native_row(
             self._connection,
             (
-                "SELECT schema_id, authority_id, authority_form, actor_id, command_origin, "
-                "authority_scope, presenter_id, approval_method, challenge_id, operation_id, "
-                "host_generation_id, binding_digest, policy_digest, limits_digest, "
-                "plan_commitment, approved_at, consumed_at, expires_at, authority_digest FROM "
-                "computer_supervised_authorities WHERE authority_id = %(1)s"
+                f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
+                "authority_id = %(1)s"
             ),
             (exact_id,),
         )
@@ -193,26 +181,15 @@ class SQLServerComputerExecutionStore:
                 self._connection,
                 self._transactions,
                 (
-                    "INSERT INTO computer_execution_operations ( schema_id, operation_id, "
-                    "profile_id, state, actor_id, command_name, command_origin, "
-                    "authority_scope, challenge_id, authority_id, authority_digest, "
-                    "binding_digest, policy_digest, limits_digest, plan_commitment, "
-                    "physical_resource_lock_id, request_schema_id, warning_id, "
-                    "http_idempotency_request_digest, intent_event_id, terminal_event_id, "
-                    "provider_outcome, created_at, updated_at ) VALUES (%(1)s, %(2)s, %(3)s, "
-                    "%(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, %(12)s, %(13)s, "
-                    "%(14)s, %(15)s, %(16)s, %(17)s, %(18)s, %(19)s, %(20)s, %(21)s, %(22)s, "
-                    "%(23)s, %(24)s)"
+                    f"INSERT INTO computer_execution_operations ( {_OPERATION_COLUMNS_SQL} ) VALUES"
+                    " (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, "
+                    "%(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, %(19)s, "
+                    "%(20)s, %(21)s, %(22)s, %(23)s, %(24)s)"
                 ),
                 _payload_values(payload, _OPERATION_COLUMNS),
                 select=(
-                    "SELECT schema_id, operation_id, profile_id, state, actor_id, "
-                    "command_name, command_origin, authority_scope, challenge_id, "
-                    "authority_id, authority_digest, binding_digest, policy_digest, "
-                    "limits_digest, plan_commitment, physical_resource_lock_id, "
-                    "request_schema_id, warning_id, http_idempotency_request_digest, "
-                    "intent_event_id, terminal_event_id, provider_outcome, created_at, "
-                    "updated_at FROM computer_execution_operations WHERE operation_id=%(2)s"
+                    f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
+                    "operation_id=%(2)s"
                 ),
                 select_bindings=("2",),
                 deleting=False,
@@ -273,13 +250,8 @@ class SQLServerComputerExecutionStore:
             ),
             direct_store.terminal_update_values(exact_expected, exact_replacement),
             select=(
-                "SELECT schema_id, operation_id, profile_id, state, actor_id, "
-                "command_name, command_origin, authority_scope, challenge_id, "
-                "authority_id, authority_digest, binding_digest, policy_digest, "
-                "limits_digest, plan_commitment, physical_resource_lock_id, "
-                "request_schema_id, warning_id, http_idempotency_request_digest, "
-                "intent_event_id, terminal_event_id, provider_outcome, created_at, "
-                "updated_at FROM computer_execution_operations WHERE operation_id=%(5)s"
+                f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
+                "operation_id=%(5)s"
             ),
             select_bindings=("5",),
             deleting=False,
@@ -317,13 +289,8 @@ class SQLServerComputerExecutionStore:
         row = native_row(
             self._connection,
             (
-                "SELECT schema_id, operation_id, profile_id, state, actor_id, command_name, "
-                "command_origin, authority_scope, challenge_id, authority_id, "
-                "authority_digest, binding_digest, policy_digest, limits_digest, "
-                "plan_commitment, physical_resource_lock_id, request_schema_id, warning_id, "
-                "http_idempotency_request_digest, intent_event_id, terminal_event_id, "
-                "provider_outcome, created_at, updated_at FROM computer_execution_operations "
-                "WHERE operation_id = %(1)s"
+                f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
+                "operation_id = %(1)s"
             ),
             (exact_id,),
         )
@@ -391,13 +358,7 @@ class SQLServerComputerExecutionStore:
                 self._connection,
                 self._transactions,
                 (
-                    "INSERT INTO computer_supervised_challenges ( schema_id, challenge_id, "
-                    "profile_id, state, actor_id, command_name, command_origin, "
-                    "authority_scope, presenter_id, approval_method, host_generation_id, "
-                    "resource_reference, physical_resource_lock_id, binding_digest, "
-                    "policy_digest, limits_digest, plan_commitment, fingerprint, "
-                    "request_schema_id, warning_id, issued_at, expires_at, state_changed_at, "
-                    "approved_at, consumed_at, authority_id, operation_id, invalidation_code ) "
+                    f"INSERT INTO computer_supervised_challenges ( {_CHALLENGE_COLUMNS_SQL} ) "
                     "VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, "
                     "%(10)s, %(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, "
                     "%(19)s, %(20)s, %(21)s, %(22)s, %(23)s, %(24)s, %(25)s, %(26)s, %(27)s, "
@@ -405,14 +366,8 @@ class SQLServerComputerExecutionStore:
                 ),
                 _payload_values(payload, _CHALLENGE_COLUMNS),
                 select=(
-                    "SELECT schema_id, challenge_id, profile_id, state, actor_id, "
-                    "command_name, command_origin, authority_scope, presenter_id, "
-                    "approval_method, host_generation_id, resource_reference, "
-                    "physical_resource_lock_id, binding_digest, policy_digest, "
-                    "limits_digest, plan_commitment, fingerprint, request_schema_id, "
-                    "warning_id, issued_at, expires_at, state_changed_at, approved_at, "
-                    "consumed_at, authority_id, operation_id, invalidation_code FROM "
-                    "computer_supervised_challenges WHERE challenge_id=%(2)s"
+                    f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
+                    "challenge_id=%(2)s"
                 ),
                 select_bindings=("2",),
                 deleting=False,
@@ -445,13 +400,7 @@ class SQLServerComputerExecutionStore:
             ),
             direct_store.challenge_update_values(expected, replacement),
             select=(
-                "SELECT schema_id, challenge_id, profile_id, state, actor_id, "
-                "command_name, command_origin, authority_scope, presenter_id, "
-                "approval_method, host_generation_id, resource_reference, "
-                "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, "
-                "plan_commitment, fingerprint, request_schema_id, warning_id, issued_at, "
-                "expires_at, state_changed_at, approved_at, consumed_at, authority_id, "
-                "operation_id, invalidation_code FROM computer_supervised_challenges WHERE "
+                f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
                 "challenge_id=%(8)s"
             ),
             select_bindings=("8",),
