@@ -26,3 +26,14 @@ DOCUMENT_COLUMNS = (
     "function_tool_binding_set_digest",
     "function_tool_execution_profile",
 )
+
+
+def binding_mismatch(row, child, binding):
+    return (
+        child["preset_revision"] != row["revision"]
+        or child["preset_family"] != row["family"]
+        or child["binding_digest"] != binding.digest
+        or any(
+            child[key] != binding.payload[key] for key in ("ordinal", "binding_id", "source_class")
+        )
+    )

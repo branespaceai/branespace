@@ -6,6 +6,7 @@ from dataclasses import fields
 from branespace.data_layer.common.sequential.preset_fields import (
     DOCUMENT_COLUMNS as _DOCUMENT_COLUMNS,
 )
+from branespace.data_layer.common.sequential.preset_fields import binding_mismatch
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
@@ -136,15 +137,7 @@ class OracleSequentialAgentRunCompositionPresetStore:
                     child["binding_json"], maximum_bytes=65_536, require_canonical=True
                 )
             )
-            if (
-                child["preset_revision"] != value["revision"]
-                or child["preset_family"] != value["family"]
-                or child["binding_digest"] != binding.digest
-                or any(
-                    child[key] != binding.payload[key]
-                    for key in ("ordinal", "binding_id", "source_class")
-                )
-            ):
+            if binding_mismatch(value, child, binding):
                 raise SequentialAgentRunCompositionPresetValidationError(
                     "Stored function tool binding is invalid."
                 )
