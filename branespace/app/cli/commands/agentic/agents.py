@@ -234,46 +234,37 @@ def register_agent_run_composition_preset_parsers(
     add_agent_run_composition_preset_actor_argument(create_parser)
     create_parser.set_defaults(func=run_agent_run_presets_create)
 
-    replace_parser = preset_subcommands.add_parser(
+    def add_revision_command(
+        name: str, *, help_text: str, revision_help: str
+    ) -> argparse.ArgumentParser:
+        parser = preset_subcommands.add_parser(name, help=help_text)
+        parser.add_argument("preset_id", help="Opaque composition preset id.")
+        parser.add_argument("--expected-revision", required=True, help=revision_help)
+        add_home_argument(parser)
+        return parser
+
+    replace_parser = add_revision_command(
         "replace",
-        help="Replace one complete composition preset document by revision.",
+        help_text="Replace one complete composition preset document by revision.",
+        revision_help="Exact revision read before replacement.",
     )
-    replace_parser.add_argument("preset_id", help="Opaque composition preset id.")
-    replace_parser.add_argument(
-        "--expected-revision",
-        required=True,
-        help="Exact revision read before replacement.",
-    )
-    add_home_argument(replace_parser)
     add_agent_run_composition_preset_document_arguments(replace_parser)
     add_agent_run_composition_preset_actor_argument(replace_parser)
     replace_parser.set_defaults(func=run_agent_run_presets_replace)
 
-    delete_parser = preset_subcommands.add_parser(
+    delete_parser = add_revision_command(
         "delete",
-        help="Tombstone one composition preset by revision.",
+        help_text="Tombstone one composition preset by revision.",
+        revision_help="Exact revision read before deletion.",
     )
-    delete_parser.add_argument("preset_id", help="Opaque composition preset id.")
-    delete_parser.add_argument(
-        "--expected-revision",
-        required=True,
-        help="Exact revision read before deletion.",
-    )
-    add_home_argument(delete_parser)
     add_agent_run_composition_preset_actor_argument(delete_parser)
     delete_parser.set_defaults(func=run_agent_run_presets_delete)
 
-    set_default_parser = preset_subcommands.add_parser(
+    set_default_parser = add_revision_command(
         "set-default",
-        help="Set the explicit model-only composition default by revision.",
+        help_text="Set the explicit model-only composition default by revision.",
+        revision_help="Exact active preset revision read before selection.",
     )
-    set_default_parser.add_argument("preset_id", help="Opaque composition preset id.")
-    set_default_parser.add_argument(
-        "--expected-revision",
-        required=True,
-        help="Exact active preset revision read before selection.",
-    )
-    add_home_argument(set_default_parser)
     add_agent_run_composition_preset_actor_argument(set_default_parser)
     set_default_parser.set_defaults(func=run_agent_run_presets_set_default)
 
@@ -340,27 +331,25 @@ def register_model_parsers(
     add_plugin_source_roots_argument: ParserArgumentAdder,
     add_model_embedding_authority_arguments: ParserArgumentAdder,
 ) -> None:
-    model_provider_options_parser = subcommands.add_parser(
+    def add_provider_list(
+        name: str, *, dest: str, description: str, list_help: str, provider_help: str
+    ) -> argparse.ArgumentParser:
+        parent = subcommands.add_parser(name, description=description, help=description)
+        commands = parent.add_subparsers(dest=dest, required=True)
+        parser = commands.add_parser("list", help=list_help)
+        add_home_argument(parser)
+        add_plugin_source_roots_argument(parser)
+        parser.add_argument("--provider-id", required=True, help=provider_help)
+        return parser
+
+    options = add_provider_list(
         "model-provider-options",
-        description="List transient model options from one exact active provider.",
-        help="List transient model options from one exact active provider.",
-    )
-    model_provider_options_subcommands = model_provider_options_parser.add_subparsers(
         dest="model_provider_options_command",
-        required=True,
+        description="List transient model options from one exact active provider.",
+        list_help="List bounded model.infer or model.embed options without invoking a model.",
+        provider_help="Exact active model provider id to inspect.",
     )
-    model_provider_options_list_parser = model_provider_options_subcommands.add_parser(
-        "list",
-        help="List bounded model.infer or model.embed options without invoking a model.",
-    )
-    add_home_argument(model_provider_options_list_parser)
-    add_plugin_source_roots_argument(model_provider_options_list_parser)
-    model_provider_options_list_parser.add_argument(
-        "--provider-id",
-        required=True,
-        help="Exact active model provider id to inspect.",
-    )
-    model_provider_options_list_parser.add_argument(
+    options.add_argument(
         "--max-options",
         default=str(model_provider_catalog.MODEL_PROVIDER_OPTIONS_MAX_OPTIONS),
         help=(
@@ -368,33 +357,16 @@ def register_model_parsers(
             f"{model_provider_catalog.MODEL_PROVIDER_OPTIONS_MAX_OPTIONS}."
         ),
     )
-    model_provider_options_list_parser.set_defaults(func=run_model_provider_options_list)
+    options.set_defaults(func=run_model_provider_options_list)
 
-    model_provider_account_catalog_parser = subcommands.add_parser(
+    catalog = add_provider_list(
         "model-provider-account-catalog",
+        dest="model_provider_account_catalog_command",
         description="List account-visible models from one exact configured provider.",
-        help="List account-visible models from one exact configured provider.",
+        list_help="Perform one bounded provider-account model catalog read.",
+        provider_help="Exact active model provider id to query.",
     )
-    model_provider_account_catalog_subcommands = (
-        model_provider_account_catalog_parser.add_subparsers(
-            dest="model_provider_account_catalog_command",
-            required=True,
-        )
-    )
-    model_provider_account_catalog_list_parser = (
-        model_provider_account_catalog_subcommands.add_parser(
-            "list",
-            help="Perform one bounded provider-account model catalog read.",
-        )
-    )
-    add_home_argument(model_provider_account_catalog_list_parser)
-    add_plugin_source_roots_argument(model_provider_account_catalog_list_parser)
-    model_provider_account_catalog_list_parser.add_argument(
-        "--provider-id",
-        required=True,
-        help="Exact active model provider id to query.",
-    )
-    model_provider_account_catalog_list_parser.add_argument(
+    catalog.add_argument(
         "--max-models",
         default=str(model_provider_catalog.MODEL_PROVIDER_ACCOUNT_CATALOG_MAX_MODELS),
         help=(
@@ -402,9 +374,7 @@ def register_model_parsers(
             f"{model_provider_catalog.MODEL_PROVIDER_ACCOUNT_CATALOG_MAX_MODELS}."
         ),
     )
-    model_provider_account_catalog_list_parser.set_defaults(
-        func=run_model_provider_account_catalog_list
-    )
+    catalog.set_defaults(func=run_model_provider_account_catalog_list)
 
     model_inference_parser = subcommands.add_parser(
         "model-inference",
