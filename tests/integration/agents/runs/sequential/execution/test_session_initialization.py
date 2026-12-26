@@ -104,10 +104,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
         with _selected_home() as (app_home, provider), ExitStack() as resources:
             initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
             claim = initialized.custody.claim_for_worker_launch()
-            owner = RunStorage(provider, claim._history)
-            foreign = RunStorage(provider, claim._history)
-            resources.callback(owner.close)
-            resources.callback(foreign.close)
+            owner = resources.enter_context(closing(RunStorage(provider, claim._history)))
+            foreign = resources.enter_context(closing(RunStorage(provider, claim._history)))
             predicate = claim.bind_move_session_predicate(
                 currentness=_ExactCurrentness(claim),
                 storage=owner,
