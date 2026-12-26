@@ -84,7 +84,12 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             app_home = initialized_home(root)
             activate_fixture_plugins(app_home, source_root)
             grant_fixture_authority(app_home, source_root)
-            yield app_home, source_root, agent_counter, model_counter
+            yield app_home, source_root, (agent_counter, model_counter)
+
+    def _assert_invoked_once(self, counters: tuple[Path, Path]) -> None:
+        agent_counter, model_counter = counters
+        self.assertEqual(read_counter(agent_counter), 1)
+        self.assertEqual(read_counter(model_counter), 1)
 
     def test_structural_preterminal_facts_stop_success_without_any_later_write(self) -> None:
         for corruption in ("outer_trace", "failure_closure", "relation"):
@@ -125,18 +130,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                     snapshot_after_injection[0],
                     "terminal handling wrote facts after structural parent corruption",
                 )
-                assert result.job_id is not None
-                assert result.run_id is not None
-                assert result.move_id is not None
-                self.assertEqual(
-                    runtime_states(
-                        app_home,
-                        job_id=result.job_id,
-                        run_id=result.run_id,
-                        move_id=result.move_id,
-                    ),
-                    ("running", "running", "running"),
-                )
+                self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
 
     def test_duplicate_parent_lifecycle_event_stops_failure_without_any_later_write(self) -> None:
         with authorized_caller("zero") as (app_home, source_root):
@@ -162,130 +156,82 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             self.assertEqual(result.invocation_reason, "agent_lifecycle_invalid")
             self.assertEqual(len(snapshot_after_injection), 1)
             self.assertEqual(durable_snapshot(app_home), snapshot_after_injection[0])
-            assert result.job_id is not None
-            assert result.run_id is not None
-            assert result.move_id is not None
-            self.assertEqual(
-                runtime_states(
-                    app_home,
-                    job_id=result.job_id,
-                    run_id=result.run_id,
-                    move_id=result.move_id,
-                ),
-                ("running", "running", "running"),
+            self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
+
+    def _assert_invalid_child(self, corrupt, *, intent_recorded: bool) -> None:
+        with authorized_caller("success") as (app_home, source_root):
+            original = agent_run_commands.write_success_terminal
+
+            def inject_then_terminalize(**kwargs):
+                corrupt(app_home, kwargs["prepared"], kwargs["attempt"])
+                return original(**kwargs)
+
+            with patch.object(
+                agent_run_commands,
+                "write_success_terminal",
+                side_effect=inject_then_terminalize,
+            ):
+                result = invoke_fixture(app_home, source_root)
+
+            self.assertEqual(result.invocation_state, "failed", result)
+            self.assertEqual(result.invocation_reason, "bound_model_provenance_invalid")
+            self.assert_failure_shape(
+                app_home,
+                result,
+                reason="bound_model_provenance_invalid",
+                intent_recorded=intent_recorded,
+                relation_recorded=False,
+                outer_trace_recorded=True,
             )
 
     def test_duplicate_child_fact_closes_as_provenance_invalid_without_relation(self) -> None:
-        with authorized_caller("success") as (app_home, source_root):
-            original = agent_run_commands.write_success_terminal
+        def duplicate_child(app_home, _prepared, attempt):
+            duplicate_event(app_home, attempt.started_event)
 
-            def inject_then_terminalize(**kwargs):
-                duplicate_event(app_home, kwargs["attempt"].started_event)
-                return original(**kwargs)
-
-            with patch.object(
-                agent_run_commands,
-                "write_success_terminal",
-                side_effect=inject_then_terminalize,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "bound_model_provenance_invalid")
-            self.assert_failure_shape(
-                app_home,
-                result,
-                reason="bound_model_provenance_invalid",
-                intent_recorded=True,
-                relation_recorded=False,
-                outer_trace_recorded=True,
-            )
+        self._assert_invalid_child(duplicate_child, intent_recorded=True)
 
     def test_foreign_intent_reusing_captured_child_fails_provenance(self) -> None:
-        with authorized_caller("success") as (app_home, source_root):
-            original = agent_run_commands.write_success_terminal
+        def append_foreign_intent(app_home, prepared, attempt):
+            assert attempt.child_model_invocation_id is not None
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                    actor_id=prepared.agent_provider_plugin_id,
+                    source=AGENT_RUN_EVENT_SOURCE,
+                    payload=agent_run_model_inference_intent_payload(
+                        agent_run_invocation_id="foreign-agent-run",
+                        child_model_invocation_id=attempt.child_model_invocation_id,
+                        job_id="foreign-job",
+                        run_id="foreign-run",
+                        move_id="foreign-move",
+                        caller_plugin_id=prepared.caller_plugin_id,
+                        agent_provider_id=prepared.agent_provider_id,
+                        agent_provider_plugin_id=prepared.agent_provider_plugin_id,
+                        model_provider_id=prepared.model_provider_id,
+                        model_provider_plugin_id=prepared.model_provider_plugin_id,
+                        selected_model_id=prepared.selected_model_id,
+                        binding_digest=prepared.binding.digest,
+                        agent_authority_scope_digest=prepared.authority_scope.digest,
+                        model_authority_scope_digest=prepared.model_authority_scope.digest,
+                    ),
+                )
+                connection.commit()
 
-            def inject_then_terminalize(**kwargs):
-                prepared = kwargs["prepared"]
-                attempt = kwargs["attempt"]
-                assert attempt.child_model_invocation_id is not None
-                with closing(connect_database(database_path(app_home))) as connection:
-                    SQLiteEventStore(connection).append(
-                        event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                        actor_id=prepared.agent_provider_plugin_id,
-                        source=AGENT_RUN_EVENT_SOURCE,
-                        payload=agent_run_model_inference_intent_payload(
-                            agent_run_invocation_id="foreign-agent-run",
-                            child_model_invocation_id=attempt.child_model_invocation_id,
-                            job_id="foreign-job",
-                            run_id="foreign-run",
-                            move_id="foreign-move",
-                            caller_plugin_id=prepared.caller_plugin_id,
-                            agent_provider_id=prepared.agent_provider_id,
-                            agent_provider_plugin_id=prepared.agent_provider_plugin_id,
-                            model_provider_id=prepared.model_provider_id,
-                            model_provider_plugin_id=prepared.model_provider_plugin_id,
-                            selected_model_id=prepared.selected_model_id,
-                            binding_digest=prepared.binding.digest,
-                            agent_authority_scope_digest=prepared.authority_scope.digest,
-                            model_authority_scope_digest=prepared.model_authority_scope.digest,
-                        ),
-                    )
-                    connection.commit()
-                return original(**kwargs)
-
-            with patch.object(
-                agent_run_commands,
-                "write_success_terminal",
-                side_effect=inject_then_terminalize,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "bound_model_provenance_invalid")
-            self.assert_failure_shape(
-                app_home,
-                result,
-                reason="bound_model_provenance_invalid",
-                intent_recorded=False,
-                relation_recorded=False,
-                outer_trace_recorded=True,
-            )
+        self._assert_invalid_child(append_foreign_intent, intent_recorded=False)
 
     def test_malformed_durable_child_fact_is_not_trusted_from_captured_memory(self) -> None:
-        with authorized_caller("success") as (app_home, source_root):
-            original = agent_run_commands.write_success_terminal
+        def append_forged_trace(app_home, _prepared, attempt):
+            assert attempt.trace_event is not None
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type=attempt.trace_event.event_type,
+                    actor_id="ai.example.forged_actor",
+                    source=attempt.trace_event.source,
+                    payload=attempt.trace_event.payload,
+                )
+                connection.commit()
 
-            def inject_then_terminalize(**kwargs):
-                attempt = kwargs["attempt"]
-                assert attempt.trace_event is not None
-                with closing(connect_database(database_path(app_home))) as connection:
-                    SQLiteEventStore(connection).append(
-                        event_type=attempt.trace_event.event_type,
-                        actor_id="ai.example.forged_actor",
-                        source=attempt.trace_event.source,
-                        payload=attempt.trace_event.payload,
-                    )
-                    connection.commit()
-                return original(**kwargs)
-
-            with patch.object(
-                agent_run_commands,
-                "write_success_terminal",
-                side_effect=inject_then_terminalize,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "bound_model_provenance_invalid")
-            self.assert_failure_shape(
-                app_home,
-                result,
-                reason="bound_model_provenance_invalid",
-                intent_recorded=True,
-                relation_recorded=False,
-                outer_trace_recorded=True,
-            )
+        self._assert_invalid_child(append_forged_trace, intent_recorded=True)
 
     def test_success_lost_commit_acknowledgement_is_outcome_unknown(self) -> None:
         with authorized_caller("success") as (app_home, source_root):
@@ -294,30 +240,14 @@ class AgentRunTerminalizationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "outcome_unknown", result)
             self.assertIsNone(result.response_envelope)
-            assert result.job_id is not None
-            assert result.run_id is not None
-            assert result.move_id is not None
-            self.assertEqual(
-                runtime_states(
-                    app_home,
-                    job_id=result.job_id,
-                    run_id=result.run_id,
-                    move_id=result.move_id,
-                ),
-                ("completed", "completed", "completed"),
-            )
+            self.assertEqual(runtime_states(app_home, result), ("completed",) * 3)
             self.assert_success_fact_counts(app_home, result)
 
     def test_pretransaction_terminal_connection_failure_never_enters_fallback(self) -> None:
         for behavior in ("success", "invalid_result"):
             with (
                 self.subTest(behavior=behavior),
-                self._arranged_counting(behavior) as (
-                    app_home,
-                    source_root,
-                    agent_counter,
-                    model_counter,
-                ),
+                self._arranged_counting(behavior) as (app_home, source_root, counters),
             ):
                 open_count = 0
                 original_select = terminalization.permission_storage_scope
@@ -343,28 +273,9 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                     result.invocation_reason,
                     "agent run terminalization is unavailable.",
                 )
-                self.assertEqual(read_counter(agent_counter), 1)
-                self.assertEqual(read_counter(model_counter), 1)
-                assert result.job_id is not None
-                assert result.run_id is not None
-                assert result.move_id is not None
-                self.assertEqual(
-                    runtime_states(
-                        app_home,
-                        job_id=result.job_id,
-                        run_id=result.run_id,
-                        move_id=result.move_id,
-                    ),
-                    ("running", "running", "running"),
-                )
-                with closing(connect_database(database_path(app_home))) as connection:
-                    events = SQLiteEventStore(connection).list_events()
-                    relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                        target_type="move",
-                        target_id=result.move_id,
-                        relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                        limit=10,
-                    )
+                self._assert_invoked_once(counters)
+                self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
+                events, relations = _events_and_relations(app_home, result.move_id)
 
                 self.assertEqual(relations, ())
                 self.assertFalse(
@@ -378,19 +289,13 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 )
 
     def test_failure_lost_commit_acknowledgement_is_outcome_unknown_without_retry(self) -> None:
-        with self._arranged_counting("invalid_result") as (
-            app_home,
-            source_root,
-            agent_counter,
-            model_counter,
-        ):
+        with self._arranged_counting("invalid_result") as (app_home, source_root, counters):
             with lose_terminal_commit_acknowledgement():
                 result = invoke_fixture(app_home, source_root)
 
             self.assertEqual(result.invocation_state, "outcome_unknown", result)
             self.assertIsNone(result.response_envelope)
-            self.assertEqual(read_counter(agent_counter), 1)
-            self.assertEqual(read_counter(model_counter), 1)
+            self._assert_invoked_once(counters)
             self.assert_failure_shape(
                 app_home,
                 result,
@@ -416,12 +321,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_relation_fallback_never_reinvokes_agent_or_model_provider(self) -> None:
-        with self._arranged_counting("success") as (
-            app_home,
-            source_root,
-            agent_counter,
-            model_counter,
-        ):
+        with self._arranged_counting("success") as (app_home, source_root, counters):
             original = BraneRegistryService.create_relation_in_current_transaction
 
             def reject_agent_relation(service, **kwargs):
@@ -438,8 +338,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "failed", result)
             self.assertEqual(result.invocation_reason, "agent_terminal_provenance_failed")
-            self.assertEqual(read_counter(agent_counter), 1)
-            self.assertEqual(read_counter(model_counter), 1)
+            self._assert_invoked_once(counters)
             self.assert_failure_shape(
                 app_home,
                 result,
@@ -450,12 +349,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_unconfirmed_rollback_stops_before_any_terminal_fallback(self) -> None:
-        with self._arranged_counting("success") as (
-            app_home,
-            source_root,
-            agent_counter,
-            model_counter,
-        ):
+        with self._arranged_counting("success") as (app_home, source_root, counters):
             with (
                 patch.object(
                     BraneRegistryService,
@@ -472,28 +366,9 @@ class AgentRunTerminalizationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "outcome_unknown", result)
             self.assertIsNone(result.response_envelope)
-            self.assertEqual(read_counter(agent_counter), 1)
-            self.assertEqual(read_counter(model_counter), 1)
-            assert result.job_id is not None
-            assert result.run_id is not None
-            assert result.move_id is not None
-            self.assertEqual(
-                runtime_states(
-                    app_home,
-                    job_id=result.job_id,
-                    run_id=result.run_id,
-                    move_id=result.move_id,
-                ),
-                ("running", "running", "running"),
-            )
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
-                relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=result.move_id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=10,
-                )
+            self._assert_invoked_once(counters)
+            self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
+            events, relations = _events_and_relations(app_home, result.move_id)
             self.assertEqual(relations, ())
             self.assertEqual(outer_agent_traces(events, result.agent_run_invocation_id), ())
             self.assertFalse(
@@ -506,12 +381,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             )
 
     def test_trace_fallback_never_reinvokes_agent_or_model_provider(self) -> None:
-        with self._arranged_counting("invalid_result") as (
-            app_home,
-            source_root,
-            agent_counter,
-            model_counter,
-        ):
+        with self._arranged_counting("invalid_result") as (app_home, source_root, counters):
             with patch.object(
                 terminalization,
                 "append_outer_trace",
@@ -521,8 +391,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "failed", result)
             self.assertEqual(result.invocation_reason, "agent_provider_result_invalid")
-            self.assertEqual(read_counter(agent_counter), 1)
-            self.assertEqual(read_counter(model_counter), 1)
+            self._assert_invoked_once(counters)
             self.assert_failure_shape(
                 app_home,
                 result,
@@ -546,16 +415,8 @@ class AgentRunTerminalizationTests(unittest.TestCase):
         assert result.job_id is not None
         assert result.run_id is not None
         assert result.move_id is not None
-        with closing(connect_database(database_path(app_home))) as connection:
-            events = SQLiteEventStore(connection).list_events()
-            relation_store = SQLiteRelationStore(connection)
-            relations = relation_store.list_relations_for_target_by_types(
-                target_type="move",
-                target_id=result.move_id,
-                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                limit=10,
-            )
-            event_by_id = {event.id: event for event in events}
+        events, relations = _events_and_relations(app_home, result.move_id)
+        event_by_id = {event.id: event for event in events}
 
         closures = [
             event
@@ -603,27 +464,12 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             [event.sequence for event in ordered_terminal_facts],
             sorted(event.sequence for event in ordered_terminal_facts),
         )
-        self.assertEqual(
-            runtime_states(
-                app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                move_id=result.move_id,
-            ),
-            ("failed", "failed", "failed"),
-        )
+        self.assertEqual(runtime_states(app_home, result), ("failed",) * 3)
 
     def assert_success_fact_counts(self, app_home: Path, result) -> None:
         assert result.agent_run_invocation_id is not None
         assert result.move_id is not None
-        with closing(connect_database(database_path(app_home))) as connection:
-            events = SQLiteEventStore(connection).list_events()
-            relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                target_type="move",
-                target_id=result.move_id,
-                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                limit=10,
-            )
+        events, relations = _events_and_relations(app_home, result.move_id)
         self.assertEqual(len(relations), 1)
         self.assertEqual(len(outer_agent_traces(events, result.agent_run_invocation_id)), 1)
         self.assertFalse(
@@ -744,24 +590,33 @@ def duplicate_event(app_home: Path, event) -> None:
         connection.commit()
 
 
-def runtime_states(
-    app_home: Path,
-    *,
-    job_id: str,
-    run_id: str,
-    move_id: str,
-) -> tuple[str, str, str]:
+def _events_and_relations(app_home: Path, move_id: str):
     with closing(connect_database(database_path(app_home))) as connection:
-        job_state = connection.execute("SELECT state FROM jobs WHERE id = ?", (job_id,)).fetchone()[
-            "state"
-        ]
+        events = SQLiteEventStore(connection).list_events()
+        relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
+            target_type="move",
+            target_id=move_id,
+            relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
+            limit=10,
+        )
+    return events, relations
+
+
+def runtime_states(app_home: Path, result) -> tuple[str, str, str]:
+    assert result.job_id is not None
+    assert result.run_id is not None
+    assert result.move_id is not None
+    with closing(connect_database(database_path(app_home))) as connection:
+        job_state = connection.execute(
+            "SELECT state FROM jobs WHERE id = ?", (result.job_id,)
+        ).fetchone()["state"]
         run_state = connection.execute(
             "SELECT state FROM runs WHERE id = ?",
-            (run_id,),
+            (result.run_id,),
         ).fetchone()["state"]
         move_state = connection.execute(
             "SELECT state FROM moves WHERE id = ?",
-            (move_id,),
+            (result.move_id,),
         ).fetchone()["state"]
     return job_state, run_state, move_state
 
