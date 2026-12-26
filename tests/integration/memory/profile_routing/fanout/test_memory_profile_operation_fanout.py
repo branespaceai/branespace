@@ -421,9 +421,9 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 observe_count=1,
                 no_persistence_observe=True,
             )
-            foreign_home = initialized_home(root / "foreign")
             recall = observe = None
             try:
+                foreign_home = initialized_home(root / "foreign")
                 recall, observe = _prepare_joined(joined)
                 recall._revoke()
                 recall = None
