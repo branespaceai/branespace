@@ -3,6 +3,10 @@
 from contextlib import contextmanager
 from dataclasses import replace
 
+from branespace.data_layer.common.agent_custody.inputs.managed_facts import (
+    review_required,
+    reviewed_turn_matches,
+)
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.identity.nodes import SQLiteEnrolledNodeStore
@@ -471,29 +475,8 @@ class SQLiteManagedPendingInputStore:
         if row is None or accepted is None or last is None:
             raise PendingInputConflict("Queue reviewed turn is unavailable.")
         first, latest = event_from_row(accepted), event_from_row(last)
-        provider = first.payload.get("agent_provider_plugin_id")
-        terminal_actor = (
-            provider if row["state"] in {"failed", "outcome_unknown"} else owner.principal_id
-        )
-        if (
-            row["conversation_id"] != session_id
-            or row["state"] not in {"failed", "cancelled", "outcome_unknown"}
-            or first.source != "kernel.conversation.runtime"
-            or latest.source != "kernel.conversation.runtime"
-            or first.actor_id != owner.principal_id
-            or type(provider) is not str
-            or not provider
-            or row["agent_provider_plugin_id"] != provider
-            or latest.actor_id != terminal_actor
-            or first.payload.get("turn_id") != turn_id
-            or latest.payload.get("turn_id") != turn_id
-            or latest.payload.get("conversation_id") != session_id
-            or first.id != row["accepted_event_id"]
-            or first.sequence != row["accepted_event_sequence"]
-            or latest.id != row["latest_event_id"]
-            or latest.sequence != row["latest_event_sequence"]
-            or latest.event_type != "kernel.conversation.turn." + row["state"]
-            or latest.payload.get("previous_revision") != row["revision"] - 1
+        if not reviewed_turn_matches(
+            row, first, latest, owner, session_id, turn_id, "kernel.conversation.runtime"
         ):
             raise PendingInputConflict("Queue reviewed turn contradicts canonical history.")
 
@@ -561,15 +544,7 @@ class SQLiteManagedPendingInputStore:
         if self._turns is None:
             raise PendingInputConflict("Managed queue current-turn reader is unavailable.")
         latest_turn = self._turns.latest_for_conversation(session_id)
-        if (
-            latest_turn is not None
-            and latest_turn.state.value in {"failed", "cancelled", "outcome_unknown"}
-            and (
-                control.reviewed_turn_id != latest_turn.turn_id
-                or control.source_event_sequence is None
-                or control.source_event_sequence <= latest_turn.latest_event_sequence
-            )
-        ):
+        if review_required(latest_turn, control):
             raise PendingInputConflict("Managed queue requires review of the latest failed turn.")
         active = self.list_active(session_id, scope=scope)
         if (

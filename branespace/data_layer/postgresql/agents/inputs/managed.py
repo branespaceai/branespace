@@ -2,6 +2,11 @@
 
 from dataclasses import replace
 
+from branespace.data_layer.common.agent_custody.inputs.managed_facts import (
+    head_matches,
+    review_required,
+    reviewed_turn_matches,
+)
 from branespace.data_layer.postgresql.governance.identity.enrolled_nodes import (
     PostgreSQLEnrolledNodeStore,
 )
@@ -453,27 +458,10 @@ class PostgreSQLPendingInputStore:
         if self._turns is None:
             raise PendingInputConflict("Managed queue current-turn reader is unavailable.")
         latest_turn = self._turns.latest_for_conversation(session_id)
-        if (
-            latest_turn is not None
-            and latest_turn.state.value in {"failed", "cancelled", "outcome_unknown"}
-            and (
-                control.reviewed_turn_id != latest_turn.turn_id
-                or control.source_event_sequence is None
-                or control.source_event_sequence <= latest_turn.latest_event_sequence
-            )
-        ):
+        if review_required(latest_turn, control):
             raise PendingInputConflict("Managed queue requires review of the latest failed turn.")
         items = self.list_active(session_id, scope=scope)
-        if (
-            type(expected_revision) is not int
-            or type(expected_control_revision) is not int
-            or control.paused
-            or control.revision != expected_control_revision
-            or not items
-            or any(item.record.state != "pending" for item in items)
-            or items[0].record.input_id != input_id
-            or items[0].record.revision != expected_revision
-        ):
+        if not head_matches(items, control, input_id, expected_revision, expected_control_revision):
             raise PendingInputConflict("Managed queue head is unavailable or changed.")
         capture = self.get_capture(session_id, input_id, scope=scope)
         if capture is None or (
@@ -689,28 +677,5 @@ class PostgreSQLPendingInputStore:
         if row is None or accepted is None or last is None:
             raise PendingInputConflict("Managed queue reviewed turn is unavailable.")
         first, latest = _event(accepted), _event(last)
-        provider = first.payload.get("agent_provider_plugin_id")
-        terminal_actor = (
-            provider if row["state"] in {"failed", "outcome_unknown"} else owner.principal_id
-        )
-        if (
-            row["conversation_id"] != session_id
-            or row["state"] not in {"failed", "cancelled", "outcome_unknown"}
-            or first.source != _TURN_SOURCE
-            or latest.source != _TURN_SOURCE
-            or first.actor_id != owner.principal_id
-            or type(provider) is not str
-            or not provider
-            or row["agent_provider_plugin_id"] != provider
-            or latest.actor_id != terminal_actor
-            or first.payload.get("turn_id") != turn_id
-            or latest.payload.get("turn_id") != turn_id
-            or latest.payload.get("conversation_id") != session_id
-            or first.id != row["accepted_event_id"]
-            or first.sequence != row["accepted_event_sequence"]
-            or latest.id != row["latest_event_id"]
-            or latest.sequence != row["latest_event_sequence"]
-            or latest.event_type != "kernel.conversation.turn." + row["state"]
-            or latest.payload.get("previous_revision") != row["revision"] - 1
-        ):
+        if not reviewed_turn_matches(row, first, latest, owner, session_id, turn_id, _TURN_SOURCE):
             raise PendingInputConflict("Managed queue reviewed turn contradicts canonical history.")
