@@ -79,20 +79,23 @@ class _FatalProbe(BaseException):
 
 
 @contextmanager
-def _temporary_fixture():
+def _temporary_fixture(*, grant: bool = True):
     with tempfile.TemporaryDirectory() as root:
-        yield _build_fixture(Path(root))
+        yield _build_fixture(Path(root), grant=grant)
+
+
+@contextmanager
+def _loaded_runtime(fixture: _Fixture):
+    with bound_invocations.load_plugin_runtime_providers(
+        home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+    ) as runtime:
+        yield replace(runtime, _owned_storage=None)
 
 
 @contextmanager
 def _loaded_fixture():
-    with (
-        _temporary_fixture() as fixture,
-        bound_invocations.load_plugin_runtime_providers(
-            home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
-        ) as runtime,
-    ):
-        yield fixture, replace(runtime, _owned_storage=None)
+    with _temporary_fixture() as fixture, _loaded_runtime(fixture) as runtime:
+        yield fixture, runtime
 
 
 def _patch_runtime_loader(runtime):
@@ -230,11 +233,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
 
     def test_missing_and_revoked_exact_grants_deny_before_content_or_provider(self) -> None:
         for grant_state in ("missing", "revoked"):
-            with (
-                self.subTest(grant_state=grant_state),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_fixture(Path(tmpdir), grant=False)
+            with self.subTest(grant_state=grant_state), _temporary_fixture(grant=False) as fixture:
                 if grant_state == "revoked":
                     _grant(fixture)
                     _revoke(fixture)
@@ -862,11 +861,6 @@ def _runtime_with_model_contract_sidecars(runtime, *, sidecars):
             for result in runtime.plugin_results
         ),
     )
-
-
-def _borrow_runtime(test, runtime):
-    test.enterContext(runtime)
-    return replace(runtime, _owned_storage=None)
 
 
 if __name__ == "__main__":

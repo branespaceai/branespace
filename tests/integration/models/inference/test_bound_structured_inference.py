@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -24,12 +23,13 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.models.inference.test_bound_model_inference_invocations import (
-    _borrow_runtime,
-    _build_fixture,
+    _loaded_runtime,
     _model_events,
+    _patch_runtime_loader,
     _revoke,
     _runtime_with_model_contract_sidecars,
     _runtime_with_model_handler,
+    _temporary_fixture,
 )
 from tests.integration.models.inference.test_model_invocations_domain import terminal_kwargs
 
@@ -37,22 +37,17 @@ _SCHEMA = '{"additionalProperties":false,"properties":{"keep":{"type":"boolean"}
 _VALUE = '{"keep":false}'
 
 
-def _structured_fixture(test, root: Path, *, grant: bool = True):
-    fixture = _build_fixture(root, grant=grant)
-    sidecar = replace(
-        fixture.child.provider_contract,
-        contract_id=MODEL_INFER_STRUCTURED_CONTRACT_ID,
-        contract_digest=MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
-    )
-    fixture = replace(fixture, child=replace(fixture.child, provider_contract=sidecar))
-    runtime = _borrow_runtime(
-        test,
-        bound.load_plugin_runtime_providers(
-            home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
-        ),
-    )
-    runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=(sidecar,))
-    return fixture, runtime
+@contextmanager
+def _structured_fixture(*, grant: bool = True):
+    with _temporary_fixture(grant=grant) as fixture:
+        sidecar = replace(
+            fixture.child.provider_contract,
+            contract_id=MODEL_INFER_STRUCTURED_CONTRACT_ID,
+            contract_digest=MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+        )
+        fixture = replace(fixture, child=replace(fixture.child, provider_contract=sidecar))
+        with _loaded_runtime(fixture) as runtime:
+            yield fixture, _runtime_with_model_contract_sidecars(runtime, sidecars=(sidecar,))
 
 
 def _invoke(fixture, **overrides):
@@ -79,8 +74,7 @@ def _complete(value=_VALUE):
 class BoundStructuredInferenceTests(unittest.TestCase):
     def test_joined_provider_entry_reads_after_claim_and_denies_revocation_or_read_failure(self):
         for revoked in (True, False):
-            with self.subTest(revoked=revoked), tempfile.TemporaryDirectory() as directory:
-                fixture, runtime = _structured_fixture(self, Path(directory))
+            with self.subTest(revoked=revoked), _structured_fixture() as (fixture, runtime):
                 called = []
                 runtime = _runtime_with_model_handler(
                     runtime, lambda _, called=called: called.append(True)
@@ -113,7 +107,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                         raise OSError("fixture current read failed")
 
                 with (
-                    patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                    _patch_runtime_loader(runtime),
                     patch.object(bound.model_invocation_events, "_model_fact_transaction", claim),
                 ):
                     result = _invoke(fixture, pre_provider_read_revalidation=parent)
@@ -125,8 +119,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 self.assertEqual(len(_model_events(fixture)), 1)
 
     def test_host_reserved_invocation_identity_reaches_the_actual_model_events(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             calls = []
 
             def handler(_request):
@@ -134,11 +127,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 return _complete()
 
             selected = str(uuid4())
-            with patch.object(
-                bound,
-                "load_plugin_runtime_providers",
-                return_value=_runtime_with_model_handler(runtime, handler),
-            ):
+            with _patch_runtime_loader(_runtime_with_model_handler(runtime, handler)):
                 result = _invoke(fixture, invocation_id=selected)
                 self.assertEqual(result.invocation_state, "succeeded")
                 self.assertEqual(len(calls), 1)
@@ -156,8 +145,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(len(calls), 2)
 
     def test_invalid_host_invocation_identity_fails_before_currentness_events_or_provider(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, _runtime):
             for identity in ("", "not-a-uuid", "AA000000-0000-4000-8000-000000000001", 1, False):
                 with (
                     self.subTest(identity=identity),
@@ -190,19 +178,14 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     )
 
     def test_exact_complete_result_uses_unchanged_leaf_grant_and_content_free_facts(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             captured = []
 
             def handler(request):
                 captured.append(request.payload)
                 return _complete()
 
-            with patch.object(
-                bound,
-                "load_plugin_runtime_providers",
-                return_value=_runtime_with_model_handler(runtime, handler),
-            ):
+            with _patch_runtime_loader(_runtime_with_model_handler(runtime, handler)):
                 result = _invoke(fixture)
             self.assertEqual(result.invocation_state, "succeeded")
             self.assertIs(type(result.response), ModelInferenceStructuredResponse)
@@ -233,8 +216,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 self.assertNotIn(_VALUE, repr(event.payload))
 
     def test_noncomplete_envelopes_have_known_model_failure_and_no_result(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             for outcome in ("max_output_tokens", "provider_stopped", "refused"):
                 with self.subTest(outcome=outcome):
                     response = {"schema_version": 1, "outcome": outcome}
@@ -245,11 +227,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                         return response
 
                     with (
-                        patch.object(
-                            bound,
-                            "load_plugin_runtime_providers",
-                            return_value=_runtime_with_model_handler(runtime, handler),
-                        ),
+                        _patch_runtime_loader(_runtime_with_model_handler(runtime, handler)),
                         patch.object(
                             bound.model_invocation_events, "record_bound_inference_trace"
                         ) as trace,
@@ -276,17 +254,14 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             {"schema_version": 1, "outcome": "refused", "value_canonical_json": _VALUE},
             {"schema_version": 1, "output": [{"type": "text", "text": _VALUE}]},
         )
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             for response in responses:
                 with (
                     self.subTest(response=response),
-                    patch.object(
-                        bound,
-                        "load_plugin_runtime_providers",
-                        return_value=_runtime_with_model_handler(
+                    _patch_runtime_loader(
+                        _runtime_with_model_handler(
                             runtime, lambda _request, response=response: response
-                        ),
+                        )
                     ),
                 ):
                     result = _invoke(fixture)
@@ -297,8 +272,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     )
 
     def test_result_byte_limit_and_trace_identity_are_checked_against_exact_request(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             responses = (
                 (_complete(), {"max_result_bytes": 1}),
                 (
@@ -317,12 +291,10 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             for response, overrides in responses:
                 with (
                     self.subTest(overrides=overrides),
-                    patch.object(
-                        bound,
-                        "load_plugin_runtime_providers",
-                        return_value=_runtime_with_model_handler(
+                    _patch_runtime_loader(
+                        _runtime_with_model_handler(
                             runtime, lambda _request, response=response: response
-                        ),
+                        )
                     ),
                 ):
                     result = _invoke(fixture, **overrides)
@@ -330,14 +302,13 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     self.assertIsNone(result.response)
 
     def test_missing_exact_structured_sidecar_stops_before_provider(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             called = []
             runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=())
             runtime = _runtime_with_model_handler(
                 runtime, lambda _request, called=called: called.append(True)
             )
-            with patch.object(bound, "load_plugin_runtime_providers", return_value=runtime):
+            with _patch_runtime_loader(runtime):
                 result = _invoke(fixture)
             self.assertEqual(result.invocation_state, "unavailable")
             self.assertEqual(called, [])
@@ -345,8 +316,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
     def test_missing_and_checkpoint_revoked_grants_stop_before_provider(self):
         for grant in (False, True):
-            with self.subTest(grant=grant), tempfile.TemporaryDirectory() as directory:
-                fixture, runtime = _structured_fixture(self, Path(directory), grant=grant)
+            with self.subTest(grant=grant), _structured_fixture(grant=grant) as (fixture, runtime):
                 called = []
                 runtime = _runtime_with_model_handler(
                     runtime, lambda _request, called=called: called.append(True)
@@ -355,7 +325,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 def checkpoint(fixture=fixture):
                     _revoke(fixture)
 
-                with patch.object(bound, "load_plugin_runtime_providers", return_value=runtime):
+                with _patch_runtime_loader(runtime):
                     result = _invoke(fixture, pre_provider_revalidation=checkpoint)
                 self.assertEqual(result.invocation_state, "authority_denied")
                 self.assertIsNone(result.response)
@@ -363,13 +333,12 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 self.assertEqual(len(_model_events(fixture)), int(grant))
 
     def test_invalid_schema_and_wrong_callback_do_not_fallback_to_ordinary(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             called = []
             runtime = _runtime_with_model_handler(
                 runtime, lambda _request, called=called: called.append(True)
             )
-            with patch.object(bound, "load_plugin_runtime_providers", return_value=runtime):
+            with _patch_runtime_loader(runtime):
                 self.assertEqual(
                     _invoke(fixture, result_schema_canonical_json="{}").invocation_state,
                     "request_invalid",
@@ -391,8 +360,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
     def test_claim_and_settlement_own_two_writers_without_raw_helper_sessions(self):
         from branespace.app.services.operational_failures import fallback
 
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             runtime = _runtime_with_model_handler(runtime, lambda request: _complete())
             provider = runtime._publication_metadata.storage_provider
             original, scopes = bound.model_invocation_events._model_fact_transaction, []
@@ -409,7 +377,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     yield values
 
             with (
-                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                _patch_runtime_loader(runtime),
                 patch.object(bound.model_invocation_events, "_model_fact_transaction", owned),
                 patch.object(
                     fallback, "_capture_prior_in_history", wraps=fallback._capture_prior_in_history
@@ -423,8 +391,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(len(_model_events(fixture)), 2)
 
     def test_scoped_write_from_request_validation_rolls_back_before_dispatch(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             handler = Mock(return_value=_complete())
             runtime = _runtime_with_model_handler(runtime, handler)
             provider = runtime._publication_metadata.storage_provider
@@ -450,7 +417,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 return request
 
             with (
-                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                _patch_runtime_loader(runtime),
                 patch.object(bound.model_invocation_events, "_model_fact_transaction", owner),
                 patch.object(bound, "_host_authored_request", altered),
             ):
@@ -482,8 +449,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             TransactionCommitOutcomeUnknownError,
         )
 
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             calls, current = [], [0, False]
 
             def handler(request):
@@ -527,7 +493,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     raise RuntimeError("controlled cleanup loss")
 
             with (
-                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                _patch_runtime_loader(runtime),
                 patch.object(bound.model_invocation_events, "_model_fact_transaction", owned),
                 patch.object(DeferredStorageSession, "admitted_transaction", lost_commit),
                 patch.object(type(provider), "phase_session", lost_cleanup),
@@ -539,8 +505,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(len(_model_events(fixture)), target)
 
     def test_provider_and_terminal_uncertainty_never_retries_or_returns_a_result(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, runtime = _structured_fixture(self, Path(directory))
+        with _structured_fixture() as (fixture, runtime):
             calls = []
 
             def handler(_request):
@@ -549,7 +514,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
 
             runtime = _runtime_with_model_handler(runtime, handler)
             with (
-                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                _patch_runtime_loader(runtime),
                 patch.object(
                     bound.model_invocation_events,
                     "record_model_invocation_terminal_event_in_current_transaction",
@@ -562,7 +527,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(len(_model_events(fixture)), 1)
             with (
-                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                _patch_runtime_loader(runtime),
                 patch.object(
                     bound,
                     "_invoke_typed_model_inference_provider",
@@ -573,10 +538,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "outcome_unknown")
             self.assertIsNone(result.response)
             self.assertEqual(dispatch.call_count, 1)
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class BoundInvocationRuntimeLifetimeTests(unittest.TestCase):
@@ -668,3 +629,7 @@ class BoundInvocationRuntimeLifetimeTests(unittest.TestCase):
                     invoke(**arguments)
                 self.assertIs(caught.exception, failure)
                 runtime.close.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()
