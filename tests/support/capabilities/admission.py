@@ -16,7 +16,9 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
@@ -57,7 +59,14 @@ RAISING_HANDLER_CAPABILITY_NAME = "fixture.raising.observe"
 RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.default"
 
 
-def grant_and_revoke_permission_gate(app_home: Path) -> None:
+def initialized_permission_gate_home(root: str | Path) -> Path:
+    app_home = initialized_home(Path(root))
+    install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+    install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+    return app_home
+
+
+def grant_permission_gate(app_home: Path) -> None:
     grant_permission(
         home=app_home,
         caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -65,6 +74,10 @@ def grant_and_revoke_permission_gate(app_home: Path) -> None:
         risk_class="high",
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+def grant_and_revoke_permission_gate(app_home: Path) -> None:
+    grant_permission_gate(app_home)
     with closing(connect_database(database_path(app_home))) as connection:
         service = PermissionGrantService(
             grants=SQLitePermissionGrantStore(connection),
