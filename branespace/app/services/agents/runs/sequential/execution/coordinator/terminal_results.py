@@ -79,66 +79,39 @@ def _known_terminal_result(
         raise ValueError("known terminal result requires exact terminalization.")
     if terminal.state != "succeeded":
         _discard_image_drafts(image_drafts)
+
+    def coordination_failure(
+        state: str, reason_code: str, observed: SequentialMemoryObservationResult | None = None
+    ) -> SequentialAgentRunExecutionResult:
+        _discard_image_drafts(image_drafts)
+        return SequentialAgentRunExecutionResult(
+            state=state,
+            reason_code=reason_code,
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            terminalization=terminal,
+            observation=observed,
+            _response_construction_destination=destination,
+        )
+
     try:
+        agent_state = "completed" if terminal.state == "succeeded" else terminal.state
         observed = (
-            observation.observe_known_terminal(
-                agent_terminal_state={
-                    "succeeded": "completed",
-                    "failed": "failed",
-                    "cancelled": "cancelled",
-                }[terminal.state]
-            )
+            observation.observe_known_terminal(agent_terminal_state=agent_state)
             if observation is not None
             else SequentialMemoryObservationResult(
-                agent_terminal_state="completed"
-                if terminal.state == "succeeded"
-                else terminal.state,
+                agent_terminal_state=agent_state,
                 observation_lane_state="disabled",
                 coordination_state="disabled",
             )
         )
     except Exception:
-        _discard_image_drafts(image_drafts)
-        return SequentialAgentRunExecutionResult(
-            state="outcome_unknown",
-            reason_code="memory_observation_outcome_unknown",
-            job_id=claim.job.id,
-            run_id=claim.run.id,
-            terminalization=terminal,
-            _response_construction_destination=destination,
-        )
+        return coordination_failure("outcome_unknown", "memory_observation_outcome_unknown")
     if observed.coordination_state == "unavailable":
-        _discard_image_drafts(image_drafts)
-        return SequentialAgentRunExecutionResult(
-            state="unavailable",
-            reason_code="memory_observation_unavailable",
-            job_id=claim.job.id,
-            run_id=claim.run.id,
-            terminalization=terminal,
-            observation=observed,
-            _response_construction_destination=destination,
-        )
-    if observed.coordination_state == "outcome_unknown":
-        _discard_image_drafts(image_drafts)
-        return SequentialAgentRunExecutionResult(
-            state="outcome_unknown",
-            reason_code="memory_observation_outcome_unknown",
-            job_id=claim.job.id,
-            run_id=claim.run.id,
-            terminalization=terminal,
-            observation=observed,
-            _response_construction_destination=destination,
-        )
+        return coordination_failure("unavailable", "memory_observation_unavailable", observed)
     if observed.coordination_state not in {"disabled", "recorded"}:
-        _discard_image_drafts(image_drafts)
-        return SequentialAgentRunExecutionResult(
-            state="outcome_unknown",
-            reason_code="memory_observation_outcome_unknown",
-            job_id=claim.job.id,
-            run_id=claim.run.id,
-            terminalization=terminal,
-            observation=observed,
-            _response_construction_destination=destination,
+        return coordination_failure(
+            "outcome_unknown", "memory_observation_outcome_unknown", observed
         )
     generated_artifacts = AgentRunNativeImageArtifactDrafts()
     if terminal.state == "succeeded":
@@ -149,15 +122,7 @@ def _known_terminal_result(
                 else image_drafts.claim_after_success()
             )
         except Exception:
-            _discard_image_drafts(image_drafts)
-            return SequentialAgentRunExecutionResult(
-                state="outcome_unknown",
-                reason_code="generated_artifact_custody_unavailable",
-                job_id=claim.job.id,
-                run_id=claim.run.id,
-                terminalization=terminal,
-                _response_construction_destination=destination,
-            )
+            return coordination_failure("outcome_unknown", "generated_artifact_custody_unavailable")
     return SequentialAgentRunExecutionResult(
         state=terminal.state,
         reason_code=terminal.reason_code,
