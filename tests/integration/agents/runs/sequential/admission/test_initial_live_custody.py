@@ -55,6 +55,9 @@ from branespace.app.services.agents.runs.sequential.preparation.session import (
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
+    revoke_live_computer_challenge_owner,
+)
 from branespace.app.services.memory.operation_coordination.profiles.failures import (
     _MemoryProfileCoordinationUnavailable,
 )
@@ -517,6 +520,7 @@ def _arranged_live_bound(
             caller_plugin_id=AGENT_PLUGIN_ID,
         )
         coordination = None
+        challenge = None
         try:
             binding = _binding(
                 runtime=runtime,
@@ -642,7 +646,8 @@ def _arranged_live_bound(
                     live_currentness=currentness,
                     now=issued,
                 )
-            if prepared.challenge is None:
+            challenge = prepared.challenge
+            if challenge is None:
                 raise AssertionError("live initial challenge did not prepare")
             yield _LiveArrangement(
                 base=base,
@@ -663,10 +668,20 @@ def _arranged_live_bound(
                 consumed_at=consumed,
             )
         finally:
-            if coordination is not None:
-                coordination.revoke()
-            else:
-                admission.revoke()
+            try:
+                if challenge is not None:
+                    revoke_live_computer_challenge_owner(
+                        app_home=base.app_home,
+                        authority_scope=challenge.payload["authority_scope"],
+                        physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
+                        challenge_id=challenge.challenge_id,
+                        profile="sequential",
+                    )
+            finally:
+                if coordination is not None:
+                    coordination.revoke()
+                else:
+                    admission.revoke()
 
 
 def _prepare_result(
