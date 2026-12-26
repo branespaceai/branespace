@@ -587,28 +587,21 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIsNone(error.exception.__cause__)
 
     def test_provider_context_sanitizes_default_resolution_query_errors(self) -> None:
-        def leaky_default_resolution(**_kwargs):
-            raise ConnectionQueryError(
-                "sqlite leaked OPENAI_API_KEY raw-secret-value /tmp/leaky-branespace.db"
-            )
+        with (
+            patch.object(
+                runtime_connection_queries,
+                "resolve_global_default_connection_in_session",
+                side_effect=ConnectionQueryError(
+                    "sqlite leaked OPENAI_API_KEY raw-secret-value /tmp/leaky-branespace.db"
+                ),
+            ) as resolve,
+            active_openai_home() as app_home,
+        ):
+            context = openai_context(app_home)
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
 
-        original_default_resolution = (
-            runtime_connection_queries.resolve_global_default_connection_in_session
-        )
-        runtime_connection_queries.resolve_global_default_connection_in_session = (
-            leaky_default_resolution
-        )
-        try:
-            with active_openai_home() as app_home:
-                context = openai_context(app_home)
-
-                with self.assertRaises(RuntimeConnectionResolutionError) as error:
-                    context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-        finally:
-            runtime_connection_queries.resolve_global_default_connection_in_session = (
-                original_default_resolution
-            )
-
+        resolve.assert_called_once()
         message = str(error.exception)
         error_repr = repr(error.exception)
         self.assertIn("connection unavailable", message)
