@@ -56,10 +56,7 @@ from branespace.app.services.agents.tools.preparation.model import (
 from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.connection_context import ProviderInvocationContext
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
@@ -214,10 +211,10 @@ def register(context):
             extra_files={"worker.py": WORKER_SOURCE},
         )
         asyncio.run(self.mounted.stop())
-        runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))
-        self.mounted = mount_plugin_runtime(
-            home=self.home, source_roots=(self.root,), loading_result=runtime
+        self.mounted = load_and_mount_plugin_runtime(
+            home=self.home, plugin_source_roots=(self.root,)
         )
+        runtime = self.mounted.loading_result
         self.evidence = FunctionToolRuntimeEvidence(
             runtime,
             tuple(

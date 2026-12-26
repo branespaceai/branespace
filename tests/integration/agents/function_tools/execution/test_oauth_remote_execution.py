@@ -24,10 +24,7 @@ from branespace.app.services.agents.tools.execution.local import (
     ToolOAuthPreparationUnavailable,
 )
 from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
-from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.authorizations.lifecycle import readiness
 from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
@@ -103,10 +100,8 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             runtime_artifact_revision=staged.runtime_artifact_revision,
         )
         asyncio.run(h.mounted.stop())
-        runtime = load_plugin_runtime_providers(home=h.home, plugin_source_roots=(h.root,))
-        h.mounted = mount_plugin_runtime(
-            home=h.home, source_roots=(h.root,), loading_result=runtime
-        )
+        h.mounted = load_and_mount_plugin_runtime(home=h.home, plugin_source_roots=(h.root,))
+        runtime = h.mounted.loading_result
         asyncio.run(h.mounted.start())
         h.computer_reference = h.mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=()
