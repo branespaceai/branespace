@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from branespace.app.services.extensions.runtime import ProviderHandlerReference
@@ -18,8 +17,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
     trace_capability_provider_invocation_result,
 )
 from branespace.app.services.governance.capabilities.invocations import (
-    CapabilityProviderInvocationResult,
-    PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
 )
@@ -32,9 +29,6 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.local_access.http_capability_invocations import (
     commands as local_http_commands,
 )
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
 )
@@ -45,6 +39,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
 from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.domain_records"
@@ -58,77 +53,12 @@ _PLUGIN_LOCAL_UNSUPPORTED_REASON = (
     "domain.records.plugin_local_authority is not available through generic capability invocation."
 )
 
-
-def _prepared_invocation(
-    *,
-    preparation_capability_name: str,
-    request_capability_name: str,
-    selected_capability_name: str,
-) -> PreparedCapabilityProviderInvocation:
-    request = CapabilityInvocationRequestEnvelope(
-        invocation_id="forged-external-domain-record-invocation",
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        caller_plugin_id=_CALLER_PLUGIN_ID,
-        capability_name=request_capability_name,
-        requested_provider_id=_PROVIDER_ID,
-        selected_provider_id=_PROVIDER_ID,
-        selected_provider_plugin_id=_PROVIDER_PLUGIN_ID,
-        selected_capability_name=selected_capability_name,
-        selected_risk_class="high",
-        payload={},
-    )
-    preparation = SimpleNamespace(
-        app_home=Path("/must/not/be/used"),
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=_CALLER_PLUGIN_ID,
-        capability_name=preparation_capability_name,
-        requested_provider_id=_PROVIDER_ID,
-        preparation_state="ready",
-        preparation_reason="ready",
-        request_envelope=request,
-    )
-    return PreparedCapabilityProviderInvocation(
-        preparation=preparation,
-        request_envelope=request,
-        response_envelope=None,
-        plugin_source_roots=(),
-    )
-
-
-def _forged_result(
-    *,
-    result_capability_name: str,
-    preparation_capability_name: str,
-    request_capability_name: str,
-    selected_capability_name: str,
-) -> CapabilityProviderInvocationResult:
-    prepared = _prepared_invocation(
-        preparation_capability_name=preparation_capability_name,
-        request_capability_name=request_capability_name,
-        selected_capability_name=selected_capability_name,
-    )
-    return CapabilityProviderInvocationResult(
-        app_home=Path("/must/not/be/inspected"),
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=_CALLER_PLUGIN_ID,
-        capability_name=result_capability_name,
-        requested_provider_id=_PROVIDER_ID,
-        invocation_state="succeeded",
-        invocation_reason="forged",
-        preparation=prepared.preparation,
-        request_envelope=prepared.request_envelope,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
+_INVOCATION = GenericInvocationFixture(
+    invocation_id="forged-external-domain-record-invocation",
+    caller_plugin_id=_CALLER_PLUGIN_ID,
+    provider_id=_PROVIDER_ID,
+    provider_plugin_id=_PROVIDER_PLUGIN_ID,
+)
 
 
 class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
@@ -209,7 +139,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             ),
         )
         for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_name,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -240,7 +170,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             return {"unexpected": True}
 
         for request_name, selected_name, handler_name in identity_cases:
-            prepared = _prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=_OTHER_CAPABILITY_NAME,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -327,7 +257,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             ),
         )
         for result_name, preparation_name, request_name, selected_name in identity_cases:
-            forged = _forged_result(
+            forged = _INVOCATION.forged_result(
                 result_capability_name=result_name,
                 preparation_capability_name=preparation_name,
                 request_capability_name=request_name,
@@ -351,7 +281,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             connection_storage.assert_not_called()
             record_trace.assert_not_called()
 
-        forged = _forged_result(
+        forged = _INVOCATION.forged_result(
             result_capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
             preparation_capability_name=_OTHER_CAPABILITY_NAME,
             request_capability_name=_OTHER_CAPABILITY_NAME,
@@ -482,7 +412,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             ),
         )
         for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_name,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -507,7 +437,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
 
         handler = MagicMock()
         for request_name, selected_name, handler_name in identity_cases:
-            prepared = _prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=_OTHER_CAPABILITY_NAME,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -570,7 +500,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             ),
         )
         for result_name, preparation_name, request_name, selected_name in identity_cases:
-            forged = _forged_result(
+            forged = _INVOCATION.forged_result(
                 result_capability_name=result_name,
                 preparation_capability_name=preparation_name,
                 request_capability_name=request_name,

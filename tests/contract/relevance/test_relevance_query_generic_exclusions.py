@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from branespace.app.services.extensions.runtime import ProviderHandlerReference
@@ -17,7 +16,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
 )
 from branespace.app.services.governance.capabilities.invocations import (
-    PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
 )
@@ -30,14 +28,12 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.local_access.http_capability_invocations import (
     commands as local_http_commands,
 )
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
+from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
 from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.relevance_consumer"
@@ -45,45 +41,13 @@ _PROVIDER_ID = "ai.example.relevance_provider"
 _OTHER_CAPABILITY_NAME = "fixture.echo"
 _UNSUPPORTED_REASON = "relevance.query is not available through generic capability invocation."
 
-
-def _prepared_invocation(
-    *,
-    preparation_capability_name: str,
-    request_capability_name: str,
-    selected_capability_name: str,
-) -> PreparedCapabilityProviderInvocation:
-    request = CapabilityInvocationRequestEnvelope(
-        invocation_id="forged-relevance-query-invocation",
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        caller_plugin_id=_CALLER_PLUGIN_ID,
-        capability_name=request_capability_name,
-        requested_provider_id=_PROVIDER_ID,
-        selected_provider_id=_PROVIDER_ID,
-        selected_provider_plugin_id=_PROVIDER_ID,
-        selected_capability_name=selected_capability_name,
-        selected_risk_class="high",
-        payload={},
-    )
-    preparation = SimpleNamespace(
-        app_home=Path("/must/not-be-used"),
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=_CALLER_PLUGIN_ID,
-        capability_name=preparation_capability_name,
-        requested_provider_id=_PROVIDER_ID,
-        preparation_state="ready",
-        preparation_reason="ready",
-        request_envelope=request,
-    )
-    return PreparedCapabilityProviderInvocation(
-        preparation=preparation,
-        request_envelope=request,
-        response_envelope=None,
-        plugin_source_roots=(),
-    )
+_INVOCATION = GenericInvocationFixture(
+    invocation_id="forged-relevance-query-invocation",
+    caller_plugin_id=_CALLER_PLUGIN_ID,
+    provider_id=_PROVIDER_ID,
+    provider_plugin_id=_PROVIDER_ID,
+    app_home=Path("/must/not-be-used"),
+)
 
 
 class RelevanceQueryGenericExclusionTests(unittest.TestCase):
@@ -200,7 +164,7 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
             ),
         )
         for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_name,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -224,7 +188,7 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
 
         handler = MagicMock()
         for request_name, selected_name, handler_name in identity_cases:
-            prepared = _prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=_OTHER_CAPABILITY_NAME,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
