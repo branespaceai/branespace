@@ -145,18 +145,9 @@ class AgentRunSequentialWorkerHandlerDeclaration:
     host_derived_tool_leaf_requirements: bool = False
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
-        object.__setattr__(
-            self,
-            "provider_plugin_id",
-            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        _normalize_required_text(
+            self, "provider_id", "provider_plugin_id", "execution_profile", "schema_id"
         )
-        object.__setattr__(
-            self,
-            "execution_profile",
-            require_non_empty("execution_profile", self.execution_profile),
-        )
-        object.__setattr__(self, "schema_id", require_non_empty("schema_id", self.schema_id))
         if type(self.schema_version) is not int or self.schema_version <= 0:
             raise ValueError("schema_version must be a positive integer.")
         if type(self.host_derived_tool_leaf_requirements) is not bool:
@@ -200,21 +191,8 @@ class ModelInferenceProviderAuthorityDescriptor:
     connection_type_id: str | None = None
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
-        object.__setattr__(
-            self,
-            "provider_plugin_id",
-            require_non_empty("provider_plugin_id", self.provider_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "provider_class",
-            require_non_empty("provider_class", self.provider_class),
-        )
-        object.__setattr__(
-            self,
-            "data_egress_class",
-            require_non_empty("data_egress_class", self.data_egress_class),
+        _normalize_required_text(
+            self, "provider_id", "provider_plugin_id", "provider_class", "data_egress_class"
         )
         if self.connection_type_id is not None:
             object.__setattr__(
@@ -356,18 +334,14 @@ class ProviderContractSidecarResult:
     contract_digest: str
 
     def __post_init__(self) -> None:
-        for field_name in (
+        _normalize_required_text(
+            self,
             "provider_id",
             "provider_plugin_id",
             "capability_name",
             "steward_plugin_id",
             "contract_id",
-        ):
-            object.__setattr__(
-                self,
-                field_name,
-                require_non_empty(field_name, getattr(self, field_name)),
-            )
+        )
         for field_name in (
             "activated_manifest_digest",
             "runtime_artifact_revision",
@@ -574,25 +548,18 @@ def require_non_empty(field_name: str, value: str) -> str:
     return value
 
 
+def _normalize_required_text(record: object, *fields: str) -> None:
+    for name in fields:
+        object.__setattr__(record, name, require_non_empty(name, getattr(record, name)))
+
+
 def _normalize_provider_capability(
     reference: ProviderHandlerReference
     | ModelProviderOptionsResolverReference
     | ModelProviderAccountCatalogResolverReference
     | MemoryActiveGenerationPinResolverReference,
 ) -> None:
-    object.__setattr__(
-        reference, "provider_id", require_non_empty("provider_id", reference.provider_id)
-    )
-    object.__setattr__(
-        reference,
-        "provider_plugin_id",
-        require_non_empty("provider_plugin_id", reference.provider_plugin_id),
-    )
-    object.__setattr__(
-        reference,
-        "capability_name",
-        require_non_empty("capability_name", reference.capability_name),
-    )
+    _normalize_required_text(reference, "provider_id", "provider_plugin_id", "capability_name")
 
 
 def validate_staged_module_name(value: str) -> str:
