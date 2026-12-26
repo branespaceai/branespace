@@ -57,6 +57,23 @@ def require_inheritance_replay(existing, expected, generation, base_membership):
         raise ProjectionGenerationError("Vector base inheritance conflicts.")
 
 
+def require_batch_outputs(rows, operation, positive):
+    actual = {
+        (
+            row["source_id"],
+            row["version_id"],
+            row["facet_digest"],
+            row["content_object_id"],
+        )
+        for row in rows
+        if row["operation_id"] == operation.operation_id and row["payload_id"] is not None
+    }
+    if actual != set(positive) or len(rows) != len(positive):
+        raise ProjectionGenerationError(
+            "Expected vector outputs were not published by this operation."
+        )
+
+
 def require_change(record, previous, *, parent, journal, base, base_parent):
     if type(record) is not ProjectionGenerationRecord or (
         previous is not None and type(previous) is not ProjectionGenerationRecord

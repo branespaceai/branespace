@@ -10,6 +10,7 @@ from branespace.data_layer.common.relevance.vectors.generation_records import (
     inheritance_values,
     record_from_row,
     record_values,
+    require_batch_outputs,
     require_change,
     require_inheritance_replay,
     require_retirement,
@@ -108,21 +109,7 @@ class SQLServerRelevanceProjectionGenerationStore:
                     "WHERE d.job_id=%(1)s AND (" + predicate + ")",
                     (job_id, *(value for key in keys for value in key)),
                 )
-                actual = {
-                    (
-                        value["source_id"],
-                        value["version_id"],
-                        value["facet_digest"],
-                        value["content_object_id"],
-                    )
-                    for value in records
-                    if value["operation_id"] == operation.operation_id
-                    and value["payload_id"] is not None
-                }
-                if actual != set(positive) or len(records) != len(positive):
-                    raise ProjectionGenerationError(
-                        "Expected vector outputs were not published by this operation."
-                    )
+                require_batch_outputs(records, operation, positive)
             self._require_current_sources(parent, family, positive, negative)
             if negative:
                 facets = {

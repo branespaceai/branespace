@@ -10,6 +10,7 @@ from branespace.data_layer.common.relevance.vectors.generation_records import (
     inheritance_values,
     record_from_row,
     record_values,
+    require_batch_outputs,
     require_change,
     require_inheritance_replay,
     require_retirement,
@@ -100,15 +101,7 @@ class OracleRelevanceProjectionGenerationStore:
                     "WHERE d.job_id=:1 AND (d.source_id,d.facet_digest) IN (" + markers + ")",
                     (job_id, *(value for key in keys for value in key)),
                 )
-                actual = {
-                    (v["source_id"], v["version_id"], v["facet_digest"], v["content_object_id"])
-                    for v in values
-                    if v["operation_id"] == operation.operation_id and v["payload_id"] is not None
-                }
-                if actual != set(positive) or len(values) != len(positive):
-                    raise ProjectionGenerationError(
-                        "Expected vector outputs were not published by this operation."
-                    )
+                require_batch_outputs(values, operation, positive)
             self._require_current_sources(parent, family, positive, negative)
             if negative:
                 self._artifacts.retain_facets(parent, tuple(facet for _, _, facet in negative))

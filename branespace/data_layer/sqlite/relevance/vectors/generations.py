@@ -12,6 +12,7 @@ from branespace.data_layer.common.relevance.vectors.generation_records import (
     inheritance_values,
     record_from_row,
     record_values,
+    require_batch_outputs,
     require_change,
     require_inheritance_replay,
     require_retirement,
@@ -105,21 +106,7 @@ class SQLiteRelevanceProjectionGenerationStore:
                     + ")",
                     (job_id, *(value for key in keys for value in key)),
                 )
-                actual = {
-                    (
-                        row["source_id"],
-                        row["version_id"],
-                        row["facet_digest"],
-                        row["content_object_id"],
-                    )
-                    for row in rows
-                    if row["operation_id"] == operation.operation_id
-                    and row["payload_id"] is not None
-                }
-                if actual != set(positive) or len(rows) != len(positive):
-                    raise ProjectionGenerationError(
-                        "Expected vector outputs were not published by this operation."
-                    )
+                require_batch_outputs(rows, operation, positive)
             self._require_current_sources(parent, family, positive, negative)
             if negative:
                 # Retain facet descriptors for a tombstone-only first generation as well.
