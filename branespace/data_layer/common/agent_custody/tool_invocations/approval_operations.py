@@ -118,6 +118,29 @@ def compare_and_set(
         return self._readback(replacement)
 
 
+def checked_consent(self, rows, consent_id, revision, principal_scope):
+    if not rows:
+        if principal_scope is not None:
+            return None
+        if self._branes.get_brane(consent_id) is not None:
+            raise RememberedToolApprovalUnavailable("remembered_consent_lineage_missing")
+        return None
+    versions = self._remembered_versions(rows, consent_id)
+    brane = self._branes.get_brane(consent_id)
+    if (
+        brane is None
+        or brane.brane_type != versions[0].payload["schema_id"]
+        or brane.source_event_id != rows[0]["id"]
+    ):
+        raise RememberedToolApprovalUnavailable("remembered_consent_brane_invalid")
+    self._require_source(versions[0])
+    if revision is not None:
+        if type(revision) is not int or not 1 <= revision <= len(versions):
+            raise RememberedToolApprovalUnavailable("remembered_consent_revision_missing")
+        return versions[revision - 1]
+    return versions[-1]
+
+
 def publish_remembered(self, *, scope, record):
     self._transactions.require_active_for_connection(scope, connection=self._db)
     from branespace.data_layer.common.transactions.phase import repository_write

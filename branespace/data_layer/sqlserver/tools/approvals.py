@@ -365,26 +365,9 @@ class SQLServerRememberedToolApprovalStore:
                 ),
                 {"1": REMEMBERED_TOOL_APPROVAL_EVENT, "2": consent_id} | arguments,
             )
-            if not rows:
-                if principal_scope is not None:
-                    return None
-                if self._branes.get_brane(consent_id) is not None:
-                    raise RememberedToolApprovalUnavailable("remembered_consent_lineage_missing")
-                return None
-            versions = self._remembered_versions(rows, consent_id)
-            brane = self._branes.get_brane(consent_id)
-            if (
-                brane is None
-                or brane.brane_type != versions[0].payload["schema_id"]
-                or brane.source_event_id != rows[0]["id"]
-            ):
-                raise RememberedToolApprovalUnavailable("remembered_consent_brane_invalid")
-            self._require_source(versions[0])
-            if revision is not None:
-                if type(revision) is not int or not 1 <= revision <= len(versions):
-                    raise RememberedToolApprovalUnavailable("remembered_consent_revision_missing")
-                return versions[revision - 1]
-            return versions[-1]
+            return self._checked_consent(rows, consent_id, revision, principal_scope)
+
+    _checked_consent = approval_operations.checked_consent
 
     def list_for_profile(self, profile_id, *, limit=100, after_id="", principal_scope=None):
         with self._snapshot():
