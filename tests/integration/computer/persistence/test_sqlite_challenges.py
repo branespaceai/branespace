@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import closing, nullcontext
 from dataclasses import fields
 from threading import Event as ThreadEvent
 from threading import Thread
@@ -215,26 +216,25 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
 
     def test_write_scope_must_protect_the_store_connection_itself(self) -> None:
         challenge = _prepared_challenge(10_001)
-        foreign_connection = connect_existing_database(database_path(self.app_home))
-        self.addCleanup(foreign_connection.close)
-        foreign_transactions = SQLiteUnitOfWork(foreign_connection)
-        mismatched_store = SQLiteComputerExecutionStore(
-            self.connection,
-            transactions=foreign_transactions,
-        )
-        with (
-            foreign_transactions.transaction() as scope,
-            self.assertRaisesRegex(
-                TransactionScopeError,
-                "does not protect this SQLite connection",
-            ),
-        ):
-            mismatched_store.prepare_challenge(
-                scope=scope,
-                challenge=challenge,
-                now=NOW,
+        with closing(connect_existing_database(database_path(self.app_home))) as foreign:
+            foreign_transactions = SQLiteUnitOfWork(foreign)
+            mismatched_store = SQLiteComputerExecutionStore(
+                self.connection,
+                transactions=foreign_transactions,
             )
-        self.assertIsNone(self.store.get_challenge(challenge.challenge_id))
+            with (
+                foreign_transactions.transaction() as scope,
+                self.assertRaisesRegex(
+                    TransactionScopeError,
+                    "does not protect this SQLite connection",
+                ),
+            ):
+                mismatched_store.prepare_challenge(
+                    scope=scope,
+                    challenge=challenge,
+                    now=NOW,
+                )
+            self.assertIsNone(self.store.get_challenge(challenge.challenge_id))
 
     def test_prepare_replaces_prepared_but_refuses_to_replace_approved(self) -> None:
         physical_lock = _digest(90)
@@ -258,30 +258,26 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             issued_at=TWO_MINUTES_LATER,
             physical_resource_lock_id=physical_lock,
         )
-        with self.transactions.transaction() as scope:
-            result = self.store.prepare_challenge(
-                scope=scope,
-                challenge=third,
-                now=TWO_MINUTES_LATER,
-            )
+        result = self._prepare_result(third, now=TWO_MINUTES_LATER)
         self.assertEqual(result.state, ComputerChallengePreparationState.APPROVED_EXISTS)
         self.assertIsNone(result.challenge)
         self.assertEqual(self.store.get_challenge(approved.challenge_id), approved)
         self.assertIsNone(self.store.get_challenge(third.challenge_id))
 
+    def _approve_resource_challenge(
+        self, challenge_id: int, resource: str, *, authority_scope: str | None = None
+    ) -> ComputerSupervisedChallenge:
+        challenge = _prepared_challenge(
+            challenge_id, authority_scope=authority_scope, physical_resource_lock_id=resource
+        )
+        return self._approve(self._prepare(challenge), now=ONE_MINUTE_LATER)
+
     def test_prepare_returns_resource_quarantined_for_intent_without_terminal(
         self,
     ) -> None:
         physical_resource = "intent-only-quarantine"
-        approved = self._approve(
-            self._prepare(
-                _prepared_challenge(
-                    14,
-                    authority_scope="app_home:/tmp/quarantine-source",
-                    physical_resource_lock_id=physical_resource,
-                )
-            ),
-            now=ONE_MINUTE_LATER,
+        approved = self._approve_resource_challenge(
+            14, physical_resource, authority_scope="app_home:/tmp/quarantine-source"
         )
         _, _, operation, _ = self._record_intent(
             approved,
@@ -307,15 +303,14 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             candidate.physical_resource_lock_id,
             operation.physical_resource_lock_id,
         )
-        counts_before = self.connection.execute(
-            """
+        counts_sql = """
             SELECT
                 (SELECT COUNT(*) FROM computer_supervised_challenges) AS challenges,
                 (SELECT COUNT(*) FROM computer_supervised_authorities) AS authorities,
                 (SELECT COUNT(*) FROM computer_execution_operations) AS operations,
                 (SELECT COUNT(*) FROM events) AS events
             """
-        ).fetchone()
+        counts_before = self.connection.execute(counts_sql).fetchone()
         result = self._prepare_result(candidate, now=TWO_MINUTES_LATER)
         self.assertEqual(
             result.state,
@@ -323,28 +318,12 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         )
         self.assertIsNone(result.challenge)
         self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
-        counts_after = self.connection.execute(
-            """
-            SELECT
-                (SELECT COUNT(*) FROM computer_supervised_challenges) AS challenges,
-                (SELECT COUNT(*) FROM computer_supervised_authorities) AS authorities,
-                (SELECT COUNT(*) FROM computer_execution_operations) AS operations,
-                (SELECT COUNT(*) FROM events) AS events
-            """
-        ).fetchone()
+        counts_after = self.connection.execute(counts_sql).fetchone()
         self.assertEqual(dict(counts_after), dict(counts_before))
 
     def test_prepare_allows_resource_after_exact_terminal_proof(self) -> None:
         physical_resource = "terminal-release"
-        approved = self._approve(
-            self._prepare(
-                _prepared_challenge(
-                    16,
-                    physical_resource_lock_id=physical_resource,
-                )
-            ),
-            now=ONE_MINUTE_LATER,
-        )
+        approved = self._approve_resource_challenge(16, physical_resource)
         _, _, operation, intent = self._record_intent(
             approved,
             authority_id=_uuid(16_001),
@@ -440,79 +419,47 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.assertIsNone(result.challenge)
         self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
 
-    def test_quarantine_precedes_prepared_replacement_and_preserves_existing(
-        self,
+    def test_quarantine_precedes_prepared_replacement_and_preserves_existing(self) -> None:
+        self._assert_quarantine_preserves_existing(source_id=18, approve_existing=False)
+
+    def test_quarantine_precedes_approved_tuple_and_preserves_existing(self) -> None:
+        self._assert_quarantine_preserves_existing(source_id=23, approve_existing=True)
+
+    def _assert_quarantine_preserves_existing(
+        self, *, source_id: int, approve_existing: bool
     ) -> None:
-        physical_resource = "prepared-precedence"
+        state = "approved" if approve_existing else "prepared"
+        physical_resource = f"{state}-precedence"
         source = self._prepare(
             _prepared_challenge(
-                18,
-                authority_scope="app_home:/tmp/prepared-source",
+                source_id,
+                authority_scope=f"app_home:/tmp/{state}-source",
                 physical_resource_lock_id=physical_resource,
             )
         )
         existing = self._prepare(
             _prepared_challenge(
-                19,
-                authority_scope="app_home:/tmp/prepared-existing",
+                source_id + 1,
+                authority_scope=f"app_home:/tmp/{state}-existing",
                 physical_resource_lock_id=physical_resource,
             )
         )
         approved_source = self._approve(source, now=ONE_MINUTE_LATER)
+        if approve_existing:
+            existing = self._approve(existing, now=ONE_MINUTE_LATER)
         self._record_intent(
             approved_source,
-            authority_id=_uuid(18_001),
-            operation_id=_uuid(18_002),
+            authority_id=_uuid(source_id * 1_000 + 1),
+            operation_id=_uuid(source_id * 1_000 + 2),
             recorded_at=ONE_MINUTE_LATER,
         )
         candidate = _prepared_challenge(
-            20,
+            source_id + 2,
             issued_at=TWO_MINUTES_LATER,
             authority_scope=existing.authority_scope,
             physical_resource_lock_id=physical_resource,
         )
         result = self._prepare_result(candidate, now=TWO_MINUTES_LATER)
-        self.assertEqual(
-            result.state,
-            ComputerChallengePreparationState.RESOURCE_QUARANTINED,
-        )
-        self.assertEqual(self.store.get_challenge(existing.challenge_id), existing)
-        self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
-
-    def test_quarantine_precedes_approved_tuple_and_preserves_existing(
-        self,
-    ) -> None:
-        physical_resource = "approved-precedence"
-        source = self._prepare(
-            _prepared_challenge(
-                23,
-                authority_scope="app_home:/tmp/approved-source",
-                physical_resource_lock_id=physical_resource,
-            )
-        )
-        existing_base = self._prepare(
-            _prepared_challenge(
-                24,
-                authority_scope="app_home:/tmp/approved-existing",
-                physical_resource_lock_id=physical_resource,
-            )
-        )
-        approved_source = self._approve(source, now=ONE_MINUTE_LATER)
-        existing = self._approve(existing_base, now=ONE_MINUTE_LATER)
-        self._record_intent(
-            approved_source,
-            authority_id=_uuid(23_001),
-            operation_id=_uuid(23_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
-        candidate = _prepared_challenge(
-            25,
-            issued_at=TWO_MINUTES_LATER,
-            authority_scope=existing.authority_scope,
-            physical_resource_lock_id=physical_resource,
-        )
-        result = self._prepare_result(candidate, now=TWO_MINUTES_LATER)
-
         self.assertEqual(
             result.state,
             ComputerChallengePreparationState.RESOURCE_QUARANTINED,
@@ -573,15 +520,8 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
 
     def test_prepare_observes_committed_intent_from_another_connection(self) -> None:
         physical_resource = "cross-connection-commit"
-        source = self._approve(
-            self._prepare(
-                _prepared_challenge(
-                    29,
-                    authority_scope="app_home:/tmp/cross-connection-source",
-                    physical_resource_lock_id=physical_resource,
-                )
-            ),
-            now=ONE_MINUTE_LATER,
+        source = self._approve_resource_challenge(
+            29, physical_resource, authority_scope="app_home:/tmp/cross-connection-source"
         )
         candidate = _prepared_challenge(
             290,
@@ -589,63 +529,13 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             authority_scope="app_home:/tmp/cross-connection-candidate",
             physical_resource_lock_id=physical_resource,
         )
-        worker_ready = ThreadEvent()
-        start_prepare = ThreadEvent()
-        writer_requested = ThreadEvent()
-        worker_done = ThreadEvent()
-        observed: dict[str, object] = {}
-
-        def prepare_from_other_connection() -> None:
-            connection = connect_existing_database(database_path(self.app_home))
-            try:
-                transactions = SQLiteUnitOfWork(connection)
-                store = SQLiteComputerExecutionStore(
-                    connection,
-                    transactions=transactions,
-                )
-                worker_ready.set()
-                if not start_prepare.wait(5):
-                    observed["error"] = RuntimeError("prepare start was not released")
-                    return
-                # The unit of work may serialize before issuing native BEGIN.
-                writer_requested.set()
-                with transactions.transaction() as scope:
-                    observed["result"] = store.prepare_challenge(
-                        scope=scope,
-                        challenge=candidate,
-                        now=TWO_MINUTES_LATER,
-                    )
-            except BaseException as exc:
-                observed["error"] = exc
-            finally:
-                connection.close()
-                worker_done.set()
-
-        worker = Thread(target=prepare_from_other_connection, daemon=True)
-        worker.start()
-        try:
-            self.assertTrue(worker_ready.wait(5))
-            with self.transactions.transaction() as scope:
-                self._record_intent_in_scope(
-                    scope=scope,
-                    approved=source,
-                    authority_id=_uuid(29_001),
-                    operation_id=_uuid(29_002),
-                    recorded_at=ONE_MINUTE_LATER,
-                )
-                start_prepare.set()
-                self.assertTrue(writer_requested.wait(5))
-                self.assertFalse(worker_done.wait(0.05))
-        finally:
-            start_prepare.set()
-            worker_done.wait(5)
-            worker.join(5)
-
-        self.assertFalse(worker.is_alive())
-        self.assertNotIn("error", observed)
-        result = observed.get("result")
-        self.assertIsInstance(result, ComputerChallengePreparationResult)
-        assert isinstance(result, ComputerChallengePreparationResult)
+        result = self._prepare_during_intent(
+            source,
+            candidate,
+            authority_id=29_001,
+            operation_id=29_002,
+            rollback=False,
+        )
         self.assertEqual(
             result.state,
             ComputerChallengePreparationState.RESOURCE_QUARANTINED,
@@ -655,15 +545,8 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
 
     def test_prepare_ignores_rolled_back_intent_from_another_connection(self) -> None:
         physical_resource = "cross-connection-rollback"
-        source = self._approve(
-            self._prepare(
-                _prepared_challenge(
-                    291,
-                    authority_scope="app_home:/tmp/cross-rollback-source",
-                    physical_resource_lock_id=physical_resource,
-                )
-            ),
-            now=ONE_MINUTE_LATER,
+        source = self._approve_resource_challenge(
+            291, physical_resource, authority_scope="app_home:/tmp/cross-rollback-source"
         )
         candidate = _prepared_challenge(
             292,
@@ -671,6 +554,27 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             authority_scope="app_home:/tmp/cross-rollback-candidate",
             physical_resource_lock_id=physical_resource,
         )
+        result = self._prepare_during_intent(
+            source,
+            candidate,
+            authority_id=291_001,
+            operation_id=291_002,
+            rollback=True,
+        )
+        self.assertEqual(result.state, ComputerChallengePreparationState.PREPARED)
+        self.assertEqual(result.challenge, candidate)
+        self.assertEqual(self.store.get_challenge(source.challenge_id), source)
+        self.assertEqual(self.store.get_challenge(candidate.challenge_id), candidate)
+
+    def _prepare_during_intent(
+        self,
+        source: ComputerSupervisedChallenge,
+        candidate: ComputerSupervisedChallenge,
+        *,
+        authority_id: int,
+        operation_id: int,
+        rollback: bool,
+    ) -> ComputerChallengePreparationResult:
         worker_ready = ThreadEvent()
         start_prepare = ThreadEvent()
         writer_requested = ThreadEvent()
@@ -678,64 +582,64 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         observed: dict[str, object] = {}
 
         def prepare_from_other_connection() -> None:
-            connection = connect_existing_database(database_path(self.app_home))
             try:
-                transactions = SQLiteUnitOfWork(connection)
-                store = SQLiteComputerExecutionStore(
-                    connection,
-                    transactions=transactions,
-                )
-                worker_ready.set()
-                if not start_prepare.wait(5):
-                    observed["error"] = RuntimeError("prepare start was not released")
-                    return
-                # The unit of work may serialize before issuing native BEGIN.
-                writer_requested.set()
-                with transactions.transaction() as scope:
-                    observed["result"] = store.prepare_challenge(
-                        scope=scope,
-                        challenge=candidate,
-                        now=TWO_MINUTES_LATER,
+                with closing(connect_existing_database(database_path(self.app_home))) as connection:
+                    transactions = SQLiteUnitOfWork(connection)
+                    store = SQLiteComputerExecutionStore(
+                        connection,
+                        transactions=transactions,
                     )
+                    worker_ready.set()
+                    if not start_prepare.wait(5):
+                        observed["error"] = RuntimeError("prepare start was not released")
+                        return
+                    # The unit of work may serialize before issuing native BEGIN.
+                    writer_requested.set()
+                    with transactions.transaction() as scope:
+                        observed["result"] = store.prepare_challenge(
+                            scope=scope,
+                            challenge=candidate,
+                            now=TWO_MINUTES_LATER,
+                        )
             except BaseException as exc:
                 observed["error"] = exc
             finally:
-                connection.close()
                 worker_done.set()
 
         worker = Thread(target=prepare_from_other_connection, daemon=True)
-        worker.start()
         try:
+            worker.start()
             self.assertTrue(worker_ready.wait(5))
             with (
-                self.assertRaisesRegex(RuntimeError, "force T1 rollback"),
+                self.assertRaisesRegex(RuntimeError, "force T1 rollback")
+                if rollback
+                else nullcontext(),
                 self.transactions.transaction() as scope,
             ):
                 self._record_intent_in_scope(
                     scope=scope,
                     approved=source,
-                    authority_id=_uuid(291_001),
-                    operation_id=_uuid(291_002),
+                    authority_id=_uuid(authority_id),
+                    operation_id=_uuid(operation_id),
                     recorded_at=ONE_MINUTE_LATER,
                 )
                 start_prepare.set()
                 self.assertTrue(writer_requested.wait(5))
                 self.assertFalse(worker_done.wait(0.05))
-                raise RuntimeError("force T1 rollback")
+                if rollback:
+                    raise RuntimeError("force T1 rollback")
         finally:
             start_prepare.set()
-            worker_done.wait(5)
-            worker.join(5)
+            if worker.ident is not None:
+                worker_done.wait(5)
+                worker.join(5)
 
         self.assertFalse(worker.is_alive())
         self.assertNotIn("error", observed)
         result = observed.get("result")
         self.assertIsInstance(result, ComputerChallengePreparationResult)
         assert isinstance(result, ComputerChallengePreparationResult)
-        self.assertEqual(result.state, ComputerChallengePreparationState.PREPARED)
-        self.assertEqual(result.challenge, candidate)
-        self.assertEqual(self.store.get_challenge(source.challenge_id), source)
-        self.assertEqual(self.store.get_challenge(candidate.challenge_id), candidate)
+        return result
 
     def test_prepare_fails_closed_without_mutation_on_malformed_intent_evidence(
         self,
@@ -757,33 +661,19 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             issued_at=ONE_MINUTE_LATER,
             authority_scope=existing.authority_scope,
         )
-        counts_before = self.connection.execute(
-            """
+        counts_sql = """
             SELECT
                 (SELECT COUNT(*) FROM computer_supervised_challenges) AS challenges,
                 (SELECT COUNT(*) FROM events) AS events
             """
-        ).fetchone()
+        counts_before = self.connection.execute(counts_sql).fetchone()
 
-        with (
-            self.assertRaises(ComputerExecutionPersistenceError),
-            self.transactions.transaction() as scope,
-        ):
-            self.store.prepare_challenge(
-                scope=scope,
-                challenge=candidate,
-                now=ONE_MINUTE_LATER,
-            )
+        with self.assertRaises(ComputerExecutionPersistenceError):
+            self._prepare_result(candidate, now=ONE_MINUTE_LATER)
 
         self.assertEqual(self.store.get_challenge(existing.challenge_id), existing)
         self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
-        counts_after = self.connection.execute(
-            """
-            SELECT
-                (SELECT COUNT(*) FROM computer_supervised_challenges) AS challenges,
-                (SELECT COUNT(*) FROM events) AS events
-            """
-        ).fetchone()
+        counts_after = self.connection.execute(counts_sql).fetchone()
         self.assertEqual(dict(counts_after), dict(counts_before))
 
     def test_prepare_expires_every_stale_active_state_before_insertion(self) -> None:
@@ -897,12 +787,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             authority_scope=challenges[0].authority_scope,
             physical_resource_lock_id=challenges[0].physical_resource_lock_id,
         )
-        with self.transactions.transaction() as scope:
-            result = self.store.prepare_challenge(
-                scope=scope,
-                challenge=replaced,
-                now=ONE_MINUTE_LATER,
-            )
+        result = self._prepare_result(replaced, now=ONE_MINUTE_LATER)
         self.assertEqual(result.state, ComputerChallengePreparationState.PREPARED)
         count = self.connection.execute(
             """
