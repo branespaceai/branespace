@@ -238,18 +238,20 @@ class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
             )
             return claimed
 
-        with (
-            patch.object(
-                SQLiteAgentSessionTurnStore, "mark_running", side_effect=changed, autospec=True
-            ) as claim,
-            self.assertRaises(AgentSessionConflict),
-        ):
-            self.f.submit_web(roles)
-        claim.assert_called_once()
-        self.assert_acceptance_absent(before)
+        try:
+            with (
+                patch.object(
+                    SQLiteAgentSessionTurnStore, "mark_running", side_effect=changed, autospec=True
+                ) as claim,
+                self.assertRaises(AgentSessionConflict),
+            ):
+                self.f.submit_web(roles)
+            claim.assert_called_once()
+            self.assert_acceptance_absent(before)
+        finally:
+            object.__setattr__(roles.profile, "record", original_record)
         # Proven rollback leaves the original command available; no duplicate
         # turn is silently retained when an explicit later attempt is admitted.
-        object.__setattr__(roles.profile, "record", original_record)
         result, claimed = self.f.submit_web(roles)
         self.assertFalse(result.duplicate)
         self.assertEqual(claimed.revision, 2)
