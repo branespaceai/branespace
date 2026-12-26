@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -42,14 +43,21 @@ from tests.support.models import provider_options
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import sqlite_storage_provider
 
+_CHILD_PARTICIPANTS = (
+    PROVIDER_ONE_PLUGIN_ID,
+    MODEL_PROVIDER_PLUGIN_ID,
+    MODEL_EMBED_PROVIDER_PLUGIN_ID,
+)
+
 
 class SequentialMemoryChildAuthorityTests(unittest.TestCase):
     def test_retention_model_rejection_survives_unactivated_source_edit(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as runtimes:
             fixture, call_log = _build_dependency_fixture(
                 Path(temporary),
                 with_retention_settings=True,
             )
+            runtimes.enter_context(fixture.runtime)
             plugin_dir = fixture.source_root / "provider.options"
             plugin_dir.mkdir()
             manifest_path = plugin_dir / "plugin.json"
@@ -99,35 +107,10 @@ def resolve_options(query, context):
                 connection_id=connection.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            fixture = replace(
-                fixture,
-                runtime=load_plugin_runtime_providers(
-                    home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
-                ),
-            )
-            current = get_plugin_settings(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
-                home=fixture.app_home,
-                plugin_id=PROVIDER_ONE_PLUGIN_ID,
-            )
-            replace_plugin_settings(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                plugin_id=PROVIDER_ONE_PLUGIN_ID,
-                settings={
-                    "retention_target": {
-                        "provider_id": provider_options.PROVIDER_ID,
-                        "model_id": "exact-retention-model",
-                    },
-                    "embedding_target": {
-                        "provider_id": MODEL_EMBED_PROVIDER_ID,
-                        "model_id": MODEL_ID,
-                    },
-                },
-                expected_revision=current.snapshot.revision,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                runtime_snapshot=fixture.runtime,
+            runtime = runtimes.enter_context(_load_runtime(fixture))
+            fixture = replace(fixture, runtime=runtime)
+            _replace_retention_target(
+                fixture, provider_id=provider_options.PROVIDER_ID, model_id="exact-retention-model"
             )
             for source_edited in (False, True):
                 if source_edited:
@@ -153,80 +136,30 @@ def resolve_options(query, context):
                         )
             before = query_log.read_text()
             available_path.touch()
-            disable_plugin(
-                home=fixture.app_home,
-                plugin_id=provider_options.PROVIDER_PLUGIN_ID,
-                plugin_source_roots=(fixture.source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            _disable(fixture, provider_options.PROVIDER_PLUGIN_ID)
             with self.assertRaises(SequentialMemoryChildAuthorityUnavailable):
                 _prepare(fixture)
             self.assertEqual(query_log.read_text(), before)
             self.assertFalse(call_log.exists())
 
     def test_canonical_disable_rejects_each_previously_loaded_child_participant(self) -> None:
-        for plugin_id in (
-            PROVIDER_ONE_PLUGIN_ID,
-            MODEL_PROVIDER_PLUGIN_ID,
-            MODEL_EMBED_PROVIDER_PLUGIN_ID,
-        ):
-            with self.subTest(plugin_id=plugin_id), tempfile.TemporaryDirectory() as temporary:
-                fixture, _ = _build_dependency_fixture(
-                    Path(temporary),
-                    with_memory_provider_database=True,
-                    with_retention_settings=True,
-                )
+        for plugin_id in _CHILD_PARTICIPANTS:
+            with self.subTest(plugin_id=plugin_id), _child_fixture() as fixture:
                 _prepare(fixture)
-                disable_plugin(
-                    home=fixture.app_home,
-                    plugin_id=plugin_id,
-                    plugin_source_roots=(fixture.source_root,),
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _disable(fixture, plugin_id)
                 with self.assertRaises(SequentialMemoryChildAuthorityUnavailable):
                     _prepare(fixture)
 
     def test_current_saved_selectors_are_not_replaced_by_loaded_defaults(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, _ = _build_dependency_fixture(
-                Path(temporary),
-                with_memory_provider_database=True,
-                with_retention_settings=True,
-            )
+        with _child_fixture() as fixture:
             self.assertEqual(_prepare(fixture).requirements[0].model_id, RETENTION_MODEL_ID)
-            current = get_plugin_settings(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
-                home=fixture.app_home,
-                plugin_id=PROVIDER_ONE_PLUGIN_ID,
-            )
-            replace_plugin_settings(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                plugin_id=PROVIDER_ONE_PLUGIN_ID,
-                settings={
-                    "retention_target": {
-                        "provider_id": MODEL_INFER_PROVIDER_ID,
-                        "model_id": "retention-v2",
-                    },
-                    "embedding_target": {
-                        "provider_id": MODEL_EMBED_PROVIDER_ID,
-                        "model_id": MODEL_ID,
-                    },
-                },
-                expected_revision=current.snapshot.revision,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                runtime_snapshot=fixture.runtime,
+            _replace_retention_target(
+                fixture, provider_id=MODEL_INFER_PROVIDER_ID, model_id="retention-v2"
             )
             self.assertEqual(_prepare(fixture).requirements[0].model_id, "retention-v2")
 
     def test_new_loading_rejects_tampered_staged_memory_bytes_before_execution(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, _ = _build_dependency_fixture(
-                Path(temporary),
-                with_memory_provider_database=True,
-                with_retention_settings=True,
-            )
+        with _child_fixture() as fixture:
             _prepare(fixture)
             activation = next(
                 item
@@ -244,33 +177,21 @@ def resolve_options(query, context):
             staged.chmod(0o600)
             staged.write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
             staged.chmod(original_mode)
-            loaded = load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-            )
-            self.assertFalse(
-                any(
-                    item.provider_plugin_id == PROVIDER_ONE_PLUGIN_ID
-                    for item in loaded.active_capabilities.descriptors()
+            with _load_runtime(fixture) as loaded:
+                self.assertFalse(
+                    any(
+                        item.provider_plugin_id == PROVIDER_ONE_PLUGIN_ID
+                        for item in loaded.active_capabilities.descriptors()
+                    )
                 )
-            )
-            self.assertFalse(marker.exists())
+                self.assertFalse(marker.exists())
 
     def test_loaded_child_authority_survives_unactivated_source_edits(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, _ = _build_dependency_fixture(
-                Path(temporary),
-                with_memory_provider_database=True,
-                with_retention_settings=True,
-            )
+        with _child_fixture() as fixture:
             expected = _prepare(fixture)
             discovery = fixture.runtime._published_source_discovery
             self.assertIsNotNone(discovery)
-            for plugin_id in (
-                PROVIDER_ONE_PLUGIN_ID,
-                MODEL_PROVIDER_PLUGIN_ID,
-                MODEL_EMBED_PROVIDER_PLUGIN_ID,
-            ):
+            for plugin_id in _CHILD_PARTICIPANTS:
                 with self.subTest(plugin_id=plugin_id):
                     record = next(
                         item for item in discovery.records if item.manifest.id == plugin_id
@@ -287,22 +208,8 @@ def resolve_options(query, context):
                         _prepare(legacy)
 
     def test_clean_home_derives_exact_settings_children_without_granting_them(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, _ = _build_dependency_fixture(
-                Path(temporary),
-                with_memory_provider_database=True,
-                with_retention_settings=True,
-            )
-
-            prepared = prepare_sequential_memory_child_authority(
-                app_home=fixture.app_home,
-                source_roots=(fixture.source_root,),
-                runtime_snapshot=fixture.runtime,
-                memory_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-                memory_recall_provider_id=_provider_id(1, "recall"),
-                memory_observe_provider_id=_provider_id(1, "observe"),
-                memory_scope_id="fixture.memory.scope.clean_home.v1",
-            )
+        with _child_fixture() as fixture:
+            prepared = _prepare(fixture)
             legacy = replace(fixture, runtime=replace(fixture.runtime, _publication_metadata=None))
             with self.assertRaises(SequentialMemoryChildAuthorityUnavailable):
                 _prepare(legacy)
@@ -343,31 +250,67 @@ def resolve_options(query, context):
             self.assertEqual(records, (None, None))
 
     def test_bound_memory_pair_must_belong_to_the_exact_selected_plugin(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            fixture, _ = _build_dependency_fixture(
-                Path(temporary),
-                with_memory_provider_database=True,
-                with_retention_settings=True,
-            )
-
-            with self.assertRaises(SequentialMemoryChildAuthorityUnavailable):
-                prepare_sequential_memory_child_authority(
-                    app_home=fixture.app_home,
-                    source_roots=(fixture.source_root,),
-                    runtime_snapshot=fixture.runtime,
-                    memory_plugin_id="ai.branespace.fixture.other_memory",
-                    memory_recall_provider_id=_provider_id(1, "recall"),
-                    memory_observe_provider_id=_provider_id(1, "observe"),
-                    memory_scope_id="fixture.memory.scope.clean_home.v1",
-                )
+        with (
+            _child_fixture() as fixture,
+            self.assertRaises(SequentialMemoryChildAuthorityUnavailable),
+        ):
+            _prepare(fixture, memory_plugin_id="ai.branespace.fixture.other_memory")
 
 
-def _prepare(fixture):
+@contextmanager
+def _child_fixture():
+    with tempfile.TemporaryDirectory() as temporary:
+        fixture, _ = _build_dependency_fixture(
+            Path(temporary),
+            with_memory_provider_database=True,
+            with_retention_settings=True,
+        )
+        with fixture.runtime:
+            yield fixture
+
+
+def _load_runtime(fixture):
+    return load_plugin_runtime_providers(
+        home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+    )
+
+
+def _disable(fixture, plugin_id: str) -> None:
+    disable_plugin(
+        home=fixture.app_home,
+        plugin_id=plugin_id,
+        plugin_source_roots=(fixture.source_root,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def _replace_retention_target(fixture, *, provider_id: str, model_id: str) -> None:
+    current = get_plugin_settings(
+        storage_provider=sqlite_storage_provider(fixture.app_home),
+        home=fixture.app_home,
+        plugin_id=PROVIDER_ONE_PLUGIN_ID,
+    )
+    replace_plugin_settings(
+        storage_provider=sqlite_storage_provider(fixture.app_home),
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        plugin_id=PROVIDER_ONE_PLUGIN_ID,
+        settings={
+            "retention_target": {"provider_id": provider_id, "model_id": model_id},
+            "embedding_target": {"provider_id": MODEL_EMBED_PROVIDER_ID, "model_id": MODEL_ID},
+        },
+        expected_revision=current.snapshot.revision,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        runtime_snapshot=fixture.runtime,
+    )
+
+
+def _prepare(fixture, *, memory_plugin_id: str = PROVIDER_ONE_PLUGIN_ID):
     return prepare_sequential_memory_child_authority(
         app_home=fixture.app_home,
         source_roots=(fixture.source_root,),
         runtime_snapshot=fixture.runtime,
-        memory_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+        memory_plugin_id=memory_plugin_id,
         memory_recall_provider_id=_provider_id(1, "recall"),
         memory_observe_provider_id=_provider_id(1, "observe"),
         memory_scope_id="fixture.memory.scope.clean_home.v1",
