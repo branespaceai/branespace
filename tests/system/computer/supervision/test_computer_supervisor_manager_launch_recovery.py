@@ -40,12 +40,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
 
         def launch() -> None:
             try:
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             except BaseException as error:
                 failures.append(error)
 
@@ -203,12 +198,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 ) as popen,
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             popen.assert_not_called()
             self.assertEqual(object.__getattribute__(manager, "_inflight_launches"), {})
@@ -274,12 +264,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 ),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             self.assertEqual(object.__getattribute__(manager, "_inflight_launches"), {})
             self.assertEqual(object.__getattribute__(manager, "_proxies"), {})
@@ -314,12 +299,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module._process, "_WORKER_KILL_SECONDS", 0.0),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             inflight = tuple(object.__getattribute__(manager, "_inflight_launches").values())
             self.assertEqual(len(inflight), 1)
@@ -339,12 +319,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module, "_spawn_and_adopt_exact_process") as spawn,
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             spawn.assert_not_called()
 
             with (
@@ -385,12 +360,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module._process, "_WORKER_KILL_SECONDS", 0.0),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             inflight = tuple(object.__getattribute__(manager, "_inflight_launches").values())
             self.assertEqual(len(inflight), 1)
@@ -404,22 +374,12 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module, "_spawn_and_adopt_exact_process") as spawn,
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             spawn.assert_not_called()
 
             proxy.close()
             self.assertTrue(custody.snapshot().was_host_reaped)
-            replacement = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            replacement = fixture.launch(manager)
             self.assertIsNot(replacement, proxy)
         finally:
             manager.close()
@@ -431,12 +391,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            original = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            original = fixture.launch(manager)
             custody = object.__getattribute__(original, "_custody")
             with (
                 patch.object(
@@ -460,22 +415,12 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module, "_spawn_and_adopt_exact_process") as spawn,
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             spawn.assert_not_called()
 
             original.close()
             self.assertTrue(custody.snapshot().was_host_reaped)
-            replacement = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            replacement = fixture.launch(manager)
             self.assertIsNot(replacement, original)
         finally:
             manager.close()
@@ -485,12 +430,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            original = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            original = fixture.launch(manager)
             with (
                 patch.object(
                     type(original),
@@ -530,12 +470,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 ),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             inflight = tuple(object.__getattribute__(manager, "_inflight_launches").values())
             self.assertEqual(len(inflight), 1)
@@ -584,12 +519,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 ),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             self.assertEqual(len(captured), 1)
             proxy = captured[0]

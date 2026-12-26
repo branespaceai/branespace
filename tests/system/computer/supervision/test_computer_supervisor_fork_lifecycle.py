@@ -238,12 +238,7 @@ class ComputerSupervisorForkLifecycleTests(unittest.TestCase):
         result_writer: int | None = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             result_reader, result_writer = os.pipe()
             child_pid = os.fork()
             if child_pid == 0:

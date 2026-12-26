@@ -72,12 +72,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         replacement_descriptor: int | None = None
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             liveness = object.__getattribute__(proxy, "_liveness_writer")
             exact_close = _proxy._close_socket_endpoint
             liveness_descriptor = liveness.fileno()
@@ -145,12 +140,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         launch_thread = threading.Thread(
             target=_capture_call,
             args=(
-                lambda: manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                ),
+                lambda: fixture.launch(manager),
                 launch_outcomes,
                 launch_complete,
             ),
@@ -227,12 +217,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             return replacement
 
         try:
-            original_proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            original_proxy = fixture.launch(manager)
             original_custody = object.__getattribute__(original_proxy, "_custody")
             restart_thread = threading.Thread(
                 target=_capture_call,
@@ -342,12 +327,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             daemon=True,
         )
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             with (
                 patch.object(
                     supervisor_module.threading,
@@ -395,12 +375,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             original_on_closed = object.__getattribute__(proxy, "_on_closed")
             notifications: list[object] = []
 
@@ -429,12 +404,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             original_on_closed = object.__getattribute__(proxy, "_on_closed")
             attempts: list[object] = []
 
@@ -472,12 +442,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             original_on_closed = object.__getattribute__(proxy, "_on_closed")
             notifications: list[object] = []
 
@@ -548,12 +513,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                         autospec=True,
                         side_effect=interrupt_completion,
                     ):
-                        proxy = manager.launch(
-                            recipe=fixture.recipe,
-                            mounted_resource=fixture.mounted,
-                            binding=fixture.binding,
-                            declaration=fixture.declaration,
-                        )
+                        proxy = fixture.launch(manager)
 
                     inflight = tuple(
                         object.__getattribute__(manager, "_inflight_launches").values()
@@ -589,12 +549,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            original = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            original = fixture.launch(manager)
 
             with patch.object(
                 type(manager),
@@ -642,12 +597,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         exact_lock = object.__getattribute__(manager, "_lock")
         completion_thread: threading.Thread | None = None
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             control = _proxy._ComputerSupervisorInFlightLaunchControl()
             self.assertTrue(
                 control.attach_exact_custody(

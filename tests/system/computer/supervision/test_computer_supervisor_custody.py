@@ -179,12 +179,7 @@ class ComputerSupervisorExactChildCustodyTests(unittest.TestCase):
         invocation_outcomes: list[BaseException] = []
         invocation_thread: threading.Thread | None = None
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             custody = object.__getattribute__(proxy, "_custody")
             cleanup_complete = object.__getattribute__(proxy, "_cleanup_complete")
             lease = proxy.freeze_for_operation(_OPERATION_ID)
@@ -255,12 +250,7 @@ class ComputerSupervisorExactChildCustodyTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             custody = object.__getattribute__(proxy, "_custody")
             exact_pid = custody.exact_pid
             os.kill(exact_pid, signal.SIGKILL)
@@ -281,12 +271,7 @@ class ComputerSupervisorExactChildCustodyTests(unittest.TestCase):
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         proxy = None
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             cleanup_complete = object.__getattribute__(proxy, "_cleanup_complete")
 
             with (

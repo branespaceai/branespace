@@ -55,12 +55,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         writer = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             proxy_lock = object.__getattribute__(proxy, "_lock")
 
             def hold_proxy_lock() -> None:
@@ -127,12 +122,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         writer = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             reader, writer = os.pipe()
             process_id = os.fork()
@@ -185,12 +175,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         process_id = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             process_id = os.fork()
             if process_id == 0:
                 time.sleep(2)
@@ -235,14 +220,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             try:
                 if manager is None:
                     raise RuntimeError("launch manager is unavailable")
-                proxies.append(
-                    manager.launch(
-                        recipe=fixture.recipe,
-                        mounted_resource=fixture.mounted,
-                        binding=fixture.binding,
-                        declaration=fixture.declaration,
-                    )
-                )
+                proxies.append(fixture.launch(manager))
             except BaseException as exc:
                 failures.append(exc)
 
@@ -302,12 +280,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 "Popen",
                 side_effect=record_clean_exec,
             ):
-                proxy = manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                proxy = fixture.launch(manager)
             self.assertEqual(
                 launched_arguments[0][:5],
                 (
@@ -370,12 +343,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             identity = object.__getattribute__(proxy, "_identity")
             request = _request()
             deadline_monotonic_ns = time.monotonic_ns() + 5_000_000_000
@@ -423,12 +391,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture(duplicate_response=True)
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
                 lease.invoke(
@@ -447,12 +410,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             manager = None
             try:
                 manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-                proxy = manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                proxy = fixture.launch(manager)
                 cleanup_complete = object.__getattribute__(proxy, "_cleanup_complete")
                 lease = proxy.freeze_for_operation(_OPERATION_ID)
                 with (
@@ -484,12 +442,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         try:
             first_manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
             second_manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            first = first_manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            first = fixture.launch(first_manager)
             self.assertFalse(
                 second_manager.recognizes_exact_ready_proxy(
                     first,
@@ -533,12 +486,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             restart_claimed = threading.Event()
             permit_relaunch = threading.Event()
             replacement: list[object] = []
@@ -574,12 +522,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
             with self.assertRaises(ComputerProviderSupervisorUnavailableError):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             manager.close()
         finally:
             fixture.close()
@@ -604,12 +547,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
             with self.assertRaises(ComputerProviderSupervisorUnavailableError):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             manager.close()
         finally:
             fixture.close()
@@ -619,12 +557,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
             with self.assertRaises(ComputerProviderSupervisorUnavailableError):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             manager.close()
         finally:
             fixture.close()
@@ -649,12 +582,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 ),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError) as raised,
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             self.assertNotIn(sentinel, str(raised.exception))
             self.assertIsNone(raised.exception.__cause__)
             self.assertIsNone(raised.exception.__context__)

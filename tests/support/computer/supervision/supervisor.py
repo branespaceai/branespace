@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
@@ -38,6 +39,10 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
+
+if TYPE_CHECKING:
+    from branespace.app.runtime.computer.proxy import ComputerProviderSupervisorProxy
+    from branespace.app.runtime.computer.supervisor import ComputerProviderSupervisorManager
 
 _PLUGIN_ID = "ai.branespace.fixture.supervised_computer"
 _PROVIDER_ID = "ai.branespace.fixture.supervised_computer.local"
@@ -451,6 +456,14 @@ class _SupervisorFixture:
             steward_plugin_id=COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
             contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
             contract_digest=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
+        )
+
+    def launch(self, manager: ComputerProviderSupervisorManager) -> ComputerProviderSupervisorProxy:
+        return manager.launch(
+            recipe=self.recipe,
+            mounted_resource=self.mounted,
+            binding=self.binding,
+            declaration=self.declaration,
         )
 
     def close(self) -> None:

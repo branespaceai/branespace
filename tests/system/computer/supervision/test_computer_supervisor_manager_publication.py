@@ -42,12 +42,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with patch.object(
@@ -94,12 +89,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             return exact_request_revalidator(request, limits=limits)
 
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             invocation_thread = threading.Thread(
                 target=_capture_call,
@@ -181,12 +171,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             return False
 
         try:
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             first_thread = threading.Thread(
                 target=_capture_call,
@@ -229,12 +214,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 with self.assertRaises(ComputerProviderSupervisorUnavailableError):
                     proxy.freeze_for_operation("00000000-0000-4000-8000-000000000099")
                 with self.assertRaises(ComputerProviderSupervisorUnavailableError):
-                    manager.launch(
-                        recipe=fixture.recipe,
-                        mounted_resource=fixture.mounted,
-                        binding=fixture.binding,
-                        declaration=fixture.declaration,
-                    )
+                    fixture.launch(manager)
 
                 release_close_cycle.set()
                 self.assertTrue(first_complete.wait(_THREAD_TIMEOUT_SECONDS))
@@ -271,12 +251,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module._process, "_WORKER_KILL_SECONDS", 0.0),
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
 
             inflight = tuple(object.__getattribute__(manager, "_inflight_launches").values())
             self.assertEqual(len(inflight), 1)
@@ -294,12 +269,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module, "_spawn_and_adopt_exact_process") as spawn,
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             spawn.assert_not_called()
         finally:
             manager.close()
@@ -316,12 +286,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 "mark_published",
                 side_effect=KeyboardInterrupt("injected publication mark interruption"),
             ):
-                proxy = manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                proxy = fixture.launch(manager)
 
             inflight = tuple(object.__getattribute__(manager, "_inflight_launches").values())
             self.assertEqual(len(inflight), 1)
@@ -341,21 +306,11 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
                 patch.object(supervisor_module, "_spawn_and_adopt_exact_process") as spawn,
                 self.assertRaises(ComputerProviderSupervisorUnavailableError),
             ):
-                manager.launch(
-                    recipe=fixture.recipe,
-                    mounted_resource=fixture.mounted,
-                    binding=fixture.binding,
-                    declaration=fixture.declaration,
-                )
+                fixture.launch(manager)
             spawn.assert_not_called()
 
             proxy.close()
-            replacement = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            replacement = fixture.launch(manager)
             self.assertIsNot(replacement, proxy)
         finally:
             manager.close()

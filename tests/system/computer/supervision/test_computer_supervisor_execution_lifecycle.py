@@ -41,12 +41,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         sentinel = "raw-readiness-poll-sentinel"
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             custody = _exact_custody(proxy)
             with patch.object(
                 type(custody),
@@ -85,12 +80,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         )
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError) as raised:
                 lease.invoke(
@@ -124,12 +114,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture(late_deadline=True)
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             response = lease.invoke(
@@ -147,12 +132,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture(late_completed=True)
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
@@ -169,12 +149,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture(teardown_mode="nonzero")
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
@@ -192,12 +167,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         reaped_statuses: list[int] = []
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             exact_clean_wait = _proxy._wait_for_exact_clean_exit
@@ -234,12 +204,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture(teardown_mode="plugin_atexit_nonzero")
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             response = proxy.freeze_for_operation(_OPERATION_ID).invoke(
                 request=_request(),
                 deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
@@ -255,12 +220,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture(teardown_mode="hang")
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with (
@@ -282,12 +242,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             custody = _exact_custody(proxy)
             os.kill(custody.exact_pid, signal.SIGTERM)
@@ -309,12 +264,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             custody = _exact_custody(proxy)
             os.kill(custody.exact_pid, signal.SIGTERM)
             self.assertTrue(_wait_for_exact_custody_terminal(proxy).was_host_reaped)
@@ -339,12 +289,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         result: list[BaseException] = []
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             def invoke() -> None:
@@ -395,12 +340,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         other_operation_id = "00000000-0000-4000-8000-000000000014"
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             custody = _exact_custody(proxy)
             exact_signal = type(custody).signal_exact
@@ -454,12 +394,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         manager = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             custody = _exact_custody(proxy)
 
@@ -487,12 +422,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         manager = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             custody = _exact_custody(proxy)
 
@@ -530,12 +460,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         )
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError) as raised:
@@ -572,12 +497,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         sentinel = "raw-reap-sentinel"
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             exact_reap = _proxy._bounded_reap_exact_process
@@ -621,12 +541,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         exact_control = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             exact_control = object.__getattribute__(proxy, "_control")
             object.__setattr__(proxy, "_control", FailingControl())
@@ -657,12 +572,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         manager = None
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with (
@@ -698,12 +608,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
         fixture = _SupervisorFixture()
         try:
             manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
-            proxy = manager.launch(
-                recipe=fixture.recipe,
-                mounted_resource=fixture.mounted,
-                binding=fixture.binding,
-                declaration=fixture.declaration,
-            )
+            proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             self.assertNotIn(_PROVIDER_ID, repr(manager))
             self.assertNotIn(_PROVIDER_ID, repr(proxy))
@@ -732,14 +637,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
 
         try:
             for _ in range(13):
-                proxies.append(
-                    manager.launch(
-                        recipe=fixture.recipe,
-                        mounted_resource=fixture.mounted,
-                        binding=fixture.binding,
-                        declaration=fixture.declaration,
-                    )
-                )
+                proxies.append(fixture.launch(manager))
             leases = tuple(proxy.freeze_for_operation(_OPERATION_ID) for proxy in proxies)
 
             def invoke(lease) -> None:

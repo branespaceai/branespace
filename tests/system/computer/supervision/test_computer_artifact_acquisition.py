@@ -87,12 +87,7 @@ class ComputerArtifactSupervisorTests(unittest.TestCase):
         self.addCleanup(fixture.close)
         manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
         self.addCleanup(manager.close)
-        proxy = manager.launch(
-            recipe=fixture.recipe,
-            mounted_resource=fixture.mounted,
-            binding=fixture.binding,
-            declaration=fixture.declaration,
-        )
+        proxy = fixture.launch(manager)
         return proxy, proxy.freeze_for_operation(support._OPERATION_ID)
 
     def _invoke(self, lease, **overrides):
