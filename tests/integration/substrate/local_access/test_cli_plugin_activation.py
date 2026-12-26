@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -18,12 +18,35 @@ from tests.support.substrate.cli import (
 )
 
 
+@contextmanager
+def _plugin_paths():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        yield root / ".branespace", root / "plugin-sources"
+
+
 class BranespaceCliTests(LocalCliTestCase):
+    def _init_with_enabled_plugin(
+        self, home: Path, source: Path, manifest: Path, *, plugin_id: str, name: str
+    ) -> None:
+        self.init_cli_home(home)
+        install_lifecycle_record(
+            home,
+            plugin_id=plugin_id,
+            name=name,
+            state=PluginLifecycleState.ENABLED,
+            source_root=str(source.resolve()),
+            manifest_path=str(manifest.resolve()),
+        )
+
+    def _preflight(self, home: Path, source: Path) -> str:
+        code, stdout, stderr = self.run_cli(plugin_source_args("preflight", home, source))
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        return stdout
+
     def test_plugins_preflight_reports_eligible_and_skipped_durable_plugins(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
+        with _plugin_paths() as (app_home, plugin_source_root):
             enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
             installed_manifest = plugin_source_root / "fixture.installed" / "plugin.json"
             write_manifest(
@@ -38,14 +61,12 @@ class BranespaceCliTests(LocalCliTestCase):
                 name="Installed Plugin",
                 entrypoints={"python": "fixture_runtime:Plugin"},
             )
-            self.init_cli_home(app_home)
-            install_lifecycle_record(
+            self._init_with_enabled_plugin(
                 app_home,
+                plugin_source_root,
+                enabled_manifest,
                 plugin_id="ai.branespace.fixture.enabled",
                 name="Enabled Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(enabled_manifest.resolve()),
             )
             install_lifecycle_record(
                 app_home,
@@ -55,12 +76,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 manifest_path=str(installed_manifest.resolve()),
             )
 
-            code, stdout, stderr = self.run_cli(
-                plugin_source_args("preflight", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+            stdout = self._preflight(app_home, plugin_source_root)
             self.assertIn("Source manifests: 2 discovered, 0 invalid, 0 conflicts", stdout)
             self.assertIn("Lifecycle registry: 2 durable records", stdout)
             self.assertIn("Activation preflight: 1 eligible, 0 blocked, 1 skipped", stdout)
@@ -76,10 +92,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("  preflight: skipped", stdout)
 
     def test_plugins_preflight_reports_blocked_enabled_plugin(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
+        with _plugin_paths() as (app_home, plugin_source_root):
             manifest_path = plugin_source_root / "fixture.blocked" / "plugin.json"
             write_manifest(
                 manifest_path,
@@ -87,22 +100,15 @@ class BranespaceCliTests(LocalCliTestCase):
                 name="Blocked Plugin",
                 entrypoints={},
             )
-            self.init_cli_home(app_home)
-            install_lifecycle_record(
+            self._init_with_enabled_plugin(
                 app_home,
+                plugin_source_root,
+                manifest_path,
                 plugin_id="ai.branespace.fixture.blocked",
                 name="Blocked Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(manifest_path.resolve()),
             )
 
-            code, stdout, stderr = self.run_cli(
-                plugin_source_args("preflight", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+            stdout = self._preflight(app_home, plugin_source_root)
             self.assertIn("Activation preflight: 0 eligible, 1 blocked, 0 skipped", stdout)
             self.assertIn("ai.branespace.fixture.blocked", stdout)
             self.assertIn("  lifecycle_state: enabled", stdout)
@@ -114,41 +120,26 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
     def test_plugins_preflight_reports_source_conflict_blocker(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
+        with _plugin_paths() as (app_home, plugin_source_root):
             plugin_id = "ai.branespace.fixture.conflicted"
             first_manifest = plugin_source_root / "fixture.conflicted-a" / "plugin.json"
             second_manifest = plugin_source_root / "fixture.conflicted-b" / "plugin.json"
-            write_manifest(
+            for manifest in (first_manifest, second_manifest):
+                write_manifest(
+                    manifest,
+                    plugin_id=plugin_id,
+                    name="Conflicted Plugin",
+                    entrypoints={"python": "fixture_runtime:Plugin"},
+                )
+            self._init_with_enabled_plugin(
+                app_home,
+                plugin_source_root,
                 first_manifest,
                 plugin_id=plugin_id,
                 name="Conflicted Plugin",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-            write_manifest(
-                second_manifest,
-                plugin_id=plugin_id,
-                name="Conflicted Plugin",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-            self.init_cli_home(app_home)
-            install_lifecycle_record(
-                app_home,
-                plugin_id=plugin_id,
-                name="Conflicted Plugin",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(first_manifest.resolve()),
             )
 
-            code, stdout, stderr = self.run_cli(
-                plugin_source_args("preflight", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+            stdout = self._preflight(app_home, plugin_source_root)
             self.assertIn("Source manifests: 0 discovered, 0 invalid, 1 conflicts", stdout)
             self.assertIn(f"  conflict: {plugin_id}", stdout)
             self.assertIn(f"    - {first_manifest.resolve()}", stdout)
@@ -158,21 +149,13 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("    - source_manifest_conflict:", stdout)
 
     def test_plugins_preflight_reports_missing_database_without_initializing_home(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
+        with _plugin_paths() as (app_home, plugin_source_root):
             write_manifest(
                 plugin_source_root / "fixture.provider" / "plugin.json",
                 plugin_id="ai.branespace.fixture.provider",
             )
 
-            code, stdout, stderr = self.run_cli(
-                plugin_source_args("preflight", app_home, plugin_source_root)
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
+            stdout = self._preflight(app_home, plugin_source_root)
             self.assertIn("Source manifests: 1 discovered, 0 invalid, 0 conflicts", stdout)
             self.assertIn(
                 "Lifecycle registry: unavailable (plugin configuration storage unavailable)", stdout
@@ -184,10 +167,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertFalse(app_home.exists())
 
     def test_plugins_activate_appends_success_event_without_runtime_loading(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
+        with _plugin_paths() as (app_home, plugin_source_root):
             manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
             write_manifest(
                 manifest_path,
@@ -195,14 +175,12 @@ class BranespaceCliTests(LocalCliTestCase):
                 name="Fixture Provider",
                 entrypoints={"python": "fixture_runtime:Plugin"},
             )
-            self.init_cli_home(app_home)
-            install_lifecycle_record(
+            self._init_with_enabled_plugin(
                 app_home,
+                plugin_source_root,
+                manifest_path,
                 plugin_id="ai.branespace.fixture.provider",
                 name="Fixture Provider",
-                state=PluginLifecycleState.ENABLED,
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(manifest_path.resolve()),
             )
 
             code, stdout, stderr = self.run_cli(
@@ -227,10 +205,7 @@ class BranespaceCliTests(LocalCliTestCase):
             load_plugin_runtime_providers,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugin-sources"
+        with _plugin_paths() as (app_home, plugin_source_root):
             plugin_dir = plugin_source_root / "fixture.provider"
             manifest_path = plugin_dir / "plugin.json"
             plugin_id = "ai.branespace.fixture.canonical_source"
@@ -326,14 +301,8 @@ class BranespaceCliTests(LocalCliTestCase):
                 )
                 if content is not None:
                     (manifest.parent / "001.sql").write_text(content)
-                self.init_cli_home(home)
-                install_lifecycle_record(
-                    home,
-                    plugin_id=plugin_id,
-                    name="Unsupported storage",
-                    state=PluginLifecycleState.ENABLED,
-                    source_root=str(source.resolve()),
-                    manifest_path=str(manifest.resolve()),
+                self._init_with_enabled_plugin(
+                    home, source, manifest, plugin_id=plugin_id, name="Unsupported storage"
                 )
                 with closing(connect_database(database_path(home))) as connection:
                     before = sqlite_tables(connection)
