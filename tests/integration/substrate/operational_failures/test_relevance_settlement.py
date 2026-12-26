@@ -1,6 +1,7 @@
 """Exact settled attempts must resolve indexing incidents after current promotion."""
 
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest import TestCase
@@ -46,6 +47,15 @@ class IndexingSettlementTests(TestCase):
         operational_fixtures.RelevanceOperationalFailureTests._fail_before_dispatch
     )
 
+    def _owner_and_first_job(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        return owner, self._create(metadata(1), target=1)
+
+    def _active_failure(self, key):
+        return commands.read_active_failure(
+            key, storage_provider=sqlite_storage_provider(self.home)
+        )
+
     def test_raw_database_failure_diagnostic_before_session_exit_is_content_free(self):
         native = sqlite3.OperationalError("private SQL, account, path and credential")
         native.sqlite_errorcode = sqlite3.SQLITE_BUSY
@@ -90,8 +100,7 @@ class IndexingSettlementTests(TestCase):
         self.assertNotIn("private", captured.output[0])
 
     def test_unexpected_acquisition_failure_has_content_free_diagnostic_and_no_dispatch(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         with (
             patch.object(owner, "_acquire_job", side_effect=RuntimeError("secret local path")),
             self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
@@ -109,8 +118,7 @@ class IndexingSettlementTests(TestCase):
         self.assertIsNone(captured.records[0].exc_info)
 
     def test_unexpected_inflight_failure_logs_exact_identity_and_keeps_uncertainty(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         owner.fail_next_execute = True
         self.assertEqual(owner.run_once().state, State.RETRY)
         inflight = self._record(original.job_id).inflight_operation
@@ -148,8 +156,7 @@ class IndexingSettlementTests(TestCase):
             self.assertEqual(owner.run_once(), result)
 
     def test_receipt_settlement_failure_reports_diagnostic_and_recovers_exact_receipt(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         owner.fail_next_settlement = True
         with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
             result = owner.run_once()
@@ -167,8 +174,7 @@ class IndexingSettlementTests(TestCase):
         )
 
     def test_post_settlement_failure_reports_original_operation_without_replaying_it(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         revalidate = owner.revalidate_prepared
 
         def fail_after_settlement(**values):
@@ -195,8 +201,7 @@ class IndexingSettlementTests(TestCase):
         )
 
     def test_receipt_lookup_failure_preserves_exact_operation_when_logger_fails(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         owner.fail_next_settlement = True
         self.assertEqual(owner.run_once().state, State.RETRY)
         operation = self._record(original.job_id).inflight_operation
@@ -253,8 +258,7 @@ class IndexingSettlementTests(TestCase):
         self.assertIn("host_sites=unavailable", captured.output[0])
 
     def test_worker_diagnostic_preserves_uncertainty_and_excludes_private_errors(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         logger = "branespace.app.services.relevance.maintenance.diagnostics"
         with (
             patch.object(
@@ -267,9 +271,7 @@ class IndexingSettlementTests(TestCase):
             self.assertEqual(owner.run_once().state, State.RETRY)
         record = self._record(original.job_id)
         self.assertIsNotNone(record.inflight_operation)
-        failure = commands.read_active_failure(
-            problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(record))
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertEqual(len(captured.records), 1)
         message = captured.records[0].getMessage()
@@ -284,8 +286,7 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(self._record(original.job_id).terminal_provider_outcome, "not_committed")
 
     def test_diagnostic_sink_failure_cannot_replace_operation_recovery(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        record = self._create(metadata(1), target=1)
+        owner, record = self._owner_and_first_job()
         owner.fail_next_execute_uncommitted = True
         with patch(
             "branespace.app.services.relevance.maintenance.diagnostics._LOGGER.warning",
@@ -299,19 +300,13 @@ class IndexingSettlementTests(TestCase):
         owner.fail_next_execute_uncommitted = True
         self.assertEqual(owner.run_once().state, State.RETRY)
         unresolved = self._record(original.job_id)
-        failure = commands.read_active_failure(
-            problem_key(original), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(original))
         self.assertEqual(failure.outcome, "outcome_unknown")
         owner.abort_on_recovery = True
         self.assertEqual(owner.run_once().state, State.INVALIDATED)
         aborted = self._record(original.job_id)
         self.assertEqual(aborted.terminal_provider_outcome, "not_committed")
-        self.assertIsNotNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNotNone(self._active_failure(failure.problem_key))
         owner.abort_on_recovery = False
         return aborted, unresolved
 
@@ -330,9 +325,7 @@ class IndexingSettlementTests(TestCase):
         aborted, unresolved = self._abort(owner, 1)
         with patch.object(relevance, "_resolve_promotion"):
             promoted = self._promote(owner, 2, **metadata_changes)
-        failure = commands.read_active_failure(
-            problem_key(aborted), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(aborted))
         return owner, aborted, unresolved, promoted, failure
 
     def _recover_and_finalize(self, owner, generation):
@@ -361,9 +354,7 @@ class IndexingSettlementTests(TestCase):
             self.assertEqual(owner.run_once().state, State.PROMOTED)
             promoted = self._promote(owner, 4)
         previous = self._record(previous.job_id)
-        failure = commands.read_active_failure(
-            problem_key(aborted), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(aborted))
         return owner, (aborted, finalized, previous), unresolved, promoted, failure
 
     def _report_promotion(self, owner, promoted, failure):
@@ -376,8 +367,7 @@ class IndexingSettlementTests(TestCase):
         )
 
     def _finalize_while_source_grows(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         owner.fail_next_execute = True
         self.assertEqual(owner.run_once().state, State.RETRY)
         self.assertEqual(owner.run_once().state, State.RECOVERED)
@@ -396,20 +386,14 @@ class IndexingSettlementTests(TestCase):
         prior = self._record(original.job_id)
         self.assertEqual(prior.checkpoint.coverage, Coverage.LAGGING)
         self.assertIsNotNone(prior.checkpoint.provider_receipt_digest)
-        failure = commands.read_active_failure(
-            problem_key(prior), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(prior))
         self.assertEqual(failure.outcome, "outcome_unknown")
         return owner, prior, failure
 
     def test_current_promotion_resolves_settled_job_that_fell_behind(self):
         owner, prior, failure = self._finalize_while_source_grows()
         self._promote(owner, 2, target=2)
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(self._record(prior.job_id), prior)
 
     def test_startup_resolves_settled_job_that_fell_behind_without_replaying_work(self):
@@ -419,11 +403,7 @@ class IndexingSettlementTests(TestCase):
         restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=2)
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
         self.assertEqual(restarted.requests, [])
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(self._record(prior.job_id), prior)
 
     def test_proved_abort_and_current_successor_resolve_original_incident(self):
@@ -431,11 +411,7 @@ class IndexingSettlementTests(TestCase):
         aborted, original = self._abort(owner, 1)
         self._promote(owner, 2)
         self.assertEqual(self._record(original.job_id), aborted)
-        self.assertIsNone(
-            commands.read_active_failure(
-                problem_key(aborted), storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(problem_key(aborted)))
 
     def test_current_promotion_resolves_abort_finalized_and_previously_promoted_attempts(self):
         owner, originals, _, promoted, failure = self._retained_mixed_settlements()
@@ -447,11 +423,7 @@ class IndexingSettlementTests(TestCase):
 
         self._report_promotion(owner, promoted, failure)
 
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(tuple(self._record(item.job_id) for item in originals), originals)
         with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             after = SQLiteOperationalFailureStore(connection).history(failure.failure_id)
@@ -465,18 +437,12 @@ class IndexingSettlementTests(TestCase):
             self.assertEqual(owner.run_once().state, State.PROMOTION_RESERVED)
             self.assertEqual(owner.run_once().state, State.PROMOTED)
         promoted = self._record(original.job_id)
-        failure = commands.read_active_failure(
-            problem_key(original), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(original))
         restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
 
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(restarted.requests, [])
         self.assertEqual(self._record(promoted.job_id), promoted)
 
@@ -486,11 +452,7 @@ class IndexingSettlementTests(TestCase):
 
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(restarted.requests, [])
         self.assertEqual(tuple(self._record(item.job_id) for item in originals), originals)
         self.assertEqual(self._record(promoted.job_id), promoted)
@@ -543,18 +505,9 @@ class IndexingSettlementTests(TestCase):
                 ),
             ):
                 self._report_promotion(owner, promoted, failure)
-            self.assertEqual(
-                commands.read_active_failure(
-                    failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-                ),
-                failure,
-            )
+            self.assertEqual(self._active_failure(failure.problem_key), failure)
         self._report_promotion(owner, promoted, failure)
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
 
     def test_historical_receipt_is_rechecked_inside_resolution_transaction(self):
         owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
@@ -577,15 +530,10 @@ class IndexingSettlementTests(TestCase):
         with patch.object(relevance, "_resolve_promotion", resolve_with_missing_proof):
             self._report_promotion(owner, promoted, failure)
         self.assertEqual(checked, [originals[1].job_id])
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
-    def test_historical_receipt_resolution_cannot_clear_a_newer_observation(self):
-        owner, _, _, promoted, failure = self._retained_mixed_settlements()
+    @contextmanager
+    def _newer_observation_after_proof(self, owner, failure):
         prove = owner.current_promotion_is_complete
         newer = []
 
@@ -604,14 +552,14 @@ class IndexingSettlementTests(TestCase):
             return result
 
         with patch.object(owner, "current_promotion_is_complete", side_effect=observe_after_proof):
+            yield newer
+
+    def test_historical_receipt_resolution_cannot_clear_a_newer_observation(self):
+        owner, _, _, promoted, failure = self._retained_mixed_settlements()
+        with self._newer_observation_after_proof(owner, failure) as newer:
             self._report_promotion(owner, promoted, failure)
         self.assertEqual(len(newer), 1)
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            newer[0],
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), newer[0])
 
     def test_startup_repairs_retained_incident_without_dispatch_and_preserves_history(self):
         _, aborted, _, promoted, failure = self._retained_incident()
@@ -621,11 +569,7 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(restarted.requests, [])
         self.assertEqual(self._record(aborted.job_id), aborted)
         self.assertEqual(self._record(promoted.job_id), promoted)
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             store = SQLiteOperationalFailureStore(connection)
             history = store.history(failure.failure_id)
@@ -645,11 +589,7 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(restarted.requests, [])
         self.assertEqual(self._record(aborted.job_id), aborted)
         self.assertEqual(self._record(promoted.job_id), promoted)
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             history = SQLiteOperationalFailureStore(connection).history(failure.failure_id)
         self.assertEqual(history[0].payload["observation"]["outcome"], "outcome_unknown")
@@ -666,12 +606,7 @@ class IndexingSettlementTests(TestCase):
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
         self.assertEqual(restarted.requests, [])
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_startup_release_change_cannot_resolve_unsettled_historical_effect(self):
         _, aborted, unresolved, _, failure = self._retained_incident(runtime_character="6")
@@ -688,12 +623,7 @@ class IndexingSettlementTests(TestCase):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
         self.assertEqual(restarted.requests, [])
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_successor_does_not_resolve_a_missing_or_unsettled_original_proof(self):
         owner, aborted, unresolved, promoted, failure = self._retained_incident()
@@ -711,12 +641,7 @@ class IndexingSettlementTests(TestCase):
                 ),
             ):
                 self._report_promotion(owner, promoted, failure)
-            self.assertEqual(
-                commands.read_active_failure(
-                    failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-                ),
-                failure,
-            )
+            self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_abort_proof_is_rechecked_inside_resolution_transaction(self):
         owner, aborted, _, promoted, failure = self._retained_incident()
@@ -739,12 +664,7 @@ class IndexingSettlementTests(TestCase):
         with patch.object(relevance, "_resolve_promotion", resolve_with_missing_proof):
             self._report_promotion(owner, promoted, failure)
         self.assertEqual(checked, [aborted.job_id])
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_every_historic_unknown_job_needs_proof_after_observation_changes(self):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
@@ -752,9 +672,7 @@ class IndexingSettlementTests(TestCase):
         second, _ = self._abort(owner, 2)
         with patch.object(relevance, "_resolve_promotion"):
             promoted = self._promote(owner, 3)
-        failure = commands.read_active_failure(
-            problem_key(second), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = self._active_failure(problem_key(second))
         self.assertEqual([item.target_id for item in failure.evidence], [second.job_id])
         read = ProjectionStore.get
         with patch.object(
@@ -766,29 +684,15 @@ class IndexingSettlementTests(TestCase):
             ),
         ):
             self._report_promotion(owner, promoted, failure)
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
         self._report_promotion(owner, promoted, failure)
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
 
     def test_startup_requires_current_source_and_authority(self):
         owner, _, _, _, failure = self._retained_incident()
         self.source_revision = owner.current_revision = 2
         self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
         self.source_revision = owner.current_revision = 1
         with patch.object(
             owner,
@@ -796,16 +700,10 @@ class IndexingSettlementTests(TestCase):
             side_effect=RelevanceHostProjectionMaintenanceUnavailable,
         ):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def _retained_known_failure(self, *, successor=False):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
+        owner, original = self._owner_and_first_job()
         failure = self._fail_before_dispatch(owner, original)
         self.assertEqual(failure.outcome, "failed")
         with patch.object(relevance, "_resolve_promotion"):
@@ -822,12 +720,7 @@ class IndexingSettlementTests(TestCase):
                 self.assertEqual(result.state, State.PROMOTED)
                 promoted = self._record(original.job_id)
         self.assertIsNone(promoted.terminal_provider_outcome)
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
         return owner, original, promoted, failure
 
     def test_startup_repairs_missed_known_failure_resolution_without_dispatch(self):
@@ -838,11 +731,7 @@ class IndexingSettlementTests(TestCase):
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(restarted.requests, [])
         self.assertEqual(self._record(promoted.job_id), promoted)
         with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
@@ -860,11 +749,7 @@ class IndexingSettlementTests(TestCase):
 
         self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
-        self.assertIsNone(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(self._active_failure(failure.problem_key))
         self.assertEqual(restarted.requests, [])
         self.assertEqual(self._record(original.job_id), invalidated)
         self.assertEqual(self._record(promoted.job_id), promoted)
@@ -873,12 +758,7 @@ class IndexingSettlementTests(TestCase):
         owner, _, _, failure = self._retained_known_failure()
         self.source_revision = owner.current_revision = 2
         self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
         self.source_revision = owner.current_revision = 1
         with patch.object(
             owner,
@@ -886,43 +766,16 @@ class IndexingSettlementTests(TestCase):
             side_effect=RelevanceHostProjectionMaintenanceUnavailable,
         ):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_known_failure_startup_repair_cannot_clear_a_newer_observation(self):
         owner, _, _, failure = self._retained_known_failure()
-        prove = owner.current_promotion_is_complete
-        newer = []
-
-        def observe_after_proof(record):
-            result = prove(record)
-            newer.append(
-                commands.record_observation(
-                    self.home,
-                    replace(
-                        failure.observation,
-                        evidence=(replace(failure.evidence[0], revision="newer-observation"),),
-                    ),
-                    storage_provider=sqlite_storage_provider(self.home),
-                )
-            )
-            return result
-
-        with patch.object(owner, "current_promotion_is_complete", side_effect=observe_after_proof):
+        with self._newer_observation_after_proof(owner, failure) as newer:
             self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
 
         self.assertEqual(len(newer), 1)
         self.assertGreater(newer[0].revision, failure.revision)
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            newer[0],
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), newer[0])
 
     def test_known_failure_startup_repair_rechecks_source_inside_resolution_transaction(self):
         owner, _, _, failure = self._retained_known_failure()
@@ -938,9 +791,4 @@ class IndexingSettlementTests(TestCase):
         ):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
 
-        self.assertEqual(
-            commands.read_active_failure(
-                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
-            ),
-            failure,
-        )
+        self.assertEqual(self._active_failure(failure.problem_key), failure)
