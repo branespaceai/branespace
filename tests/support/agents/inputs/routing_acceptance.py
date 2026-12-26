@@ -16,7 +16,7 @@ class QueuedRoutingAcceptanceChecks:
         fixture.addCleanup = self.addCleanup
         host, queue, item = fixture.fixture()
         host.service._execution_storage = replace(host.service._execution, _legacy_allowed=legacy)
-        self.addCleanup(fixture.settle, host)
+        self.addCleanup(host.settle)
         return fixture, host, queue, item
 
     def dispatch(self, host, queue):
@@ -39,7 +39,7 @@ class QueuedRoutingAcceptanceChecks:
 
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
-                fixture, host, queue, item = self.fixture(legacy=legacy)
+                _, host, queue, item = self.fixture(legacy=legacy)
                 self.dispatch(host, queue)
                 with (
                     patch.object(
@@ -53,7 +53,7 @@ class QueuedRoutingAcceptanceChecks:
                         side_effect=AssertionError("queue inventory"),
                     ),
                 ):
-                    fixture.settle(host)
+                    host.settle()
                 current, route = self.receipt(queue, item)
                 self.assertEqual((current.state, route.state), ("running", "submitted"))
                 self.assertEqual(current.turn_id, route.turn_id)
@@ -77,7 +77,7 @@ class QueuedRoutingAcceptanceChecks:
                         fixture, host, queue, item = self.fixture(legacy=legacy)
                         self.dispatch(host, queue)
                         fixture.damage_input(host, item, fact=fact, foreign=foreign)
-                        fixture.settle(host)
+                        host.settle()
                         with routing_session(host.owner._execution, readonly=True) as (store, _):
                             route = store.by_request(
                                 routing_digest("pending-input-" + item.input_id)
@@ -97,7 +97,7 @@ class QueuedRoutingAcceptanceChecks:
         original = SQLitePersonalPendingInputStore.advance
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
-                fixture, host, queue, item = self.fixture(legacy=legacy)
+                _, host, queue, item = self.fixture(legacy=legacy)
                 self.dispatch(host, queue)
                 linked = []
 
@@ -109,7 +109,7 @@ class QueuedRoutingAcceptanceChecks:
                     return result
 
                 with patch.object(SQLitePersonalPendingInputStore, "advance", fail_link):
-                    fixture.settle(host)
+                    host.settle()
                 current, route = self.receipt(queue, item)
                 self.assertEqual(len(linked), 1)
                 self.assertEqual(current.state, "dispatching")
@@ -122,7 +122,7 @@ class QueuedRoutingAcceptanceChecks:
     def test_lost_destination_reply_preserves_atomic_receipt_without_replay(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
-                fixture, host, queue, item = self.fixture(legacy=legacy)
+                _, host, queue, item = self.fixture(legacy=legacy)
                 self.dispatch(host, queue)
                 submit = host.sessions.submit_turn
 
@@ -131,7 +131,7 @@ class QueuedRoutingAcceptanceChecks:
                     raise OSError("destination reply was lost")
 
                 with patch.object(host.sessions, "submit_turn", side_effect=lose_reply):
-                    fixture.settle(host)
+                    host.settle()
                 current, route = self.receipt(queue, item)
                 self.assertEqual((current.state, route.state), ("running", "submitted"))
                 self.assertEqual(current.turn_id, route.turn_id)

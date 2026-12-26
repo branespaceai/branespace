@@ -33,7 +33,7 @@ from tests.unit.substrate.storage.resources.fixture import wait_state
 class HeldInputInventoryTests(unittest.TestCase):
     def fixture(self):
         fixture = queue_fixture.SQLitePersonalPendingTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         fixture.setUp()
         return fixture
 
@@ -484,14 +484,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         )
         return f, endpoint, item
 
-    def settle(self, fixture):
-        fixture.release.set()
-        with fixture.owner._lock:
-            threads = [thread for _, thread, _ in fixture.owner._owners.values()]
-        for thread in threads:
-            thread.join(5)
-            self.assertFalse(thread.is_alive())
-
     def test_poll_defers_a_busy_writer_without_claiming_or_replaying(self):
         from branespace.app.server.features.agents.agent_sessions.polling import AgentWorkPolling
 
@@ -532,7 +524,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         endpoint._work_poll = None
         endpoint._futures[f.session].result(timeout=5)
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._poll_once()
         self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["state"], "running")
         self.assertEqual(len(f.calls), 1)
@@ -573,7 +565,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         hold = endpoint.pause_for_update()
         endpoint._poll_once()
         self.assertFalse(endpoint.update_pause_settled(hold))
-        self.settle(f)
+        f.settle()
         endpoint._work_poll = Mock()
         endpoint._work_poll.read.side_effect = AssertionError("Shared observations are paused")
         endpoint._poll_once()
@@ -595,7 +587,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         self.assertTrue(f.started.wait(5))
         hold = endpoint.pause_for_update()
         self.assertFalse(endpoint.update_pause_settled(hold))
-        self.settle(f)
+        f.settle()
         endpoint._poll_once()
         self.assertTrue(endpoint.update_pause_settled(hold))
         before = endpoint.snapshot(session_id=f.session)
@@ -624,7 +616,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         self.enterContext(patch.object(PersonalCommandContentStore, "read", relational_read))
         endpoint._dispatch(endpoint.service.claim(f.session))
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         # Simulate process loss before the queue owner observed the routing receipt.
         endpoint.service.recover()
         snapshot = endpoint.snapshot(session_id=f.session)
@@ -639,7 +631,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         f.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
         endpoint._dispatch(endpoint.service.claim(f.session))
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._settle_routing(f.session)
         snapshot = endpoint.snapshot(session_id=f.session)
         self.assertTrue(snapshot["control"]["paused"])
@@ -652,7 +644,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         f.result = RoutingInvocationResult("failed", reason_code="routing_catalog_tools_changed")
         endpoint._dispatch(endpoint.service.claim(f.session))
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._settle_routing(f.session)
         snapshot = endpoint.snapshot(session_id=f.session)
         self.assertTrue(snapshot["control"]["paused"])
@@ -678,7 +670,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         claimed = endpoint.service.claim(f.session)
         endpoint._dispatch(claimed)
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         generic = "routing_" + state
         endpoint.service.hold(claimed, generic)
         with endpoint.service.transaction(readonly=True) as store:
@@ -769,7 +761,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
                         idempotency_key="cancel-original",
                         **f.surface,
                     )
-                self.settle(f)
+                f.settle()
                 self.assertIsNone(endpoint.service.claim(f.session))
                 snapshot = endpoint.snapshot(session_id=f.session)
                 self.assertTrue(snapshot["control"]["paused"])

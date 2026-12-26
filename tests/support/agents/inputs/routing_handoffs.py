@@ -24,7 +24,7 @@ class RoutingHandoffChecks:
         from tests.support.agents.performance.timer import StageTimer
 
         f, endpoint, _ = self.fixture()
-        self.addCleanup(self.settle, f)
+        self.addCleanup(f.settle)
         self.shared_poll(endpoint)
         endpoint._poll_once()
         endpoint._futures[f.session].result(timeout=5)
@@ -70,7 +70,7 @@ class RoutingHandoffChecks:
 
     def test_new_pending_observation_survives_a_completed_handoff_wake(self):
         f, endpoint, item = self.fixture()
-        self.addCleanup(self.settle, f)
+        self.addCleanup(f.settle)
         polling = self.shared_poll(endpoint)
         command = endpoint.service.command(item)
         endpoint._poll_once()
@@ -122,7 +122,7 @@ class RoutingHandoffChecks:
         for reason in ("resume", "fallback_command"):
             with self.subTest(reason=reason):
                 f, endpoint, _ = self.fixture()
-                self.addCleanup(self.settle, f)
+                self.addCleanup(f.settle)
                 self.shared_poll(endpoint)
                 endpoint._work_poll.read()
                 if reason == "resume":
@@ -141,7 +141,7 @@ class RoutingHandoffChecks:
 
     def test_failed_explicit_inventory_read_keeps_its_request(self):
         f, endpoint, _ = self.fixture()
-        self.addCleanup(self.settle, f)
+        self.addCleanup(f.settle)
         self.shared_poll(endpoint)
         endpoint._work_poll.read()
         endpoint._command_needs_wake = True
@@ -162,7 +162,7 @@ class RoutingHandoffChecks:
 
     def test_active_route_keeps_custody_without_a_noop_writer(self):
         f, endpoint, item = self.fixture()
-        self.addCleanup(self.settle, f)
+        self.addCleanup(f.settle)
         endpoint._poll_once()
         endpoint._futures.pop(f.session).result(timeout=5)
         self.assertTrue(f.started.wait(5))
@@ -175,7 +175,7 @@ class RoutingHandoffChecks:
         self.assertEqual(
             endpoint.snapshot(session_id=f.session)["items"][0]["state"], "dispatching"
         )
-        self.settle(f)
+        f.settle()
         endpoint._poll_once()
         self.assertEqual(len(f.calls), 1)
         self.assertNotIn(f.session, endpoint._owned_sessions)
@@ -252,7 +252,7 @@ class RoutingHandoffChecks:
         endpoint._poll_once()
         endpoint._futures[f.session].result(timeout=5)
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._work_poll = Mock()
         endpoint._work_poll.read.return_value.pending_inputs = True
         timer = StageTimer(capture_statement_callsites=True)
@@ -284,7 +284,7 @@ class RoutingHandoffChecks:
         endpoint._poll_once()
         endpoint._futures.pop(f.session).result(timeout=5)
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._settle_routing(f.session)
         other = f.service.create_session(
             command_origin="local.http",
@@ -361,7 +361,7 @@ class RoutingHandoffChecks:
         endpoint._poll_once()
         endpoint._futures.pop(f.session).result(timeout=5)
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._settle_routing(f.session)
         original = endpoint.service.content_transaction
 
@@ -392,7 +392,7 @@ class RoutingHandoffChecks:
         endpoint._poll_once()
         endpoint._futures.pop(f.session).result(timeout=5)
         self.assertTrue(f.started.wait(5))
-        self.settle(f)
+        f.settle()
         endpoint._settle_routing(f.session)
         second = endpoint.service.enqueue(
             session_id=f.session, input_id=str(uuid4()), mode="queue", command=command

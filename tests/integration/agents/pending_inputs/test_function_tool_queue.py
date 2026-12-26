@@ -443,12 +443,12 @@ class RoutingSettlementCompositionTests(unittest.TestCase):
     def _unknown_receipt(self):
         from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
 
-        fixture, (f, endpoint, item) = self.fixture()
+        _, (f, endpoint, item) = self.fixture()
         f.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
         claimed = endpoint.service.claim(f.session)
         endpoint._dispatch(claimed)
         self.assertTrue(f.started.wait(5))
-        fixture.settle(f)
+        f.settle()
         return f, endpoint, item, claimed
 
     def test_unknown_receipt_returns_complete_readback_without_relisting_or_replay(self):

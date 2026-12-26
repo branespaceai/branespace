@@ -134,7 +134,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             patch.object(AppRoutingSessionEndpoint, "_profile", return_value=self.profile)
         )
         self.enterContext(patch(_INVOKE, side_effect=self.invoke))
-        self.addCleanup(self.release.set)
+        self.addCleanup(self.settle)
 
     def make_owner(self):
         return AppRoutingSessionEndpoint(
@@ -154,13 +154,16 @@ class RoutingSubmissionTests(unittest.TestCase):
             raise RuntimeError("test release timeout")
         return self.result
 
-    def wait(self):
+    def settle(self):
         with self.owner._lock:
             threads = [thread for _, thread, _ in self.owner._owners.values()]
         self.release.set()
         for thread in threads:
             thread.join(5)
             self.assertFalse(thread.is_alive())
+
+    def wait(self):
+        self.settle()
         return self.owner.read_submission(
             session_id=self.session, idempotency_key="routed-request", **self.surface
         )
