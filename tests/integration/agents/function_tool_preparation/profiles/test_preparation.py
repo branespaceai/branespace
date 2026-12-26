@@ -8,7 +8,7 @@ import json
 import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -106,7 +106,10 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         initialize_model_session=False,
     ):
         harness = fixture.FunctionToolModelMoveTests()
-        self.addCleanup(harness.doCleanups)
+        # Keep late harness callbacks behind the caller's own cleanup.
+        lifetime = ExitStack()
+        self.addCleanup(lifetime.close)
+        harness.addCleanup = lifetime.callback
         artifacts = (
             ()
             if profile == FUNCTION_TOOLS_PROFILE
@@ -384,9 +387,13 @@ def register(context):
         self.assertEqual(claim.delegation.scope.payload["allowance_total"], 1)
         self.assertEqual(harness.store.list_moves_for_run(claim.run.id), ())
 
-    def test_replacement_and_deletion_never_reuse_the_prepared_revision(self):
+    def prepared_profile(self):
         harness = self.harness()
         prepared = prepare_function_tool_profile(**self.arguments(harness))
+        return harness, prepared
+
+    def test_replacement_and_deletion_never_reuse_the_prepared_revision(self):
+        harness, prepared = self.prepared_profile()
         self.replace_profile(harness, display_name="Explicitly replaced")
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.require_current()
@@ -437,8 +444,7 @@ def register(context):
         )
 
     def test_worker_settings_revision_drift_invalidates_the_original_preparation(self):
-        harness = self.harness()
-        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        harness, prepared = self.prepared_profile()
         activation = prepared.agent.caller_activation
         self.replace_worker_settings(harness, activation)
         with self.assertRaises(FunctionToolProfileUnavailable):
@@ -469,8 +475,7 @@ def register(context):
         self.assertFalse(harness.computer_calls.exists())
 
     def test_computer_revocation_and_disable_reject_but_source_edits_retain_loaded_release(self):
-        harness = self.harness()
-        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        harness, prepared = self.prepared_profile()
         computer = self.computer(harness)
         computer._revoke_initial_challenge_preparation()
         with self.assertRaises(FunctionToolProfileUnavailable):
@@ -492,8 +497,7 @@ def register(context):
         self.assertFalse(harness.computer_calls.exists())
 
     def test_tool_source_edits_retain_projection_until_canonical_disable_without_disclosure(self):
-        harness = self.harness()
-        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        harness, prepared = self.prepared_profile()
         path = harness.root / options_fixture.PROVIDER_PLUGIN / "plugin.json"
         path.write_text(json.dumps(json.loads(path.read_text()) | {"name": "Changed tool source"}))
         prepared.require_current()
@@ -522,8 +526,7 @@ def register(context):
         self.assertEqual(harness.requests(), [])
 
     def test_revision_change_during_preparation_prevents_publication_and_cross_thread_use(self):
-        harness = self.harness()
-        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        harness, prepared = self.prepared_profile()
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
             self.assertRaises(FunctionToolProfileUnavailable),

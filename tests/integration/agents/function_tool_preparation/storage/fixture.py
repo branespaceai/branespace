@@ -53,7 +53,7 @@ def drop_native_namespace(destination):
 
 def arrange(test):
     case = test_preparation.FunctionToolProfilePreparationTests()
-    test.addCleanup(case.doCleanups)
+    case.addCleanup = test.addCleanup
     test.source = source = case.harness(native=False)
     test.home = ensure_home(test.home).resolve()
     test.root = source.root
