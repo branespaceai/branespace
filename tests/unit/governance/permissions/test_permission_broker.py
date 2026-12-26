@@ -19,57 +19,28 @@ from branespace.kernel.services.permissions.broker import PermissionBroker
 
 class PermissionBrokerTests(unittest.TestCase):
     def test_declared_low_risk_capability_is_allowed_by_default(self) -> None:
-        broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "filesystem.read",
-                caller_requires=("filesystem.read",),
-            )
-        )
+        broker = PermissionBroker(active_capabilities=declared_registry("filesystem.read"))
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-            )
-        )
+        decision = broker.decide(chat_request("filesystem.read"))
 
         self.assertTrue(decision.allowed)
         self.assertEqual(decision.reason, "declared low-risk capability allowed.")
         self.assertEqual(decision.request.capability_name, "filesystem.read")
 
     def test_undeclared_capability_is_denied(self) -> None:
-        broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "filesystem.read",
-                caller_requires=("filesystem.read",),
-            )
-        )
+        broker = PermissionBroker(active_capabilities=declared_registry("filesystem.read"))
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="shell.exec",
-            )
-        )
+        decision = broker.decide(chat_request("shell.exec"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "capability has no registered provider.")
 
     def test_medium_risk_capability_is_denied_by_default(self) -> None:
         broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "browser.open",
-                risk_class=RiskClass.MEDIUM,
-                caller_requires=("browser.open",),
-            )
+            active_capabilities=declared_registry("browser.open", risk_class=RiskClass.MEDIUM)
         )
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="browser.open",
-            )
-        )
+        decision = broker.decide(chat_request("browser.open"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "risk class medium requires an explicit grant.")
@@ -86,20 +57,11 @@ class PermissionBrokerTests(unittest.TestCase):
 
         for risk_class, capability_name in cases:
             broker = PermissionBroker(
-                active_capabilities=capability_registry(
-                    capability_name,
-                    risk_class=risk_class,
-                    caller_requires=(capability_name,),
-                )
+                active_capabilities=declared_registry(capability_name, risk_class=risk_class)
             )
 
             with self.subTest(risk_class=risk_class):
-                decision = broker.decide(
-                    PermissionRequest(
-                        caller_plugin_id="core.chat",
-                        capability_name=capability_name,
-                    )
-                )
+                decision = broker.decide(chat_request(capability_name))
 
             self.assertFalse(decision.allowed)
             self.assertEqual(
@@ -109,11 +71,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_explicit_grant_allows_declared_capability(self) -> None:
         broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "filesystem.write",
-                risk_class=RiskClass.HIGH,
-                caller_requires=("filesystem.write",),
-            ),
+            active_capabilities=declared_registry("filesystem.write", risk_class=RiskClass.HIGH),
             grants=[
                 PermissionGrant(
                     caller_plugin_id="core.chat",
@@ -123,22 +81,14 @@ class PermissionBrokerTests(unittest.TestCase):
             ],
         )
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-            )
-        )
+        decision = broker.decide(chat_request("filesystem.write"))
 
         self.assertTrue(decision.allowed)
         self.assertEqual(decision.reason, "explicit grant matched.")
 
     def test_grant_does_not_allow_undeclared_capability(self) -> None:
         broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "filesystem.read",
-                caller_requires=("filesystem.read",),
-            ),
+            active_capabilities=declared_registry("filesystem.read"),
             grants=[
                 PermissionGrant(
                     caller_plugin_id="core.chat",
@@ -148,27 +98,14 @@ class PermissionBrokerTests(unittest.TestCase):
             ],
         )
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="shell.exec",
-            )
-        )
+        decision = broker.decide(chat_request("shell.exec"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "capability has no registered provider.")
 
     def test_decisions_are_deterministic_and_inspectable(self) -> None:
-        broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "filesystem.read",
-                caller_requires=("filesystem.read",),
-            )
-        )
-        request = PermissionRequest(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.read",
-        )
+        broker = PermissionBroker(active_capabilities=declared_registry("filesystem.read"))
+        request = chat_request("filesystem.read")
 
         first_decision = broker.decide(request)
         second_decision = broker.decide(request)
@@ -178,19 +115,10 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_caller_cannot_downgrade_registered_high_risk_capability(self) -> None:
         broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "payment.spend",
-                risk_class=RiskClass.CRITICAL,
-                caller_requires=("payment.spend",),
-            )
+            active_capabilities=declared_registry("payment.spend", risk_class=RiskClass.CRITICAL)
         )
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="payment.spend",
-            )
-        )
+        decision = broker.decide(chat_request("payment.spend"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "risk class critical requires an explicit grant.")
@@ -198,26 +126,15 @@ class PermissionBrokerTests(unittest.TestCase):
     def test_ambiguous_capability_provider_is_denied(self) -> None:
         broker = PermissionBroker(active_capabilities=ambiguous_capability_registry())
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-            )
-        )
+        decision = broker.decide(chat_request("filesystem.read"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "capability has multiple registered providers.")
 
     def test_selected_low_risk_provider_is_allowed_by_default(self) -> None:
-        registry = capability_registry(
-            "filesystem.read",
-            caller_requires=("filesystem.read",),
-        )
+        registry = declared_registry("filesystem.read")
         broker = PermissionBroker(active_capabilities=registry)
-        request = PermissionRequest(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.read",
-        )
+        request = chat_request("filesystem.read")
 
         decision = broker.decide_for_provider(
             request,
@@ -231,10 +148,7 @@ class PermissionBrokerTests(unittest.TestCase):
     def test_selected_provider_allows_explicitly_routed_ambiguous_capability(self) -> None:
         registry = ambiguous_capability_registry()
         broker = PermissionBroker(active_capabilities=registry)
-        request = PermissionRequest(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.read",
-        )
+        request = chat_request("filesystem.read")
 
         implicit_decision = broker.decide(request)
         selected_decision = broker.decide_for_provider(
@@ -254,18 +168,10 @@ class PermissionBrokerTests(unittest.TestCase):
         )
 
     def test_selected_provider_capability_mismatch_is_denied(self) -> None:
-        broker = PermissionBroker(
-            active_capabilities=capability_registry(
-                "filesystem.read",
-                caller_requires=("filesystem.read",),
-            )
-        )
+        broker = PermissionBroker(active_capabilities=declared_registry("filesystem.read"))
 
         decision = broker.decide_for_provider(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-            ),
+            chat_request("filesystem.read"),
             ActiveCapabilityProviderDescriptor(
                 provider_id="core.provider.shell.exec",
                 provider_plugin_id="core.provider",
@@ -281,17 +187,11 @@ class PermissionBrokerTests(unittest.TestCase):
         )
 
     def test_selected_provider_must_be_registered_for_requested_capability(self) -> None:
-        registry = capability_registry(
-            "filesystem.read",
-            caller_requires=("filesystem.read",),
-        )
+        registry = declared_registry("filesystem.read")
         broker = PermissionBroker(active_capabilities=registry)
 
         decision = broker.decide_for_provider(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-            ),
+            chat_request("filesystem.read"),
             ActiveCapabilityProviderDescriptor(
                 provider_id="core.provider.unregistered.filesystem.read",
                 provider_plugin_id="core.provider",
@@ -304,15 +204,8 @@ class PermissionBrokerTests(unittest.TestCase):
         self.assertEqual(decision.reason, "selected provider is not registered.")
 
     def test_selected_high_risk_provider_requires_matching_grant(self) -> None:
-        registry = capability_registry(
-            "filesystem.write",
-            risk_class=RiskClass.HIGH,
-            caller_requires=("filesystem.write",),
-        )
-        request = PermissionRequest(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-        )
+        registry = declared_registry("filesystem.write", risk_class=RiskClass.HIGH)
+        request = chat_request("filesystem.write")
         provider = registry.descriptor_for("filesystem.write")
 
         denied_decision = PermissionBroker(active_capabilities=registry).decide_for_provider(
@@ -358,10 +251,7 @@ class PermissionBrokerTests(unittest.TestCase):
         broker = PermissionBroker(active_capabilities=registry)
 
         decision = broker.decide_for_provider(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-            ),
+            chat_request("filesystem.read"),
             registry.descriptor_for("filesystem.read"),
         )
 
@@ -379,10 +269,7 @@ class PermissionBrokerTests(unittest.TestCase):
             "provider must be an ActiveCapabilityProviderDescriptor.",
         ):
             broker.decide_for_provider(
-                PermissionRequest(
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.read",
-                ),
+                chat_request("filesystem.read"),
                 "core.provider.filesystem.read",  # type: ignore[arg-type]
             )
 
@@ -407,12 +294,7 @@ class PermissionBrokerTests(unittest.TestCase):
             )
         )
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.read",
-            )
-        )
+        decision = broker.decide(chat_request("filesystem.read"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(
@@ -436,12 +318,7 @@ class PermissionBrokerTests(unittest.TestCase):
             ],
         )
 
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-            )
-        )
+        decision = broker.decide(chat_request("filesystem.write"))
 
         self.assertFalse(decision.allowed)
         self.assertEqual(
@@ -467,13 +344,26 @@ class PermissionBrokerTests(unittest.TestCase):
 
         with self.assertRaises(PermissionValidationError):
             PermissionDecision(
-                request=PermissionRequest(
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.read",
-                ),
+                request=chat_request("filesystem.read"),
                 allowed="yes",  # type: ignore[arg-type]
                 reason="ok",
             )
+
+
+def chat_request(capability_name: str) -> PermissionRequest:
+    return PermissionRequest(caller_plugin_id="core.chat", capability_name=capability_name)
+
+
+def declared_registry(
+    capability_name: str,
+    *,
+    risk_class: RiskClass = RiskClass.LOW,
+) -> ActiveCapabilityRegistry:
+    return capability_registry(
+        capability_name,
+        risk_class=risk_class,
+        caller_requires=(capability_name,),
+    )
 
 
 def capability_registry(
