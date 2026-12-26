@@ -1,7 +1,5 @@
 """A live tool's private catalog derivation never replaces fresh binding facts."""
 
-import json
-import subprocess
 import sys
 import unittest
 from types import SimpleNamespace
@@ -18,7 +16,10 @@ from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
-from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tool_preparation.storage import (
+    test_profile,
+    test_prompt_proof,
+)
 from tests.integration.agents.function_tools.remote_storage.fixture import RemoteExecutionFixture
 from tests.support.agents.performance.budgets import statement_executions
 from tests.support.agents.performance.timer import StageTimer
@@ -165,10 +166,13 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
                     self.assertFalse(observed._prompt_answers)
         self.assertIsNone(storage._prompt_observations)
 
-    def warm(self):
-        self.arrange_profile()
+    def observe_profile(self, *, static=False):
+        self.arrange_profile(static=static)
         self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
         (self.prepared,) = self.profile.remote_tools
+
+    def warm(self):
+        self.observe_profile()
         self.builds = 0
         code = saved_observations._materialize_public_saved.__code__
         previous = sys.getprofile()
@@ -188,34 +192,23 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
             maintenance=True, admitted_run=True, _prompt_observations=self.observed
         )
 
-    def corrupt(self, *, external):
-        self.warm()
-        sql = (
-            "UPDATE connections SET status='disabled', disabled_at=created_at WHERE connection_id=?"
-        )
-        values = (self.connection.connection_id,)
+    def assert_mutation_refused(self, sql, values, *, external):
         if external:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                    str(database_path(self.home)),
-                    sql,
-                    json.dumps(values),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            test_prompt_proof.write_in_other_process(self, database_path(self.home), sql, values)
         else:
             with self.provider.session() as storage, storage.transaction():
                 storage._connection.execute(sql, values)
         with self.assertRaises(RuntimeError):
             self.read()
         self.assertFalse(self.source.requests())
+
+    def corrupt(self, *, external):
+        self.warm()
+        sql = (
+            "UPDATE connections SET status='disabled', disabled_at=created_at WHERE connection_id=?"
+        )
+        values = (self.connection.connection_id,)
+        self.assert_mutation_refused(sql, values, external=external)
 
     def test_local_binding_change_refuses_next_tool_exit(self):
         self.corrupt(external=False)
@@ -236,28 +229,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
             original = storage.catalog_operations.historical_observation_at(revision)
         sql = "UPDATE relation_participants SET target_id=? WHERE relation_id=? AND role='grant'"
         values = ("missing-parent-event", original.record.payload["operation_id"])
-        if external:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                    str(database_path(self.home)),
-                    sql,
-                    json.dumps(values),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-        else:
-            with self.provider.session() as storage, storage.transaction():
-                storage._connection.execute(sql, values)
-        with self.assertRaises(RuntimeError):
-            self.read()
-        self.assertFalse(self.source.requests())
+        self.assert_mutation_refused(sql, values, external=external)
 
     def test_local_catalog_graph_change_refuses_next_tool_exit(self):
         self.corrupt_catalog_graph(external=False)
@@ -284,9 +256,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         return timer.snapshot()
 
     def assert_catalog_acquisition_reused(self, *, generic):
-        self.arrange_profile()
-        self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
-        (self.prepared,) = self.profile.remote_tools
+        self.observe_profile()
         first = self.count_catalog_reads(generic=generic)
         repeated = self.count_catalog_reads(generic=generic)
         graph = (
@@ -307,9 +277,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         self.assert_catalog_acquisition_reused(generic=True)
 
     def test_admitted_catalog_facts_fall_back_in_ordinary_submission_writer(self):
-        self.arrange_profile()
-        self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
-        (self.prepared,) = self.profile.remote_tools
+        self.observe_profile()
         self.count_catalog_reads(generic=True)
         value = self.prepared.binding.payload
         with self.provider.session() as storage, storage.transaction() as scope:
@@ -331,9 +299,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
             saved_preparation,
         )
 
-        self.arrange_profile()
-        self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
-        (self.prepared,) = self.profile.remote_tools
+        self.observe_profile()
         value = self.prepared.binding.payload
         run = RunStorage(self.provider, self.observed.history)
         self.addCleanup(run.close)
@@ -387,9 +353,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
                 self.assertTrue(full_reads)
 
     def test_static_recipient_invalidation_refuses_next_exit_after_graph_reuse(self):
-        self.arrange_profile(static=True)
-        self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
-        (self.prepared,) = self.profile.remote_tools
+        self.observe_profile(static=True)
         self.count_catalog_reads(generic=True)
         repeated = self.count_catalog_reads(generic=True)
         graph = "branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
@@ -404,9 +368,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         self.assertFalse(self.source.requests())
 
     def test_substituted_binding_reader_cannot_borrow_previous_catalog_acquisition(self):
-        self.arrange_profile()
-        self.observed = self.enterContext(PreparationObservations.for_profile(self.profile))
-        (self.prepared,) = self.profile.remote_tools
+        self.observe_profile()
         self.count_catalog_reads()
 
         def unsupported(_store, _original):
