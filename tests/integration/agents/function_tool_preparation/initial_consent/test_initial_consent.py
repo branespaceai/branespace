@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -56,7 +57,7 @@ from tests.unit.agents.run_contracts import test_function_tool_initial_challenge
 class FunctionToolInitialConsentTests(unittest.TestCase):
     def harness(self, **options):
         support = fixture.FunctionToolProfilePreparationTests()
-        self.addCleanup(support.doCleanups)
+        support.addCleanup = self.enterContext(ExitStack()).callback
         h = support.harness(**options)
         profile = prepare_function_tool_profile(**support.arguments(h))
         computer = support.computer(h)

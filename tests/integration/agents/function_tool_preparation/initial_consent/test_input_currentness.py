@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from tests.integration.agents.function_tools.storage import test_launch
 class InitialInputContract:
     def setup_input(self, case_type):
         self.fixture = case_type()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.addCleanup = self.enterContext(ExitStack()).callback
         self.fixture.setUp()
 
     def _remove_input(self, *, replacement=False):
