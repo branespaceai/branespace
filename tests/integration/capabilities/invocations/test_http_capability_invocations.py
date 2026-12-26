@@ -42,10 +42,8 @@ from tests.support.capabilities.invocation import (
     CAPTURING_CAPABILITY_NAME,
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
-    FAILING_PROVIDER_PLUGIN_ID,
     activate_capturing_plugins,
-    write_failing_caller_fixture,
-    write_failing_provider_fixture,
+    failing_invocation_home,
 )
 from tests.support.capabilities.local_http_surface import (
     capability_invocation_trace_events,
@@ -499,13 +497,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self._assert_invalid(response, app_home)
 
     def test_post_provider_failure_returns_bounded_diagnostics(self) -> None:
-        root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        write_failing_provider_fixture(plugin_source_root)
-        write_failing_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(app_home, FAILING_PROVIDER_PLUGIN_ID, plugin_source_root)
-        install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
+        app_home, plugin_source_root = failing_invocation_home(self.new_root())
 
         response = post_invocation(
             self._mounted_client(app_home, plugin_source_root),

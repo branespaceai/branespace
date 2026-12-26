@@ -49,7 +49,6 @@ from tests.support.capabilities.invocation import (
     CAPTURING_PROVIDER_PLUGIN_ID,
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
-    FAILING_PROVIDER_PLUGIN_ID,
     HOSTILE_RETURN_CALLER_PLUGIN_ID,
     HOSTILE_RETURN_CAPABILITY_NAME,
     HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
@@ -60,8 +59,7 @@ from tests.support.capabilities.invocation import (
     InvocationRecordingVault,
     activate_capturing_plugins,
     context_invocation_inputs,
-    write_failing_caller_fixture,
-    write_failing_provider_fixture,
+    failing_invocation_home,
     write_hostile_return_caller_fixture,
     write_hostile_return_provider_fixture,
     write_invalid_return_caller_fixture,
@@ -340,23 +338,8 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 self.subTest(failure_outcome=failure_outcome),
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                plugin_source_root = root / "plugins"
-                write_failing_provider_fixture(
-                    plugin_source_root,
-                    failure_outcome=failure_outcome,
-                )
-                write_failing_caller_fixture(plugin_source_root)
-                install_enable_activate_plugin(
-                    app_home,
-                    FAILING_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    FAILING_CALLER_PLUGIN_ID,
-                    plugin_source_root,
+                app_home, plugin_source_root = failing_invocation_home(
+                    Path(tmpdir), failure_outcome=failure_outcome
                 )
 
                 result = invoke_capability_provider(
@@ -380,23 +363,8 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
 
     def test_provider_failure_class_spoof_is_an_ordinary_invalid_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_failing_provider_fixture(
-                plugin_source_root,
-                failure_outcome="class_spoof",
-            )
-            write_failing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                FAILING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                FAILING_CALLER_PLUGIN_ID,
-                plugin_source_root,
+            app_home, plugin_source_root = failing_invocation_home(
+                Path(tmpdir), failure_outcome="class_spoof"
             )
 
             result = invoke_capability_provider(
@@ -552,13 +520,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_failing_provider_fixture(plugin_source_root)
-            write_failing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, FAILING_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = failing_invocation_home(Path(tmpdir))
 
             result = invoke_capability_provider(
                 storage_provider=pinned_sqlite_provider(app_home),

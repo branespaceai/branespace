@@ -37,9 +37,7 @@ from tests.support.capabilities.admission import (
 from tests.support.capabilities.invocation import (
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
-    FAILING_PROVIDER_PLUGIN_ID,
-    write_failing_caller_fixture,
-    write_failing_provider_fixture,
+    failing_invocation_home,
 )
 from tests.support.capabilities.local_http import (
     assert_no_permission_prompt_events,
@@ -47,7 +45,6 @@ from tests.support.capabilities.local_http import (
     command_idempotency_rows,
     event_types,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
@@ -335,13 +332,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_provider_failure_fails_idempotency_without_exception_message_leakage(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_failing_provider_fixture(plugin_source_root)
-            write_failing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, FAILING_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = failing_invocation_home(Path(tmpdir))
 
             result = invoke_capability_from_local_http(
                 home=app_home,

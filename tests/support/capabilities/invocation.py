@@ -304,7 +304,7 @@ class InvocationRecordingVault:
 def write_failing_provider_fixture(
     source_root: Path,
     *,
-    failure_outcome: str = "exception",
+    failure_outcome: str,
 ) -> Path:
     plugin_dir = source_root / "failing_provider"
     module_name = "failing_provider"
@@ -404,13 +404,19 @@ def write_failing_provider_fixture(
     return plugin_dir / "plugin.json"
 
 
-def write_failing_caller_fixture(source_root: Path) -> Path:
-    return write_caller_fixture_for_capability(
-        source_root,
+def failing_invocation_home(root: Path, *, failure_outcome: str = "exception") -> tuple[Path, Path]:
+    home = initialized_home(root)
+    source = root / "plugins"
+    write_failing_provider_fixture(source, failure_outcome=failure_outcome)
+    write_caller_fixture_for_capability(
+        source,
         plugin_dir_name="failing_caller",
         plugin_id=FAILING_CALLER_PLUGIN_ID,
         capability_name=FAILING_CAPABILITY_NAME,
     )
+    install_enable_activate_plugin(home, FAILING_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_plugin(home, FAILING_CALLER_PLUGIN_ID, source)
+    return home, source
 
 
 def write_invalid_return_provider_fixture(
