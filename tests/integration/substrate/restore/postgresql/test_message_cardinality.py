@@ -70,48 +70,21 @@ class PostgreSQLMessageCardinalityTests(PostgreSQLRestoreFixture):
     )
     def test_native_archive_replacement_retains_counter_and_restores_trigger_authority(self):
         from branespace.data_layer.postgresql.database.connection import open_connection
-        from branespace.data_layer.postgresql.database.native_tools import (
-            export_core,
-            prepare_replacement,
-        )
         from branespace.data_layer.postgresql.runtime.privileges import require_runtime_privileges
-        from tests.integration.substrate.restore.native.native_tools_fixture import (
-            DockerPostgreSQLTools,
-        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import capture_archive
 
         with open_connection(self.runtime) as connection, connection.transaction():
             for _ in range(3):
                 self.insert_message(connection)
             before = self.counter(connection)
         history = self.enroll()
-        namespace = self.bound_namespace(history)
-        departed = namespace.drain()
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        path = directory / "counter.dump"
-        tools = DockerPostgreSQLTools(self.operator)
-        with (
-            namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
-        ):
-            artifact = export_core(snapshot, tools, self.operator, path)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
+        restore = capture_archive(self, history, "counter.dump")
         with open_connection(self.runtime) as connection, connection.transaction():
             self.insert_message(connection)
             self.assertEqual(
                 self.counter(connection)["eligible_count"], before["eligible_count"] + 1
             )
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        restore()
         with open_connection(self.runtime) as connection:
             require_runtime_privileges(connection, self.runtime)
             self.assertEqual(self.counter(connection), before)

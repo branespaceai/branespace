@@ -2,7 +2,6 @@
 
 import json
 import os
-import tempfile
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -285,42 +284,15 @@ class PostgreSQLNotificationProjectionTests(PostgreSQLRestoreFixture):
                 ).close()
 
     def test_native_archive_replacement_restores_counts_and_trigger_authority(self):
-        from branespace.data_layer.postgresql.database.native_tools import (
-            export_core,
-            prepare_replacement,
-        )
-        from tests.integration.substrate.restore.native.native_tools_fixture import (
-            DockerPostgreSQLTools,
-        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import capture_archive
 
         with self.provider().session() as session, session.transaction() as scope:
             service(session).publish(draft("retained"), scope=scope)
         history = self.enroll()
-        namespace = self.bound_namespace(history)
-        departed = namespace.drain()
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        path = directory / "notice.dump"
-        tools = DockerPostgreSQLTools(self.operator)
-        with (
-            namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
-        ):
-            artifact = export_core(snapshot, tools, self.operator, path)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
+        restore = capture_archive(self, history, "notice.dump")
         with self.provider(history).session() as session, session.transaction() as scope:
             service(session).publish(draft("departed"), scope=scope)
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        current = restore()
         with self.provider(current).session() as session:
             self.assertEqual(service(session).unread_count(), 1)
             with session.transaction() as scope:
