@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager
 
 from branespace.data_layer.common.agent_custody.scheduling import record_reads, record_writes
+from branespace.data_layer.common.agent_custody.scheduling.inventory import inventory_columns
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
@@ -162,19 +163,7 @@ class PostgreSQLScheduleStore:
         # Native canonical/projected union precedes selection and LIMIT. A missing
         # projection cannot release an active task or conceal its latest claim.
         direction = "DESC" if descending else "ASC"
-        fields = (
-            (key, order_key, "state", "definition_id", "turn_id")
-            if kind == "occurrence"
-            else (key, order_key, "state")
-        )
-        columns = ", ".join(
-            f"record_id AS {field}"
-            if field == key
-            else f"ordering AS {field}"
-            if field == order_key
-            else field
-            for field in fields
-        )
+        fields, columns = inventory_columns(kind, key, order_key)
         # Adapter-owned closed predicates get permissive, bounded index keys;
         # full original values and comparisons remain decisive.
         prefix = (

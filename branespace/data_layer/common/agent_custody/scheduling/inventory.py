@@ -7,6 +7,23 @@ from branespace.kernel.domain.agents.scheduling.records import (
 )
 
 
+def inventory_columns(kind, key, order_key):
+    fields = (
+        (key, order_key, "state", "definition_id", "turn_id")
+        if kind == "occurrence"
+        else (key, order_key, "state")
+    )
+    columns = ", ".join(
+        f"record_id AS {field}"
+        if field == key
+        else f"ordering AS {field}"
+        if field == order_key
+        else field
+        for field in fields
+    )
+    return fields, columns
+
+
 def schedule_ids(reader, request):
     placeholder = (
         "?"

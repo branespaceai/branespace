@@ -3,6 +3,7 @@
 from contextlib import closing, contextmanager
 
 from branespace.data_layer.common.agent_custody.scheduling import record_reads, record_writes
+from branespace.data_layer.common.agent_custody.scheduling.inventory import inventory_columns
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.sqlserver.agents.routing.attempts import SQLServerRoutingAttemptStore
@@ -171,20 +172,7 @@ class SQLServerScheduleStore:
 
     def _inventory(self, *, kind, key, table, order_key, predicate, args, limit, descending=False):
         direction = "DESC" if descending else "ASC"
-        fields = (
-            (key, order_key, "state", "definition_id", "turn_id")
-            if kind == "occurrence"
-            else (key, order_key, "state")
-        )
-
-        columns = ", ".join(
-            f"record_id AS {field}"
-            if field == key
-            else f"ordering AS {field}"
-            if field == order_key
-            else field
-            for field in fields
-        )
+        fields, columns = inventory_columns(kind, key, order_key)
         query = f"""WITH canonical AS (
             SELECT {columns} FROM scheduled_current_events WHERE kind=%(kind)s
         ), candidates AS (
