@@ -68,6 +68,13 @@ class ManagedQueueStorageContract:
             brane_id=record.input_id, command=command, scope=scope
         ).object_id.value
 
+    def _edit(self, session, scope, fact):
+        return session.pending_inputs.update(
+            fact.record.advance(command_object_id=self.publish_edit(session, scope, fact.record)),
+            previous=fact,
+            scope=scope,
+        )
+
     def record(self, *, position=1):
         value = PendingInput(
             input_id=str(uuid4()),
@@ -88,12 +95,15 @@ class ManagedQueueStorageContract:
         )
         return value, capture
 
+    def _enqueue(self, session, scope, record, capture):
+        return session.pending_inputs.create(
+            record, capture, command=self.input_command(), scope=scope
+        )
+
     def create(self, *, position=1):
         record, capture = self.record(position=position)
         with self.transaction() as (session, scope):
-            return session.pending_inputs.create(
-                record, capture, command=self.input_command(), scope=scope
-            )
+            return self._enqueue(session, scope, record, capture)
 
     def test_caught_publication_failure_leaves_no_input_content_or_capture(self):
         record, capture = self.record()
@@ -109,9 +119,7 @@ class ManagedQueueStorageContract:
                 patch.object(session.managed_input_content, "publish", fail_after_publication),
                 self.assertRaisesRegex(RuntimeError, "after-publication"),
             ):
-                session.pending_inputs.create(
-                    record, capture, command=self.input_command(), scope=scope
-                )
+                self._enqueue(session, scope, record, capture)
             self.assertEqual(session.events.list_events(), before)
             self.assertIsNone(session.branes.get_brane(record.input_id))
             self.assertIsNone(
@@ -127,15 +135,21 @@ class ManagedQueueStorageContract:
                 session.pending_inputs.get(self.conversation, record.input_id, scope=scope)
             )
 
+    def _set_control(self, session, scope, *, expected_revision, paused):
+        return session.pending_inputs.set_control(
+            self.conversation,
+            expected_revision=expected_revision,
+            paused=paused,
+            principal_scope=self.authority.principal_scope,
+            scope=scope,
+        )
+
     def resume(self):
         with self.transaction() as (session, scope):
             store = session.pending_inputs
-            return store.set_control(
-                self.conversation,
-                expected_revision=store.control(self.conversation, scope=scope).revision,
-                paused=False,
-                principal_scope=self.authority.principal_scope,
-                scope=scope,
+            control = store.control(self.conversation, scope=scope)
+            return self._set_control(
+                session, scope, expected_revision=control.revision, paused=False
             )
 
     def head(self, session, scope, fact, control):
@@ -182,18 +196,12 @@ class ManagedQueueStorageContract:
                     lambda scope=scope: session.pending_inputs.get_capture(
                         self.conversation, record.input_id, scope=scope
                     ),
-                    lambda scope=scope: session.pending_inputs.create(
-                        record, capture, command=self.input_command(), scope=scope
-                    ),
+                    lambda scope=scope: self._enqueue(session, scope, record, capture),
                     lambda scope=scope: session.pending_inputs.update(
                         record, previous=None, scope=scope
                     ),
-                    lambda scope=scope: session.pending_inputs.set_control(
-                        self.conversation,
-                        expected_revision=0,
-                        paused=False,
-                        principal_scope=self.authority.principal_scope,
-                        scope=scope,
+                    lambda scope=scope: self._set_control(
+                        session, scope, expected_revision=0, paused=False
                     ),
                     lambda scope=scope: session.pending_inputs.require_head(
                         self.conversation,
@@ -212,24 +220,15 @@ class ManagedQueueStorageContract:
     def test_enqueue_restart_duplicate_and_conflict_preserve_one_canonical_origin(self):
         record, capture = self.record()
         with self.transaction() as (session, scope):
-            first = session.pending_inputs.create(
-                record, capture, command=self.input_command(), scope=scope
-            )
+            first = self._enqueue(session, scope, record, capture)
             events = len(session.events.list_events())
             self.assertEqual(
-                session.pending_inputs.create(
-                    record, capture, command=self.input_command(), scope=scope
-                ),
+                self._enqueue(session, scope, record, capture),
                 first,
             )
             self.assertEqual(len(session.events.list_events()), events)
             with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.create(
-                    replace(record, request_digest="c" * 64),
-                    capture,
-                    command=self.input_command(),
-                    scope=scope,
-                )
+                self._enqueue(session, scope, replace(record, request_digest="c" * 64), capture)
         with self.transaction() as (session, scope):
             self.assertEqual(
                 session.pending_inputs.get(self.conversation, record.input_id, scope=scope), first
@@ -253,23 +252,11 @@ class ManagedQueueStorageContract:
             self.assertIs(proof.scope, scope)
             with self.assertRaises(PendingInputConflict):
                 self.head(session, scope, second, control)
-            edited = session.pending_inputs.update(
-                first.record.advance(
-                    command_object_id=self.publish_edit(session, scope, first.record)
-                ),
-                previous=first,
-                scope=scope,
-            )
+            edited = self._edit(session, scope, first)
             with self.assertRaises(PendingInputConflict):
                 self.head(session, scope, first, control)
             self.assertEqual(self.head(session, scope, edited, control).input, edited)
-            session.pending_inputs.set_control(
-                self.conversation,
-                expected_revision=control.revision,
-                paused=True,
-                principal_scope=self.authority.principal_scope,
-                scope=scope,
-            )
+            self._set_control(session, scope, expected_revision=control.revision, paused=True)
             with self.assertRaises(PendingInputConflict):
                 self.head(session, scope, edited, control)
 
@@ -316,22 +303,14 @@ class ManagedQueueStorageContract:
             )
             record, capture = self.record(position=2)
             with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.create(
-                    record, capture, command=self.input_command(), scope=scope
-                )
+                self._enqueue(session, scope, record, capture)
 
     def test_capture_rejects_another_conversation_or_enrollment(self):
         first = self.create()
         with self.transaction() as (session, scope):
             with self.assertRaises(PendingInputConflict):
                 session.pending_inputs.get_capture(str(uuid4()), first.record.input_id, scope=scope)
-            control = session.pending_inputs.set_control(
-                self.conversation,
-                expected_revision=0,
-                paused=False,
-                principal_scope=self.authority.principal_scope,
-                scope=scope,
-            )
+            control = self._set_control(session, scope, expected_revision=0, paused=False)
             with self.assertRaises(PendingInputConflict):
                 session.pending_inputs.require_head(
                     self.conversation,
@@ -348,20 +327,14 @@ class ManagedQueueStorageContract:
             records = []
             for position in range(1, 17):
                 record, capture = self.record(position=position)
-                records.append(
-                    session.pending_inputs.create(
-                        record, capture, command=self.input_command(), scope=scope
-                    )
-                )
+                records.append(self._enqueue(session, scope, record, capture))
             extra, capture = self.record(position=17)
             with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.create(
-                    extra, capture, command=self.input_command(), scope=scope
-                )
+                self._enqueue(session, scope, extra, capture)
             session.pending_inputs.update(
                 records[0].record.advance(state="removed"), previous=records[0], scope=scope
             )
-            session.pending_inputs.create(extra, capture, command=self.input_command(), scope=scope)
+            self._enqueue(session, scope, extra, capture)
             self.assertEqual(
                 len(session.pending_inputs.list_active(self.conversation, scope=scope)), 16
             )
@@ -369,13 +342,7 @@ class ManagedQueueStorageContract:
     def test_mutated_missing_and_rolled_back_projections_fail_closed(self):
         first = self.create()
         with self.transaction() as (session, scope):
-            current = session.pending_inputs.update(
-                first.record.advance(
-                    command_object_id=self.publish_edit(session, scope, first.record)
-                ),
-                previous=first,
-                scope=scope,
-            )
+            current = self._edit(session, scope, first)
         cases = (
             (
                 "UPDATE conversation_pending_inputs SET state = 'removed' WHERE input_id = ?",
@@ -427,13 +394,7 @@ class ManagedQueueStorageContract:
         self.create()
         self.resume()
         with self.transaction() as (session, scope):
-            session.pending_inputs.set_control(
-                self.conversation,
-                expected_revision=1,
-                paused=True,
-                principal_scope=self.authority.principal_scope,
-                scope=scope,
-            )
+            self._set_control(session, scope, expected_revision=1, paused=True)
         with self.assertRaises(PendingInputConflict), self.transaction() as (session, scope):
             self.execute(
                 session,
@@ -449,9 +410,7 @@ class ManagedQueueStorageContract:
             self.assertRaisesRegex(RuntimeError, "rollback"),
             self.transaction() as (session, scope),
         ):
-            session.pending_inputs.create(
-                record, capture, command=self.input_command(), scope=scope
-            )
+            self._enqueue(session, scope, record, capture)
             raise RuntimeError("rollback")
         with self.transaction() as (session, scope):
             self.assertIsNone(
@@ -472,13 +431,7 @@ class ManagedQueueStorageContract:
                 )
             proof = self.head(session, scope, first, control)
             session.intake.require_pending_submission_available(proof, scope=scope)
-            updated = session.pending_inputs.update(
-                first.record.advance(
-                    command_object_id=self.publish_edit(session, scope, first.record)
-                ),
-                previous=first,
-                scope=scope,
-            )
+            updated = self._edit(session, scope, first)
             with self.assertRaises(PendingInputConflict):
                 session.intake.require_pending_submission_available(proof, scope=scope)
         with self.transaction() as (session, scope):
@@ -505,9 +458,7 @@ class ManagedQueueStorageContract:
         record = replace(record, command_object_id=original.value)
         owner = self.authority.principal_scope
         with self.transaction() as (session, scope):
-            fact = session.pending_inputs.create(
-                record, capture, command=self.input_command(), scope=scope
-            )
+            fact = self._enqueue(session, scope, record, capture)
             self.publish_edit(session, scope, fact.record)
             session.pending_inputs.update(
                 fact.record.advance(command_object_id=edited.value), previous=fact, scope=scope
@@ -555,13 +506,7 @@ class ManagedQueueStorageContract:
             self.assertEqual(
                 session.deletions.terminal_turn_facts(self.conversation, scope=scope), ()
             )
-            session.pending_inputs.set_control(
-                self.conversation,
-                expected_revision=0,
-                paused=True,
-                principal_scope=owner,
-                scope=scope,
-            )
+            self._set_control(session, scope, expected_revision=0, paused=True)
             mutate_owned_conversation_in_transaction(
                 session=session,
                 transaction_scope=scope,
@@ -815,15 +760,19 @@ class ManagedQueueStorageContract:
     def test_review_cannot_acknowledge_running_or_unrelated_future_turn(self):
         accepted = turn_fixture.ManagedTurnAdmissionContract.accept(self)
         with self.transaction() as (session, scope):
-            with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.set_control(
+
+            def review(turn_id, *, expected_revision):
+                return session.pending_inputs.set_control(
                     self.conversation,
-                    expected_revision=0,
+                    expected_revision=expected_revision,
                     paused=False,
-                    reviewed_turn_id=accepted.turn.turn_id,
+                    reviewed_turn_id=turn_id,
                     principal_scope=self.authority.principal_scope,
                     scope=scope,
                 )
+
+            with self.assertRaises(PendingInputConflict):
+                review(accepted.turn.turn_id, expected_revision=0)
             event = session.events.append(
                 event_type="kernel.conversation.turn.failed",
                 source="kernel.conversation.runtime",
@@ -854,24 +803,10 @@ class ManagedQueueStorageContract:
                 run_id=accepted.lifecycle.run_id,
                 move_id=accepted.lifecycle.move_id,
             )
-            control = session.pending_inputs.set_control(
-                self.conversation,
-                expected_revision=0,
-                paused=False,
-                reviewed_turn_id=accepted.turn.turn_id,
-                principal_scope=self.authority.principal_scope,
-                scope=scope,
-            )
+            control = review(accepted.turn.turn_id, expected_revision=0)
             self.assertEqual(control.reviewed_turn_id, accepted.turn.turn_id)
             with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.set_control(
-                    self.conversation,
-                    expected_revision=control.revision,
-                    paused=False,
-                    reviewed_turn_id=str(uuid4()),
-                    principal_scope=self.authority.principal_scope,
-                    scope=scope,
-                )
+                review(str(uuid4()), expected_revision=control.revision)
 
 
 class ManagedQueueInspectionContract:
@@ -880,6 +815,7 @@ class ManagedQueueInspectionContract:
     input_command = ManagedQueueStorageContract.input_command
     command_id = ManagedQueueStorageContract.command_id
     record = ManagedQueueStorageContract.record
+    _enqueue = ManagedQueueStorageContract._enqueue
     create = ManagedQueueStorageContract.create
 
     def test_inspection_preserves_exact_origin_order_mutations_and_scope(self):
