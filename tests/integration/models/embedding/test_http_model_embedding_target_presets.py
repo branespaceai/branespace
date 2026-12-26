@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -46,16 +46,9 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
                 ModelEmbeddingTargetPresetDocumentRequest.model_validate(rejected)
 
     def test_real_endpoint_supports_cas_default_tombstone_and_no_store(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             home = initialized_home(Path(tmpdir))
-            endpoint = self.enterContext(
-                AppModelEmbeddingTargetPresetEndpoint(
-                    app_home=home,
-                    plugin_source_roots=(),
-                    runtime_snapshot=PluginRuntimeLoadingResult.empty(),
-                )
-            )
-            client = TestClient(route_app(endpoint))
+            client = _local_client(stack, home)
 
             created = client.post(PATH, headers=AUTHORIZATION, json=document_body())
             self.assertEqual(created.status_code, 200, created.text)
@@ -73,8 +66,9 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
             )
             self.assertEqual(defaulted.status_code, 200, defaulted.text)
 
+            preset_path = f"{PATH}/{preset['preset_id']}"
             stale = client.put(
-                f"{PATH}/{preset['preset_id']}",
+                preset_path,
                 headers=AUTHORIZATION,
                 json={
                     **document_body(display_name="Updated"),
@@ -89,7 +83,7 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
 
             deleted = client.request(
                 "DELETE",
-                f"{PATH}/{preset['preset_id']}",
+                preset_path,
                 headers=AUTHORIZATION,
                 json={"expected_revision": preset["revision"]},
             )
@@ -109,10 +103,7 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
         self.assertIsNone(empty.json()["default"])
         self.assertEqual(empty.json()["presets"], [])
         self.assertEqual({event.actor_id for event in events}, {"local.node.operator"})
-        self.assertEqual(
-            {event.payload["command_origin"] for event in events},
-            {"local.http"},
-        )
+        self.assertEqual({event.payload["command_origin"] for event in events}, {"local.http"})
         self.assertEqual(idempotency_count, 0)
         for response in (created, defaulted, stale, listed, deleted, empty):
             self.assertEqual(response.headers["cache-control"], "no-store")
@@ -122,27 +113,25 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
             composition as storage,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             home = initialized_home(Path(tmpdir))
             with patch.object(
                 storage, "select_core_storage", wraps=storage.select_core_storage
             ) as select:
-                endpoint = self.enterContext(
-                    AppModelEmbeddingTargetPresetEndpoint(
-                        app_home=home,
-                        plugin_source_roots=(),
-                        runtime_snapshot=PluginRuntimeLoadingResult.empty(),
-                    )
-                )
-                with TestClient(route_app(endpoint)) as client:
+                with _local_client(stack, home) as client:
                     created = client.post(PATH, headers=AUTHORIZATION, json=document_body())
                     self.assertEqual(created.status_code, 200, created.text)
                     listed = client.get(PATH, headers=AUTHORIZATION)
                     self.assertEqual(listed.status_code, 200, listed.text)
                 self.assertEqual(select.call_count, 1)
 
+    def _recording_client(self, *, allowed=True):
+        endpoint = _RecordingEndpoint()
+        client = TestClient(route_app(endpoint, allowed=allowed))
+        return endpoint, self.enterContext(closing(client))
+
     def test_authority_precedes_validation_and_idempotency_is_rejected(self) -> None:
-        denied = TestClient(route_app(_RecordingEndpoint(), allowed=False))
+        _, denied = self._recording_client(allowed=False)
         response = denied.put(
             f"{PATH}/private%24sentinel",
             headers=AUTHORIZATION,
@@ -157,8 +146,7 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", response.text)
         self.assertNotIn("private-sentinel", invalid_query.text)
 
-        endpoint = _RecordingEndpoint()
-        client = TestClient(route_app(endpoint))
+        endpoint, client = self._recording_client()
         duplicate = client.post(
             PATH,
             headers=[
@@ -179,8 +167,7 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
             self.assertEqual(rejected.headers["cache-control"], "no-store")
 
     def test_body_is_bounded_closed_and_does_not_echo_rejected_values(self) -> None:
-        endpoint = _RecordingEndpoint()
-        client = TestClient(route_app(endpoint))
+        endpoint, client = self._recording_client()
         extra = client.post(
             PATH,
             headers=AUTHORIZATION,
@@ -199,6 +186,17 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
         self.assertEqual(endpoint.calls, [])
         for rejected in (extra, oversized):
             self.assertEqual(rejected.headers["cache-control"], "no-store")
+
+
+def _local_client(stack: ExitStack, home: Path) -> TestClient:
+    endpoint = stack.enter_context(
+        AppModelEmbeddingTargetPresetEndpoint(
+            app_home=home,
+            plugin_source_roots=(),
+            runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+        )
+    )
+    return stack.enter_context(closing(TestClient(route_app(endpoint))))
 
 
 def document_body(*, display_name: str = "Organization embeddings") -> dict[str, Any]:
