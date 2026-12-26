@@ -66,6 +66,32 @@ _PLUGIN_STORAGE_ERRORS = (
 )
 
 
+def _add_connection_creation_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--connection-type-id",
+        required=True,
+        help="Activated source connection type id.",
+    )
+    parser.add_argument(
+        "--display-name",
+        required=True,
+        help="Local display name for the connection.",
+    )
+    parser.add_argument(
+        "--settings-json",
+        required=True,
+        help="JSON object containing non-secret connection settings.",
+    )
+
+
+def _add_connection_actor(parser: argparse.ArgumentParser, *, action: str) -> None:
+    parser.add_argument(
+        "--actor-id",
+        default=None,
+        help=f"Optional local actor id recording who {action} the connection.",
+    )
+
+
 def register_admin_parsers(
     subcommands: Any,
     *,
@@ -300,31 +326,13 @@ def register_admin_parsers(
     )
     add_home_argument(connections_create_parser)
     add_plugin_source_roots_argument(connections_create_parser)
-    connections_create_parser.add_argument(
-        "--connection-type-id",
-        required=True,
-        help="Activated source connection type id.",
-    )
-    connections_create_parser.add_argument(
-        "--display-name",
-        required=True,
-        help="Local display name for the connection.",
-    )
-    connections_create_parser.add_argument(
-        "--settings-json",
-        required=True,
-        help="JSON object containing non-secret connection settings.",
-    )
+    _add_connection_creation_arguments(connections_create_parser)
     connections_create_parser.add_argument(
         "--secret-refs-json",
         required=True,
         help="JSON object mapping required secret names to compact secret refs.",
     )
-    connections_create_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who created the connection.",
-    )
+    _add_connection_actor(connections_create_parser, action="created")
     connections_create_parser.set_defaults(func=run_connections_create)
 
     connections_onboard_parser = connection_subcommands.add_parser(
@@ -333,21 +341,7 @@ def register_admin_parsers(
     )
     add_home_argument(connections_onboard_parser)
     add_plugin_source_roots_argument(connections_onboard_parser)
-    connections_onboard_parser.add_argument(
-        "--connection-type-id",
-        required=True,
-        help="Activated source connection type id.",
-    )
-    connections_onboard_parser.add_argument(
-        "--display-name",
-        required=True,
-        help="Local display name for the connection.",
-    )
-    connections_onboard_parser.add_argument(
-        "--settings-json",
-        required=True,
-        help="JSON object containing non-secret connection settings.",
-    )
+    _add_connection_creation_arguments(connections_onboard_parser)
     connections_onboard_parser.add_argument(
         "--secret-values-json-stdin",
         action="store_true",
@@ -363,11 +357,7 @@ def register_admin_parsers(
         action="store_true",
         help="Set the created connection as the global default for its type.",
     )
-    connections_onboard_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who onboarded the connection.",
-    )
+    _add_connection_actor(connections_onboard_parser, action="onboarded")
     connections_onboard_parser.set_defaults(func=run_connections_onboard)
 
     connections_update_parser = connection_subcommands.add_parser(
@@ -392,11 +382,7 @@ def register_admin_parsers(
         required=True,
         help="Replacement JSON object mapping secret names to compact refs.",
     )
-    connections_update_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who updated the connection.",
-    )
+    _add_connection_actor(connections_update_parser, action="updated")
     connections_update_parser.set_defaults(func=run_connections_update)
 
     connections_disable_parser = connection_subcommands.add_parser(
@@ -405,11 +391,7 @@ def register_admin_parsers(
     )
     connections_disable_parser.add_argument("connection_id", help="Connection id to disable.")
     add_home_argument(connections_disable_parser)
-    connections_disable_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who disabled the connection.",
-    )
+    _add_connection_actor(connections_disable_parser, action="disabled")
     connections_disable_parser.set_defaults(func=run_connections_disable)
 
     connections_delete_parser = connection_subcommands.add_parser(
@@ -418,11 +400,7 @@ def register_admin_parsers(
     )
     connections_delete_parser.add_argument("connection_id", help="Connection id to delete.")
     add_home_argument(connections_delete_parser)
-    connections_delete_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who deleted the connection.",
-    )
+    _add_connection_actor(connections_delete_parser, action="deleted")
     connections_delete_parser.set_defaults(func=run_connections_delete)
 
     connections_default_set_parser = connection_subcommands.add_parser(

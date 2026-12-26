@@ -52,6 +52,19 @@ ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 ServerRunner = Callable[..., int]
 
 
+def _add_new_storage_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--storage-engine",
+        help="Select the new instance's admitted storage engine (default: sqlite).",
+    )
+    parser.add_argument(
+        "--destination",
+        type=Path,
+        help="Private non-secret destination JSON for the selected adapter.",
+    )
+    parser.add_argument("--storage-provider", help="Select an explicitly admitted storage package.")
+
+
 def register_node_parsers(
     subcommands: argparse._SubParsersAction[argparse.ArgumentParser],
     *,
@@ -67,18 +80,7 @@ def register_node_parsers(
         help="Create the local Branespace home directory scaffold.",
     )
     add_home_argument(init_parser)
-    init_parser.add_argument(
-        "--storage-engine",
-        help="Select the new instance's admitted storage engine (default: sqlite).",
-    )
-    init_parser.add_argument(
-        "--destination",
-        type=Path,
-        help="Private non-secret destination JSON for the selected adapter.",
-    )
-    init_parser.add_argument(
-        "--storage-provider", help="Select an explicitly admitted storage package."
-    )
+    _add_new_storage_arguments(init_parser)
     init_parser.set_defaults(func=run_init)
 
     maintain_parser = subcommands.add_parser(
@@ -121,18 +123,7 @@ def register_node_parsers(
         help="Prepare for the local development server.",
     )
     add_home_argument(dev_parser)
-    dev_parser.add_argument(
-        "--storage-engine",
-        help="Select the new instance's admitted storage engine (default: sqlite).",
-    )
-    dev_parser.add_argument(
-        "--destination",
-        type=Path,
-        help="Private non-secret destination JSON for the selected adapter.",
-    )
-    dev_parser.add_argument(
-        "--storage-provider", help="Select an explicitly admitted storage package."
-    )
+    _add_new_storage_arguments(dev_parser)
     add_plugin_source_roots_argument(dev_parser)
     dev_parser.set_defaults(func=run_dev)
 
