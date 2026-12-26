@@ -339,6 +339,16 @@ def _terminal_evidence_for_operation(
     return tuple(evidence)
 
 
+def _terminal_validation_inputs(reader, operation, intent):
+    intent_event = reader._required_event(
+        operation.intent_event_id,
+        expected_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+        expected_actor_id=operation.actor_id,
+    )
+    evidence = reader.canonical_terminal_evidence_for_operation(operation=operation, intent=intent)
+    return intent_event, evidence
+
+
 def _validate_terminal_evidence(
     evidence: tuple[tuple[Event, ComputerExecutionTerminalFact], ...],
     *,

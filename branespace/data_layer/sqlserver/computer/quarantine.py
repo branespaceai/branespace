@@ -17,6 +17,7 @@ from branespace.data_layer.common.agent_custody.computer.execution_records impor
     _run_projection_locks,
     _run_terminal_clears_intent,
     _terminal_evidence_for_operation,
+    _terminal_validation_inputs,
     _validate_terminal_evidence,
     recorded_job_actor,
 )
@@ -394,14 +395,7 @@ class SQLServerComputerQuarantineReader:
             raise ComputerExecutionPersistenceError(
                 "terminal operation lacks its canonical event identity."
             )
-        intent_event = self._required_event(
-            operation.intent_event_id,
-            expected_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
-            expected_actor_id=operation.actor_id,
-        )
-        evidence = self.canonical_terminal_evidence_for_operation(
-            operation=operation, intent=intent
-        )
+        intent_event, evidence = _terminal_validation_inputs(self, operation, intent)
         _validate_terminal_evidence(
             evidence, intent_event=intent_event, intent=intent, operation=operation
         )
