@@ -71,6 +71,7 @@ class SelectedOutputArtifactContract(SelectedWorkerFixture):
         self.service = AgentSessionService(
             app_home=self.home, plugin_source_roots=self.read_roots, storage_provider=self.reopen()
         )
+        self.addCleanup(self.service.close)
         return turn
 
     def output(self, turn):
@@ -336,6 +337,7 @@ class SQLiteSelectedOutputArtifactTests(SelectedOutputArtifactContract, unittest
     def test_default_sqlite_service_uses_the_same_private_artifact_reader(self):
         turn = self.publish_image()
         self.service = AgentSessionService(app_home=self.home, plugin_source_roots=self.read_roots)
+        self.addCleanup(self.service.close)
         artifact = self.output(turn)
         with self.client() as client:
             response = client.get(self.path(turn, artifact), headers=AUTHORIZATION)
