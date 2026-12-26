@@ -58,7 +58,7 @@ def expired_catalog(source, on=None):
 class CatalogRunLifetimeWorkerTests(unittest.TestCase):
     def setUp(self):
         self.live = test_live_currentness.FunctionToolLiveCurrentnessTests()
-        self.addCleanup(self.live.doCleanups)
+        self.live.addCleanup = self.addCleanup
         self.live.setUp()
         self.f = self.live.f
         self.source = next(iter(self.f.h.admission._remote_tools.values()))
@@ -134,9 +134,7 @@ class CatalogRunLifetimeWorkerTests(unittest.TestCase):
 
 class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
     def setUp(self):
-        self.f = test_remote_review.RemoteToolOperationReviewTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        test_remote_review.setup_remote_review(self)
         self.source = next(iter(self.f.h.admission._remote_tools.values()))
 
     def test_new_profile_preparation_still_requires_fresh_catalog(self):
@@ -233,7 +231,7 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
 class CatalogRunLifetimeCredentialTests(unittest.TestCase):
     def test_static_bearer_response_crossing_catalog_age_retains_admission_and_cleanup(self):
         f = test_static_remote_execution.StaticRemoteToolExecutionTests()
-        self.addCleanup(f.doCleanups)
+        f.addCleanup = self.addCleanup
         f.setUp()
         source = next(iter(f.h.admission._remote_tools.values()))
         expired = Event()

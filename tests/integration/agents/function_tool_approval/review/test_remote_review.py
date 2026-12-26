@@ -15,6 +15,7 @@ import pickle
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -66,10 +67,10 @@ class OAuthWaitingReviewTests(unittest.TestCase):
         from tests.integration.agents.function_tools.execution import test_oauth_remote_execution
 
         oauth = test_oauth_remote_execution.OAuthRemoteToolExecutionTests()
-        self.addCleanup(oauth.doCleanups)
+        oauth.addCleanup = self.enterContext(ExitStack()).callback
         oauth.prepare(refresh_on_tool=True, prepare_execution=False)
         web = RemoteToolOperationReviewTests()
-        self.addCleanup(web.doCleanups)
+        web.addCleanup = self.addCleanup
         web.setUp(base=oauth.base)
         review = web.owner.prepare(**web.command) if already_waiting else None
         journal = web.base.journal
@@ -110,10 +111,16 @@ class OAuthWaitingReviewTests(unittest.TestCase):
         self.assertEqual((len(oauth.base.sockets), len(requests)), (1, 1))
 
 
+def setup_remote_review(case):
+    case.f = RemoteToolOperationReviewTests()
+    case.f.addCleanup = case.enterContext(ExitStack()).callback
+    case.f.setUp()
+
+
 class RemoteToolOperationReviewTests(unittest.TestCase):
     def setUp(self, *, base=None):
         self.base = remote_fixture.RemoteFunctionToolExecutionTests()
-        self.addCleanup(self.base.doCleanups)
+        self.base.addCleanup = self.enterContext(ExitStack()).callback
         self.base.setUp(remote_only=True, run_minutes=30, base=base)
         self.h = self.base.harness
         self.arguments = {"message": 'private argument <script>\n\x1b[31m\u202e\\quoted "value"'}
@@ -187,6 +194,26 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             value | {"mac": "hmac-sha256:" + hmac.digest(key, preimage, "sha256").hex()}
         )
 
+    def _continue_model(self, text):
+        self.h.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "assistant",
+                "assistant_text": text,
+                "stop_reason": "complete",
+            }
+        )
+        self.h.invoke()
+
+    def _retire_presenter(self):
+        self.registry.retire_tool_operation_session(
+            job_id=self.h.job.id, presenter_session_id=self.session.presenter_session_id
+        )
+
+    def _assert_state(self, approval, expected):
+        record = self.owner._read_approval(approval.payload["approval_id"])
+        self.assertEqual(record.payload["state"], expected)
+
     def assert_no_tool_move(self):
         moves = self.h.store.list_moves_for_run(self.h.run.id)
         self.assertEqual(len(moves), 1)
@@ -255,15 +282,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             result = self.base.executor.invoke(**self.command, approval=approved)
         self.assertEqual(len(seen), 1)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
-        self.h.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "assistant",
-                "assistant_text": "Finished",
-                "stop_reason": "complete",
-            }
-        )
-        self.h.invoke()
+        self._continue_model("Finished")
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 3)
         facts = json.dumps(
             [to_json_compatible(event.payload) for event in self.h.events.list_events()]
@@ -281,20 +300,9 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         self.assertIs(type(result), ToolInvocationResult)
         self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")
         self.assertIsNone(result.result)
-        self.assertEqual(
-            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
-            "denied",
-        )
+        self._assert_state(review.approval, "denied")
         self.assert_no_tool_move()
-        self.h.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "assistant",
-                "assistant_text": "I did not use that tool.",
-                "stop_reason": "complete",
-            }
-        )
-        self.h.invoke()
+        self._continue_model("I did not use that tool.")
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 2)
 
     def test_wrong_proof_keeps_challenge_pending_and_next_exact_proof_works(self):
@@ -318,10 +326,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         )
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
-        self.assertEqual(
-            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
-            "invalidated",
-        )
+        self._assert_state(review.approval, "invalidated")
         self.assert_no_tool_move()
 
     def test_expiry_acknowledges_terminal_record_before_failure_publication(self):
@@ -333,16 +338,11 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         self.h.now += timedelta(seconds=20)
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
-        self.assertEqual(
-            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
-            "expired",
-        )
+        self._assert_state(review.approval, "expired")
         self.assert_no_tool_move()
 
     def test_missing_presenter_produces_no_approval_record_or_move(self):
-        self.registry.retire_tool_operation_session(
-            job_id=self.h.job.id, presenter_session_id=self.session.presenter_session_id
-        )
+        self._retire_presenter()
         before = tuple(self.h.events.list_events_by_type(event_types=(TOOL_APPROVAL_EVENT_TYPE,)))
         result = self.owner.prepare(**self.command)
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
@@ -381,18 +381,13 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
     def test_approved_record_loses_reservation_authority_when_presenter_retires(self):
         review = self.owner.prepare(**self.command)
         approved = self.owner.decide(self.proof(review))
-        self.registry.retire_tool_operation_session(
-            job_id=self.h.job.id, presenter_session_id=self.session.presenter_session_id
-        )
+        self._retire_presenter()
         with self.assertRaises(FunctionToolAdmissionError):
             self.base.journal.reserve(approval=approved, arguments=self.command["arguments"])
         self.assertEqual(self.owner._read_approval(approved.payload["approval_id"]), approved)
         refused = self.owner.refresh()
         self.assertEqual(refused.observation.payload["diagnostic_code"], "presenter_unavailable")
-        self.assertEqual(
-            self.owner._read_approval(approved.payload["approval_id"]).payload["state"],
-            "invalidated",
-        )
+        self._assert_state(approved, "invalidated")
         self.assert_no_tool_move()
 
     def test_prepared_and_approved_requests_cannot_be_prepared_twice(self):
@@ -411,9 +406,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         original = self.base.executor._mark
 
         def retire(context):
-            self.registry.retire_tool_operation_session(
-                job_id=self.h.job.id, presenter_session_id=self.session.presenter_session_id
-            )
+            self._retire_presenter()
             return original(context)
 
         with (
@@ -430,9 +423,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         approved = self.owner.decide(self.proof(review))
 
         def behavior(body, _):
-            self.registry.retire_tool_operation_session(
-                job_id=self.h.job.id, presenter_session_id=self.session.presenter_session_id
-            )
+            self._retire_presenter()
             return reply(body, {"content": [{"type": "text", "text": "unpublishable response"}]})
 
         with (
@@ -442,10 +433,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             self.base.executor.invoke(**self.command, approval=approved)
         self.assertEqual(len(seen), 1)
         self.assertIs(self.h.store.list_moves_for_run(self.h.run.id)[-1].state, MoveState.RUNNING)
-        self.assertEqual(
-            self.owner._read_approval(approved.payload["approval_id"]).payload["state"],
-            "consumed",
-        )
+        self._assert_state(approved, "consumed")
         with self.assertRaises(RemoteToolExecutionUnavailable):
             self.base.executor.invoke(**self.command, approval=approved)
         self.assertEqual(len(seen), 1)
@@ -469,20 +457,9 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         self.revoke_leaf()
         result = self.owner.refresh()
         self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
-        self.assertEqual(
-            self.owner._read_approval(review.approval.payload["approval_id"]).payload["state"],
-            "invalidated",
-        )
+        self._assert_state(review.approval, "invalidated")
         self.assert_no_tool_move()
-        self.h.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "assistant",
-                "assistant_text": "Access changed.",
-                "stop_reason": "complete",
-            }
-        )
-        self.h.invoke()
+        self._continue_model("Access changed.")
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 2)
 
     def revoke_leaf(self):

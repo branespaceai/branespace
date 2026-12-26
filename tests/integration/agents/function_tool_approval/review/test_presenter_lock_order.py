@@ -20,10 +20,7 @@ from tests.integration.agents.function_tool_approval.review import test_remote_r
 
 
 class FunctionToolPresenterLockOrderTests(unittest.TestCase):
-    def setUp(self):
-        self.f = fixture.RemoteToolOperationReviewTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+    setUp = fixture.setup_remote_review
 
     def assert_currentness_can_read_presenter_while_admission_waits(self, operation):
         gate_held, waiting = Event(), Event()

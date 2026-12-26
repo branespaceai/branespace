@@ -24,9 +24,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 
 class FunctionToolOperationPresenterTests(unittest.TestCase):
     def setUp(self):
-        self.f = fixture.RemoteToolOperationReviewTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        fixture.setup_remote_review(self)
         self.presenter = FunctionToolOperationPresenter(approvals=self.f.owner)
         self.addCleanup(self.presenter.close)
         self.selectors = {
@@ -58,6 +56,15 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             self.presenter.close()
             raise
 
+    def _present_with_browser(self, browser):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            response = pool.submit(self.browser, browser)
+            try:
+                result = self.presenter.present(**self.f.command)
+            finally:
+                receipt = response.result(timeout=10)
+        return result, receipt
+
     def test_browser_decision_resumes_real_mcp_execution_on_the_run_thread(self):
         def browser():
             snapshot = self.pending()
@@ -67,12 +74,7 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             self.assertEqual(receipt.state, "approved")
             return receipt
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            response = pool.submit(self.browser, browser)
-            try:
-                approved = self.presenter.present(**self.f.command)
-            finally:
-                receipt = response.result(timeout=10)
+        approved, receipt = self._present_with_browser(browser)
         self.assertIs(type(approved), ToolOperationApproval)
         self.assertEqual(approved.payload["approval_id"], receipt.approval_id)
         with fault_server(
@@ -115,12 +117,7 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             self.assertEqual(self.presenter.submit_decision(**command), receipt)
             return snapshot
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            response = pool.submit(self.browser, browser)
-            try:
-                refused = self.presenter.present(**self.f.command)
-            finally:
-                snapshot = response.result(timeout=10)
+        refused, snapshot = self._present_with_browser(browser)
         self.assertEqual(refused.observation.payload["diagnostic_code"], "approval_denied")
         self.assertEqual(self.f.owner._read_approval(snapshot.approval_id).payload["revision"], 2)
         self.f.assert_no_tool_move()
@@ -194,12 +191,7 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             self.assertIn(initial.state, ("pending", "approved"))
             self.assertEqual(self.presenter.submit_decision(**good).state, "approved")
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            response = pool.submit(self.browser, browser)
-            try:
-                approved = self.presenter.present(**self.f.command)
-            finally:
-                response.result(timeout=10)
+        approved, _ = self._present_with_browser(browser)
         self.assertEqual(approved.payload["state"], "approved")
         self.f.assert_no_tool_move()
         with self.assertRaises(FunctionToolPresenterUnavailable):

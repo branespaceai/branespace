@@ -7,7 +7,7 @@ import json
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import timedelta
 from threading import Event
 from unittest.mock import patch
@@ -39,7 +39,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 class FunctionToolCliReviewTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.RemoteFunctionToolExecutionTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp(remote_only=True)
         self.h = self.f.harness
         self.arguments = {"message": 'private CLI argument <script>\n\x1b[31m\u202e "value"'}
