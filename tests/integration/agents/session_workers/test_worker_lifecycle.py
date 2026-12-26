@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import tempfile
 import unittest
 from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
 from functools import partial
-from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
@@ -42,22 +40,14 @@ from tests.support.agents.runs.session_service import (
     _FailedAgentRunCommand,
     _SuccessfulAgentRunCommand,
     _ThrowingActivityHub,
-    configured_service,
     create_and_submit,
+    managed_session_service,
 )
 
 
 @contextmanager
-def _temporary_service():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        service, preset_id, preset_revision = configured_service(Path(tmpdir))
-        with closing(service):
-            yield service, preset_id, preset_revision
-
-
-@contextmanager
 def _service_with_submit():
-    with _temporary_service() as (service, preset_id, preset_revision):
+    with managed_session_service() as (service, preset_id, preset_revision):
         submit = partial(
             create_and_submit, service, preset_id=preset_id, preset_revision=preset_revision
         )
@@ -113,7 +103,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_worker_dispatches_contextual_profile_with_exact_transient_artifact_bytes(
         self,
     ) -> None:
-        with _temporary_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             content = b"worker contextual attachment"
             imported = import_artifact(
                 home=service.app_home,
@@ -186,7 +176,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
 
     def _exercise_thread_wake(self, *, shared):
         with (
-            _temporary_service() as (service, preset_id, preset_revision),
+            managed_session_service() as (service, preset_id, preset_revision),
             ExitStack() as cleanup,
         ):
             created = service.create_session(

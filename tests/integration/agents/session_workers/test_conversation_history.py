@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import tempfile
 import unittest
 import uuid
 from contextlib import closing
-from pathlib import Path
 
 from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
@@ -56,8 +54,9 @@ from tests.support.agents.runs.session_service import (
     _FailedAgentRunCommand,
     _OutcomeUnknownAgentRunCommand,
     _SuccessfulAgentRunCommand,
-    configured_service,
     create_and_submit,
+    managed_session_service,
+    restartable_session_service,
 )
 
 
@@ -67,8 +66,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             completed, claimed, generation_id = _completed_turn_and_claimed_successor(
                 service,
                 preset_id=preset_id,
@@ -93,8 +91,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_worker_selects_prior_completed_pairs_and_records_exact_input_lineage(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -242,8 +239,10 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             "duplicate_generated_content",
         )
         for corruption in corruptions:
-            with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as tmpdir:
-                service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            with (
+                self.subTest(corruption=corruption),
+                managed_session_service() as (service, preset_id, preset_revision),
+            ):
                 completed, claimed, generation_id = _completed_turn_and_claimed_successor(
                     service,
                     preset_id=preset_id,
@@ -279,8 +278,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_worker_retains_failed_and_cancelled_requests_across_restart_with_exact_lineage(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -361,9 +359,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     suffix="unknown",
                     expected_state="outcome_unknown",
                 )
-                service = type(service)(
-                    app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
-                )
+                service = reopen()
                 await run_one(
                     current_command,
                     suffix="current",
@@ -418,8 +414,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_full_newest_history_pair_reaches_context_preparation_without_legacy_text_cutoff(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -550,8 +545,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_worker_records_exact_lineage_when_finalization_is_outcome_unknown(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             submitted = create_and_submit(
                 service,
                 preset_id=preset_id,
@@ -610,8 +604,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         )
 
     def test_lineage_rejects_unrelated_valid_agent_run_with_same_binding(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             submitted = create_and_submit(
                 service,
                 preset_id=preset_id,
@@ -706,8 +699,10 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             "missing_terminal",
             "malformed_terminal",
         ):
-            with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as tmpdir:
-                service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            with (
+                self.subTest(corruption=corruption),
+                managed_session_service() as (service, preset_id, preset_revision),
+            ):
                 submitted = create_and_submit(
                     service,
                     preset_id=preset_id,
