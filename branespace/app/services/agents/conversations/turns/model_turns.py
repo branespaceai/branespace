@@ -298,10 +298,7 @@ def _failed_result(
     terminal_event_type: str | None = None,
     trace_state: str | None = None,
     trace_event_id: str | None = None,
-    model_output_message_id: str | None = None,
-    output_content_object_id: str | None = None,
     input_provenance_relation_id: str | None = None,
-    output_provenance_relation_id: str | None = None,
 ) -> ConversationModelTurnResult:
     return ConversationModelTurnResult(
         app_home=app_home,
@@ -320,10 +317,10 @@ def _failed_result(
         terminal_event_type=terminal_event_type,
         trace_state=trace_state,
         trace_event_id=trace_event_id,
-        model_output_message_id=model_output_message_id,
-        output_content_object_id=output_content_object_id,
+        model_output_message_id=None,
+        output_content_object_id=None,
         input_provenance_relation_id=input_provenance_relation_id,
-        output_provenance_relation_id=output_provenance_relation_id,
+        output_provenance_relation_id=None,
         output_text_blocks=(),
     )
 
