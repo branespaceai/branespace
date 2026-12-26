@@ -52,6 +52,51 @@ from tests.integration.spatial.spatial_adversarial_fixtures import (
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 
+def _graph_records(app_home: Path, focus_session_id: str):
+    focus_record = _stored_record(
+        app_home,
+        identity=10,
+        session_id=focus_session_id,
+        submitted_text="Shared graph semantics",
+        output_text="Focus answer",
+    )
+    candidate = _stored_record(
+        app_home,
+        identity=20,
+        session_id=_id(2),
+        submitted_text="Shared graph semantics",
+        output_text="Candidate answer",
+    )
+    return focus_record, candidate
+
+
+def _relation(focus_record, candidate):
+    return (
+        focus_record.submitted_message_id,
+        candidate.session_id,
+        candidate.submitted_message_id,
+        1_000_000,
+    )
+
+
+def _snapshot(
+    *, focus_records, candidate_records, focus_archived=False
+) -> SpatialSemanticCandidateSnapshot:
+    return SpatialSemanticCandidateSnapshot(
+        focus_archived=focus_archived,
+        focus_title="Focus",
+        focus_records=focus_records,
+        candidate_records=candidate_records,
+    )
+
+
+def _focus_query(focus_session_id: str) -> SpatialSemanticNeighborhoodQuery:
+    return SpatialSemanticNeighborhoodQuery(
+        focus_session_id=focus_session_id,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+    )
+
+
 class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
     def test_candidate_store_excludes_self_archived_and_noncompleted_sessions(self) -> None:
         connection = sqlite3.connect(":memory:")
@@ -150,16 +195,8 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 plugin_source_roots=(),
                 provider_invoker=_provider_returning(*response_relations),
             )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(later, earlier),
-            )
-            query = SpatialSemanticNeighborhoodQuery(
-                focus_session_id=focus_session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(later, earlier))
+            query = _focus_query(focus_session_id)
 
             with _projected_snapshot(service, snapshot):
                 first = service.query(query)
@@ -179,20 +216,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
             focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Focus answer",
-            )
-            candidate = _stored_record(
-                app_home,
-                identity=20,
-                session_id=_id(2),
-                submitted_text="Shared graph semantics",
-                output_text="Candidate answer",
-            )
+            focus_record, candidate = _graph_records(app_home, focus_session_id)
             service = _service_with_admitted_test_provider(
                 app_home=app_home,
                 plugin_source_roots=(),
@@ -205,20 +229,10 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                     )
                 ),
             )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
-            )
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
 
             with _projected_snapshot(service, snapshot):
-                result = service.query(
-                    SpatialSemanticNeighborhoodQuery(
-                        focus_session_id=focus_session_id,
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    )
-                )
+                result = service.query(_focus_query(focus_session_id))
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason_code, "provider_response_invalid")
@@ -229,32 +243,9 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
             focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Focus answer",
-            )
-            candidate = _stored_record(
-                app_home,
-                identity=20,
-                session_id=_id(2),
-                submitted_text="Shared graph semantics",
-                output_text="Candidate answer",
-            )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
-            )
-            relation = (
-                focus_record.submitted_message_id,
-                candidate.session_id,
-                candidate.submitted_message_id,
-                1_000_000,
-            )
+            focus_record, candidate = _graph_records(app_home, focus_session_id)
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
+            relation = _relation(focus_record, candidate)
 
             for provider_plugin_id in (None, "ai.example.forged-spatial-provider"):
                 with self.subTest(provider_plugin_id=provider_plugin_id):
@@ -267,12 +258,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                         ),
                     )
                     with _projected_snapshot(service, snapshot):
-                        result = service.query(
-                            SpatialSemanticNeighborhoodQuery(
-                                focus_session_id=focus_session_id,
-                                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            )
-                        )
+                        result = service.query(_focus_query(focus_session_id))
 
                     self.assertEqual(result.state, "unavailable")
                     self.assertEqual(result.reason_code, "provider_provenance_invalid")
@@ -310,22 +296,9 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 plugin_source_roots=source_roots,
                 provider_invoker=unexpected_provider,
             )
-            query = SpatialSemanticNeighborhoodQuery(
-                focus_session_id=focus_session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
-            no_focus = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(),
-                candidate_records=(),
-            )
-            no_candidates = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(),
-            )
+            query = _focus_query(focus_session_id)
+            no_focus = _snapshot(focus_records=(), candidate_records=())
+            no_candidates = _snapshot(focus_records=(focus_record,), candidate_records=())
 
             with _projected_snapshot(service, no_focus):
                 empty_focus = service.query(query)
@@ -343,16 +316,8 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
 
     def test_pre_provider_empty_fails_closed_without_an_active_provider(self) -> None:
         focus_session_id = _id(1)
-        query = SpatialSemanticNeighborhoodQuery(
-            focus_session_id=focus_session_id,
-            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-        )
-        no_focus = SpatialSemanticCandidateSnapshot(
-            focus_archived=False,
-            focus_title="Focus",
-            focus_records=(),
-            candidate_records=(),
-        )
+        query = _focus_query(focus_session_id)
+        no_focus = _snapshot(focus_records=(), candidate_records=())
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -425,12 +390,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                     ),
                 ),
             )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(),
-                candidate_records=(),
-            )
+            snapshot = _snapshot(focus_records=(), candidate_records=())
 
             def unexpected_provider(**kwargs: object) -> CapabilityProviderInvocationResult:
                 provider_invocations.append(kwargs)
@@ -458,12 +418,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                         provider_invoker=unexpected_provider,
                     )
                     with _projected_snapshot(service, snapshot):
-                        result = service.query(
-                            SpatialSemanticNeighborhoodQuery(
-                                focus_session_id=_id(1),
-                                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            )
-                        )
+                        result = service.query(_focus_query(_id(1)))
 
                     self.assertEqual(result.state, "unavailable")
                     self.assertEqual(result.reason_code, "provider_unavailable")
@@ -490,26 +445,8 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
             )
             replacement = replace(runtime)
             focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Focus answer",
-            )
-            candidate = _stored_record(
-                app_home,
-                identity=20,
-                session_id=_id(2),
-                submitted_text="Shared graph semantics",
-                output_text="Candidate answer",
-            )
-            relation = (
-                focus_record.submitted_message_id,
-                candidate.session_id,
-                candidate.submitted_message_id,
-                1_000_000,
-            )
+            focus_record, candidate = _graph_records(app_home, focus_session_id)
+            relation = _relation(focus_record, candidate)
             successful_provider = _provider_returning(relation)
             provider_calls: list[object] = []
 
@@ -529,19 +466,9 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 runtime_loading_result=mounted,
                 provider_invoker=replacing_provider,
             )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
-            )
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
             with _projected_snapshot(service, snapshot):
-                result = service.query(
-                    SpatialSemanticNeighborhoodQuery(
-                        focus_session_id=focus_session_id,
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    )
-                )
+                result = service.query(_focus_query(focus_session_id))
 
         self.assertEqual(len(provider_calls), 1)
         self.assertIs(provider_calls[0]["runtime_loading_result"], runtime)
@@ -576,12 +503,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 submitted_text="von Neumann stored program",
                 output_text="Related architecture",
             )
-            relation = (
-                focus_record.submitted_message_id,
-                candidate.session_id,
-                candidate.submitted_message_id,
-                1_000_000,
-            )
+            relation = _relation(focus_record, candidate)
             provider_calls: list[object] = []
             successful_provider = _provider_returning(relation)
 
@@ -596,16 +518,8 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 runtime_loading_result=runtime,
                 provider_invoker=recording_provider,
             )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
-            )
-            query = SpatialSemanticNeighborhoodQuery(
-                focus_session_id=focus_session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
+            query = _focus_query(focus_session_id)
 
             with _projected_snapshot(service, snapshot):
                 admitted = service.query(query)
@@ -666,26 +580,8 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
             focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Focus answer",
-            )
-            candidate = _stored_record(
-                app_home,
-                identity=20,
-                session_id=_id(2),
-                submitted_text="Shared graph semantics",
-                output_text="Candidate answer",
-            )
-            relation = (
-                focus_record.submitted_message_id,
-                candidate.session_id,
-                candidate.submitted_message_id,
-                1_000_000,
-            )
+            focus_record, candidate = _graph_records(app_home, focus_session_id)
+            relation = _relation(focus_record, candidate)
             release = Event()
             provider_started = Event()
             provider_calls: list[object] = []
@@ -703,16 +599,8 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 provider_invoker=blocked_provider,
                 provider_deadline_seconds=0.02,
             )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
-            )
-            query = SpatialSemanticNeighborhoodQuery(
-                focus_session_id=focus_session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
+            query = _focus_query(focus_session_id)
 
             try:
                 started_at = monotonic()
@@ -737,37 +625,11 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
             focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Focus answer",
-            )
-            candidate = _stored_record(
-                app_home,
-                identity=20,
-                session_id=_id(2),
-                submitted_text="Shared graph semantics",
-                output_text="Candidate answer",
-            )
-            relation = (
-                focus_record.submitted_message_id,
-                candidate.session_id,
-                candidate.submitted_message_id,
-                1_000_000,
-            )
-            snapshot = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
-            )
-            archived = SpatialSemanticCandidateSnapshot(
-                focus_archived=True,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate,),
+            focus_record, candidate = _graph_records(app_home, focus_session_id)
+            relation = _relation(focus_record, candidate)
+            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
+            archived = _snapshot(
+                focus_records=(focus_record,), candidate_records=(candidate,), focus_archived=True
             )
             later_completion = _stored_record(
                 app_home,
@@ -776,16 +638,10 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 submitted_text="A newly completed related turn",
                 output_text="A newly completed answer",
             )
-            completed = SpatialSemanticCandidateSnapshot(
-                focus_archived=False,
-                focus_title="Focus",
-                focus_records=(focus_record,),
-                candidate_records=(candidate, later_completion),
+            completed = _snapshot(
+                focus_records=(focus_record,), candidate_records=(candidate, later_completion)
             )
-            query = SpatialSemanticNeighborhoodQuery(
-                focus_session_id=focus_session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
+            query = _focus_query(focus_session_id)
             archival_service = _service_with_admitted_test_provider(
                 app_home=app_home,
                 plugin_source_roots=(),
