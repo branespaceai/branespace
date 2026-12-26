@@ -293,6 +293,26 @@ def _coordinate_owned_agent_run_memory_aware_execution(
             lifecycle=lifecycle,
         )
 
+    def close_failure(
+        *, failure_reason: str, attempt: AgentRunBoundModelAttemptResult | None
+    ) -> _AgentRunMemoryAwareCoordinationResult:
+        return _close_failure_then_observe(
+            execution_owner=execution_owner,
+            app_home=app_home,
+            source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            initiator=initiator,
+            binding=binding,
+            authority_scope=authority_scope,
+            observe=observe,
+            observe_envelope=observe_envelope,
+            lifecycle=lifecycle,
+            invocation_id=agent_run_invocation_id,
+            failure_reason=failure_reason,
+            attempt=attempt,
+            vault=vault,
+        )
+
     if not _initialized_prefix_is_exact(
         app_home=app_home,
         storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
@@ -302,22 +322,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
         execution_owner._finish_handler_without_invocation(
             _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
         )
-        return _close_failure_then_observe(
-            execution_owner=execution_owner,
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            initiator=initiator,
-            binding=binding,
-            authority_scope=authority_scope,
-            observe=observe,
-            observe_envelope=observe_envelope,
-            lifecycle=lifecycle,
-            invocation_id=agent_run_invocation_id,
-            failure_reason=LIFECYCLE_INVALID_REASON,
-            attempt=None,
-            vault=vault,
-        )
+        return close_failure(failure_reason=LIFECYCLE_INVALID_REASON, attempt=None)
 
     pre_handler_state = execution_owner._inspect_live_handler_flow(
         _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
@@ -326,25 +331,13 @@ def _coordinate_owned_agent_run_memory_aware_execution(
         execution_owner._finish_handler_without_invocation(
             _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
         )
-        return _close_failure_then_observe(
-            execution_owner=execution_owner,
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            initiator=initiator,
-            binding=binding,
-            authority_scope=authority_scope,
-            observe=observe,
-            observe_envelope=observe_envelope,
-            lifecycle=lifecycle,
-            invocation_id=agent_run_invocation_id,
+        return close_failure(
             failure_reason=(
                 "agent_authority_denied"
                 if pre_handler_state == "authority_denied"
                 else "memory_aware_context_invalid"
             ),
             attempt=None,
-            vault=vault,
         )
 
     capture = _HostEffectCapture()
@@ -451,22 +444,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
             attempt=capture.model_attempt,
         )
     if outcome != "succeeded":
-        return _close_failure_then_observe(
-            execution_owner=execution_owner,
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            initiator=initiator,
-            binding=binding,
-            authority_scope=authority_scope,
-            observe=observe,
-            observe_envelope=observe_envelope,
-            lifecycle=lifecycle,
-            invocation_id=agent_run_invocation_id,
-            failure_reason=outcome,
-            attempt=capture.model_attempt,
-            vault=vault,
-        )
+        return close_failure(failure_reason=outcome, attempt=capture.model_attempt)
 
     if provider_result is None or capture.model_attempt is None:
         raise ValueError(_COORDINATOR_UNAVAILABLE_REASON)
@@ -481,22 +459,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
         attempt=capture.model_attempt,
     )
     if terminal.state == "failed":
-        return _close_failure_then_observe(
-            execution_owner=execution_owner,
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            initiator=initiator,
-            binding=binding,
-            authority_scope=authority_scope,
-            observe=observe,
-            observe_envelope=observe_envelope,
-            lifecycle=lifecycle,
-            invocation_id=agent_run_invocation_id,
-            failure_reason=terminal.reason,
-            attempt=capture.model_attempt,
-            vault=vault,
-        )
+        return close_failure(failure_reason=terminal.reason, attempt=capture.model_attempt)
     if terminal.state != "succeeded":
         return _nonterminal_result(
             app_home=app_home,
