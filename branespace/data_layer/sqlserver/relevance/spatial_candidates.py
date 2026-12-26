@@ -7,6 +7,7 @@ from itertools import islice
 from branespace.data_layer.common.relevance.query.spatial import (
     _record,
     focus_page_coordinates,
+    focus_page_from_rows,
     focus_record_coordinates,
 )
 from branespace.data_layer.sqlserver.database.statements import iter_rows
@@ -224,40 +225,20 @@ class SQLServerSpatialFocusPageStore:
             return None
         focus_archived = bool(session["archived"])
         if focus_archived:
-            return SpatialSemanticFocusPage(
-                focus_session_id=focus_session_id,
-                focus_turn_id=focus_turn_id,
-                corpus_revision=corpus_revision,
-                focus_archived=True,
-                focus_title=session["title_override"],
-                records=(),
-                next_cursor=None,
-            )
-        if focus_turn_id is not None:
+            rows = ()
+        elif focus_turn_id is not None:
             rows = self._read_exact_turn(
                 focus_session_id=focus_session_id, focus_turn_id=focus_turn_id
             )
         else:
             rows = self._read_latest_page(focus_session_id=focus_session_id, cursor=cursor)
-        records = tuple(_record(row) for row in rows[:MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS])
-        next_cursor = None
-        if len(rows) > MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS:
-            last_record = records[-1]
-            next_cursor = SpatialSemanticFocusPageCursor(
-                _focus_session_id=focus_session_id,
-                _focus_turn_id=focus_turn_id,
-                _corpus_revision=corpus_revision,
-                _accepted_event_sequence=last_record.accepted_event_sequence,
-                _turn_id=last_record.turn_id,
-            )
-        return SpatialSemanticFocusPage(
+        return focus_page_from_rows(
+            session,
+            rows,
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
             corpus_revision=corpus_revision,
-            focus_archived=False,
-            focus_title=session["title_override"],
-            records=records,
-            next_cursor=next_cursor,
+            focus_archived=focus_archived,
         )
 
     def read_records(

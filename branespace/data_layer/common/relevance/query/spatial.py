@@ -5,7 +5,9 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_uuid,
 )
 from branespace.kernel.ports.relevance.spatial_candidates import (
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
     SpatialSemanticCandidateRecord,
+    SpatialSemanticFocusPage,
     SpatialSemanticFocusPageCursor,
     SpatialSemanticFocusPageValidationError,
     _validate_corpus_revision,
@@ -68,3 +70,34 @@ def focus_record_coordinates(
         raise SpatialSemanticFocusPageValidationError("focus record identity is invalid.") from exc
     corpus_revision = _validate_corpus_revision(corpus_revision)
     return focus_session_id, normalized_turn_ids, corpus_revision
+
+
+def focus_page_from_rows(
+    session,
+    rows: tuple,
+    *,
+    focus_session_id: str,
+    focus_turn_id: str | None,
+    corpus_revision: int,
+    focus_archived: bool,
+) -> SpatialSemanticFocusPage:
+    records = tuple(_record(row) for row in rows[:MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS])
+    next_cursor = None
+    if len(rows) > MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS:
+        last_record = records[-1]
+        next_cursor = SpatialSemanticFocusPageCursor(
+            _focus_session_id=focus_session_id,
+            _focus_turn_id=focus_turn_id,
+            _corpus_revision=corpus_revision,
+            _accepted_event_sequence=last_record.accepted_event_sequence,
+            _turn_id=last_record.turn_id,
+        )
+    return SpatialSemanticFocusPage(
+        focus_session_id=focus_session_id,
+        focus_turn_id=focus_turn_id,
+        corpus_revision=corpus_revision,
+        focus_archived=focus_archived,
+        focus_title=session["title_override"],
+        records=records,
+        next_cursor=next_cursor,
+    )
