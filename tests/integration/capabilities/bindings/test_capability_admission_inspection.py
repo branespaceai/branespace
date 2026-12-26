@@ -54,9 +54,12 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    activate_probe,
     event_types,
     grant_and_revoke_permission_gate,
     grant_keys,
+    grant_permission_gate,
+    initialized_permission_gate_home,
     lifecycle_states,
     many_provider_plugin_id,
     remove_canonical_grant_projection,
@@ -69,12 +72,44 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
 
+_GATE_INPUTS = dict(
+    caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+    capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+    provider_id=PERMISSION_GATE_PROVIDER_ID,
+)
 
-def _inspect(**kwargs):
-    result = inspect_capability_admission(**kwargs)
+
+def _inspect(home: Path, **changes):
+    inputs = dict(
+        home=home,
+        caller_plugin_id=CALLER_PLUGIN_ID,
+        capability_name=CAPABILITY_NAME,
+        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+    )
+    result = inspect_capability_admission(**(inputs | changes))
     if result.runtime_loading_result is not None:
         result.runtime_loading_result.close()
     return result
+
+
+def _high_risk_inputs(root: Path, *, second_provider: bool = False):
+    app_home = initialized_home(root)
+    source = root / "plugins"
+    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
+    if second_provider:
+        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
+    for plugin_id, provider_id in providers:
+        write_provider_fixture(source, plugin_id, provider_id)
+    write_caller_fixture(source)
+    for plugin_id, _ in providers:
+        install_enable_activate_plugin(app_home, plugin_id, source)
+    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, source)
+    return dict(
+        home=app_home,
+        caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+        capability_name=HIGH_CAPABILITY_NAME,
+        plugin_source_roots=(source,),
+    )
 
 
 class CapabilityAdmissionInspectionTests(unittest.TestCase):
@@ -139,12 +174,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 PermissionValidationError,
                 "caller_plugin_id must not be empty or padded.",
             ):
-                _inspect(
-                    home=app_home,
-                    caller_plugin_id=" padded ",
-                    capability_name=CAPABILITY_NAME,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
+                _inspect(app_home, caller_plugin_id=" padded ")
 
             self.assertFalse(app_home.exists())
 
@@ -156,13 +186,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 CapabilityRouteValidationError,
                 "provider_id must not be empty or padded.",
             ):
-                _inspect(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    provider_id=" padded ",
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
+                _inspect(app_home, provider_id=" padded ")
 
             self.assertFalse(app_home.exists())
 
@@ -170,12 +194,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home)
 
             self.assertEqual(result.app_home, app_home.resolve())
             self.assertEqual(result.caller_plugin_id, CALLER_PLUGIN_ID)
@@ -200,16 +219,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_repo_local_provider_and_caller_probe_admits_low_risk_capability(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home)
 
             self.assertTrue(result.admission_available)
             self.assertEqual(result.admission_state, "admitted")
@@ -233,9 +245,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             runtime_snapshot = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
@@ -264,17 +274,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
 
-            denied = _inspect(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                provider_id=PERMISSION_GATE_PROVIDER_ID,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            denied = _inspect(app_home, **_GATE_INPUTS)
 
             self.assertTrue(denied.admission_available)
             self.assertEqual(denied.admission_state, "denied")
@@ -293,21 +295,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertTrue(denied.caller_active)
             self.assertTrue(denied.caller_declares_capability)
 
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            grant_permission_gate(app_home)
 
-            admitted = _inspect(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                provider_id=PERMISSION_GATE_PROVIDER_ID,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            admitted = _inspect(app_home, **_GATE_INPUTS)
 
             self.assertTrue(admitted.admission_available)
             self.assertEqual(admitted.admission_state, "admitted")
@@ -325,18 +315,10 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_repo_local_permission_gate_probe_denies_after_revoked_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             grant_and_revoke_permission_gate(app_home)
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                provider_id=PERMISSION_GATE_PROVIDER_ID,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home, **_GATE_INPUTS)
 
             self.assertTrue(result.admission_available)
             self.assertEqual(result.admission_state, "denied")
@@ -357,30 +339,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_multiple_providers_without_explicit_provider_are_not_routed_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = _inspect(**inputs)
 
             self.assertTrue(result.admission_available)
             self.assertEqual(result.admission_state, "not_routed")
@@ -405,31 +366,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
 
-            denied = _inspect(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                provider_id=SECOND_HIGH_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            denied = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
 
             self.assertTrue(denied.admission_available)
             self.assertEqual(denied.admission_state, "denied")
@@ -446,20 +385,14 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertEqual(denied.permission_reason, HIGH_RISK_REASON)
 
             grant_permission(
-                home=app_home,
+                home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
                 risk_class="high",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            admitted = _inspect(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                provider_id=SECOND_HIGH_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            admitted = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
 
             self.assertTrue(admitted.admission_available)
             self.assertEqual(admitted.admission_state, "admitted")
@@ -470,21 +403,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_unknown_provider_id_is_not_routed_invalid_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir))
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                provider_id="ai.branespace.fixture.missing.default",
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = _inspect(**inputs, provider_id="ai.branespace.fixture.missing.default")
 
             self.assertTrue(result.admission_available)
             self.assertEqual(result.admission_state, "not_routed")
@@ -545,12 +466,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             missing_source_root = root / "missing-plugins"
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(missing_source_root,),
-            )
+            result = _inspect(app_home, plugin_source_roots=(missing_source_root,))
 
             self.assertFalse(result.admission_available)
             self.assertEqual(result.admission_state, "unavailable")
@@ -569,27 +485,16 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             plugin_id = "ai.branespace.fixture.conflicted"
-            _write_manifest(
-                plugin_source_root / "conflicted_one",
-                plugin_id=plugin_id,
-                entrypoint="conflicted_one:register",
-                provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
-                requires=[],
-            )
-            _write_manifest(
-                plugin_source_root / "conflicted_two",
-                plugin_id=plugin_id,
-                entrypoint="conflicted_two:register",
-                provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
-                requires=[],
-            )
+            for name in ("conflicted_one", "conflicted_two"):
+                _write_manifest(
+                    plugin_source_root / name,
+                    plugin_id=plugin_id,
+                    entrypoint=f"{name}:register",
+                    provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
+                    requires=[],
+                )
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 
             self.assertFalse(result.admission_available)
             self.assertEqual(result.admission_state, "unavailable")
@@ -613,12 +518,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 
             self.assertFalse(result.admission_available)
             self.assertEqual(result.admission_state, "unavailable")
@@ -632,9 +532,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_grant_read_failure_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             remove_canonical_grant_projection(
                 app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
@@ -642,12 +540,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 risk_class="low",
             )
 
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home)
 
             self.assertFalse(result.admission_available)
             self.assertEqual(result.admission_state, "unavailable")
@@ -701,19 +594,12 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
             before_grants = grant_keys(app_home)
 
-            _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            _inspect(app_home)
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
@@ -724,12 +610,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
-            _inspect(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            _inspect(app_home)
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 
