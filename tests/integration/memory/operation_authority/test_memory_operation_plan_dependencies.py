@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
     ModelProviderOptionsResolverReference,
@@ -16,7 +14,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
-    _build_dependency_fixture,
+    _dependency_fixture,
     _dependent_selections,
     _model_call_count,
 )
@@ -41,8 +39,7 @@ class MemoryOperationPlanDependencyTests(unittest.TestCase):
     def test_current_embedding_and_retention_children_prepare_and_revalidate_without_handlers(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_call_log = _build_dependency_fixture(Path(tmpdir))
+        with _dependency_fixture() as (fixture, model_call_log):
             observe_selection, recall_selection = _dependent_selections(fixture)
 
             observe = _prepare_observe_participant(fixture, observe_selection)
@@ -57,8 +54,7 @@ class MemoryOperationPlanDependencyTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_child_runtime_authority_options_and_contract_drift_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_call_log = _build_dependency_fixture(Path(tmpdir))
+        with _dependency_fixture() as (fixture, model_call_log):
             observe_selection, recall_selection = _dependent_selections(fixture)
             observe = _prepare_observe_participant(fixture, observe_selection)
             recall = _prepare_recall_participant(fixture, recall_selection)

@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from collections.abc import Mapping
-from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
 from unittest import mock
 
 import branespace.app.services.memory.operation_authority.authority_checks as authority_checks
@@ -32,7 +29,7 @@ from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILI
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_plan_dependencies import (
-    _build_dependency_fixture,
+    _dependency_fixture,
     _dependent_selections,
 )
 
@@ -41,17 +38,9 @@ _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"
 
 
-@contextmanager
-def _dependency_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture, _ = _build_dependency_fixture(Path(tmpdir))
-        with fixture.runtime:
-            yield fixture
-
-
 class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
     def test_recall_and_observe_read_one_ordered_outer_and_child_snapshot(self) -> None:
-        with _dependency_fixture() as fixture:
+        with _dependency_fixture() as (fixture, _):
             observe_selection, recall_selection = _dependent_selections(fixture)
             observe_plan = plan_fixtures._prepare_observe_plan(
                 fixture,
@@ -146,7 +135,7 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_zero_plans_and_no_persistence_observe_skip_the_snapshot(self) -> None:
-        with _dependency_fixture() as fixture:
+        with _dependency_fixture() as (fixture, _):
             observe_selection, _ = _dependent_selections(fixture)
             no_persistence_plan = plan_fixtures._prepare_observe_plan(
                 fixture,
@@ -184,7 +173,7 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_wrong_lane_and_foreign_participants_fail_before_grant_reads(self) -> None:
-        with _dependency_fixture() as fixture:
+        with _dependency_fixture() as (fixture, _):
             observe_selection, recall_selection = _dependent_selections(fixture)
             observe_plan = plan_fixtures._prepare_observe_plan(
                 fixture, (_admitted(observe_selection),)
@@ -228,7 +217,7 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_denial_unavailability_and_corruption_precedence_are_closed(self) -> None:
-        with _dependency_fixture() as fixture:
+        with _dependency_fixture() as (fixture, _):
             observe_selection, recall_selection = _dependent_selections(fixture)
             observe_plan = plan_fixtures._prepare_observe_plan(
                 fixture,

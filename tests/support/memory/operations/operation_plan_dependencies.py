@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
@@ -9,6 +10,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     handler_ready_active_capabilities,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,
@@ -168,30 +170,38 @@ def _build_dependency_fixture(
         configure_fixture_before_activation=configure_fixture,
     )
 
-    runtime = fixture.runtime
-    if with_retention_settings:
-        replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(fixture.app_home),
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-            plugin_id=PROVIDER_ONE_PLUGIN_ID,
-            settings={
-                "retention_target": {
-                    "provider_id": MODEL_INFER_PROVIDER_ID,
-                    "model_id": RETENTION_MODEL_ID,
+    with runtime_result_handoff(fixture.runtime, owned=True):
+        if with_retention_settings:
+            replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                plugin_id=PROVIDER_ONE_PLUGIN_ID,
+                settings={
+                    "retention_target": {
+                        "provider_id": MODEL_INFER_PROVIDER_ID,
+                        "model_id": RETENTION_MODEL_ID,
+                    },
+                    "embedding_target": {
+                        "provider_id": MODEL_EMBED_PROVIDER_ID,
+                        "model_id": MODEL_ID,
+                    },
                 },
-                "embedding_target": {
-                    "provider_id": MODEL_EMBED_PROVIDER_ID,
-                    "model_id": MODEL_ID,
-                },
-            },
-            expected_revision=None,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            runtime_snapshot=runtime,
-        )
-    if memory_recall_items:
-        seed_recall_corpus(fixture, memory_scope_id, memory_recall_items)
-    return replace(fixture, runtime=runtime), model_call_log
+                expected_revision=None,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                runtime_snapshot=fixture.runtime,
+            )
+        if memory_recall_items:
+            seed_recall_corpus(fixture, memory_scope_id, memory_recall_items)
+        return fixture, model_call_log
+
+
+@contextmanager
+def _dependency_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture, call_log = _build_dependency_fixture(Path(tmpdir))
+        with fixture.runtime:
+            yield fixture, call_log
 
 
 def _dependent_selections(
