@@ -5,9 +5,11 @@ from pyodbc import Connection, IntegrityError
 from branespace.data_layer.common.agent_custody.managed.enrollment import (
     attempt_origin_mismatch,
     attempt_projection_values,
+    authority_scope,
+    checked_node,
     credential_mismatch,
-    node_origin_mismatch,
     node_projection_values,
+    require_current_fact,
 )
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
@@ -24,16 +26,14 @@ from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
+from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE
 from branespace.kernel.domain.governance.managed_identity import (
     ATTEMPT_AUTHORITY_BRANE_TYPE,
     ATTEMPT_AUTHORITY_CHANGED,
     ATTEMPT_AUTHORITY_RETAINED,
     ATTEMPT_NODE_RELATION,
-    NODE_BRANE_TYPE,
     NODE_CHANGED,
     NODE_ENROLLED,
-    NODE_OWNERSHIP_RELATION,
     EnrolledNodeDenied,
     EnrolledNodeError,
     ExternalIdentityKey,
@@ -113,42 +113,7 @@ class SQLServerEnrolledNodeStore:
             {"node_id": node_id},
         )
         created, latest = self._history(NODE_ENROLLED, NODE_CHANGED, "node_id", node_id)
-        if row is None and created is None and (latest is None):
-            return None
-        if row is None or created is None or latest is None:
-            raise EnrolledNodeError("Enrolled node projection needs repair.")
-        node = NodeEnrollment(
-            row["node_id"],
-            row["ownership_relation_id"],
-            self._scope(row),
-            row["credential_id"],
-            row["verifier_digest"],
-            row["state"],
-            row["revision"],
-            row["enrollment_event_id"],
-            row["source_event_id"],
-        )
-        self._current_fact(node.payload(), node.source_event_id, latest)
-        if node_origin_mismatch(node, created, latest, IDENTITY_EVENT_SOURCE):
-            raise EnrolledNodeError("Enrolled node contradicts enrollment history.")
-        self._graph(
-            node.node_id,
-            NODE_BRANE_TYPE,
-            node.ownership_relation_id,
-            NODE_OWNERSHIP_RELATION,
-            (
-                RelationParticipant(
-                    "owner",
-                    RelationTargetType.BRANE,
-                    node.authority_scope.principal_scope.principal_id,
-                    1,
-                ),
-                RelationParticipant("node", RelationTargetType.BRANE, node.node_id, 2),
-            ),
-            created.sequence,
-        )
-        self._credential_fact(node.credential_id, node.verifier_digest, node.node_id, "new_work")
-        return node
+        return checked_node(self, row, created, latest)
 
     def find_node_by_credential(
         self, credential_id: str, *, scope: TransactionScope
@@ -419,23 +384,8 @@ class SQLServerEnrolledNodeStore:
         if credential_mismatch(row, event, expected, allowed_types, IDENTITY_EVENT_SOURCE):
             raise EnrolledNodeError("Executor credential registration contradicts its event.")
 
-    @staticmethod
-    def _current_fact(payload, source_event_id, latest):
-        if (
-            latest.source != IDENTITY_EVENT_SOURCE
-            or latest.id != source_event_id
-            or latest.payload != payload
-        ):
-            raise EnrolledNodeError("Executor authority contradicts current canonical history.")
-
-    @staticmethod
-    def _scope(row):
-        return NodeAuthorityScope(
-            row["store_id"],
-            row["history_id"],
-            row["context_id"],
-            PrincipalScope(row["principal_id"], row["private_space_id"]),
-        )
+    _current_fact = staticmethod(require_current_fact)
+    _scope = staticmethod(authority_scope)
 
     def _register(self, credential_id, digest, node_id, purpose, source_event_id):
         try:
