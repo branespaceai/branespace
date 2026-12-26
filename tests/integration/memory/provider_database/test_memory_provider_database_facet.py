@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import dis
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
-    mount_plugin_runtime,
 )
 from branespace.app.services.memory.provider_databases import commands as database_commands
 from branespace.app.services.memory.provider_databases import queries as database_queries
@@ -68,29 +67,38 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
 
 
+@contextmanager
+def _mounted_provider(suffix: str):
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+    ):
+        provider = fixture.add_provider(suffix)
+        yield fixture, provider, fixture.mount()
+
+
+def _operation(prepared):
+    return _open_memory_provider_database(
+        prepared, corpus_binding=selected_corpus_binding(prepared)
+    )
+
+
 class MemoryProviderDatabaseFacetTests(unittest.TestCase):
     def test_controller_entry_constructs_an_inert_handle_without_currentness_reads(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("single_entry")
-            prepared = fixture.prepare(fixture.mount(), provider)
+        with _mounted_provider("single_entry") as (fixture, provider, mounted):
+            prepared = fixture.prepare(mounted, provider)
             with (
                 patch.object(
                     database_commands,
                     "_revalidate_prepared_memory_provider_database",
                     wraps=database_commands._revalidate_prepared_memory_provider_database,
                 ) as revalidate,
-                _open_memory_provider_database(
-                    prepared, corpus_binding=selected_corpus_binding(prepared)
-                ),
+                _operation(prepared),
             ):
                 revalidate.assert_not_called()
 
     def test_source_only_contract_steward_admits_selected_corpus(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("source_only_steward")
-            mounted = fixture.mount()
+        with _mounted_provider("source_only_steward") as (fixture, provider, mounted):
             self.assertNotIn(
                 MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
                 {
@@ -101,9 +109,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             prepared = fixture.prepare(mounted, provider)
             private = fixture.app_home / "data" / "plugins" / provider.plugin_id / "plugin.sqlite3"
             self.assertFalse(private.exists())
-            with _open_memory_provider_database(
-                prepared, corpus_binding=selected_corpus_binding(prepared)
-            ) as operation:
+            with _operation(prepared) as operation:
                 result = operation.provider_context.with_transaction(
                     lambda database: database.reserve()
                 )
@@ -111,10 +117,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertFalse(private.exists())
 
     def test_mount_home_and_source_roots_cannot_be_substituted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("mount_identity")
-            mounted = fixture.mount()
+        with _mounted_provider("mount_identity") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
             other_home = fixture.root / "other-home"
             other_root = fixture.root / "other-plugins"
@@ -168,11 +171,8 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                     resolver.assert_not_called()
 
     def test_exact_binding_and_multiple_sequential_transactions(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("first")
-            mounted = fixture.mount()
-
+        with _mounted_provider("first") as (fixture, provider, mounted):
+            tmpdir = str(fixture.root)
             prepared = fixture.prepare(mounted, provider)
 
             self.assertFalse(provider.marker_path.exists())
@@ -186,9 +186,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertEqual(prepared.binding.operation_binding_digest, OPERATION_BINDING_DIGEST)
             self.assertNotIn(tmpdir, repr(prepared))
 
-            with _open_memory_provider_database(
-                prepared, corpus_binding=selected_corpus_binding(prepared)
-            ) as operation:
+            with _operation(prepared) as operation:
                 context = operation.provider_context
                 retained = context
                 self.assertEqual(
@@ -354,30 +352,32 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
         )
 
     def test_snapshot_mapping_failure_is_sanitized_and_revokes_every_lifetime(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("snapshot_mapping_failure")
+        with _mounted_provider("snapshot_mapping_failure") as (fixture, provider, mounted):
             operation = _open_memory_provider_database(
-                fixture.prepare(fixture.mount(), provider),
+                fixture.prepare(mounted, provider),
                 corpus_binding=selected_corpus_binding(fixture.prepare(fixture.mount(), provider)),
             )
             operation.__enter__()
-            context = operation.provider_context
-            controller = operation._controller
-            scope = operation._runtime_scope
-            self.assertIsNotNone(controller)
-            self.assertIsNotNone(scope)
-            original_mapper = database_commands._operation_snapshot_from_controller
+            try:
+                context = operation.provider_context
+                controller = operation._controller
+                scope = operation._runtime_scope
+                self.assertIsNotNone(controller)
+                self.assertIsNotNone(scope)
+                original_mapper = database_commands._operation_snapshot_from_controller
 
-            def reject_snapshot(_snapshot: object) -> object:
-                return original_mapper(object())  # type: ignore[arg-type]
+                def reject_snapshot(_snapshot: object) -> object:
+                    return original_mapper(object())  # type: ignore[arg-type]
 
-            with patch.object(
-                database_commands,
-                "_operation_snapshot_from_controller",
-                side_effect=reject_snapshot,
-            ):
-                self._assert_facet_unavailable(operation.freeze_and_revoke)
+                with patch.object(
+                    database_commands,
+                    "_operation_snapshot_from_controller",
+                    side_effect=reject_snapshot,
+                ):
+                    self._assert_facet_unavailable(operation.freeze_and_revoke)
+            except BaseException:
+                operation.interrupt_and_revoke()
+                raise
 
             self.assertIsNone(operation.snapshot)
             assert controller is not None
@@ -391,15 +391,15 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def test_two_plugins_have_isolated_receipts_in_one_selected_database(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+        ):
             providers = (fixture.add_provider("one"), fixture.add_provider("two"))
             mounted = fixture.mount()
             prepared = tuple(fixture.prepare(mounted, provider) for provider in providers)
             for index, selected in enumerate(prepared):
-                with _open_memory_provider_database(
-                    selected, corpus_binding=selected_corpus_binding(selected)
-                ) as operation:
+                with _operation(selected) as operation:
                     operation.provider_context.with_transaction(lambda database: database.reserve())
                     if index == 0:
                         operation.provider_context.with_transaction(
@@ -407,9 +407,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                         )
             observed = []
             for selected in prepared:
-                with _open_memory_provider_database(
-                    selected, corpus_binding=selected_corpus_binding(selected)
-                ) as operation:
+                with _operation(selected) as operation:
                     observed.append(
                         operation.provider_context.with_transaction(
                             lambda database: database.observation().disposition
@@ -421,10 +419,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def test_disable_and_artifact_drift_fail_closed_without_deleting_database(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("disabled")
-            mounted = fixture.mount()
+        with _mounted_provider("disabled") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
             database_file = database_path(fixture.app_home)
             self.assertTrue(database_file.is_file())
@@ -438,10 +433,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_first_use_unavailable(prepared)
             self.assertTrue(database_file.is_file())
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("drifted")
-            mounted = fixture.mount()
+        with _mounted_provider("drifted") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
             staged = verify_plugin_runtime_artifact_stage(
                 app_home=fixture.app_home,
@@ -456,42 +448,26 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_first_use_unavailable(prepared)
 
     def test_exact_sidecar_and_current_runtime_scope_are_revalidated(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("sidecar")
-            mounted = fixture.mount()
-            loading_without_sidecars = replace(
-                mounted.loading_result,
-                provider_contract_sidecars=(),
-            )
-            forged_mount = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=loading_without_sidecars,
-                source_roots=fixture.source_roots,
+        with _mounted_provider("sidecar") as (fixture, provider, mounted):
+            forged_mount = fixture.remount(
+                replace(mounted.loading_result, provider_contract_sidecars=())
             )
 
             self._assert_facet_unavailable(lambda: fixture.prepare(forged_mount, provider))
 
             prepared = fixture.prepare(mounted, provider)
-            with _open_memory_provider_database(
-                prepared, corpus_binding=selected_corpus_binding(prepared)
-            ) as operation:
+            with _operation(prepared) as operation:
                 retained = operation.provider_context
                 asyncio.run(mounted.stop())
                 self._assert_provider_unavailable(
                     lambda: retained.with_transaction(lambda _database: None)
                 )
-            self._assert_facet_unavailable(
-                lambda: _open_memory_provider_database(
-                    prepared, corpus_binding=selected_corpus_binding(prepared)
-                ).__enter__()
-            )
+
+            with ExitStack() as cleanup:
+                self._assert_facet_unavailable(lambda: cleanup.enter_context(_operation(prepared)))
 
     def test_registry_and_selected_loaded_result_must_be_exact(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("runtime_identity")
-            mounted = fixture.mount()
+        with _mounted_provider("runtime_identity") as (fixture, provider, mounted):
             loading = mounted.loading_result
             descriptors = loading.active_capabilities.descriptors()
             unsealed_registry = ActiveCapabilityRegistry.from_descriptors(
@@ -504,35 +480,27 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                 providers=descriptors,
             )
             self.assertFalse(unsealed_registry.sealed)
-            unsealed_mount = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=replace(
-                    loading,
-                    active_capabilities=unsealed_registry,
-                ),
-                source_roots=fixture.source_roots,
+            unsealed_mount = fixture.remount(
+                replace(loading, active_capabilities=unsealed_registry)
             )
             self._assert_facet_unavailable(lambda: fixture.prepare(unsealed_mount, provider))
 
-            missing_selected_result_mount = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=replace(
+            missing_selected_result_mount = fixture.remount(
+                replace(
                     loading,
                     plugin_results=tuple(
                         result
                         for result in loading.plugin_results
                         if result.plugin_id != provider.plugin_id
                     ),
-                ),
-                source_roots=fixture.source_roots,
+                )
             )
             self._assert_facet_unavailable(
                 lambda: fixture.prepare(missing_selected_result_mount, provider)
             )
 
-            forged_selected_result_mount = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=replace(
+            forged_selected_result_mount = fixture.remount(
+                replace(
                     loading,
                     plugin_results=tuple(
                         replace(result, state=PluginRuntimeLoadState.FAILED_IMPORT)
@@ -540,16 +508,14 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                         else result
                         for result in loading.plugin_results
                     ),
-                ),
-                source_roots=fixture.source_roots,
+                )
             )
             self._assert_facet_unavailable(
                 lambda: fixture.prepare(forged_selected_result_mount, provider)
             )
 
-            unrelated_failure_mount = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=replace(
+            unrelated_failure_mount = fixture.remount(
+                replace(
                     loading,
                     plugin_results=(
                         *loading.plugin_results,
@@ -559,8 +525,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                             detail="unrelated runtime failed",
                         ),
                     ),
-                ),
-                source_roots=fixture.source_roots,
+                )
             )
             prepared = fixture.prepare(unrelated_failure_mount, provider)
             self.assertEqual(prepared.binding.provider_plugin_id, provider.plugin_id)
@@ -568,26 +533,18 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
     def test_current_contract_package_is_revalidated_before_each_transaction(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("steward_open")
-            mounted = fixture.mount()
+        with _mounted_provider("steward_open") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
 
             _drift_memory_contract_package(fixture)
 
             self._assert_first_use_unavailable(prepared)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("steward_transaction")
-            mounted = fixture.mount()
+        with _mounted_provider("steward_transaction") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
             callback_called = False
 
-            with _open_memory_provider_database(
-                prepared, corpus_binding=selected_corpus_binding(prepared)
-            ) as operation:
+            with _operation(prepared) as operation:
                 context = operation.provider_context
                 _drift_memory_contract_package(fixture)
 
@@ -599,20 +556,14 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertFalse(callback_called)
 
     def test_missing_or_conflicting_contract_steward_source_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("missing_steward")
-            mounted = fixture.mount()
+        with _mounted_provider("missing_steward") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
 
             (fixture.plugin_root / "core-memory" / "plugin.json").unlink()
 
             self._assert_first_use_unavailable(prepared)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("conflicting_steward")
-            mounted = fixture.mount()
+        with _mounted_provider("conflicting_steward") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
             steward_manifest = fixture.plugin_root / "core-memory" / "plugin.json"
             conflicting_dir = fixture.plugin_root / "core-memory-conflict"
@@ -622,15 +573,11 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_first_use_unavailable(prepared)
 
     def test_failure_async_and_control_flow_revoke_provider_context(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("failures")
-            mounted = fixture.mount()
+        with _mounted_provider("failures") as (fixture, provider, mounted):
+            tmpdir = str(fixture.root)
             prepared = fixture.prepare(mounted, provider)
 
-            with _open_memory_provider_database(
-                prepared, corpus_binding=selected_corpus_binding(prepared)
-            ) as operation:
+            with _operation(prepared) as operation:
                 failed_context = operation.provider_context
 
                 def fail(_database: Any) -> None:
@@ -641,9 +588,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                     lambda: failed_context.with_transaction(lambda _database: None)
                 )
 
-            with _open_memory_provider_database(
-                prepared, corpus_binding=selected_corpus_binding(prepared)
-            ) as operation:
+            with _operation(prepared) as operation:
                 async_context = operation.provider_context
 
                 async def async_work(_database: Any) -> None:
@@ -655,9 +600,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
             with (
                 self.assertRaises(SystemExit),
-                _open_memory_provider_database(
-                    prepared, corpus_binding=selected_corpus_binding(prepared)
-                ) as operation,
+                _operation(prepared) as operation,
             ):
                 control_flow_context = operation.provider_context
 
@@ -670,10 +613,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def test_host_can_interrupt_an_in_flight_callback_without_provider_control(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("interrupt")
-            mounted = fixture.mount()
+        with _mounted_provider("interrupt") as (fixture, provider, mounted):
             prepared = fixture.prepare(mounted, provider)
             callback_started = threading.Event()
             callback_release = threading.Event()
@@ -681,9 +621,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             shared: dict[str, Any] = {}
 
             def run_provider() -> None:
-                operation = _open_memory_provider_database(
-                    prepared, corpus_binding=selected_corpus_binding(prepared)
-                )
+                operation = _operation(prepared)
                 shared["operation"] = operation
                 try:
                     with operation:
@@ -702,15 +640,17 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
             worker = threading.Thread(target=run_provider)
             worker.start()
-            self.assertTrue(operation_ready.wait(5))
-            self.assertTrue(callback_started.wait(5))
-            operation = shared["operation"]
-            context = shared["context"]
-            self.assertFalse(hasattr(context, "interrupt_and_revoke"))
+            try:
+                self.assertTrue(operation_ready.wait(5))
+                self.assertTrue(callback_started.wait(5))
+                operation = shared["operation"]
+                context = shared["context"]
+                self.assertFalse(hasattr(context, "interrupt_and_revoke"))
 
-            snapshot = operation.interrupt_and_revoke()
-            callback_release.set()
-            worker.join(5)
+                snapshot = operation.interrupt_and_revoke()
+            finally:
+                callback_release.set()
+                worker.join(5)
 
             self.assertFalse(worker.is_alive())
             self.assertIsNotNone(snapshot)
@@ -723,9 +663,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def _assert_first_use_unavailable(self, prepared):
-        with _open_memory_provider_database(
-            prepared, corpus_binding=selected_corpus_binding(prepared)
-        ) as operation:
+        with _operation(prepared) as operation:
             self._assert_provider_unavailable(
                 lambda: operation.provider_context.with_transaction(
                     lambda _: self.fail("Unavailable provider reached its first corpus callback")
