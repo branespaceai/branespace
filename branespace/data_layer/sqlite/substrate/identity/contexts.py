@@ -6,6 +6,7 @@ from branespace.data_layer.common.agent_custody.managed.origin_records import (
     context_flat_values,
     context_from_flat_row,
     read_context_projection,
+    require_context_owner,
     require_context_transition,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
@@ -27,11 +28,10 @@ from branespace.kernel.domain.governance.managed_identity import (
     ManagedContextError,
     _node_uuid,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
-    require_relation_fact,
 )
 
 
@@ -220,16 +220,4 @@ class SQLiteManagedContextStore:
             raise ManagedContextError("Managed context ownership is ambiguous.")
         relation = owners[0]
         relation_event = None if relation is None else events.get_event(relation.source_event_id)
-        require_relation_fact(
-            relation,
-            relation_event,
-            relation_type=MANAGED_CONTEXT_OWNER_RELATION,
-            participants=(
-                RelationParticipant(
-                    "owner", RelationTargetType.BRANE, context.local_principal_id, 1
-                ),
-                RelationParticipant("context", RelationTargetType.BRANE, context.context_id, 2),
-            ),
-        )
-        if not brane_event.sequence < relation_event.sequence < before:
-            raise ManagedContextError("Managed context graph causality is invalid.")
+        require_context_owner(context, relation, relation_event, brane_event, before)

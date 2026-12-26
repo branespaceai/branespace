@@ -11,6 +11,7 @@ from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, 
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_CONTEXT_JOINED,
     MANAGED_CONTEXT_LEFT,
+    MANAGED_CONTEXT_OWNER_RELATION,
     MANAGED_CONTEXT_REJOINED,
     LocalManagedContext,
     LocalManagedNodeBinding,
@@ -19,7 +20,9 @@ from branespace.kernel.domain.governance.managed_identity import (
     ManagedContextError,
     require_local_node_transition,
 )
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 
 def context_from_flat_row(row):
@@ -128,6 +131,20 @@ def require_context_transition(store, row, context, expected_revision):
         != context
     ):
         raise ManagedContextError("Managed context transition changes immutable facts.")
+
+
+def require_context_owner(context, relation, relation_event, brane_event, before):
+    require_relation_fact(
+        relation,
+        relation_event,
+        relation_type=MANAGED_CONTEXT_OWNER_RELATION,
+        participants=(
+            RelationParticipant("owner", RelationTargetType.BRANE, context.local_principal_id, 1),
+            RelationParticipant("context", RelationTargetType.BRANE, context.context_id, 2),
+        ),
+    )
+    if not brane_event.sequence < relation_event.sequence < before:
+        raise ManagedContextError("Managed context graph causality is invalid.")
 
 
 def require_context_history(context, first, recent):
