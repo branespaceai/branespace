@@ -6,14 +6,20 @@ from branespace.data_layer.common.agent_custody.context_currentness.backup impor
     capture_context_content_relations,
 )
 from branespace.data_layer.common.runtime.objects import (
+    _ARTIFACT_CONTENT,
+    _ARTIFACT_VERSION,
     _INPUT_CONTENT,
     _MESSAGE_CONTENT,
+    _artifact_object_id,
+    _artifact_parent,
+    _artifact_relation,
     _checked_input,
     _checked_input_revision,
     _checked_message,
     _content_reference,
     _conversation_owner,
     _message_conversation,
+    _require_artifact_owner,
     _require_input_content,
     _require_message_content,
 )
@@ -46,18 +52,13 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MANAGED_INPUT_CONTENT_SCHEMA_ID,
     PERSONAL_INPUT_CONTENT_SCHEMA_ID,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
-    require_relation_fact,
 )
 
 MAX_OBJECT_REFERENCES = 10_000
-_ARTIFACT_VERSION = "core.artifact.has_version"
-_ARTIFACT_CONTENT = "core.artifact.has_content_object"
 
 
 def _input_schema(connection, transactions, record, event, owner):
@@ -126,13 +127,7 @@ def _artifact_related(connection, relations, events, kind, role, identity):
         "WHERE r.relation_type=%s AND p.role=%s AND p.target_type='brane' AND p.target_id=%s LIMIT 2",
         (kind, role, identity),
     ).fetchall()
-    if len(rows) != 1:
-        raise CoreStorageUnavailable("Backup artifact graph is missing or ambiguous.")
-    relation = relations.get_relation(rows[0]["id"])
-    if relation is None:
-        raise CoreStorageUnavailable("Backup artifact relation is unavailable.")
-    event = events.get_event(relation.source_event_id)
-    return relation, event
+    return _artifact_relation(rows, relations, events)
 
 
 def _capture_artifact_object_relations(snapshot, *, branes, events, relations, ownership, limit):
@@ -158,55 +153,26 @@ def _capture_artifact_object_relations(snapshot, *, branes, events, relations, o
         parent, parent_event = _artifact_related(
             connection, relations, events, _ARTIFACT_VERSION, "version", version.id
         )
-        if len(parent.participants) != 2:
-            raise CoreStorageUnavailable("Backup artifact version parent is invalid.")
-        artifact_id = parent.participants[0].target_id
-        require_relation_fact(
-            parent,
-            parent_event,
-            relation_type=_ARTIFACT_VERSION,
-            participants=(
-                RelationParticipant("artifact", RelationTargetType.BRANE, artifact_id, 1),
-                RelationParticipant("version", RelationTargetType.BRANE, version.id, 2),
-            ),
+        artifact_id, root_fact = _artifact_parent(
+            parent, parent_event, version, branes=branes, events=events
         )
-        artifact = branes.get_brane(artifact_id)
-        root_fact = None if artifact is None else events.get_event(artifact.source_event_id)
-        require_brane_fact(artifact, root_fact, brane_type="core.artifact")
         content, content_event = _artifact_related(
             connection, relations, events, _ARTIFACT_CONTENT, "version", version.id
         )
-        if len(content.participants) != 2:
-            raise CoreStorageUnavailable("Backup artifact content is invalid.")
-        object_id = ObjectId(content.participants[1].target_id).value
-        require_relation_fact(
+        object_id = _artifact_object_id(
             content,
             content_event,
-            relation_type=_ARTIFACT_CONTENT,
-            participants=(
-                RelationParticipant("version", RelationTargetType.BRANE, version.id, 1),
-                RelationParticipant("content", RelationTargetType.OBJECT, object_id, 2),
-            ),
+            version,
+            created=created,
+            root_fact=root_fact,
+            parent_event=parent_event,
         )
-        if (
-            max(root_fact.sequence, created.sequence) >= parent_event.sequence
-            or created.sequence >= content_event.sequence
-        ):
-            raise CoreStorageUnavailable(
-                "Backup artifact relations precede their canonical identities."
-            )
         if artifact_id not in owners:
             owned = connection.execute(
                 "SELECT * FROM resource_ownerships WHERE resource_id=%s",
                 (artifact_id,),
             ).fetchone()
-            if owned is None:
-                raise CoreStorageUnavailable("Backup artifact has no private owner.")
-            owner = ResourceOwnership(**dict(owned))
-            ownership.require_private_scope(
-                PrincipalScope(owner.principal_id, owner.private_space_id)
-            )
-            ownership._require_ownership_fact(owner)
+            _require_artifact_owner(owned, ownership)
             owners.add(artifact_id)
         if content.id in result:
             raise CoreStorageUnavailable("Backup artifact content graph is ambiguous.")
