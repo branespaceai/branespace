@@ -730,9 +730,6 @@ class PostgreSQLRuntimeAdapterTests(RuntimeAdapterContract, unittest.TestCase):
         self.assertEqual(events[0].payload["job_id"], jobs[0].id)
 
 
-QUERY_MODULE = "branespace.app.services.substrate_inspection.runtime.queries"
-
-
 PRIVATE_MARKER = "private-runtime-inspection-marker"
 
 
@@ -889,10 +886,14 @@ class RuntimeCases:
 
     def test_explicit_falsey_provider_is_retained_without_home_fallback(self):
         observed = ObservedProvider(self.provider)
-        with patch(QUERY_MODULE + ".select_core_storage", side_effect=AssertionError("fallback")):
+        with patch(
+            "branespace.app.runtime.storage.selection.select_core_storage",
+            side_effect=AssertionError("fallback"),
+        ) as select:
             for _, result in self.read_all(observed):
                 self.assertIsNone(result.database_error)
                 self.assertEqual(result.returned_count, 1)
+        select.assert_not_called()
         self.assertEqual(observed.readonly_arguments, [True] * 3)
         self.assertFalse(self.absent_home.exists())
 
@@ -946,14 +947,15 @@ class SQLiteSelectedRuntimeInspectionTests(RuntimeCases, unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.home, self.absent_home = self.root / "home", self.root / "absent"
         initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.writer = self.provider
         self.job, self.run, self.move = self.create()
 
     def foreign_pin(self):
         other = self.root / "foreign"
         initialize_selected_core(other)
-        return replace(self.provider, path=select_core_storage(other).conversation_storage().path)
+        with select_core_storage(other) as selected:
+            return replace(self.provider, path=selected.conversation_storage().path)
 
     def test_absent_and_unselected_homes_are_not_created_or_adopted(self):
         for home in (self.absent_home, self.root / "bare"):
@@ -969,9 +971,9 @@ class SQLiteSelectedRuntimeInspectionTests(RuntimeCases, unittest.TestCase):
 
     def test_managed_service_does_not_mount_broad_runtime_inspection(self):
         app = create_managed_asgi_app(endpoint=object(), public_origin="https://managed.example")
-        client = TestClient(app, base_url="https://managed.example")
-        for suffix in ("jobs", "runs", "moves"):
-            self.assertEqual(client.get("/api/v1/" + suffix).status_code, 404)
+        with closing(TestClient(app, base_url="https://managed.example")) as client:
+            for suffix in ("jobs", "runs", "moves"):
+                self.assertEqual(client.get("/api/v1/" + suffix).status_code, 404)
 
 
 class PostgreSQLSelectedRuntimeInspectionTests(RuntimeCases, fixture.PostgreSQLRestoreFixture):
