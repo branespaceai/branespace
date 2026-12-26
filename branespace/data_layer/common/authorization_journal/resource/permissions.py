@@ -1,7 +1,7 @@
-"""Ordinary permission evidence fused into the fixed resource acquisition.
+"""Shared permission evidence and ordinary grants for fixed resource acquisition.
 
-The existing permission owners still define candidate/index and canonical-event
-validation. These parts carry raw records, never permission decisions. Excessive
+Native permission owners retain candidate selection, index checks and payload
+decoding. These parts carry raw records, never permission decisions. Excessive
 or malformed exact-scope candidates fail closed instead of returning a prefix.
 """
 
@@ -21,6 +21,42 @@ _EVENTS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json",
 _TYPES = (PERMISSION_GRANTED_EVENT_TYPE, PERMISSION_REVOKED_EVENT_TYPE)
 _PREFIX = "resource_permission_"
 _MAXIMUM = 100
+
+
+GRANT_KEY = (
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
+)
+GRANT_COLUMNS = (
+    *GRANT_KEY,
+    "authority_scope_json",
+    "status",
+    "granted_by",
+    "granted_at",
+    "revoked_by",
+    "revoked_at",
+)
+INDEXED_GRANT_COLUMNS = (
+    *GRANT_COLUMNS,
+    "coordinate_key",
+    "caller_key",
+    "capability_key",
+    "scope_key",
+)
+
+
+def scoped_grant_payload(record):
+    return {
+        "caller_plugin_id": record.caller_plugin_id,
+        "capability_name": record.capability_name,
+        "risk_class": record.risk_class.value,
+        "authority_scope_schema_id": record.authority_scope_schema_id,
+        "authority_scope_digest": record.authority_scope_digest,
+        "authority_scope": record.authority_scope,
+    }
 
 
 def _native(dialect):

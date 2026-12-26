@@ -6,6 +6,11 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.common.authorization_journal.resource.permissions import (
+    GRANT_COLUMNS,
+    GRANT_KEY,
+    scoped_grant_payload,
+)
 from branespace.data_layer.common.transactions.observations import prompt_history_command
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
@@ -483,14 +488,7 @@ class SQLiteScopedPermissionGrantStore:
 def _require_canonical_record(record, row):
     if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
         raise ValueError
-    expected = {
-        "caller_plugin_id": record.caller_plugin_id,
-        "capability_name": record.capability_name,
-        "risk_class": record.risk_class.value,
-        "authority_scope_schema_id": record.authority_scope_schema_id,
-        "authority_scope_digest": record.authority_scope_digest,
-        "authority_scope": record.authority_scope,
-    }
+    expected = scoped_grant_payload(record)
     expected_status = (
         ScopedPermissionGrantStatus.ACTIVE
         if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
@@ -708,24 +706,6 @@ def _require_non_empty(field_name: str, value: str) -> None:
         raise ScopedPermissionValidationError(f"{field_name} must be a string.")
     if value != value.strip() or not value:
         raise ScopedPermissionValidationError(f"{field_name} must not be empty or padded.")
-
-
-GRANT_KEY = (
-    "caller_plugin_id",
-    "capability_name",
-    "risk_class",
-    "authority_scope_schema_id",
-    "authority_scope_digest",
-)
-GRANT_COLUMNS = (
-    *GRANT_KEY,
-    "authority_scope_json",
-    "status",
-    "granted_by",
-    "granted_at",
-    "revoked_by",
-    "revoked_at",
-)
 
 
 def current_grant_query_parts(grant, *, known_head=None):

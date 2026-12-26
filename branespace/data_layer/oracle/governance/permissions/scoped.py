@@ -4,6 +4,13 @@ from dataclasses import asdict
 
 import oracledb
 
+from branespace.data_layer.common.authorization_journal.resource.permissions import (
+    GRANT_KEY,
+    scoped_grant_payload,
+)
+from branespace.data_layer.common.authorization_journal.resource.permissions import (
+    INDEXED_GRANT_COLUMNS as GRANT_COLUMNS,
+)
 from branespace.data_layer.common.transactions.fact_readers import read_retained_grant
 from branespace.data_layer.common.transactions.observations import prompt_history_command
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot, decode, encode
@@ -286,14 +293,7 @@ def _record_from_row(row):
 def _require_canonical_record(record, row):
     if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
         raise ValueError
-    expected = {
-        "caller_plugin_id": record.caller_plugin_id,
-        "capability_name": record.capability_name,
-        "risk_class": record.risk_class.value,
-        "authority_scope_schema_id": record.authority_scope_schema_id,
-        "authority_scope_digest": record.authority_scope_digest,
-        "authority_scope": record.authority_scope,
-    }
+    expected = scoped_grant_payload(record)
     status = (
         ScopedPermissionGrantStatus.ACTIVE
         if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
@@ -304,28 +304,6 @@ def _require_canonical_record(record, row):
 
 
 _TYPES = (SCOPED_PERMISSION_GRANTED_EVENT_TYPE, SCOPED_PERMISSION_REVOKED_EVENT_TYPE)
-
-
-GRANT_KEY = (
-    "caller_plugin_id",
-    "capability_name",
-    "risk_class",
-    "authority_scope_schema_id",
-    "authority_scope_digest",
-)
-GRANT_COLUMNS = (
-    *GRANT_KEY,
-    "authority_scope_json",
-    "status",
-    "granted_by",
-    "granted_at",
-    "revoked_by",
-    "revoked_at",
-    "coordinate_key",
-    "caller_key",
-    "capability_key",
-    "scope_key",
-)
 
 
 def current_grant_query_parts(grant, *, known_head=None):

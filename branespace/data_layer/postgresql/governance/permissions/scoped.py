@@ -4,6 +4,11 @@ from dataclasses import asdict
 
 import psycopg
 
+from branespace.data_layer.common.authorization_journal.resource.permissions import (
+    GRANT_COLUMNS,
+    GRANT_KEY,
+    scoped_grant_payload,
+)
 from branespace.data_layer.postgresql.governance.composition.reads import (
     UTC_NOW,
     authority_snapshot,
@@ -25,24 +30,6 @@ from branespace.kernel.ports.governance.permissions import ScopedPermissionGrant
 
 _KEY_PREDICATE = """caller_plugin_id = %s AND capability_name = %s AND risk_class = %s
     AND authority_scope_schema_id = %s AND authority_scope_digest = %s"""
-
-
-GRANT_KEY = (
-    "caller_plugin_id",
-    "capability_name",
-    "risk_class",
-    "authority_scope_schema_id",
-    "authority_scope_digest",
-)
-GRANT_COLUMNS = (
-    *GRANT_KEY,
-    "authority_scope_json",
-    "status",
-    "granted_by",
-    "granted_at",
-    "revoked_by",
-    "revoked_at",
-)
 
 
 class PostgreSQLScopedPermissionGrantStore:
@@ -333,14 +320,7 @@ def _record_from_row(row):
 def _require_canonical_record(record, row):
     if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
         raise ValueError
-    expected = {
-        "caller_plugin_id": record.caller_plugin_id,
-        "capability_name": record.capability_name,
-        "risk_class": record.risk_class.value,
-        "authority_scope_schema_id": record.authority_scope_schema_id,
-        "authority_scope_digest": record.authority_scope_digest,
-        "authority_scope": record.authority_scope,
-    }
+    expected = scoped_grant_payload(record)
     status = (
         ScopedPermissionGrantStatus.ACTIVE
         if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
