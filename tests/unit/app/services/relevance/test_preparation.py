@@ -34,8 +34,8 @@ from branespace.app.services.relevance.runtime.authority_local_readiness import 
     RelevanceAuthorityLocalReadinessInvocationState,
     RelevanceAuthorityLocalReadinessResponse,
 )
+from branespace.app.services.relevance.sources import canonical, catalog
 from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
 )
@@ -69,7 +69,7 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 from tests.unit.app.services.relevance._route_fixtures import (
     activated_record,
     authority_declaration,
-    mounted_runtime,
+    mount_for_test,
     selected,
     source,
 )
@@ -81,6 +81,34 @@ def _id(value: int) -> str:
 
 def _sha(character: str) -> str:
     return "sha256:" + character * 64
+
+
+def _completed_focus(session_id: str, version_id: str, *, revision: int) -> RelevanceCompletedFocus:
+    return RelevanceCompletedFocus(
+        context_focus={
+            "authority_id": "ai.branespace.core.conversations/local",
+            "conversation_brane_id": session_id,
+            "conversation_version_brane_id": version_id,
+            "completed_content_revision": revision,
+            "completed_content_digest": _sha("a"),
+        },
+        authority_query={
+            "mode": "authority_query",
+            "modality": "text",
+            "material_class": "conversation.message_references",
+            "snapshot": {"message_count": 1, "feedback_revision": 0},
+        },
+        focus_digest=_sha("b"),
+        focus_session_id=session_id,
+        focus_turn_id=None,
+    )
+
+
+def _route(route_kind: RelevanceRouteKind, authority_kind: DomainRecordAuthorityKind):
+    return SimpleNamespace(
+        provider=SimpleNamespace(route_kind=route_kind),
+        dataset=SimpleNamespace(authority_mode=SimpleNamespace(kind=authority_kind)),
+    )
 
 
 def _stored_record(
@@ -190,18 +218,16 @@ def _query_response_for(request: RelevanceQueryRequest) -> RelevanceQueryRespons
 
 class ProductionRelevanceQueryServiceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temporary.cleanup)
-        self._home = Path(self._temporary.name) / ".branespace"
+        self._home = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".branespace"
         initialize_selected_core(self._home)
         selected_storage = select_core_storage(self._home)
         self.addCleanup(selected_storage.close)
-        self._mounted = mounted_runtime(
+        self._mounted = mount_for_test(
+            self,
             storage_provider=selected_storage.conversation_storage(),
             app_home=self._home,
             readiness_handler=lambda _request, _context: {},
         )
-        self._database_sessions = SQLiteDatabaseSessionFactory(database_path(self._home))
         self._service = ProductionRelevanceQueryService(
             app_home=self._home,
             plugin_source_roots=(),
@@ -209,6 +235,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             runtime_generation=_id(900),
             now_unix_ms=lambda: 1_800_000_000_000,
         )
+        self.addCleanup(self._service._settlement_recovery.stop)
 
         with self._service._storage_provider.session() as session, session.transaction() as scope:
             identity = session.local_identity.read()
@@ -245,22 +272,14 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         counts_before = self._durable_counts()
 
         with (
-            patch(
-                "branespace.app.services.relevance.sources.catalog.relevance_sources_from_activated",
-                return_value=(activated_source,),
+            patch.object(
+                catalog, "relevance_sources_from_activated", return_value=(activated_source,)
             ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog.domain_record_types_from_activated",
-                return_value=(activated,),
+            patch.object(catalog, "domain_record_types_from_activated", return_value=(activated,)),
+            patch.object(
+                catalog, "resolve_canonical_source_authority", return_value=selected_authority
             ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
-                return_value=selected_authority,
-            ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog._selected_connection_binding_digest",
-                return_value=_sha("e"),
-            ),
+            patch.object(catalog, "_selected_connection_binding_digest", return_value=_sha("e")),
         ):
             first = self._service.inspect_authorization(
                 focus_session_id=_id(1),
@@ -351,24 +370,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             focus.context_focus["untrusted"] = "mutation"
 
     def test_unresolved_discovery_is_an_explicit_lane_without_operation_write(self) -> None:
-        focus = RelevanceCompletedFocus(
-            context_focus={
-                "authority_id": "ai.branespace.core.conversations/local",
-                "conversation_brane_id": _id(30),
-                "conversation_version_brane_id": _id(31),
-                "completed_content_revision": 1,
-                "completed_content_digest": _sha("a"),
-            },
-            authority_query={
-                "mode": "authority_query",
-                "modality": "text",
-                "material_class": "conversation.message_references",
-                "snapshot": {"message_count": 1, "feedback_revision": 0},
-            },
-            focus_digest=_sha("b"),
-            focus_session_id=_id(30),
-            focus_turn_id=None,
-        )
+        focus = _completed_focus(_id(30), _id(31), revision=1)
         unresolved = _DiscoveredRoute(
             source=source(),
             failure_code="relevance.source_authority_unavailable",
@@ -412,57 +414,27 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         activated_source = source(authority=authority)
         activated = activated_record(authority=authority)
         selected_authority = selected(authority, "remote", "settings-9")
-        focus = RelevanceCompletedFocus(
-            context_focus={
-                "authority_id": "ai.branespace.core.conversations/local",
-                "conversation_brane_id": self._focus,
-                "conversation_version_brane_id": _id(41),
-                "completed_content_revision": 2,
-                "completed_content_digest": _sha("a"),
-            },
-            authority_query={
-                "mode": "authority_query",
-                "modality": "text",
-                "material_class": "conversation.message_references",
-                "snapshot": {"message_count": 1, "feedback_revision": 0},
-            },
-            focus_digest=_sha("b"),
-            focus_session_id=self._focus,
-            focus_turn_id=None,
-        )
+        focus = _completed_focus(self._focus, _id(41), revision=2)
 
-        with (
-            patch(
-                "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
-                return_value=selected_authority,
-            ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog._selected_connection_binding_digest",
-                return_value=_sha("e"),
-            ),
-        ):
-            ungranted = self._service._discover_source_route(
-                activated_source,
-                records=(activated,),
-                resolve_grants=False,
-            )
+        def discover(*, resolve_grants: bool):
+            with (
+                patch.object(
+                    catalog, "resolve_canonical_source_authority", return_value=selected_authority
+                ),
+                patch.object(
+                    catalog, "_selected_connection_binding_digest", return_value=_sha("e")
+                ),
+            ):
+                return self._service._discover_source_route(
+                    activated_source,
+                    records=(activated,),
+                    resolve_grants=resolve_grants,
+                )
+
+        ungranted = discover(resolve_grants=False)
         assert ungranted.authority_scope is not None
         self.grant(ungranted.authority_scope)
-        with (
-            patch(
-                "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
-                return_value=selected_authority,
-            ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog._selected_connection_binding_digest",
-                return_value=_sha("e"),
-            ),
-        ):
-            discovered = self._service._discover_source_route(
-                activated_source,
-                records=(activated,),
-                resolve_grants=True,
-            )
+        discovered = discover(resolve_grants=True)
         assert discovered.resolution is not None
         assert discovered.resolution.sealed_route is not None
         readiness_deadlines = []
@@ -580,19 +552,24 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
 
     def test_authority_local_response_requires_matching_post_query_readiness(self) -> None:
         discovered = _DiscoveredRoute(source=source())
-        route = SimpleNamespace(
-            provider=SimpleNamespace(
-                route_kind=RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER,
-            ),
-            dataset=SimpleNamespace(
-                authority_mode=SimpleNamespace(
-                    kind=DomainRecordAuthorityKind.EXTERNAL_PROVIDER,
-                )
-            ),
+        route = _route(
+            RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER, DomainRecordAuthorityKind.EXTERNAL_PROVIDER
         )
         focus = SimpleNamespace(focus_digest=_sha("a"))
         request = SimpleNamespace(payload={"deadline_unix_ms": 1_800_000_001_000})
         initial = _readiness_response(operation_id=_id(100))
+
+        def validate(response_revision: int):
+            return self._service._response_is_current(
+                discovered,
+                request=request,
+                response=SimpleNamespace(payload={"corpus_revision": response_revision}),
+                route=route,
+                focus=focus,
+                host_projection=None,
+                authority_readiness=initial,
+            )
+
         cases = (
             (
                 "unchanged",
@@ -641,19 +618,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     return_value=observed,
                 ) as observe,
             ):
-                response = SimpleNamespace(payload={"corpus_revision": response_revision})
-                self.assertIs(
-                    self._service._response_is_current(
-                        discovered,
-                        request=request,
-                        response=response,
-                        route=route,
-                        focus=focus,
-                        host_projection=None,
-                        authority_readiness=initial,
-                    ),
-                    expected,
-                )
+                self.assertIs(validate(response_revision), expected)
                 self.assertEqual(
                     observe.call_args.kwargs["deadline_ceiling_unix_ms"],
                     request.payload["deadline_unix_ms"],
@@ -668,15 +633,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             ),
         ):
             self.assertIs(
-                self._service._response_is_current(
-                    discovered,
-                    request=request,
-                    response=SimpleNamespace(payload={"corpus_revision": 9}),
-                    route=route,
-                    focus=focus,
-                    host_projection=None,
-                    authority_readiness=initial,
-                ),
+                validate(9),
                 RelevanceQueryResponseValidation.AUTHORITY_READINESS_UNAVAILABLE,
             )
 
@@ -685,15 +642,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         request = SimpleNamespace(payload={"deadline_unix_ms": 1_800_000_001_000})
         response = SimpleNamespace(payload={"corpus_revision": 9})
         focus = SimpleNamespace(focus_digest=_sha("a"))
-        route = SimpleNamespace(
-            provider=SimpleNamespace(
-                route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
-            ),
-            dataset=SimpleNamespace(
-                authority_mode=SimpleNamespace(
-                    kind=DomainRecordAuthorityKind.CORE_LOCAL,
-                )
-            ),
+        route = _route(
+            RelevanceRouteKind.HOST_LOCAL_PROJECTION, DomainRecordAuthorityKind.CORE_LOCAL
         )
         release_revalidation = MagicMock()
         host_projection = SimpleNamespace(
@@ -701,6 +651,18 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                 _require_current=release_revalidation,
             )
         )
+
+        def validate():
+            return self._service._response_is_current(
+                discovered,
+                request=request,
+                response=response,
+                route=route,
+                focus=focus,
+                host_projection=host_projection,
+                authority_readiness=None,
+            )
+
         with (
             patch.object(self._service, "_lane_is_current", return_value=True),
             patch.object(
@@ -710,49 +672,20 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             ) as reread,
             patch.object(self._service, "_observe_authority_local_readiness") as observe,
         ):
-            self.assertIs(
-                self._service._response_is_current(
-                    discovered,
-                    request=request,
-                    response=response,
-                    route=route,
-                    focus=focus,
-                    host_projection=host_projection,
-                    authority_readiness=None,
-                ),
-                RelevanceQueryResponseValidation.CURRENT,
-            )
+            self.assertIs(validate(), RelevanceQueryResponseValidation.CURRENT)
             release_revalidation.assert_called_once_with()
             reread.assert_called_once()
             observe.assert_not_called()
 
             route.dataset.authority_mode.kind = DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER
-            self.assertIs(
-                self._service._response_is_current(
-                    discovered,
-                    request=request,
-                    response=response,
-                    route=route,
-                    focus=focus,
-                    host_projection=host_projection,
-                    authority_readiness=None,
-                ),
-                RelevanceQueryResponseValidation.UNAVAILABLE,
-            )
+            self.assertIs(validate(), RelevanceQueryResponseValidation.UNAVAILABLE)
 
     def test_host_projection_response_fails_closed_when_maintenance_grant_drifts(
         self,
     ) -> None:
         discovered = _DiscoveredRoute(source=source())
-        route = SimpleNamespace(
-            provider=SimpleNamespace(
-                route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
-            ),
-            dataset=SimpleNamespace(
-                authority_mode=SimpleNamespace(
-                    kind=DomainRecordAuthorityKind.CORE_LOCAL,
-                )
-            ),
+        route = _route(
+            RelevanceRouteKind.HOST_LOCAL_PROJECTION, DomainRecordAuthorityKind.CORE_LOCAL
         )
         host_projection = SimpleNamespace(
             local_execution_binding=SimpleNamespace(
@@ -782,6 +715,11 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         activated.declaration.stable_brane_type = "example.record"
         request = SimpleNamespace(payload={"focus": {"conversation_brane_id": self._focus}})
         discovered = _DiscoveredRoute(source=source())
+
+        def claims_current(claim):
+            return self._service._core_local_claims_are_current(
+                discovered, request=request, response=SimpleNamespace(claims=(claim,))
+            )
 
         for case_index, tombstoned_role in enumerate(
             ("target", "presentable_parent", "source_lineage"),
@@ -819,18 +757,10 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     "presentable_parent": references[1],
                     "source_lineage": ({"source": references[2]},),
                 }
-                with patch(
-                    "branespace.app.services.relevance.sources.canonical."
-                    "list_activated_domain_record_types",
-                    return_value=(activated,),
+                with patch.object(
+                    canonical, "list_activated_domain_record_types", return_value=(activated,)
                 ):
-                    self.assertTrue(
-                        self._service._core_local_claims_are_current(
-                            discovered,
-                            request=request,
-                            response=SimpleNamespace(claims=(claim,)),
-                        )
-                    )
+                    self.assertTrue(claims_current(claim))
 
                 role_index = {
                     "target": 0,
@@ -851,18 +781,10 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                         changed_event_at="2026-09-04T10:01:00.000Z",
                     )
 
-                with patch(
-                    "branespace.app.services.relevance.sources.canonical."
-                    "list_activated_domain_record_types",
-                    return_value=(activated,),
+                with patch.object(
+                    canonical, "list_activated_domain_record_types", return_value=(activated,)
                 ):
-                    self.assertFalse(
-                        self._service._core_local_claims_are_current(
-                            discovered,
-                            request=request,
-                            response=SimpleNamespace(claims=(claim,)),
-                        )
-                    )
+                    self.assertFalse(claims_current(claim))
 
     def own_record(self, record_id):
         with self._service._storage_provider.session() as session, session.transaction() as scope:
