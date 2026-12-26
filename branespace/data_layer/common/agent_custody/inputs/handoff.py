@@ -9,6 +9,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    ACTIVE_INPUT_STATES,
     INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
@@ -559,6 +560,25 @@ def _owner(self, session_id):
         raise PendingInputConflict("Personal conversation is unavailable.")
     if self._operation_admission is not None:
         self._operation_admission[1].add(session_id)
+
+
+def recovery_input(store, session_id, input_id):
+    owner = store._recovery_owner(session_id)
+    if store._deleted(session_id, owner):
+        return None
+    store._ownership.require_private_scope(owner)
+    if store._ownership.get_owned(session_id, owner) is None:
+        raise PendingInputConflict("Recovery ownership projection is unavailable.")
+    if owner != store._principal_scope:
+        return None
+    if store._readonly:
+        store._no_capture(input_id)
+    elif store._managed.get_capture(session_id, input_id, scope=store._scope) is not None:
+        return None
+    record = store.get(input_id)
+    if record is None or record.state not in ACTIVE_INPUT_STATES:
+        raise PendingInputConflict("Personal recovery inventory is incomplete.")
+    return record
 
 
 def _require_relation(self, *args, **kwargs):

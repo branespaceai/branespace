@@ -65,7 +65,6 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CONTROL_EVENT,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    ACTIVE_INPUT_STATES,
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
@@ -365,23 +364,8 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
             if first is None:
                 raise PendingInputConflict("Personal recovery input provenance is unavailable.")
             session_id = first.payload.get("session_id")
-            owner = self._recovery_owner(session_id)
-            if self._deleted(session_id, owner):
-                continue
-            self._ownership.require_private_scope(owner)
-            if self._ownership.get_owned(session_id, owner) is None:
-                raise PendingInputConflict("Recovery ownership projection is unavailable.")
-            if owner != self._principal_scope:
-                continue
-            if self._readonly:
-                self._no_capture(input_id)
-                capture = None
-            else:
-                capture = self._managed.get_capture(session_id, input_id, scope=self._scope)
-            if capture is None:
-                record = self.get(input_id)
-                if record is None or record.state not in ACTIVE_INPUT_STATES:
-                    raise PendingInputConflict("Personal recovery inventory is incomplete.")
+            record = handoff.recovery_input(self, session_id, input_id)
+            if record is not None:
                 selected.add(session_id)
         return tuple(sorted(selected))
 
