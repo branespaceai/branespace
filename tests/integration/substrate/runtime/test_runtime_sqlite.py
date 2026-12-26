@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -28,14 +28,27 @@ from branespace.kernel.domain.extensions.runtime import (
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
+@contextmanager
+def _runtime_home():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = ensure_home(Path(tmpdir) / ".branespace")
+        initialize_database(home)
+        yield home
+
+
+def runtime_service(connection) -> RuntimeService:
+    return RuntimeService(
+        runtime=SQLiteRuntimeStore(connection),
+        events=SQLiteEventStore(connection),
+        transactions=SQLiteUnitOfWork(connection),
+    )
+
+
 class RuntimeSQLiteIntegrationTests(unittest.TestCase):
     def test_current_transaction_variants_compose_all_runtime_mutations_atomically(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
                 events = SQLiteEventStore(connection)
@@ -104,10 +117,7 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
     def test_outer_transaction_rolls_back_multiple_runtime_mutations_and_events(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
                 events = SQLiteEventStore(connection)
@@ -158,17 +168,9 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             )
 
     def test_create_and_transition_job_run_and_move_round_trip(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteRuntimeStore(connection)
-                service = RuntimeService(
-                    runtime=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
+                service = runtime_service(connection)
 
                 job = service.create_job(
                     job_type="user.request",
@@ -216,17 +218,9 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             )
 
     def test_transition_states_accept_domain_string_values_on_sqlite_path(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteRuntimeStore(connection)
-                service = RuntimeService(
-                    runtime=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
+                service = runtime_service(connection)
 
                 job = service.create_job(job_type="user.request", payload={}, actor_id=None)
                 run = service.create_run(job_id=job.id, actor_id=None)
@@ -258,58 +252,45 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertIs(running_move.state, MoveState.RUNNING)
 
     def test_create_run_rejects_terminal_job(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with (
+            _runtime_home() as app_home,
+            closing(connect_database(database_path(app_home))) as connection,
+        ):
+            service = runtime_service(connection)
+            job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+            service.transition_job(job_id=job.id, state=JobState.RUNNING, actor_id=None)
+            service.transition_job(job_id=job.id, state=JobState.COMPLETED, actor_id=None)
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = RuntimeService(
-                    runtime=SQLiteRuntimeStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                job = service.create_job(job_type="user.request", payload={}, actor_id=None)
-                service.transition_job(job_id=job.id, state=JobState.RUNNING, actor_id=None)
-                service.transition_job(job_id=job.id, state=JobState.COMPLETED, actor_id=None)
-
-                with self.assertRaisesRegex(
-                    RuntimeValidationError,
-                    "cannot create run for terminal job",
-                ):
-                    service.create_run(job_id=job.id, actor_id=None)
+            with self.assertRaisesRegex(
+                RuntimeValidationError,
+                "cannot create run for terminal job",
+            ):
+                service.create_run(job_id=job.id, actor_id=None)
 
     def test_create_move_rejects_terminal_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with (
+            _runtime_home() as app_home,
+            closing(connect_database(database_path(app_home))) as connection,
+        ):
+            service = runtime_service(connection)
+            job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+            run = service.create_run(job_id=job.id, actor_id=None)
+            service.transition_run(run_id=run.id, state=RunState.RUNNING, actor_id=None)
+            service.transition_run(run_id=run.id, state=RunState.COMPLETED, actor_id=None)
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = RuntimeService(
-                    runtime=SQLiteRuntimeStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
+            with self.assertRaisesRegex(
+                RuntimeValidationError,
+                "cannot create move for terminal run",
+            ):
+                service.create_move(
+                    run_id=run.id,
+                    move_type="after-terminal",
+                    payload={},
+                    actor_id=None,
                 )
-                job = service.create_job(job_type="user.request", payload={}, actor_id=None)
-                run = service.create_run(job_id=job.id, actor_id=None)
-                service.transition_run(run_id=run.id, state=RunState.RUNNING, actor_id=None)
-                service.transition_run(run_id=run.id, state=RunState.COMPLETED, actor_id=None)
-
-                with self.assertRaisesRegex(
-                    RuntimeValidationError,
-                    "cannot create move for terminal run",
-                ):
-                    service.create_move(
-                        run_id=run.id,
-                        move_type="after-terminal",
-                        payload={},
-                        actor_id=None,
-                    )
 
     def test_moves_are_listed_in_sequence_order(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
                 service = RuntimeService(
@@ -335,10 +316,7 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual([move.sequence for move in moves], [1, 2])
 
     def test_runtime_payloads_reject_non_string_mapping_keys(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
 
@@ -350,10 +328,7 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(row_count, 0)
 
     def test_runtime_store_rejects_raw_secret_job_payload_without_writing_row(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
 
@@ -368,10 +343,7 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(row_count, 0)
 
     def test_runtime_store_rejects_raw_secret_move_payload_without_writing_row(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
                 job = store.create_job(
@@ -392,60 +364,19 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(row_count, 0)
 
     def test_read_jobs_reports_invalid_persisted_payload_as_runtime_read_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO jobs (id, job_type, state, payload_json)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        "job-with-raw-secret",
-                        "user.request",
-                        JobState.QUEUED.value,
-                        '{"api_key":"raw-secret"}',
-                    ),
-                )
-
-            with self.assertRaisesRegex(
-                RuntimeReadError,
-                "runtime jobs contain invalid data",
-            ):
-                read_jobs(database_path(app_home), limit=50)
+        with _runtime_home() as app_home:
+            self._assert_invalid_job(app_home, "job-with-raw-secret", '{"api_key":"raw-secret"}')
 
     def test_read_jobs_rejects_duplicate_payload_members_before_secret_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO jobs (id, job_type, state, payload_json)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        "job-with-shadowed-raw-secret",
-                        "user.request",
-                        JobState.QUEUED.value,
-                        '{"api_key":"raw-secret","api_key":{"$secret_ref":"os:test"}}',
-                    ),
-                )
-
-            with self.assertRaisesRegex(
-                RuntimeReadError,
-                "runtime jobs contain invalid data",
-            ):
-                read_jobs(database_path(app_home), limit=50)
+        with _runtime_home() as app_home:
+            self._assert_invalid_job(
+                app_home,
+                "job-with-shadowed-raw-secret",
+                '{"api_key":"raw-secret","api_key":{"$secret_ref":"os:test"}}',
+            )
 
     def test_read_moves_reports_invalid_persisted_payload_as_runtime_read_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
+        with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteRuntimeStore(connection)
                 job = store.create_job(job_type="user.request", payload={})
@@ -472,31 +403,23 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
                 read_moves_for_run(database_path(app_home), run_id=run.id, limit=50)
 
     def test_read_jobs_contains_excessively_nested_payload_as_runtime_read_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with _runtime_home() as app_home:
             depth = 990
             payload_json = '{"nested":' * depth + "null" + "}" * depth
+            self._assert_invalid_job(app_home, "job-with-deep-payload", payload_json)
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO jobs (id, job_type, state, payload_json)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        "job-with-deep-payload",
-                        "user.request",
-                        JobState.QUEUED.value,
-                        payload_json,
-                    ),
-                )
+    def _assert_invalid_job(self, app_home: Path, job_id: str, payload_json: str) -> None:
+        with closing(connect_database(database_path(app_home))) as connection:
+            connection.execute(
+                """
+                INSERT INTO jobs (id, job_type, state, payload_json)
+                VALUES (?, ?, ?, ?)
+                """,
+                (job_id, "user.request", JobState.QUEUED.value, payload_json),
+            )
 
-            with self.assertRaisesRegex(
-                RuntimeReadError,
-                "runtime jobs contain invalid data",
-            ):
-                read_jobs(database_path(app_home), limit=50)
+        with self.assertRaisesRegex(RuntimeReadError, "runtime jobs contain invalid data"):
+            read_jobs(database_path(app_home), limit=50)
 
 
 if __name__ == "__main__":
