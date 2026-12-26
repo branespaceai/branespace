@@ -4,6 +4,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from typing import Any
 
+from branespace.data_layer.common.runtime.plugin_settings import _HISTORY_FIELDS, _history_snapshot
 from branespace.data_layer.oracle.database.statements import iter_rows, row
 from branespace.data_layer.oracle.extensions.plugins import OraclePluginLifecycleStore
 from branespace.data_layer.oracle.substrate.events import _event
@@ -98,26 +99,11 @@ class OraclePluginSettingsStore:
                         continue
                     if (
                         event.source != PLUGIN_SETTINGS_EVENT_SOURCE
-                        or set(payload)
-                        != {
-                            "plugin_id",
-                            "plugin_version",
-                            "manifest_digest",
-                            "previous_revision",
-                            "settings",
-                        }
+                        or set(payload) != _HISTORY_FIELDS
                         or payload["previous_revision"] != previous_revision
                     ):
                         raise PluginSettingsStorageError("plugin settings history is invalid.")
-                    yield PluginSettingsSnapshot(
-                        plugin_id=plugin_id,
-                        plugin_version=payload["plugin_version"],
-                        manifest_digest=payload["manifest_digest"],
-                        revision=event.id,
-                        settings=payload["settings"],
-                        created_at=event.created_at,
-                        updated_at=event.created_at,
-                    )
+                    yield _history_snapshot(plugin_id, event, payload)
                     previous_revision = event.id
 
     def upsert(

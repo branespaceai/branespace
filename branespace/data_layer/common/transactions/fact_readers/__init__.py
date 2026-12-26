@@ -210,7 +210,7 @@ class FactComponents:
         )
         from branespace.data_layer.common.authorization_journal.resource import permissions
         from branespace.data_layer.common.runtime import history as history_facts
-        from branespace.data_layer.common.runtime import plugin_lifecycle
+        from branespace.data_layer.common.runtime import plugin_lifecycle, plugin_settings
         from branespace.data_layer.common.transactions import admission, query_parts
         from branespace.data_layer.common.transactions.admission import evidence
         from branespace.data_layer.common.transactions.canonical_commands import (
@@ -230,6 +230,7 @@ class FactComponents:
                 plugins,
                 plugin_lifecycle,
                 settings,
+                plugin_settings,
                 changes,
                 query_parts,
                 admission,
