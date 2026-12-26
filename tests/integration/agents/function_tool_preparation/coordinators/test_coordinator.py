@@ -50,6 +50,33 @@ from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
+def _assert_initialized(case):
+    if case.initialized.custody is not None:
+        case.addCleanup(case.initialized.custody.close)
+    case.assertEqual(case.initialized.state.value, "initialized")
+
+
+def _responses(prepared, arguments_json):
+    tool = prepared.profile.record.document.function_tool_bindings.bindings[0]
+    return [
+        {
+            "schema_version": 1,
+            "response_kind": "tool_proposal",
+            "proposal": {
+                "tool_alias": tool.definition.payload["tool_alias"],
+                "arguments_json": arguments_json,
+            },
+        },
+        worker_fixture.FINAL,
+    ]
+
+
+def _inspect(home, run):
+    return inspect_function_tool_run(
+        storage_provider=sqlite_storage_provider(home), home=home, job_id=run.job_id
+    )
+
+
 class FunctionToolWebCoordinatorTests(unittest.TestCase):
     def setUp(self, *, context_limit=65536):
         from tests.integration.agents.function_tool_preparation.initial_consent.test_owner import (
@@ -62,22 +89,10 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             self.f, type(self.f).setUp, expand_tool_result=False, context_limit=context_limit
         )
         self.initialized = self.f.owner.decide_web_and_consume(**self.f.inputs())
-        self.assertEqual(self.initialized.state.value, "initialized")
-        self.addCleanup(self.initialized.custody.close)
+        _assert_initialized(self)
         self.h = self.f.h
         self.turn = self.initialized.custody._turn
-        tool = self.f.prepared.profile.record.document.function_tool_bindings.bindings[0]
-        self.responses = [
-            {
-                "schema_version": 1,
-                "response_kind": "tool_proposal",
-                "proposal": {
-                    "tool_alias": tool.definition.payload["tool_alias"],
-                    "arguments_json": '{"message":"disposable Web argument"}',
-                },
-            },
-            worker_fixture.FINAL,
-        ]
+        self.responses = _responses(self.f.prepared, '{"message":"disposable Web argument"}')
         self.presenter = self.session = None
         self.hosts = []
 
@@ -196,11 +211,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             service._turn_view(terminal).output_text_blocks,
             (worker_fixture.FINAL["assistant_text"],),
         )
-        inspected = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            job_id=terminal.job_id,
-        )
+        inspected = _inspect(self.h.home, terminal)
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["move_count"], 3)
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)
@@ -224,11 +235,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(seen, [])
         self.assertEqual(len(self.h.requests()), 2)
         self.assertEqual(receipt.state, "denied")
-        inspected = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            job_id=terminal.job_id,
-        )
+        inspected = _inspect(self.h.home, terminal)
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["move_count"], 2)
         self.assertEqual(inspected["record"]["known_unsuccessful_count"], 1)
@@ -243,11 +250,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.h.requests()), 1)
-        inspected = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            job_id=terminal.job_id,
-        )
+        inspected = _inspect(self.h.home, terminal)
         self.assertEqual(inspected["classification"], "outcome_unknown")
         self.assertEqual(inspected["record"]["move_count"], 2)
         self.assertEqual(inspected["record"]["run_state"], "running")
@@ -286,11 +289,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.h.requests(), [])
         self.assertFalse(self.h.computer_calls.exists())
         self.assertIsNone(self.initialized.custody._prepared)
-        inspected = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            job_id=terminal.job_id,
-        )
+        inspected = _inspect(self.h.home, terminal)
         self.assertEqual(inspected["record"]["move_count"], 0)
         self.assertEqual(inspected["record"]["run_state"], "running")
         self.assertIsNone(terminal.output_message_id)
@@ -319,20 +318,8 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             return_value=True,
         ):
             self.initialized = self.owner.present_and_consume()
-        self.assertEqual(self.initialized.state.value, "initialized")
-        self.addCleanup(self.initialized.custody.close)
-        tool = self.f.prepared.profile.record.document.function_tool_bindings.bindings[0]
-        self.responses = [
-            {
-                "schema_version": 1,
-                "response_kind": "tool_proposal",
-                "proposal": {
-                    "tool_alias": tool.definition.payload["tool_alias"],
-                    "arguments_json": '{"message":"disposable managed argument"}',
-                },
-            },
-            worker_fixture.FINAL,
-        ]
+        _assert_initialized(self)
+        self.responses = _responses(self.f.prepared, '{"message":"disposable managed argument"}')
         self.hosts, self.displays = [], []
 
     def execute(self, *, decision=True, behavior=None, runner=execute_function_tool_cli_launch):
@@ -393,11 +380,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.displays), 1)
         self.assertEqual(result.response["move_count"], 3)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, result)
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_id"], self.f.turn.turn_id)
         self.assertEqual(inspection["record"]["known_attempt_count"], 1)
@@ -417,11 +400,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(seen, [])
         self.assertEqual(len(self.displays), 1)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, result)
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["move_count"], 2)
         self.assertEqual(inspection["record"]["known_attempt_count"], 1)
@@ -435,11 +414,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(result.output_message_id)
         self.assertEqual(seen, [])
         self.assertEqual(self.displays, [])
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, result)
         self.assertEqual(inspection["classification"], "failed")
         self.assertEqual(inspection["record"]["move_count"], 1)
         self.assertEqual(inspection["record"]["run_state"], "failed")
@@ -455,11 +430,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIs(result.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertIsNone(result.output_message_id)
         self.assertEqual(len(seen), 1)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, result)
         self.assertEqual(inspection["classification"], "outcome_unknown")
         self.assertEqual(inspection["record"]["move_count"], 2)
         self.assertEqual(inspection["record"]["run_state"], "running")
@@ -490,21 +461,21 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(result.response)
         self.assertEqual(seen, [])
         self.assertEqual(self.hosts, [])
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, result)
         self.assertEqual(inspection["record"]["move_count"], 0)
         self.assertEqual(owner.harness.requests(), [])
         self.assertIsNone(self.initialized.custody._prepared)
 
-    def publish(self, turn, result):
+    def _new_service(self):
         service = AgentSessionService(
             app_home=self.f.prepared.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
         self.addCleanup(service.close)
+        return service
+
+    def publish(self, turn, result):
+        service = self._new_service()
         return service.complete_sequential_turn(
             claimed=turn,
             generation_id=turn.claimed_generation_id,
@@ -521,20 +492,12 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIs(completed.state, AgentSessionTurnState.COMPLETED)
         self.assertEqual(completed.revision, 4)
         self.assertIsNotNone(completed.output_message_id)
-        service = AgentSessionService(
-            app_home=self.f.prepared.profile.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-        )
-        self.addCleanup(service.close)
+        service = self._new_service()
         self.assertEqual(
             service._turn_view(completed).output_text_blocks,
             (worker_fixture.FINAL["assistant_text"],),
         )
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=completed.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, completed)
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "completed")
         self.assertEqual(inspection["record"]["turn_terminal_event_id"], completed.latest_event_id)
@@ -543,11 +506,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         turn = self.initialized.custody._turn
         result, _ = self.execute()
         self.assertEqual(result.state, "succeeded")
-        service = AgentSessionService(
-            app_home=self.f.prepared.profile.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-        )
-        self.addCleanup(service.close)
+        service = self._new_service()
         service.cancel_turn(
             session_id=turn.conversation_id,
             turn_id=turn.turn_id,
@@ -559,11 +518,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIs(cancelled.state, AgentSessionTurnState.CANCELLED)
         self.assertIsNone(cancelled.output_message_id)
         self.assertEqual(cancelled.revision, 5)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, result)
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "cancelled")
         self.assertEqual(inspection["record"]["run_state"], "completed")
@@ -603,11 +558,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertIsNone(terminal.move_id)
         self.assertEqual(len(seen), 1)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=terminal.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, terminal)
         self.assertEqual(inspection["classification"], "outcome_unknown")
         self.assertEqual(inspection["record"]["move_count"], 2)
         self.assertIsNotNone(inspection["record"]["active_move_id"])
@@ -630,11 +581,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             self.assertRaises(AgentSessionOutcomeUnknown),
         ):
             self.execute(runner=execute_function_tool_cli_turn)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=turn.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, turn)
         self.assertEqual(committed, [inspection["record"]["turn_terminal_event_id"]])
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "completed")
@@ -654,11 +601,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
-            home=self.f.prepared.profile.home,
-            job_id=terminal.job_id,
-        )
+        inspection = _inspect(self.f.prepared.profile.home, terminal)
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["run_state"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "outcome_unknown")
