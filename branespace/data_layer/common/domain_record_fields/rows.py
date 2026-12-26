@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.storage import RecordVersionKey
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordValidationError,
     validate_domain_record_document,
@@ -16,6 +17,13 @@ from branespace.kernel.domain.extensions.domain_records import (
 from .layout import RecordFieldsIntegrityError, RecordLayout, Table
 
 MAX_FIELD_ROWS = 65_536
+VERSION_COLUMNS = (
+    "record_id",
+    "revision",
+    "version_id",
+    "content_object_id",
+    "lifecycle_event_id",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +37,17 @@ class FieldRow:
 class RecordFieldRows:
     layout_digest: str
     rows: tuple[FieldRow, ...]
+
+
+def require_version_root(root: Mapping[str, Any] | None, version: RecordVersionKey) -> None:
+    if root is None or tuple(
+        root[name] for name in ("record_id", "revision", "content_object_id")
+    ) != (
+        version.record_id,
+        version.revision,
+        version.content_object_id,
+    ):
+        raise RecordFieldsIntegrityError("Native record version coordinate differs.")
 
 
 def content_identity(layout: RecordLayout, document: Mapping[str, Any]) -> str:

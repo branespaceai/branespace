@@ -9,18 +9,13 @@ from branespace.data_layer.common.domain_record_fields.rows import (
     RecordFieldRows,
     reconstruct_record,
 )
+from branespace.data_layer.common.domain_record_fields.rows import (
+    VERSION_COLUMNS as _VERSION_COLUMNS,
+)
 from branespace.kernel.domain.domain_records.pages import RecordDocumentEvidence
 from branespace.kernel.domain.domain_records.storage import (
     RecordFieldsIntegrityError,
     RecordVersion,
-)
-
-_VERSION_COLUMNS = (
-    "record_id",
-    "revision",
-    "version_id",
-    "content_object_id",
-    "lifecycle_event_id",
 )
 
 

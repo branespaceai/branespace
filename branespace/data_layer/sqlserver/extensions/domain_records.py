@@ -14,11 +14,13 @@ from branespace.data_layer.common.domain_record_fields.current_set import (
 from branespace.data_layer.common.domain_record_fields.preparation import prepared_layout
 from branespace.data_layer.common.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
+    VERSION_COLUMNS,
     FieldRow,
     RecordFieldRows,
     content_identity,
     decompose_record,
     reconstruct_record,
+    require_version_root,
 )
 from branespace.data_layer.sqlserver.database.snapshots import encode
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
@@ -600,18 +602,7 @@ class SQLServerRecordFields:
         )
         if root is None:
             return None
-        version = RecordVersion(
-            *tuple(
-                root[key]
-                for key in (
-                    "record_id",
-                    "revision",
-                    "version_id",
-                    "content_object_id",
-                    "lifecycle_event_id",
-                )
-            )
-        )
+        version = RecordVersion(*tuple(root[key] for key in VERSION_COLUMNS))
         if version.record_id != record_id or version.revision != revision:
             raise RecordFieldsIntegrityError("Native record version coordinate differs.")
         return version
@@ -627,14 +618,7 @@ class SQLServerRecordFields:
             "WHERE version_id=%(1)s",
             (version.version_id,),
         )
-        if root is None or tuple(
-            root[name] for name in ("record_id", "revision", "content_object_id")
-        ) != (
-            version.record_id,
-            version.revision,
-            version.content_object_id,
-        ):
-            raise RecordFieldsIntegrityError("Native record version coordinate differs.")
+        require_version_root(root, version)
         rows = []
         for table in self.layout.tables:
             columns = (*table.keys[1:], *table.value_columns)
