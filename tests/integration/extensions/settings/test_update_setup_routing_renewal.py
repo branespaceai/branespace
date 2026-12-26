@@ -3,6 +3,7 @@
 import asyncio
 import json
 import unittest
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -40,7 +41,7 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 class UpdateSetupRoutingRenewalTests(unittest.TestCase):
     def setUp(self):
         self.web = permissions.HttpUpdateSetupPermissionTests()
-        self.addCleanup(self.web.doCleanups)
+        self.web.addCleanup = self.enterContext(ExitStack()).callback
         self.web.setUp()
         self.web.headers["Accept"] = "application/json; profile=routing-updates"
         self.leaf = self.web.runtime.preset

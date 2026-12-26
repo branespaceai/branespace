@@ -906,8 +906,8 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         from tests.integration.agents.routing.test_profiles import RoutingProfilesTests
 
         fixture = RoutingProfilesTests()
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
         record, _ = fixture.create()
         review = fixture.review(record)
         fixture.authorize(record, review)

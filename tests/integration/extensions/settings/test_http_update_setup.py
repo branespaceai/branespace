@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -75,8 +75,8 @@ class HttpUpdateSetupTests(unittest.TestCase):
 
     def setUp(self):
         self.fixture = self.fixture_type(methodName="runTest")
+        self.fixture.addCleanup = self.enterContext(ExitStack()).callback
         self.fixture.setUp()
-        self.addCleanup(self.fixture.doCleanups)
         self.registry = Mock()
         self.registry.resolve_active_successor.return_value = object()
         self.reviews = Mock()

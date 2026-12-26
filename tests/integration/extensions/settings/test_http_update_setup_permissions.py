@@ -143,6 +143,28 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             headers=self.headers if headers is None else headers,
         )
 
+    def assert_authorization_status(self, review, owner, expected, **options):
+        response = self.authorize(review, owner, **options)
+        self.assertEqual(response.status_code, expected, response.text)
+
+    def reactivate(self, grant):
+        prior, prior_revision = self.read_grant_revision(grant)
+        with self.storage.session() as session:
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            service.revoke(**asdict(grant), actor_id="fixture.explicit-revocation")
+            service.grant(
+                **asdict(grant),
+                authority_scope=prior.authority_scope,
+                actor_id="fixture.separate-consent",
+            )
+        current, current_revision = self.read_grant_revision(grant)
+        self.assertEqual(current.status, prior.status)
+        self.assertNotEqual(current_revision, prior_revision)
+
     def owner(self, profile=None):
         return "agent_profile:" + (profile or self.runtime.preset).preset_id
 
@@ -248,12 +270,12 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
                 )
                 self.assertEqual(rejected.status_code, 503, rejected.text)
                 review = self.review()
-                response = self.authorize(review, self.owner(), headers=self.headers | override)
-                self.assertEqual(response.status_code, 409, response.text)
+                self.assert_authorization_status(
+                    review, self.owner(), 409, headers=self.headers | override
+                )
         review = self.review()
         self.verifier._authority_scope = "app_home:/different/disposable/home"
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(), 409)
         rejected = self.client.post(PATH + "/review", json=self.context, headers=self.headers)
         self.assertEqual(rejected.status_code, 503, rejected.text)
         self.assertEqual(self.digest(), before)
@@ -371,8 +393,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             grant.assert_not_called()
             self.assertEqual(self.digest(), after_revocation[0])
             self.assertEqual(store.get(binding.binding_id), revoked[0])
-            response = self.authorize(review, self.owner())
-            self.assertEqual(response.status_code, 409, response.text)
+            self.assert_authorization_status(review, self.owner(), 409)
             self.assertEqual(self.digest(), after_revocation[0])
         self.assert_no_effects()
 
@@ -394,8 +415,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         review = self.review()
         self.registry.close()
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(), 409)
         self.assertEqual(self.digest(), before)
         self.assert_no_effects()
 
@@ -424,8 +444,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         self.assertGreater(review["expires_in_seconds"], 0)
         before = self.digest()
         clock[0] += review["expires_in_seconds"]
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(), 409)
         self.assertEqual(self.digest(), before)
         review = self.review()
         grant_many = ScopedPermissionGrantService.grant_many_in_current_transaction
@@ -449,8 +468,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503, response.text)
         grant.assert_called_once()
         self.assertEqual(self.digest(), before)
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(), 409)
         self.assertEqual(self.digest(), before)
         review = self.review()
         self.runtime.preset_service.replace(
@@ -461,16 +479,14 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             **ORIGIN,
         )
         after_profile_change = self.digest()
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(), 409)
         self.assertEqual(self.digest(), after_profile_change)
         self.assert_no_effects()
 
     def test_intervening_revocation_is_preserved_and_stops_remaining_owners(self):
         second = self.create_profile("Second eligible Agent")
         initial = self.review()
-        response = self.authorize(initial, self.owner())
-        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_authorization_status(initial, self.owner(), 200)
         review = self.review()
         grant = self.grants.inspect_status(**self.request).inspection.requirements[0].grant
         with self.storage.session() as session:
@@ -482,10 +498,8 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         self.assertTrue(revoked.grant_found)
         self.assertFalse(revoked.already_revoked)
         before = self.digest()
-        response = self.authorize(review, self.owner(second))
-        self.assertEqual(response.status_code, 409, response.text)
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(second), 409)
+        self.assert_authorization_status(review, self.owner(), 409)
         self.assertEqual(self.digest(), before)
         current, _ = self.read_grant_revision(grant)
         self.assertEqual(current.status.value, "revoked")
@@ -494,43 +508,22 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
     def test_reused_idempotency_key_cannot_authorize_another_owner_or_replay_success(self):
         second = self.create_profile("Second eligible Agent")
         review, key = self.review(), str(uuid4())
-        response = self.authorize(review, self.owner(), key=key)
-        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_authorization_status(review, self.owner(), 200, key=key)
         before = self.digest()
-        response = self.authorize(review, self.owner(second), key=key)
-        self.assertEqual(response.status_code, 409, response.text)
-        response = self.authorize(review, self.owner(), key=key)
-        self.assertEqual(response.status_code, 409, response.text)
-        response = self.authorize(review, self.owner(second))
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(second), 409, key=key)
+        self.assert_authorization_status(review, self.owner(), 409, key=key)
+        self.assert_authorization_status(review, self.owner(second), 409)
         self.assertEqual(self.digest(), before)
         self.assert_no_effects()
 
     def test_reactivation_does_not_hide_intervening_revocation(self):
         initial = self.review()
-        response = self.authorize(initial, self.owner())
-        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_authorization_status(initial, self.owner(), 200)
         review = self.review()
         grant = self.grants.inspect_status(**self.request).inspection.requirements[0].grant
-        prior, prior_revision = self.read_grant_revision(grant)
-        with self.storage.session() as session:
-            service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions,
-                events=session.events,
-                transactions=session.transactions,
-            )
-            service.revoke(**asdict(grant), actor_id="fixture.explicit-revocation")
-            service.grant(
-                **asdict(grant),
-                authority_scope=prior.authority_scope,
-                actor_id="fixture.separate-consent",
-            )
-        current, current_revision = self.read_grant_revision(grant)
-        self.assertEqual(current.status, prior.status)
-        self.assertNotEqual(current_revision, prior_revision)
+        self.reactivate(grant)
         before = self.digest()
-        response = self.authorize(review, self.owner())
-        self.assertEqual(response.status_code, 409, response.text)
+        self.assert_authorization_status(review, self.owner(), 409)
         self.assertEqual(self.digest(), before)
         self.assert_no_effects()
 
@@ -539,16 +532,14 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         review = self.review()
         with patch.object(function_tool_grant_reviews, "_MAX_REVIEWS", 1):
             for owner in (self.owner(), self.owner(second)):
-                response = self.authorize(review, owner)
-                self.assertEqual(response.status_code, 200, response.text)
+                self.assert_authorization_status(review, owner, 200)
                 self.assertEqual(self.grants._reviews, {})
         manual = self.grants.inspect(**self.request)
         manual_id = manual.inspection.grant_requirements_snapshot_id
         review = self.review()
         with patch.object(function_tool_grant_reviews, "_MAX_REVIEWS", 2):
             for owner in (self.owner(), self.owner(second)):
-                response = self.authorize(review, owner)
-                self.assertEqual(response.status_code, 200, response.text)
+                self.assert_authorization_status(review, owner, 200)
                 self.assertEqual(set(self.grants._reviews), {manual_id})
         self.assert_no_effects()
 
@@ -569,8 +560,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
             after = self.digest()
             self.assertNotEqual(after, before, "The lost reply follows a real committed grant")
             for owner in (self.owner(), self.owner(second)):
-                response = self.authorize(review, owner)
-                self.assertEqual(response.status_code, 409, response.text)
+                self.assert_authorization_status(review, owner, 409)
             self.assertEqual(grant.call_count, 1)
             self.assertEqual(self.digest(), after)
         refreshed = self.review()
@@ -586,33 +576,16 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
 
         def grant_then_independent_reactivation(**values):
             result = original(**values)
-            prior, prior_revision = self.read_grant_revision(grant)
-            with self.storage.session() as session:
-                service = ScopedPermissionGrantService(
-                    grants=session.scoped_permissions,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                service.revoke(**asdict(grant), actor_id="fixture.explicit-revocation")
-                service.grant(
-                    **asdict(grant),
-                    authority_scope=prior.authority_scope,
-                    actor_id="fixture.separate-consent",
-                )
-            current, revision = self.read_grant_revision(grant)
-            self.assertEqual(current.status, prior.status)
-            self.assertNotEqual(revision, prior_revision)
+            self.reactivate(grant)
             return result
 
         with patch.object(
             self.grants, "authorize_all", side_effect=grant_then_independent_reactivation
         ) as authorize:
-            response = self.authorize(review, self.owner())
-            self.assertEqual(response.status_code, 503, response.text)
+            self.assert_authorization_status(review, self.owner(), 503)
             after = self.digest()
             for owner in (self.owner(second), self.owner()):
-                response = self.authorize(review, owner)
-                self.assertEqual(response.status_code, 409, response.text)
+                self.assert_authorization_status(review, owner, 409)
             self.assertEqual(authorize.call_count, 1)
             self.assertEqual(self.digest(), after)
         self.assert_no_effects()
@@ -642,8 +615,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
                 response = self.client.post(PATH + "/review", json=body, headers=headers)
                 self.assertEqual(response.status_code, expected, response.text)
         review = self.review()
-        response = self.authorize(review, self.owner(), computer_allowance=100)
-        self.assertEqual(response.status_code, 422, response.text)
+        self.assert_authorization_status(review, self.owner(), 422, computer_allowance=100)
         self.assertEqual(self.digest(), before)
         self.assert_no_effects()
 
