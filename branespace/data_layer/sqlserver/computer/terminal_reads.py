@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.computer.columns import (
 )
 from branespace.data_layer.sqlserver.computer.records import (
     _RUN_OPERATION_COLUMNS,
+    _RUN_OPERATION_COLUMNS_SQL,
     _require_uuid,
 )
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
@@ -66,12 +67,7 @@ class SQLServerSequentialComputerOperationReader:
             row = native_row(
                 self._connection,
                 (
-                    "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, "
-                    "run_id, move_id, move_sequence, delegation_id, delegation_scope_digest, "
-                    "allowance_ordinal, physical_resource_lock_id, binding_digest, "
-                    "policy_digest, limits_digest, plan_commitment, "
-                    "operation_request_commitment, state, intent_event_id, terminal_event_id, "
-                    "provider_outcome, created_at, updated_at FROM "
+                    f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM "
                     "agent_run_sequential_computer_operations WHERE operation_id = %(1)s"
                 ),
                 (_require_uuid("operation_id", operation_id),),
@@ -95,15 +91,10 @@ class SQLServerSequentialComputerOperationReader:
             rows = native_rows(
                 self._connection,
                 (
-                    "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, "
-                    "run_id, move_id, move_sequence, delegation_id, delegation_scope_digest, "
-                    "allowance_ordinal, physical_resource_lock_id, binding_digest, "
-                    "policy_digest, limits_digest, plan_commitment, "
-                    "operation_request_commitment, state, intent_event_id, terminal_event_id, "
-                    "provider_outcome, created_at, updated_at FROM "
+                    f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM "
                     "agent_run_sequential_computer_operations WHERE run_id = %(1)s AND "
-                    "operation_id > COALESCE(%(2)s, NCHAR(0)) ORDER BY operation_id OFFSET 0 "
-                    "ROWS FETCH NEXT %(3)s ROWS ONLY"
+                    "operation_id > COALESCE(%(2)s, NCHAR(0)) ORDER BY operation_id OFFSET 0 ROWS "
+                    "FETCH NEXT %(3)s ROWS ONLY"
                 ),
                 (run_id, after, limit),
             )

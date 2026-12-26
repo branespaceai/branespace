@@ -15,6 +15,7 @@ from branespace.data_layer.common.agent_custody.computer.operation_rules import 
     verify_terminalized_operation_readback,
 )
 from branespace.data_layer.common.transactions.phase import repository_write
+from branespace.data_layer.oracle.computer.records import _RUN_OPERATION_COLUMNS_SQL
 from branespace.data_layer.oracle.computer.terminal_reads import (
     OracleSequentialComputerOperationReader,
 )
@@ -68,20 +69,12 @@ class OracleSequentialComputerOperationStore(OracleSequentialComputerOperationRe
                 row = mutate_returning(
                     self._connection,
                     self._transactions,
-                    "INSERT INTO agent_run_sequential_computer_operations (schema_id, schema_version, operation_id,"
-                    " invocation_id, job_id, run_id, move_id, move_sequence, delegation_id, "
-                    "delegation_scope_digest, allowance_ordinal, physical_resource_lock_id, binding_digest, "
-                    "policy_digest, limits_digest, plan_commitment, operation_request_commitment, state, "
-                    "intent_event_id, terminal_event_id, provider_outcome, created_at, updated_at) VALUES (:1, :2, "
-                    ":3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, "
-                    ":23)",
+                    "INSERT INTO agent_run_sequential_computer_operations "
+                    f"({_RUN_OPERATION_COLUMNS_SQL}) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, "
+                    ":10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, :23)",
                     _values(exact),
                     select=(
-                        "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, run_id, "
-                        "move_id, move_sequence, delegation_id, delegation_scope_digest, allowance_ordinal, "
-                        "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, "
-                        "plan_commitment, operation_request_commitment, state, intent_event_id, "
-                        "terminal_event_id, provider_outcome, created_at, updated_at FROM "
+                        f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM "
                         "agent_run_sequential_computer_operations WHERE operation_id=:3"
                     ),
                     select_bindings=("3",),
@@ -143,11 +136,7 @@ class OracleSequentialComputerOperationStore(OracleSequentialComputerOperationRe
                         *_values(before),
                     ),
                     select=(
-                        "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, run_id, "
-                        "move_id, move_sequence, delegation_id, delegation_scope_digest, allowance_ordinal, "
-                        "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, "
-                        "plan_commitment, operation_request_commitment, state, intent_event_id, "
-                        "terminal_event_id, provider_outcome, created_at, updated_at FROM "
+                        f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM "
                         "agent_run_sequential_computer_operations WHERE operation_id=:7"
                     ),
                     select_bindings=("7",),

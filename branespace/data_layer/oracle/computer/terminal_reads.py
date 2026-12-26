@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.computer.columns import (
 )
 from branespace.data_layer.oracle.computer.records import (
     _RUN_OPERATION_COLUMNS,
+    _RUN_OPERATION_COLUMNS_SQL,
     _require_uuid,
 )
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -65,11 +66,8 @@ class OracleSequentialComputerOperationReader:
         with self._snapshot():
             row = native_row(
                 self._connection,
-                "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, run_id, move_id, "
-                "move_sequence, delegation_id, delegation_scope_digest, allowance_ordinal, "
-                "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
-                "operation_request_commitment, state, intent_event_id, terminal_event_id, provider_outcome, "
-                "created_at, updated_at FROM agent_run_sequential_computer_operations WHERE operation_id = :1",
+                f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM agent_run_sequential_computer_operations"
+                " WHERE operation_id = :1",
                 (_require_uuid("operation_id", operation_id),),
             )
             return (
@@ -90,12 +88,9 @@ class OracleSequentialComputerOperationReader:
         with self._snapshot():
             rows = native_rows(
                 self._connection,
-                "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, run_id, move_id, "
-                "move_sequence, delegation_id, delegation_scope_digest, allowance_ordinal, "
-                "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
-                "operation_request_commitment, state, intent_event_id, terminal_event_id, provider_outcome, "
-                "created_at, updated_at FROM agent_run_sequential_computer_operations WHERE run_id = :1 AND "
-                "operation_id > NVL(:2, CHR(0)) ORDER BY operation_id FETCH FIRST :3 ROWS ONLY",
+                f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM agent_run_sequential_computer_operations"
+                " WHERE run_id = :1 AND operation_id > NVL(:2, CHR(0)) ORDER BY operation_id FETCH"
+                " FIRST :3 ROWS ONLY",
                 (run_id, after, limit),
             )
             return tuple(

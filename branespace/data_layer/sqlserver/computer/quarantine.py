@@ -31,6 +31,7 @@ from branespace.data_layer.common.transactions.observations import graph_reader_
 from branespace.data_layer.sqlserver.computer.records import (
     _OPERATION_COLUMNS_SQL,
     _RUN_OPERATION_COLUMNS,
+    _RUN_OPERATION_COLUMNS_SQL,
     _canonical_event_from_row,
     _operation_from_row,
     _require_uuid,
@@ -170,12 +171,8 @@ class SQLServerComputerQuarantineReader:
         try:
             rows = native_rows(
                 self._connection,
-                "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, run_id, move_id, "
-                "move_sequence, delegation_id, delegation_scope_digest, allowance_ordinal, "
-                "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
-                "operation_request_commitment, state, intent_event_id, terminal_event_id, provider_outcome, "
-                "created_at, updated_at FROM agent_run_sequential_computer_operations WHERE state = "
-                "'intent_recorded' ORDER BY created_at, operation_id",
+                f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM agent_run_sequential_computer_operations"
+                " WHERE state = 'intent_recorded' ORDER BY created_at, operation_id",
                 None,
             )
         except Error as exc:
@@ -205,12 +202,8 @@ class SQLServerComputerQuarantineReader:
         rows = native_rows(
             self._connection,
             (
-                "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, "
-                "run_id, move_id, move_sequence, delegation_id, delegation_scope_digest, "
-                "allowance_ordinal, physical_resource_lock_id, binding_digest, policy_digest, "
-                "limits_digest, plan_commitment, operation_request_commitment, state, "
-                "intent_event_id, terminal_event_id, provider_outcome, created_at, updated_at "
-                "FROM agent_run_sequential_computer_operations WHERE operation_id = %(1)s"
+                f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM agent_run_sequential_computer_operations"
+                " WHERE operation_id = %(1)s"
             ),
             (operation.operation_id,),
         )

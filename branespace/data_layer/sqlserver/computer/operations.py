@@ -15,6 +15,7 @@ from branespace.data_layer.common.agent_custody.computer.operation_rules import 
     verify_terminalized_operation_readback,
 )
 from branespace.data_layer.common.transactions.phase import repository_write
+from branespace.data_layer.sqlserver.computer.records import _RUN_OPERATION_COLUMNS_SQL
 from branespace.data_layer.sqlserver.computer.terminal_reads import (
     SQLServerSequentialComputerOperationReader,
 )
@@ -69,26 +70,15 @@ class SQLServerSequentialComputerOperationStore(SQLServerSequentialComputerOpera
                     self._connection,
                     self._transactions,
                     (
-                        "INSERT INTO agent_run_sequential_computer_operations (schema_id, "
-                        "schema_version, operation_id, invocation_id, job_id, run_id, move_id, "
-                        "move_sequence, delegation_id, delegation_scope_digest, allowance_ordinal, "
-                        "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, "
-                        "plan_commitment, operation_request_commitment, state, intent_event_id, "
-                        "terminal_event_id, provider_outcome, created_at, updated_at) VALUES "
-                        "(%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, "
-                        "%(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, %(19)s, "
-                        "%(20)s, %(21)s, %(22)s, %(23)s)"
+                        "INSERT INTO agent_run_sequential_computer_operations "
+                        f"({_RUN_OPERATION_COLUMNS_SQL}) VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s,"
+                        " %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, %(12)s, %(13)s, %(14)s, "
+                        "%(15)s, %(16)s, %(17)s, %(18)s, %(19)s, %(20)s, %(21)s, %(22)s, %(23)s)"
                     ),
                     _values(exact),
                     select=(
-                        "SELECT schema_id, schema_version, operation_id, invocation_id, "
-                        "job_id, run_id, move_id, move_sequence, delegation_id, "
-                        "delegation_scope_digest, allowance_ordinal, "
-                        "physical_resource_lock_id, binding_digest, policy_digest, "
-                        "limits_digest, plan_commitment, operation_request_commitment, state, "
-                        "intent_event_id, terminal_event_id, provider_outcome, created_at, "
-                        "updated_at FROM agent_run_sequential_computer_operations WHERE "
-                        "operation_id=%(3)s"
+                        f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM "
+                        "agent_run_sequential_computer_operations WHERE operation_id=%(3)s"
                     ),
                     select_bindings=("3",),
                     deleting=False,
@@ -162,14 +152,8 @@ class SQLServerSequentialComputerOperationStore(SQLServerSequentialComputerOpera
                         *_values(before),
                     ),
                     select=(
-                        "SELECT schema_id, schema_version, operation_id, invocation_id, "
-                        "job_id, run_id, move_id, move_sequence, delegation_id, "
-                        "delegation_scope_digest, allowance_ordinal, "
-                        "physical_resource_lock_id, binding_digest, policy_digest, "
-                        "limits_digest, plan_commitment, operation_request_commitment, state, "
-                        "intent_event_id, terminal_event_id, provider_outcome, created_at, "
-                        "updated_at FROM agent_run_sequential_computer_operations WHERE "
-                        "operation_id=%(7)s"
+                        f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM "
+                        "agent_run_sequential_computer_operations WHERE operation_id=%(7)s"
                     ),
                     select_bindings=("7",),
                     deleting=False,
