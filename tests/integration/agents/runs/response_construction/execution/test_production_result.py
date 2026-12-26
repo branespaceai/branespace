@@ -118,10 +118,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
     def test_runtime_fence_destination_bind_return_loss_reuses_exact_destination(
         self,
     ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(Path(temporary), handler_source=_FAILURE_SOURCE) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
             owner = _open_local_cli_sequential_response_construction_production_execution_owner()
             fence = _open_local_cli_sequential_response_construction_runtime_fence()
             binding = fence._bind(
@@ -221,13 +218,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
         self.assertEqual(outcome, b"rejected")
 
     def test_unresolved_cleanup_publishes_no_result_before_exact_fence(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
             initialized = _initialized(arranged)
             live_custody = initialized.live_custody
             self.assertIsNotNone(live_custody)
@@ -288,13 +279,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
             _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
 
     def test_cleanup_construction_interruption_recovers_from_preopened_result_root(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
             initialized = _initialized(arranged)
             live = initialized.live_custody
             self.assertIsNotNone(live)
@@ -350,13 +335,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
             _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
 
     def test_terminal_result_publication_survives_caller_continuation_interruption(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
             owner = _production_owner(_initialized(arranged), arranged)
             with self.assertRaises(RuntimeError):
                 owner._claim_runtime_fence_result_retained_receipt()
@@ -555,6 +534,15 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                 result_retained_receipt=second_receipt,
             )
             second_owner._acknowledge_terminal_result(second_result)
+
+
+@contextmanager
+def _temporary_arrangement(*, handler_source: str):
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        _arranged(Path(temporary), handler_source=handler_source) as arranged,
+    ):
+        yield arranged
 
 
 @contextmanager

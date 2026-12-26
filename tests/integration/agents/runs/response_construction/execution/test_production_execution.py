@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import copy
 import pickle
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker import session as worker_runtime
@@ -71,24 +69,18 @@ from tests.integration.agents.runs.response_construction.execution.test_producti
     _SUCCESS_SOURCE,
     _TOKEN,
     _acknowledge_fenced_result,
-    _arranged,
     _contains_private_text,
     _execute_with_new_foreground,
     _initialized,
     _production_owner,
     _reaches_private_material,
+    _temporary_arrangement,
 )
 
 
 class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
     def test_selected_v2_worker_cleanup_retries_closed_unproven_reap(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_SUCCESS_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             initialized = _initialized(arranged)
             live = initialized.live_custody
             assert live is not None
@@ -139,10 +131,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
                 live._revoke_after_execution()
 
     def test_initialized_live_publication_recovers_before_and_after_deposit_commit(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(Path(temporary), handler_source=_SUCCESS_SOURCE) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             initialized = _initialized(arranged)
             owner = _open_local_cli_sequential_response_construction_production_execution_owner()
             fence = _open_local_cli_sequential_response_construction_runtime_fence()
@@ -198,13 +187,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             live._revoke_after_execution()
 
     def test_strict_success_excludes_v2_fields_and_hands_off_once(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_SUCCESS_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             initialized = _initialized(arranged)
             live_custody = initialized.live_custody
             self.assertIsNotNone(live_custody)
@@ -354,13 +337,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             owner._acknowledge_terminal_result(result)
 
     def test_worker_failure_returns_exact_content_free_v2_projection(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
             initialized = _initialized(arranged)
             live_custody = initialized.live_custody
             self.assertIsNotNone(live_custody)
@@ -411,10 +388,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
 
     def test_operation_deposit_and_claim_interruptions_replay_exact_operation(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(Path(temporary), handler_source=_SUCCESS_SOURCE) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             owner = _production_owner(_initialized(arranged), arranged)
             handoff_type = local_production_result._LocalCliSequentialResponseConstructionProductionResultHandoff
             deposit = handoff_type._deposit_operation
@@ -458,10 +432,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
 
     def test_launch_result_deposit_interruption_reuses_exact_adoption(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(Path(temporary), handler_source=_SUCCESS_SOURCE) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             owner = _production_owner(_initialized(arranged), arranged)
             deposit = (
                 _SequentialResponseConstructionProductionLaunchOwner._deposit_preparation_result
@@ -500,13 +471,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
 
     def test_live_and_foreground_owners_are_thread_affine_one_use_and_opaque(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(
-                Path(temporary),
-                handler_source=_SUCCESS_SOURCE,
-            ) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             owner = _production_owner(_initialized(arranged), arranged)
             self.assertIs(
                 type(owner),

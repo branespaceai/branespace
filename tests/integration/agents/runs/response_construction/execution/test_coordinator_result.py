@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import closing, suppress
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.local_cli.publication.foreground_handoff import (
@@ -51,18 +49,15 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.agents.runs.response_construction.execution.test_production_result import (
     _SUCCESS_SOURCE,
     _acknowledge_fenced_result,
-    _arranged,
     _initialized,
     _production_owner,
+    _temporary_arrangement,
 )
 
 
 class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
     def test_exact_coordinator_result_replays_every_return_boundary_without_rerun(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(Path(temporary), handler_source=_SUCCESS_SOURCE) as arranged,
-        ):
+        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
             owner = _production_owner(_initialized(arranged), arranged)
             foreground = _open_sequential_agent_foreground_execution_owner()
             result_type = local_production_result._LocalCliSequentialResponseConstructionProductionResultHandoff

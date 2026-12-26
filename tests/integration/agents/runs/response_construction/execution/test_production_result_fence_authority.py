@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import threading
 import unittest
 from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import (
@@ -50,13 +48,9 @@ from tests.integration.agents.runs.response_construction.execution import (
 
 class SequentialResponseConstructionProductionFenceAuthorityTests(unittest.TestCase):
     def test_fence_cannot_receive_receipt_before_exact_result_publication(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            result_fixture._arranged(
-                Path(temporary),
-                handler_source=result_fixture._FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with result_fixture._temporary_arrangement(
+            handler_source=result_fixture._FAILURE_SOURCE
+        ) as arranged:
             owner = _open_local_cli_sequential_response_construction_production_execution_owner()
             destination = owner._result_destination
             publisher, bootstrap_verifier = destination._result_retention_pair
@@ -93,13 +87,9 @@ class SequentialResponseConstructionProductionFenceAuthorityTests(unittest.TestC
             self.assertIsNone(destination._result)
 
     def test_deposited_terminal_result_resumes_without_reexecution(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            result_fixture._arranged(
-                Path(temporary),
-                handler_source=result_fixture._FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with result_fixture._temporary_arrangement(
+            handler_source=result_fixture._FAILURE_SOURCE
+        ) as arranged:
             owner = result_fixture._production_owner(
                 result_fixture._initialized(arranged),
                 arranged,
@@ -157,13 +147,9 @@ class SequentialResponseConstructionProductionFenceAuthorityTests(unittest.TestC
             self.assertEqual(result.state, "acknowledged")
 
     def test_stale_or_unfenced_verifier_cannot_authorize_terminal_result(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            result_fixture._arranged(
-                Path(temporary),
-                handler_source=result_fixture._FAILURE_SOURCE,
-            ) as arranged,
-        ):
+        with result_fixture._temporary_arrangement(
+            handler_source=result_fixture._FAILURE_SOURCE
+        ) as arranged:
             initialized = result_fixture._initialized(arranged)
             owner = _open_local_cli_sequential_response_construction_production_execution_owner()
             destination = owner._result_destination
