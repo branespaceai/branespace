@@ -451,6 +451,14 @@ def _patched_supervisor(
         yield selected
 
 
+def _prepare(catalog: MountedComputerResourceCatalog, record):
+    return catalog.prepare_resource(
+        resource_reference=record.descriptor.resource_reference,
+        identity=_identity(catalog, record.descriptor.resource_reference),
+        durable_quarantined_physical_resource_lock_ids=(),
+    )
+
+
 def _freeze_resource(
     catalog: MountedComputerResourceCatalog,
     *,

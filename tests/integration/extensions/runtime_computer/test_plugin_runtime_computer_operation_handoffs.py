@@ -29,16 +29,9 @@ from tests.support.computer.resources.mounts import (
     _mount,
     _patched_host_facts,
     _patched_supervisor,
+    _prepare,
     _valid_resolver,
 )
-
-
-def _prepare(catalog, record):
-    return catalog.prepare_resource(
-        resource_reference=record.descriptor.resource_reference,
-        identity=_identity(catalog, record.descriptor.resource_reference),
-        durable_quarantined_physical_resource_lock_ids=(),
-    )
 
 
 @contextmanager

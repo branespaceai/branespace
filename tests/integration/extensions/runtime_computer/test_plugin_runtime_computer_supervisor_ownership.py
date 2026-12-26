@@ -27,21 +27,13 @@ from tests.support.computer.resources.mounts import (
     _FakeSupervisorManager,
     _freeze_resource,
     _host_facts,
-    _identity,
     _inspect,
     _mount,
     _patched_supervisor,
+    _prepare,
     _provider_id,
     _valid_resolver,
 )
-
-
-def _prepare(catalog, record):
-    return catalog.prepare_resource(
-        resource_reference=record.descriptor.resource_reference,
-        identity=_identity(catalog, record.descriptor.resource_reference),
-        durable_quarantined_physical_resource_lock_ids=(),
-    )
 
 
 def _alias_facets(first_resolver, second_resolver):
