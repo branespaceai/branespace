@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from fastapi import HTTPException, Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
@@ -121,6 +121,28 @@ async def parse_bounded_json_body(
             ) from exc
     finally:
         wipe_bytearray(body)
+
+
+async def parse_bounded_model[RequestModel: BaseModel](
+    request: Request,
+    model: type[RequestModel],
+    *,
+    maximum_bytes: int,
+    headers: dict[str, str],
+) -> RequestModel:
+    body = await parse_bounded_json_body(
+        request,
+        maximum_bytes=maximum_bytes,
+        headers=headers,
+    )
+    try:
+        return model.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=headers,
+        ) from None
 
 
 def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:

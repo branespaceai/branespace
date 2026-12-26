@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from branespace.kernel.domain.models.embedding_presets import (
@@ -18,10 +18,7 @@ from branespace.surfaces.http.transport.query_validation import (
     require_integer_query,
     require_optional_unique_query_value,
 )
-from branespace.surfaces.http.transport.request_validation import (
-    parse_bounded_json_body,
-    sanitized_validation_errors,
-)
+from branespace.surfaces.http.transport.request_validation import parse_bounded_model
 
 from .contracts import (
     ModelEmbeddingTargetPresetEndpoint,
@@ -256,19 +253,9 @@ async def parse_request[RequestModel: BaseModel](
     request: Request,
     model: type[RequestModel],
 ) -> RequestModel:
-    body = await parse_bounded_json_body(
-        request,
-        maximum_bytes=MAX_PRESET_REQUEST_BYTES,
-        headers=NO_STORE_HEADERS,
+    return await parse_bounded_model(
+        request, model, maximum_bytes=MAX_PRESET_REQUEST_BYTES, headers=NO_STORE_HEADERS
     )
-    try:
-        return model.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from None
 
 
 def require_list_query(request: Request) -> tuple[int, str | None]:
