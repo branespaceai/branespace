@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 import uuid
 from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -69,7 +71,18 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
     def _host(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, source_root, mounted_runtime = initialized_host(Path(tmpdir))
-            yield app_home, source_root, mounted_runtime, f"app_home:{app_home}"
+            try:
+                authority_scope = f"app_home:{app_home}"
+                submit = partial(
+                    invoke_fixture,
+                    app_home,
+                    source_root,
+                    mounted_runtime,
+                    authority_scope=authority_scope,
+                )
+                yield app_home, submit, mounted_runtime, authority_scope
+            finally:
+                asyncio.run(mounted_runtime.stop())
 
     @staticmethod
     def _succeed_for(app_home: Path):
@@ -85,29 +98,9 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
         return succeed
 
     @staticmethod
-    def _invoke_pair(
-        app_home: Path,
-        source_root: Path,
-        mounted_runtime: Any,
-        authority_scope: str,
-        **kwargs: Any,
-    ):
-        first = invoke_fixture(
-            app_home,
-            source_root,
-            mounted_runtime,
-            authority_scope=authority_scope,
-            prompt=PRIVATE_PROMPT_A,
-            **kwargs,
-        )
-        duplicate = invoke_fixture(
-            app_home,
-            source_root,
-            mounted_runtime,
-            authority_scope=authority_scope,
-            prompt=PRIVATE_PROMPT_B,
-            **kwargs,
-        )
+    def _invoke_pair(submit, **kwargs: Any):
+        first = submit(prompt=PRIVATE_PROMPT_A, **kwargs)
+        duplicate = submit(prompt=PRIVATE_PROMPT_B, **kwargs)
         return first, duplicate
 
     def _assert_in_progress_suppression(
@@ -130,7 +123,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
         return rows
 
     def test_changed_prompt_duplicates_without_reinvocation_or_output_replay(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, mounted_runtime, authority_scope):
             plan = profile_plan()
 
             def succeed(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
@@ -138,9 +131,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 return self._succeed_for(app_home)(**kwargs)
 
             with patch(PRIVATE_INVOKE, side_effect=succeed) as invoke:
-                first, duplicate = self._invoke_pair(
-                    app_home, source_root, mounted_runtime, authority_scope, plan=plan
-                )
+                first, duplicate = self._invoke_pair(submit, plan=plan)
             self.assertEqual(invoke.call_count, 1)
             self.assertEqual(first.result_state, "completed", first)
             self.assertEqual(first.invocation_state, "succeeded")
@@ -181,7 +172,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             assert_no_private_content(self, rows)
 
     def test_every_selector_change_conflicts_without_reinvocation(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
             base_plan = profile_plan()
             succeed = self._succeed_for(app_home)
 
@@ -261,22 +252,11 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 ("observe order", {"plan": replace(base_plan, observe=observe[::-1])}),
             )
             with patch(PRIVATE_INVOKE, side_effect=succeed) as invoke:
-                first = invoke_fixture(
-                    app_home,
-                    source_root,
-                    mounted_runtime,
-                    authority_scope=authority_scope,
-                    prompt=PRIVATE_PROMPT_A,
-                    plan=base_plan,
-                )
+                first = submit(prompt=PRIVATE_PROMPT_A, plan=base_plan)
                 self.assertEqual(first.result_state, "completed", first)
                 for name, overrides in selector_variants:
                     with self.subTest(selector=name):
-                        conflict = invoke_fixture(
-                            app_home,
-                            source_root,
-                            mounted_runtime,
-                            authority_scope=authority_scope,
+                        conflict = submit(
                             prompt=PRIVATE_PROMPT_B,
                             plan=overrides.get("plan", base_plan),
                             agent_provider_id=overrides.get("agent_provider_id", AGENT_PROVIDER_ID),
@@ -297,7 +277,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(len(command_idempotency_rows(app_home)), 1)
 
     def test_profile_namespace_isolates_memory_aware_key_from_legacy_scope(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, authority_scope):
             legacy_scope = CommandIdempotencyScope(
                 command_name=AGENT_RUN_INVOKE_COMMAND,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -326,13 +306,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 )
             self.assertEqual(legacy_reservation.state.value, "reserved")
             with patch(PRIVATE_INVOKE, side_effect=self._succeed_for(app_home)) as invoke:
-                result = invoke_fixture(
-                    app_home,
-                    source_root,
-                    mounted_runtime,
-                    authority_scope=authority_scope,
-                    prompt=PRIVATE_PROMPT_A,
-                )
+                result = submit(prompt=PRIVATE_PROMPT_A)
             self.assertEqual(result.result_state, "completed", result)
             invoke.assert_called_once()
             rows = command_idempotency_rows(app_home)
@@ -346,7 +320,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             )
 
     def test_returned_outcome_unknown_stays_in_progress_and_suppresses_retry(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
 
             def unknown(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
                 return invocation_result(
@@ -360,18 +334,14 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 )
 
             with patch(PRIVATE_INVOKE, side_effect=unknown) as invoke:
-                first, duplicate = self._invoke_pair(
-                    app_home, source_root, mounted_runtime, authority_scope
-                )
+                first, duplicate = self._invoke_pair(submit)
             self.assertEqual(invoke.call_count, 1)
             self._assert_in_progress_suppression(app_home, first, duplicate)
 
     def test_unexpected_invocation_exception_stays_in_progress_and_is_sanitized(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
             with patch(PRIVATE_INVOKE, side_effect=RuntimeError(PRIVATE_EXCEPTION)) as invoke:
-                first, duplicate = self._invoke_pair(
-                    app_home, source_root, mounted_runtime, authority_scope
-                )
+                first, duplicate = self._invoke_pair(submit)
             self.assertEqual(invoke.call_count, 1)
             rows = self._assert_in_progress_suppression(app_home, first, duplicate)
             assert first.agent_run_invocation_id is not None
@@ -380,7 +350,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(rows[0]["invocation_id"], first.agent_run_invocation_id)
 
     def test_finalization_uncertainty_stays_in_progress_and_suppresses_retry(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
             with (
                 patch(PRIVATE_INVOKE, side_effect=self._succeed_for(app_home)) as invoke,
                 patch(
@@ -388,9 +358,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                     side_effect=RuntimeError(PRIVATE_EXCEPTION),
                 ) as complete,
             ):
-                first, duplicate = self._invoke_pair(
-                    app_home, source_root, mounted_runtime, authority_scope
-                )
+                first, duplicate = self._invoke_pair(submit)
             invoke.assert_called_once()
             complete.assert_called_once()
             self.assertNotIn(PRIVATE_EXCEPTION, repr(first))
@@ -399,7 +367,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             )
 
     def test_reserved_uuid_is_retained_when_prebinding_fails(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
 
             def deny(**kwargs: Any) -> AgentRunInvocationResult:
                 return AgentRunInvocationResult(
@@ -419,9 +387,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 )
 
             with patch(PRIVATE_INVOKE, side_effect=deny) as invoke:
-                first, duplicate = self._invoke_pair(
-                    app_home, source_root, mounted_runtime, authority_scope
-                )
+                first, duplicate = self._invoke_pair(submit)
             invoke.assert_called_once()
             self.assertEqual(first.result_state, "failed", first)
             self.assertEqual(first.invocation_state, "admission_denied")
@@ -437,7 +403,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             assert_no_private_content(self, rows)
 
     def test_transient_failure_child_is_omitted_without_losing_terminal_failure(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
 
             def fail(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
                 return replace(
@@ -449,11 +415,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
 
             with patch(PRIVATE_INVOKE, side_effect=fail) as invoke:
                 result, duplicate = self._invoke_pair(
-                    app_home,
-                    source_root,
-                    mounted_runtime,
-                    authority_scope,
-                    fact_reader=failed_facts_without_durable_child,
+                    submit, fact_reader=failed_facts_without_durable_child
                 )
             invoke.assert_called_once()
             self.assertEqual(result.result_state, "failed", result)
@@ -467,7 +429,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "failed")
 
     def test_failure_reason_must_match_durable_terminal_reason(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
 
             def fail(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
                 return replace(
@@ -478,13 +440,8 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 )
 
             with patch(PRIVATE_INVOKE, side_effect=fail) as invoke:
-                result = invoke_fixture(
-                    app_home,
-                    source_root,
-                    mounted_runtime,
-                    authority_scope=authority_scope,
-                    prompt=PRIVATE_PROMPT_A,
-                    fact_reader=failed_facts_without_durable_child,
+                result = submit(
+                    prompt=PRIVATE_PROMPT_A, fact_reader=failed_facts_without_durable_child
                 )
             invoke.assert_called_once()
             self.assertEqual(result.result_state, "outcome_unknown", result)
@@ -493,7 +450,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
     def test_success_requires_canonical_durable_completion_reason(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
 
             def facts_with_public_reason(
                 *, app_home: Path, job_id: str
@@ -504,14 +461,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 )
 
             with patch(PRIVATE_INVOKE, side_effect=self._succeed_for(app_home)) as invoke:
-                result = invoke_fixture(
-                    app_home,
-                    source_root,
-                    mounted_runtime,
-                    authority_scope=authority_scope,
-                    prompt=PRIVATE_PROMPT_A,
-                    fact_reader=facts_with_public_reason,
-                )
+                result = submit(prompt=PRIVATE_PROMPT_A, fact_reader=facts_with_public_reason)
             invoke.assert_called_once()
             self.assertEqual(result.result_state, "outcome_unknown", result)
             self.assertEqual(result.invocation_state, "outcome_unknown")
@@ -519,7 +469,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
     def test_terminal_failure_cannot_omit_a_durable_outer_trace(self) -> None:
-        with self._host() as (app_home, source_root, mounted_runtime, authority_scope):
+        with self._host() as (app_home, submit, _, _):
 
             def fail(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
                 return replace(
@@ -532,13 +482,8 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 )
 
             with patch(PRIVATE_INVOKE, side_effect=fail) as invoke:
-                result = invoke_fixture(
-                    app_home,
-                    source_root,
-                    mounted_runtime,
-                    authority_scope=authority_scope,
-                    prompt=PRIVATE_PROMPT_A,
-                    fact_reader=failed_facts_without_durable_child,
+                result = submit(
+                    prompt=PRIVATE_PROMPT_A, fact_reader=failed_facts_without_durable_child
                 )
             invoke.assert_called_once()
             self.assertEqual(result.result_state, "outcome_unknown", result)
@@ -678,7 +623,7 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
         for name, mutate in mutations.items():
             with (
                 self.subTest(case=name),
-                self._host() as (app_home, source_root, mounted_runtime, authority_scope),
+                self._host() as (app_home, submit, _, _),
             ):
 
                 def malformed(
@@ -689,8 +634,6 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                     return _mutate(self._succeed_for(_app_home)(**kwargs))
 
                 with patch(PRIVATE_INVOKE, side_effect=malformed) as invoke:
-                    first, duplicate = self._invoke_pair(
-                        app_home, source_root, mounted_runtime, authority_scope
-                    )
+                    first, duplicate = self._invoke_pair(submit)
                 invoke.assert_called_once()
                 self._assert_in_progress_suppression(app_home, first, duplicate)
