@@ -21,6 +21,7 @@ from branespace.kernel.domain.tools.agent.authority.remembered_approvals import 
     RememberedToolApproval,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import ToolInvocationReservation
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.ports.tools.approvals import (
     RememberedToolApprovalUnavailable,
@@ -235,3 +236,30 @@ def publish_allowance(self, *, scope, publication):
         if self.get(value["allowance_id"]) != publication:
             raise ToolDelegationPersistenceError("tool_allowance_readback_unconfirmed")
         return publication
+
+
+def rebuild_projection(self, *, scope: TransactionScope, approval_id: str) -> ToolOperationApproval:
+    """Replay without granting, approving, dispatching, or renewing anything."""
+    approval_id = str.__str__(require_correlation_id(approval_id))
+    with self._mutation(scope):
+        canonical, latest, first = self._lineage(approval_id)
+        if canonical is None:
+            raise ToolApprovalPersistenceError("approval_event_lineage_missing")
+        brane = self._branes.get_brane(approval_id)
+        if brane is None:
+            self._branes.create_brane(
+                brane_id=approval_id,
+                brane_type=canonical.payload["schema_id"],
+                source_event_id=first,
+            )
+        else:
+            self._require_brane(approval_id, first, canonical.payload["schema_id"])
+        self._delete_projection(approval_id)
+        self._insert_projection(canonical, latest)
+        return self._readback(canonical)
+
+
+def require_brane(self, approval_id: str, first_event_id: str | None, schema_id: str) -> None:
+    brane = self._branes.get_brane(approval_id)
+    if brane is None or brane.brane_type != schema_id or brane.source_event_id != first_event_id:
+        raise ToolApprovalPersistenceError("approval_brane_mismatch")

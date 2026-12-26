@@ -231,31 +231,14 @@ class MySQLToolOperationApprovalStore:
         )
         self._require_reservation(row, approved, reservation)
 
-    def rebuild_projection(
-        self, *, scope: TransactionScope, approval_id: str
-    ) -> ToolOperationApproval:
-        """Replay without granting, approving, dispatching, or renewing anything."""
-        approval_id = str.__str__(require_correlation_id(approval_id))
-        with self._mutation(scope):
-            canonical, latest, first = self._lineage(approval_id)
-            if canonical is None:
-                raise ToolApprovalPersistenceError("approval_event_lineage_missing")
-            brane = self._branes.get_brane(approval_id)
-            if brane is None:
-                self._branes.create_brane(
-                    brane_id=approval_id,
-                    brane_type=canonical.payload["schema_id"],
-                    source_event_id=first,
-                )
-            else:
-                self._require_brane(approval_id, first, canonical.payload["schema_id"])
-            native_execute(
-                self._connection,
-                "DELETE FROM agent_tool_operation_approvals WHERE approval_id = %(1)s",
-                (approval_id,),
-            )
-            self._insert_projection(canonical, latest)
-            return self._readback(canonical)
+    rebuild_projection = approval_operations.rebuild_projection
+
+    def _delete_projection(self, approval_id):
+        native_execute(
+            self._connection,
+            "DELETE FROM agent_tool_operation_approvals WHERE approval_id = %(1)s",
+            (approval_id,),
+        )
 
     def _lineage(
         self, approval_id: str
@@ -267,14 +250,7 @@ class MySQLToolOperationApprovalStore:
         )
         return self._replay_lineage(rows, approval_id)
 
-    def _require_brane(self, approval_id: str, first_event_id: str | None, schema_id: str) -> None:
-        brane = self._branes.get_brane(approval_id)
-        if (
-            brane is None
-            or brane.brane_type != schema_id
-            or brane.source_event_id != first_event_id
-        ):
-            raise ToolApprovalPersistenceError("approval_brane_mismatch")
+    _require_brane = approval_operations.require_brane
 
     def _require_live_parents(self, approval: ToolOperationApproval) -> None:
         value = approval.payload
