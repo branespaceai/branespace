@@ -1,7 +1,5 @@
 """Native CLOB custody for structured bodies; physical files never use this store."""
 
-from threading import get_ident
-
 from oracledb import DB_TYPE_CLOB
 
 from branespace.data_layer.common.transactions import content_batches
@@ -9,11 +7,11 @@ from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
 )
 from branespace.data_layer.common.transactions.content_batches import (
+    read_content_batch,
     require_aligned_rows,
     selector_values,
 )
 from branespace.data_layer.common.transactions.phase import (
-    StorageObservationPhase,
     repository_write,
 )
 from branespace.data_layer.oracle.database.statements import _raw_json_text, execute, row
@@ -21,15 +19,12 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
     StoredObject,
-    require_content_batch,
     require_content_read_limit,
-    require_content_set,
     require_structured_content_reference,
     structured_content_identity,
     structured_content_read_result,
     verified_structured_content,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 def _clob_locator(cursor, metadata):
@@ -160,124 +155,7 @@ class OracleStructuredContentStore:
             or getattr(self.read, "__self__", None) is not self
         ):
             return None
-        (require_content_set if eager else require_content_batch)(requests, max_bytes)
-        self._require_readable()
-        transactions, connection, readable = (
-            self._transactions,
-            self._connection,
-            self._require_readable,
-        )
-        token, phase, thread = transactions._read_token, transactions._storage_phase, get_ident()
-        scope = transactions._scope
-        if not eager and (
-            scope is not None
-            or token is None
-            and phase is None
-            or phase is not None
-            and (type(phase) is not StorageObservationPhase or phase.scope is not None)
-        ):
-            return None
-        if not requests:
-            return () if eager else iter(())
-        selected = " UNION ALL ".join(
-            f"SELECT {index} AS ordinal,:{index * 3 + 1} AS brane_id,"
-            f":{index * 3 + 2} AS schema_id,:{index * 3 + 3} AS object_id FROM dual"
-            for index in range(len(requests))
-        )
-        values = selector_values(requests)
-        outcomes = []
-        with connection.cursor() as cursor:
-            cursor.outputtypehandler = _raw_json_text if eager else _clob_locator
-            payload_column = (
-                f"CASE WHEN o.size_bytes<={max_bytes} AND LENGTH(o.payload_text)<={max_bytes} "
-                "THEN o.payload_text END,"
-                if eager
-                else "CASE WHEN LENGTH(o.payload_text)>1000 THEN o.payload_text END,"
-            )
-            cursor.execute(
-                "WITH requested AS ("
-                + selected
-                + ") SELECT q.ordinal,o.object_id,o.size_bytes,"
-                + payload_column
-                + "LENGTH(o.payload_text),DBMS_LOB.SUBSTR(o.payload_text,1000,1) "
-                "FROM requested q LEFT JOIN structured_content_references r "
-                "ON r.brane_id=q.brane_id AND r.schema_id=q.schema_id AND r.object_id=q.object_id "
-                "LEFT JOIN structured_content_objects o ON o.object_id=r.object_id ORDER BY q.ordinal",
-                values,
-                fetch_lobs=not eager,
-            )
-            records = cursor.fetchall()
-            require_aligned_rows(requests, records, 0)
-            for request, (_, identity, size, locator, units, small_text) in zip(
-                requests, records, strict=True
-            ):
-                text = None
-                # Oracle CLOB LENGTH and locator.read amounts both use UCS-2
-                # units. Prove the entire body fits, including trailing spaces.
-                complete = type(units) is int and 0 <= units <= max_bytes
-                if (
-                    complete
-                    and identity is not None
-                    and type(size) is int
-                    and 1 <= size <= max_bytes
-                ):
-                    # Keep locators bounded even when stored size metadata is corrupt.
-                    # Up to 1000 UCS-2 units fit Oracle's 4000-byte SQL scalar.
-                    # Ordinary short messages arrive with the set query instead
-                    # of one extra CLOB round trip per selected source.
-                    text = (
-                        locator
-                        if eager
-                        else small_text
-                        if units <= 1000
-                        else locator.read(1, max_bytes)
-                    )
-                outcomes.append(
-                    structured_content_read_result(
-                        request,
-                        found=identity is not None,
-                        size_bytes=size,
-                        text=text,
-                        max_bytes=max_bytes,
-                        complete=complete,
-                    )
-                )
-
-        if eager:
-            # This fixed acquisition contains no caller callback. Return detached
-            # facts only after the original coherent reader/writer is confirmed.
-            if (
-                self._transactions is not transactions
-                or self._connection is not connection
-                or transactions._read_token is not token
-                or transactions._storage_phase is not phase
-                or transactions._scope is not scope
-                or get_ident() != thread
-            ):
-                raise TransactionScopeError("Structured content set lost its original owner.")
-            readable()
-            return tuple(outcomes)
-
-        def consume():
-            for index in range(len(outcomes)):
-                if (
-                    self._transactions is not transactions
-                    or self._connection is not connection
-                    or self._require_readable is not readable
-                    or transactions._connection is not connection
-                    or transactions._read_token is not token
-                    or transactions._storage_phase is not phase
-                    or transactions._scope is not None
-                    or get_ident() != thread
-                ):
-                    raise TransactionScopeError(
-                        "Structured content batch lost its original snapshot."
-                    )
-                readable()
-                outcome, outcomes[index] = outcomes[index], None
-                yield outcome
-
-        return consume()
+        return read_content_batch(self, requests, max_bytes, eager=eager, acquire=_batch_outcomes)
 
     def inspect_reference(self, *, brane_id, schema_id, object_id):
         self._require_readable()
@@ -301,6 +179,68 @@ class OracleStructuredContentStore:
             "DELETE FROM structured_content_references WHERE brane_id=:1",
             (brane_id,),
         )
+
+
+def _batch_outcomes(connection, requests, max_bytes, *, eager):
+    selected = " UNION ALL ".join(
+        f"SELECT {index} AS ordinal,:{index * 3 + 1} AS brane_id,"
+        f":{index * 3 + 2} AS schema_id,:{index * 3 + 3} AS object_id FROM dual"
+        for index in range(len(requests))
+    )
+    values = selector_values(requests)
+    outcomes = []
+    with connection.cursor() as cursor:
+        cursor.outputtypehandler = _raw_json_text if eager else _clob_locator
+        payload_column = (
+            f"CASE WHEN o.size_bytes<={max_bytes} AND LENGTH(o.payload_text)<={max_bytes} "
+            "THEN o.payload_text END,"
+            if eager
+            else "CASE WHEN LENGTH(o.payload_text)>1000 THEN o.payload_text END,"
+        )
+        cursor.execute(
+            "WITH requested AS ("
+            + selected
+            + ") SELECT q.ordinal,o.object_id,o.size_bytes,"
+            + payload_column
+            + "LENGTH(o.payload_text),DBMS_LOB.SUBSTR(o.payload_text,1000,1) "
+            "FROM requested q LEFT JOIN structured_content_references r "
+            "ON r.brane_id=q.brane_id AND r.schema_id=q.schema_id AND r.object_id=q.object_id "
+            "LEFT JOIN structured_content_objects o ON o.object_id=r.object_id ORDER BY q.ordinal",
+            values,
+            fetch_lobs=not eager,
+        )
+        records = cursor.fetchall()
+        require_aligned_rows(requests, records, 0)
+        for request, (_, identity, size, locator, units, small_text) in zip(
+            requests, records, strict=True
+        ):
+            text = None
+            # Oracle CLOB LENGTH and locator.read amounts both use UCS-2
+            # units. Prove the entire body fits, including trailing spaces.
+            complete = type(units) is int and 0 <= units <= max_bytes
+            if complete and identity is not None and type(size) is int and 1 <= size <= max_bytes:
+                # Keep locators bounded even when stored size metadata is corrupt.
+                # Up to 1000 UCS-2 units fit Oracle's 4000-byte SQL scalar.
+                # Ordinary short messages arrive with the set query instead
+                # of one extra CLOB round trip per selected source.
+                text = (
+                    locator
+                    if eager
+                    else small_text
+                    if units <= 1000
+                    else locator.read(1, max_bytes)
+                )
+            outcomes.append(
+                structured_content_read_result(
+                    request,
+                    found=identity is not None,
+                    size_bytes=size,
+                    text=text,
+                    max_bytes=max_bytes,
+                    complete=complete,
+                )
+            )
+    return outcomes
 
 
 _SCALAR_READ = OracleStructuredContentStore.read
