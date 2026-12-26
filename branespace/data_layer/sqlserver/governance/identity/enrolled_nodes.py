@@ -4,8 +4,10 @@ from pyodbc import Connection, IntegrityError
 
 from branespace.data_layer.common.agent_custody.managed.enrollment import (
     attempt_origin_mismatch,
+    attempt_projection_values,
     credential_mismatch,
     node_origin_mismatch,
+    node_projection_values,
 )
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
@@ -186,14 +188,7 @@ class SQLServerEnrolledNodeStore:
     def create_node(self, node: NodeEnrollment, *, scope: TransactionScope) -> None:
         self._active(scope)
         with self._transactions.savepoint():
-            self._insert(
-                "enrolled_nodes",
-                {key: value for key, value in node.payload().items() if key != "purpose"}
-                | {
-                    "enrollment_event_id": node.enrollment_event_id,
-                    "source_event_id": node.source_event_id,
-                },
-            )
+            self._insert("enrolled_nodes", node_projection_values(node))
             self._register(
                 node.credential_id,
                 node.verifier_digest,
@@ -333,14 +328,7 @@ class SQLServerEnrolledNodeStore:
     def create_attempt(self, authority: PriorAttemptAuthority, *, scope: TransactionScope) -> None:
         self._active(scope)
         with self._transactions.savepoint():
-            self._insert(
-                "prior_attempt_authorities",
-                {key: value for key, value in authority.payload().items() if key != "purpose"}
-                | {
-                    "retained_event_id": authority.retained_event_id,
-                    "source_event_id": authority.source_event_id,
-                },
-            )
+            self._insert("prior_attempt_authorities", attempt_projection_values(authority))
             self._register(
                 authority.credential_id,
                 authority.verifier_digest,

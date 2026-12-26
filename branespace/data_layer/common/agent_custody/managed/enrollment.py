@@ -1,4 +1,4 @@
-"""Canonical origin checks for enrolled nodes and retained prior attempts."""
+"""Canonical checks and projection fields for enrolled nodes and retained prior attempts."""
 
 
 def node_origin_mismatch(node, created, latest, source):
@@ -43,3 +43,17 @@ def credential_mismatch(row, event, expected, allowed_types, source):
             row[key] != value or event.payload.get(key) != value for key, value in expected.items()
         )
     )
+
+
+def node_projection_values(node):
+    return {key: value for key, value in node.payload().items() if key != "purpose"} | {
+        "enrollment_event_id": node.enrollment_event_id,
+        "source_event_id": node.source_event_id,
+    }
+
+
+def attempt_projection_values(authority):
+    return {key: value for key, value in authority.payload().items() if key != "purpose"} | {
+        "retained_event_id": authority.retained_event_id,
+        "source_event_id": authority.source_event_id,
+    }
