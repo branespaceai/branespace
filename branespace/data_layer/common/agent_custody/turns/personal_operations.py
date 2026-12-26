@@ -6,6 +6,7 @@ Direct method bindings keep every operation visible to the native reader checks.
 
 from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.common.transactions.phase import read_observed_record
+from branespace.kernel.domain.agents.sessions.personal_turns import LOCAL_TURN_ORIGINS
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
@@ -24,6 +25,66 @@ def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=Non
         allowed_profiles=allowed_profiles,
         scope=scope,
     )
+
+
+def _earliest_turns(records, allowed_profiles, states, limit):
+    selected = []
+    for record in records:
+        # Canonical validation precedes exclusion by owner/profile/state.
+        if (
+            record is not None
+            and record.command_origin in LOCAL_TURN_ORIGINS
+            and record.execution_profile in allowed_profiles
+            and record.state in states
+        ):
+            selected.append(record)
+            selected.sort(key=lambda item: item.accepted_event_sequence)
+            del selected[limit:]
+    return selected
+
+
+def select_worker_turns(
+    self, principal_scope, allowed_profiles, scope, *, states, limit, reuse_idle, dialect
+):
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise AgentSessionTurnValidationError("Personal worker selection limit is invalid.")
+    with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+        from branespace.data_layer.common.agent_custody.turns.candidates import (
+            changed_worker_candidates,
+            worker_frontier,
+        )
+
+        observed, prior, empty = worker_frontier(self, current, scope, dialect=dialect)
+        if empty:
+            return ()
+        if prior is not None:
+            records = changed_worker_candidates(
+                self, principal_scope, current, prior, dialect=dialect
+            )
+            selected = _earliest_turns(records, allowed_profiles, states, limit)
+            self._no_work_proof.stage_frontier(
+                observed, transactions=self._transactions, scope=scope
+            )
+            return tuple(selected)
+        proof = self._no_work_proof if reuse_idle else None
+        if proof is not None and not proof.eligible(scope):
+            proof = None
+        witness = None
+        if proof is not None and proof.has_witness:
+            witness, selected = self._idle_selection(principal_scope, allowed_profiles, current)
+            if proof.matches(witness):
+                return selected
+        with self._active_candidates(principal_scope, current) as records:
+            selected = _earliest_turns(records, allowed_profiles, states, limit)
+        if not selected and proof is not None and proof.can_stage:
+            if witness is None:
+                witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
+            proof.stage(witness)
+        if observed is not None:
+            self._no_work_proof.stage_frontier(
+                observed, transactions=self._transactions, scope=scope
+            )
+        return tuple(selected)
 
 
 def next_queued(self, *, principal_scope, allowed_profiles, scope=None):

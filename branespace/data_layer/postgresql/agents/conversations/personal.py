@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.turns.candidates import (
     conversation_candidate_query,
     conversation_inventory_query,
 )
+from branespace.data_layer.common.agent_custody.turns.personal_operations import select_worker_turns
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
@@ -359,69 +360,16 @@ class PostgreSQLPersonalTurnStore:
         return witness, (() if selected is None else (selected,))
 
     def _select(self, principal_scope, allowed_profiles, scope, *, states, limit, reuse_idle=False):
-        if type(limit) is not int or not 1 <= limit <= 100:
-            raise AgentSessionTurnValidationError("Personal worker selection limit is invalid.")
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            from branespace.data_layer.common.agent_custody.turns.candidates import (
-                changed_worker_candidates,
-                worker_frontier,
-            )
-
-            observed, prior, empty = worker_frontier(self, current, scope, dialect="postgresql")
-            if empty:
-                return ()
-            if prior is not None:
-                selected = []
-                for record in changed_worker_candidates(
-                    self,
-                    principal_scope,
-                    current,
-                    prior,
-                    dialect="postgresql",
-                ):
-                    if (
-                        record is not None
-                        and record.command_origin in LOCAL_TURN_ORIGINS
-                        and record.execution_profile in allowed_profiles
-                        and record.state in states
-                    ):
-                        selected.append(record)
-                        selected.sort(key=lambda item: item.accepted_event_sequence)
-                        del selected[limit:]
-                self._no_work_proof.stage_frontier(
-                    observed, transactions=self._transactions, scope=scope
-                )
-                return tuple(selected)
-            proof = self._no_work_proof if reuse_idle else None
-            if proof is not None and not proof.eligible(scope):
-                proof = None
-            witness = None
-            if proof is not None and proof.has_witness:
-                witness, selected = self._idle_selection(principal_scope, allowed_profiles, current)
-                if proof.matches(witness):
-                    return selected
-            selected = []
-            with self._active_candidates(principal_scope, current) as records:
-                for record in records:
-                    # Canonical validation precedes exclusion by owner/profile/state.
-                    if (
-                        record is not None
-                        and record.command_origin in LOCAL_TURN_ORIGINS
-                        and record.execution_profile in allowed_profiles
-                        and record.state in states
-                    ):
-                        selected.append(record)
-                        selected.sort(key=lambda item: item.accepted_event_sequence)
-                        del selected[limit:]
-            if not selected and proof is not None and proof.can_stage:
-                if witness is None:
-                    witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
-                proof.stage(witness)
-            if observed is not None:
-                self._no_work_proof.stage_frontier(
-                    observed, transactions=self._transactions, scope=scope
-                )
-            return tuple(selected)
+        return select_worker_turns(
+            self,
+            principal_scope,
+            allowed_profiles,
+            scope,
+            states=states,
+            limit=limit,
+            reuse_idle=reuse_idle,
+            dialect="postgresql",
+        )
 
     next_queued = personal_operations.next_queued
     queued_for_claim = personal_operations.queued_for_claim
