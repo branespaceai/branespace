@@ -78,6 +78,14 @@ def _granted_query():
         yield fixture, _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
 
 
+def _invoke_private_query(fixture: ModelEmbeddingProviderFixture):
+    return _invoke(
+        fixture,
+        child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
+        text_inputs=("private",),
+    )
+
+
 def _invoke_with_origins(fixture, child, *, prepared_origin, expected_origin):
     with load_plugin_runtime_providers(
         home=fixture.app_home,
@@ -373,11 +381,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 "record_bound_embedding_trace",
                 side_effect=RuntimeError("injected trace failure"),
             ) as trace:
-                result = _invoke(
-                    fixture,
-                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                    text_inputs=("private",),
-                )
+                result = _invoke_private_query(fixture)
 
             self.assertEqual(result.invocation_state, "succeeded")
             self.assertIsNotNone(result.response)
@@ -613,11 +617,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
     def test_wrong_fingerprint_and_malformed_response_are_never_released(self) -> None:
         for behavior in ("wrong_fingerprint", "malformed_response"):
             with self.subTest(behavior=behavior), granted_embedding(behavior=behavior) as fixture:
-                result = _invoke(
-                    fixture,
-                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                    text_inputs=("private",),
-                )
+                result = _invoke_private_query(fixture)
 
                 self.assertEqual(result.invocation_state, "response_invalid")
                 self.assertEqual(
@@ -636,11 +636,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_provider_exception_is_outcome_unknown_and_is_not_retried(self) -> None:
         with granted_embedding(behavior="raises") as fixture:
-            result = _invoke(
-                fixture,
-                child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                text_inputs=("private",),
-            )
+            result = _invoke_private_query(fixture)
 
             self.assertEqual(result.invocation_state, "outcome_unknown")
             self.assertEqual(
@@ -668,11 +664,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 "_invoke_typed_model_embedding_provider",
                 side_effect=RuntimeError("unexpected typed sink failure"),
             ):
-                result = _invoke(
-                    fixture,
-                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                    text_inputs=("private",),
-                )
+                result = _invoke_private_query(fixture)
 
             self.assertEqual(result.invocation_state, "outcome_unknown")
             self.assertEqual(
@@ -731,31 +723,12 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 "_invoke_typed_model_embedding_provider",
                 return_value=object(),
             ):
-                result = _invoke(
-                    fixture,
-                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                    text_inputs=("private",),
-                )
+                result = _invoke_private_query(fixture)
 
             self.assertEqual(result.invocation_state, "unavailable")
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
             self.assert_revalidation_failure(fixture)
-
-    def _invoke_query(self, tmpdir: str, *patches):
-        from contextlib import ExitStack
-
-        fixture = build_model_embedding_fixture(Path(tmpdir))
-        grant_embedding_authority(fixture)
-        with ExitStack() as stack:
-            for ctx in patches:
-                stack.enter_context(ctx)
-            result = _invoke(
-                fixture,
-                child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                text_inputs=("private",),
-            )
-        return fixture, result
 
     def _active_operational_failures(self, fixture: ModelEmbeddingProviderFixture):
         from branespace.app.runtime.storage.selection import select_core_storage
@@ -772,16 +745,14 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             for error_cls in (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
                 with (
                     self.subTest(uncertain_fact=uncertain_fact, error=error_cls.__name__),
-                    tempfile.TemporaryDirectory() as tmpdir,
+                    granted_embedding() as fixture,
                 ):
-                    fixture, result = self._invoke_query(
-                        tmpdir,
-                        patch.object(
-                            bound_invocations.embedding_invocation_events,
-                            f"record_model_embedding_{uncertain_fact}_event",
-                            side_effect=error_cls("injected uncertainty"),
-                        ),
-                    )
+                    with patch.object(
+                        bound_invocations.embedding_invocation_events,
+                        f"record_model_embedding_{uncertain_fact}_event",
+                        side_effect=error_cls("injected uncertainty"),
+                    ):
+                        result = _invoke_private_query(fixture)
                     self.assertEqual(result.invocation_state, "outcome_unknown")
                     self.assertIsNone(result.response)
                     self.assertEqual(
@@ -795,15 +766,13 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             ("started", "unavailable", 0),
             ("terminal", "outcome_unknown", 1),
         ):
-            with self.subTest(failed_fact=failed_fact), tempfile.TemporaryDirectory() as tmpdir:
-                fixture, result = self._invoke_query(
-                    tmpdir,
-                    patch.object(
-                        bound_invocations.embedding_invocation_events,
-                        f"record_model_embedding_{failed_fact}_event",
-                        side_effect=RuntimeError("known injected failure"),
-                    ),
-                )
+            with self.subTest(failed_fact=failed_fact), granted_embedding() as fixture:
+                with patch.object(
+                    bound_invocations.embedding_invocation_events,
+                    f"record_model_embedding_{failed_fact}_event",
+                    side_effect=RuntimeError("known injected failure"),
+                ):
+                    result = _invoke_private_query(fixture)
                 self.assertEqual(result.invocation_state, expected_state)
                 self.assertIsNone(result.response)
                 self.assertEqual(fixture.provider_call_count, expected_calls)
@@ -816,9 +785,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
     def test_context_setup_failure_and_terminal_write_error_agree_no_dispatch(self) -> None:
         import branespace.app.services.governance.capabilities.invocations.membrane as membrane
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, result = self._invoke_query(
-                tmpdir,
+        with granted_embedding() as fixture:
+            with (
                 patch.object(
                     membrane, "ProviderInvocationContext", side_effect=RuntimeError("setup failed")
                 ),
@@ -827,7 +795,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     "record_model_embedding_terminal_event",
                     side_effect=RuntimeError("terminal pre-commit error"),
                 ),
-            )
+            ):
+                result = _invoke_private_query(fixture)
             self.assertEqual(fixture.provider_call_count, 0)
             self.assertEqual(result.invocation_state, "unavailable")
             self.assertIsNone(result.response)
@@ -847,15 +816,13 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 provider_error_reason="timeout",
             )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, result = self._invoke_query(
-                tmpdir,
-                patch.object(
-                    bound_invocations,
-                    "_invoke_typed_model_embedding_provider",
-                    side_effect=timeout_unknown,
-                ),
-            )
+        with granted_embedding() as fixture:
+            with patch.object(
+                bound_invocations,
+                "_invoke_typed_model_embedding_provider",
+                side_effect=timeout_unknown,
+            ):
+                result = _invoke_private_query(fixture)
             self.assertEqual(result.invocation_state, "outcome_unknown")
             trace = [
                 e
@@ -877,11 +844,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 ),
                 self.assertRaises(_InjectedCancellation),
             ):
-                _invoke(
-                    fixture,
-                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
-                    text_inputs=("private",),
-                )
+                _invoke_private_query(fixture)
             self.assertEqual(fixture.provider_call_count, 0)
             self.assertEqual(embedding_event_types(fixture), (MODEL_EMBEDDING_STARTED_EVENT_TYPE,))
 
