@@ -10,7 +10,11 @@ from contextlib import closing
 from importlib import import_module
 
 from branespace.kernel.domain.substrate.branes import BraneValidationError
-from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
+from branespace.kernel.ports.substrate.relations import (
+    RelationMatch,
+    RelationReadError,
+    RelationTargetWindow,
+)
 
 from .rowsets import packed_array, packed_rows, selector_table, unpack
 
@@ -760,6 +764,16 @@ def group_relation_rows(rows):
         if row["position"] is not None:
             participants.append({field: row[field] for field in _PARTICIPANTS})
     return grouped
+
+
+def validate_adjacency_window(limit, after_sequence, before_sequence):
+    if type(limit) is not int or not 1 <= limit <= 101:
+        raise RelationReadError("relation window limit must be between 1 and 101.")
+    if after_sequence is not None and before_sequence is not None:
+        raise RelationReadError("relation window cursors are mutually exclusive.")
+    for value, minimum in ((after_sequence, 0), (before_sequence, 1)):
+        if value is not None and (type(value) is not int or not minimum <= value <= (1 << 63) - 1):
+            raise RelationReadError("relation window cursor is invalid.")
 
 
 def read_relation_page(connection, heads, parameters, *, dialect, decode, collation=""):

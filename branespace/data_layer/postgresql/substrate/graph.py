@@ -10,6 +10,7 @@ from psycopg import Connection, Error
 from branespace.data_layer.common.agent_custody.graph_sets.read import (
     group_relation_rows,
     read_relation_page,
+    validate_adjacency_window,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
@@ -138,18 +139,7 @@ class PostgreSQLRelationStore:
         after_sequence: int | None = None,
         before_sequence: int | None = None,
     ) -> tuple[RelationAdjacencyEntry, ...]:
-        if type(limit) is not int or not 1 <= limit <= 101:
-            raise RelationReadError("relation window limit must be between 1 and 101.")
-        if after_sequence is not None and before_sequence is not None:
-            raise RelationReadError("relation window cursors are mutually exclusive.")
-        for _name, value, minimum in (
-            ("after_sequence", after_sequence, 0),
-            ("before_sequence", before_sequence, 1),
-        ):
-            if value is not None and (
-                type(value) is not int or not minimum <= value <= (1 << 63) - 1
-            ):
-                raise RelationReadError("relation window cursor is invalid.")
+        validate_adjacency_window(limit, after_sequence, before_sequence)
         target_type = validate_relation_target_type(anchor_target_type).value
         target_id = require_non_empty("anchor_target_id", anchor_target_id)
         relation_type = require_non_empty("relation_type", relation_type)
