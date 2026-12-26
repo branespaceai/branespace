@@ -23,12 +23,12 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
 )
 from branespace.data_layer.common.authorization_journal.source.registration_operations import (
     check_publication_before_pointer,
+    checked_registration_graph,
     checked_registration_slot,
     replay_registration_row,
     validated_registration,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
-    publication_relation_mismatch,
     publications,
     registration_relation,
 )
@@ -290,32 +290,7 @@ class OracleAuthorizationRegistrationStore:
         self._require_graph(registration, event)
 
     def _require_graph(self, registration, event, *, graph=None):
-        branes, relations = (self._branes, self._relations) if graph is None else (graph, graph)
-        identity = registration.payload["registration_id"]
-        brane = branes.get_brane(identity)
-        if brane is None or (brane.brane_type, brane.source_event_id) != (
-            OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
-            event.id,
-        ):
-            raise RegistrationPersistenceUnavailable
-        relation_id, participants = self._relation(registration)
-        related = tuple(
-            item
-            for item in relations.list_relations_for_brane(identity)
-            if item.relation_type == OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION
-        )
-        if participants is None:
-            if related:
-                raise RegistrationPersistenceUnavailable
-            return
-        source = branes.get_brane(participants[1].target_id)
-        if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
-            raise RegistrationPersistenceUnavailable
-        relation = relations.get_relation(relation_id)
-        if publication_relation_mismatch(
-            relation, related, OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION, participants, event
-        ):
-            raise RegistrationPersistenceUnavailable
+        checked_registration_graph(self, registration, event, graph)
 
     @staticmethod
     def _relation(registration):

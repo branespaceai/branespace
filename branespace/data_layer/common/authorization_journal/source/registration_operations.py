@@ -7,11 +7,16 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
+from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable,
     RegistrationPublicationConflict,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.services.connections.oauth import (
+    OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+    OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+)
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENT_SOURCE,
     REGISTRATION_PUBLISHED_EVENT,
@@ -25,7 +30,7 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
 from branespace.kernel.services.connections.oauth._protocol.values import parse_protocol_json
 
 from .provenance import provenance_readers_match, read_provenance
-from .selection_history import historical_registration_records
+from .selection_history import historical_registration_records, publication_relation_mismatch
 
 
 def get_slot(self, slot_digest):
@@ -291,3 +296,33 @@ def check_publication_before_pointer(store, slot_digest, heads, row):
     ):
         raise RegistrationPersistenceUnavailable
     return slot, records, last
+
+
+def checked_registration_graph(store, registration, event, graph):
+    branes, relations = (store._branes, store._relations) if graph is None else (graph, graph)
+    identity = registration.payload["registration_id"]
+    brane = branes.get_brane(identity)
+    if brane is None or (brane.brane_type, brane.source_event_id) != (
+        OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+        event.id,
+    ):
+        raise RegistrationPersistenceUnavailable
+    relation_id, participants = store._relation(registration)
+    related = tuple(
+        item
+        for item in relations.list_relations_for_brane(identity)
+        if item.relation_type == OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION
+    )
+    if participants is None:
+        if related:
+            raise RegistrationPersistenceUnavailable
+        return
+    source = branes.get_brane(participants[1].target_id)
+    if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
+        raise RegistrationPersistenceUnavailable
+    relation = relations.get_relation(relation_id)
+    if publication_relation_mismatch(
+        relation, related, OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION, participants, event
+    ):
+        raise RegistrationPersistenceUnavailable
+    return relation_id, participants, relation
