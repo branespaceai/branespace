@@ -11,6 +11,7 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _timestamp,
     checkpoint_update,
     operation_to_open,
+    provider_outcome_update,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     checkpoint_values,
@@ -403,33 +404,19 @@ def record_terminal_provider_recovery_outcome(
     exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
     exact_target = _revision("expected_target_revision", expected_target_revision)
     operation = expected_inflight_operation
-    if (
-        exact_lifecycle is not RelevanceHostProjectionLifecycleState.ACTIVE
-        or type(operation) is not RelevanceHostProjectionOperation
-        or current.inflight_operation != operation
-        or terminal_provider_outcome not in {"not_committed", "outcome_unknown"}
-    ):
-        raise RelevanceHostProjectionValidationError(
-            "terminal provider outcome does not match the in-flight operation."
-        )
-    outcome_digest = _digest("terminal_provider_outcome_digest", terminal_provider_outcome_digest)
-    target_lifecycle = (
-        RelevanceHostProjectionLifecycleState.INVALIDATED
-        if terminal_provider_outcome == "not_committed"
-        else RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+    update = provider_outcome_update(
+        current,
+        operation,
+        exact_lifecycle,
+        exact_acquisition,
+        exact_checkpoint,
+        exact_target,
+        terminal_provider_outcome,
+        terminal_provider_outcome_digest,
     )
-    if current.lifecycle_state is target_lifecycle:
-        if (
-            current.acquisition_generation == exact_acquisition
-            and current.checkpoint.revision == exact_checkpoint
-            and current.checkpoint.target_revision == exact_target
-            and current.terminal_provider_outcome == terminal_provider_outcome
-            and current.terminal_provider_outcome_digest == outcome_digest
-        ):
-            return current
-        raise RelevanceHostProjectionValidationError(
-            "terminal provider outcome lost its exact fence."
-        )
+    if update is None:
+        return current
+    target_lifecycle, outcome_digest = update
     exact_now = _timestamp("now", now)
     row = connection.execute(
         f"""

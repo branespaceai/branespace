@@ -349,6 +349,47 @@ def checkpoint_update(
     return operation, prospective, readiness
 
 
+def provider_outcome_update(
+    current: RelevanceHostProjectionCoordinationRecord,
+    operation: RelevanceHostProjectionOperation,
+    lifecycle: RelevanceHostProjectionLifecycleState,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+    terminal_provider_outcome: str,
+    terminal_provider_outcome_digest: str,
+) -> tuple[RelevanceHostProjectionLifecycleState, str] | None:
+    """Return no update for an exact replay, before checking a new write timestamp."""
+    if (
+        lifecycle is not RelevanceHostProjectionLifecycleState.ACTIVE
+        or type(operation) is not RelevanceHostProjectionOperation
+        or current.inflight_operation != operation
+        or terminal_provider_outcome not in {"not_committed", "outcome_unknown"}
+    ):
+        raise RelevanceHostProjectionValidationError(
+            "terminal provider outcome does not match the in-flight operation."
+        )
+    outcome_digest = _digest("terminal_provider_outcome_digest", terminal_provider_outcome_digest)
+    target_lifecycle = (
+        RelevanceHostProjectionLifecycleState.INVALIDATED
+        if terminal_provider_outcome == "not_committed"
+        else RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN
+    )
+    if current.lifecycle_state is target_lifecycle:
+        if (
+            current.acquisition_generation == acquisition
+            and current.checkpoint.revision == checkpoint
+            and current.checkpoint.target_revision == target
+            and current.terminal_provider_outcome == terminal_provider_outcome
+            and current.terminal_provider_outcome_digest == outcome_digest
+        ):
+            return None
+        raise RelevanceHostProjectionValidationError(
+            "terminal provider outcome lost its exact fence."
+        )
+    return target_lifecycle, outcome_digest
+
+
 def acquisition_fence(
     expected_lifecycle_state: RelevanceHostProjectionLifecycleState,
     expected_acquisition_generation: int,
