@@ -1,6 +1,11 @@
 """Canonical storage history, receipt identity and admission checks for native stores."""
 
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import (
+    BRANE_CREATED_EVENT_TYPE,
+    BRANE_EVENT_SOURCE,
+    RelationParticipant,
+    RelationTargetType,
+)
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_BRANE_TYPE,
     CORE_ANCHOR_RELATION,
@@ -106,3 +111,24 @@ def _inspect_enrolled_history(store, identity, heads, anchors, transitions):
     ):
         raise CoreStorageUnavailable("Core history backup provenance is inconsistent.")
     return value.admission(event.id, event.sequence)
+
+
+def _receipt_graph(store, event, receipt_id, brane_type, relation_type):
+    brane = store._branes.get_brane(receipt_id)
+    created = None if brane is None else store._events.get_event(brane.source_event_id)
+    relations = store._relations.list_relations_for_target_by_types(
+        target_type="brane", target_id=receipt_id, relation_types=(relation_type,), limit=2
+    )
+    if (
+        brane is None
+        or brane.brane_type != brane_type
+        or created is None
+        or created.event_type != BRANE_CREATED_EVENT_TYPE
+        or created.source != BRANE_EVENT_SOURCE
+        or created.actor_id != "local.node.operator"
+        or created.sequence >= event.sequence
+        or created.payload != {"brane_id": receipt_id, "brane_type": brane_type}
+        or len(relations) != 1
+    ):
+        raise CoreStorageUnavailable("Core history canonical graph is unavailable.")
+    return created, relations[0]

@@ -9,6 +9,7 @@ from branespace.data_layer.common.runtime.history import (
     _inspect_enrolled_history,
     _parse,
     _participants,
+    _receipt_graph,
     _require_history_admission,
 )
 from branespace.data_layer.common.transactions.admission import (
@@ -554,24 +555,7 @@ class PostgreSQLHistoryStore:
             "payload_digest": storage_payload_digest(value.to_payload()),
         }:
             raise CoreStorageUnavailable("Core history receipt projection is unavailable.")
-        brane = self._branes.get_brane(receipt_id)
-        created = None if brane is None else self._events.get_event(brane.source_event_id)
-        relations = self._relations.list_relations_for_target_by_types(
-            target_type="brane", target_id=receipt_id, relation_types=(relation_type,), limit=2
-        )
-        if (
-            brane is None
-            or brane.brane_type != brane_type
-            or created is None
-            or created.event_type != BRANE_CREATED_EVENT_TYPE
-            or created.source != BRANE_EVENT_SOURCE
-            or created.actor_id != "local.node.operator"
-            or created.sequence >= event.sequence
-            or created.payload != {"brane_id": receipt_id, "brane_type": brane_type}
-            or len(relations) != 1
-        ):
-            raise CoreStorageUnavailable("Core history canonical graph is unavailable.")
-        relation = relations[0]
+        created, relation = _receipt_graph(self, event, receipt_id, brane_type, relation_type)
         if (
             relation.id != _relation_id(receipt_id)
             or relation.source_event_id != event.id
