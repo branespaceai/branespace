@@ -47,36 +47,23 @@ def prepare_capability_invocation_envelope(
         command_origin=command_origin,
     )
 
-    if not command_decision.allowed:
+    allowed = command_decision.allowed
+    unsupported = (
+        generic_capability_invocation_unsupported_reason(capability_name) if allowed else None
+    )
+    if not allowed or unsupported is not None:
+        reason = command_decision.reason if unsupported is None else unsupported
         return CapabilityInvocationEnvelopePreparationResult(
             app_home=None,
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
             command_allowed=False,
-            command_reason=command_decision.reason,
+            command_reason=reason,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,
             preparation_state="command_denied",
-            preparation_reason=command_decision.reason,
-            payload_error=None,
-            preflight=None,
-            request_envelope=None,
-        )
-
-    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
-    if unsupported_reason is not None:
-        return CapabilityInvocationEnvelopePreparationResult(
-            app_home=None,
-            command_name=command_decision.command_name,
-            command_origin=command_decision.origin,
-            command_allowed=False,
-            command_reason=unsupported_reason,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            requested_provider_id=provider_id,
-            preparation_state="command_denied",
-            preparation_reason=unsupported_reason,
+            preparation_reason=reason,
             payload_error=None,
             preflight=None,
             request_envelope=None,

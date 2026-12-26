@@ -167,22 +167,16 @@ def inspect_capability_invocation_preflight(
         command_origin=command_origin,
     )
 
-    if not command_decision.allowed:
+    allowed = command_decision.allowed
+    unsupported = (
+        generic_capability_invocation_unsupported_reason(capability_name) if allowed else None
+    )
+    if not allowed or unsupported is not None:
+        reason = command_decision.reason if unsupported is None else unsupported
         return command_denied_result(
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
-            command_reason=command_decision.reason,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            requested_provider_id=provider_id,
-        )
-
-    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
-    if unsupported_reason is not None:
-        return command_denied_result(
-            command_name=command_decision.command_name,
-            command_origin=command_decision.origin,
-            command_reason=unsupported_reason,
+            command_reason=reason,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,
