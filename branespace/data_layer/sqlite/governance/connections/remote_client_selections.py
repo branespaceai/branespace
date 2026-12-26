@@ -10,6 +10,8 @@ from branespace.data_layer.common.agent_custody.graph_sets.selections import (
     _rebuild_selection,
     read_selection_from_lineage,
     read_selection_snapshot,
+    replay_selection_rows,
+    require_current_selection_connection,
     require_selection_brane,
     require_selection_connection_event,
     require_selection_relation,
@@ -22,15 +24,11 @@ from branespace.data_layer.sqlite.governance.connections.store import SQLiteConn
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.substrate.connections import connection_binding_digest
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.client_selections import (
-    REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
     REMOTE_CLIENT_SELECTION_EVENTS,
     REMOTE_CLIENT_SELECTION_RELATION,
     remote_client_selection_event,
-    replay_remote_client_selection,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 from branespace.kernel.ports.tools.remote_client_selections import (
@@ -96,42 +94,14 @@ class SQLiteRemoteClientSelectionStore:
                AND json_extract(payload_json, '$.selection_id') = ? ORDER BY sequence""",
             (*REMOTE_CLIENT_SELECTION_EVENTS, identity),
         )
-        current = first = relation_event = None
-        for row in rows:
-            event = event_from_row(row)
-            if (event.source, event.actor_id) != (
-                REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
-                "local.node.operator",
-            ):
-                raise ValueError
-            current = replay_remote_client_selection(
-                current,
-                event.event_type,
-                parse_bounded_json(row["payload_json"], maximum_bytes=65_536),
-            )
-            if current.payload["selection_id"] != identity:
-                raise ValueError
-            self._require_connection_event(current, before_sequence=event.sequence)
-            if first is None:
-                first = event
-            if event.event_type == REMOTE_CLIENT_SELECTION_EVENTS[0]:
-                relation_event = event.id
-        return current, first, relation_event
+        return replay_selection_rows(self, identity, rows, event_from_row)
 
     def _require_current_connection(self, record):
         value = record.payload
         connection, revision = SQLiteConnectionStore(
             self._connection
         ).get_active_with_event_revision(value["connection_id"])
-        source = value["source_binding"]
-        if (
-            revision != value["connection_revision"]
-            or connection_binding_digest(connection) != value["connection_binding_digest"]
-            or connection.connection_type_id != source["connection_type_id"]
-            or connection.connection_type_digest != source["connection_type_declaration_digest"]
-            or self.connection_event_id(revision) != value["connection_event_id"]
-        ):
-            raise RemoteClientSelectionConflict("remote_client_selection_connection_stale")
+        require_current_selection_connection(self, value, connection, revision)
 
     def _require_connection_event(self, record, *, before_sequence, event=...):
         value = record.payload

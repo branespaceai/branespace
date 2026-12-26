@@ -16,6 +16,7 @@ from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
     CONNECTION_UPDATED_EVENT_TYPE,
+    connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
 )
@@ -220,6 +221,42 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
     )
 
 
+def replay_selection_rows(store, identity, rows, decode_event):
+    current = first = relation_event = None
+    for row in rows:
+        event = decode_event(row)
+        if (event.source, event.actor_id) != (
+            REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+            "local.node.operator",
+        ):
+            raise ValueError
+        current = replay_remote_client_selection(
+            current,
+            event.event_type,
+            parse_bounded_json(row["payload_json"], maximum_bytes=65_536),
+        )
+        if current.payload["selection_id"] != identity:
+            raise ValueError
+        store._require_connection_event(current, before_sequence=event.sequence)
+        if first is None:
+            first = event
+        if event.event_type == REMOTE_CLIENT_SELECTION_EVENTS[0]:
+            relation_event = event.id
+    return current, first, relation_event
+
+
+def require_current_selection_connection(store, value, connection, revision):
+    source = value["source_binding"]
+    if (
+        revision != value["connection_revision"]
+        or connection_binding_digest(connection) != value["connection_binding_digest"]
+        or connection.connection_type_id != source["connection_type_id"]
+        or connection.connection_type_digest != source["connection_type_declaration_digest"]
+        or store.connection_event_id(revision) != value["connection_event_id"]
+    ):
+        raise RemoteClientSelectionConflict("remote_client_selection_connection_stale")
+
+
 def require_selection_connection_event(value, event, *, before_sequence):
     if (
         event is None
@@ -267,6 +304,22 @@ def require_selection_relation(record, event_id, relations, relation):
         != (REMOTE_CLIENT_SELECTION_RELATION, record.relation_participants, event_id, 1.0, 1)
     ):
         raise RemoteClientSelectionPersistenceError("remote_client_selection_relation_mismatch")
+
+
+def require_server_selection_relation(self, record, event_id, *, _graph=None):
+    if _graph is None:
+        relations = tuple(
+            r
+            for r in self._relations.list_relations_for_brane(record.payload["selection_id"])
+            if r.relation_type == REMOTE_CLIENT_SELECTION_RELATION
+        )
+        relation = self._relations.get_relation(record.relation_id)
+    else:
+        related, relation, _ = _graph
+        relations = tuple(
+            item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION
+        )
+    require_selection_relation(record, event_id, relations, relation)
 
 
 def _decode_graph(groups, current):
