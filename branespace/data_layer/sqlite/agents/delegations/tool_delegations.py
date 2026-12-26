@@ -3,7 +3,10 @@
 import sqlite3
 from contextlib import contextmanager, nullcontext
 
-from branespace.data_layer.common.agent_custody.tool_invocations import approval_evidence
+from branespace.data_layer.common.agent_custody.tool_invocations import (
+    approval_evidence,
+    approval_operations,
+)
 from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
 )
@@ -108,28 +111,9 @@ class SQLiteToolDelegationStore:
                 raise ToolDelegationPersistenceError("tool_allowance_readback_unconfirmed")
             return publication
 
-    def require_operation(self, approval):
-        with self._snapshot():
-            publication = self.get(approval.payload["delegation_allowance_id"])
-            if publication is None:
-                raise ToolDelegationPersistenceError("tool_allowance_missing")
-            publication.require_operation(approval)
-            self._consumed(publication)
-            return publication
-
-    def require_available(self, approval, *, now):
-        with self._snapshot():
-            publication = self.require_operation(approval)
-            self.request_ordinal(publication, approval.payload["canonical_request_digest"], now=now)
-
-    def request_ordinal(self, publication, commitment, *, now):
-        with self._snapshot():
-            if self.get(publication.payload["allowance_id"]) != publication:
-                raise ToolDelegationPersistenceError("tool_allowance_changed")
-            consumed = self._consumed(publication)
-            return publication.allowance.request_ordinal(
-                commitment, now=now, consumed_call_count=consumed
-            )
+    require_operation = approval_operations.require_delegated_operation
+    require_available = approval_operations.require_available
+    request_ordinal = approval_operations.request_ordinal
 
     def _consumed(self, publication):
         rows = self._db.execute(
