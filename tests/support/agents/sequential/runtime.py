@@ -37,6 +37,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
@@ -322,43 +323,42 @@ def sequential_runtime_fixture(
         home=base.app_home,
         plugin_source_roots=(base.source_root,),
     )
-    _require_runtime_ready(runtime)
-    fixture = replace(base, runtime=runtime)
-    child = _model_child(fixture, contextual=bool(exact_artifact_inputs))
-    grant_scoped_model_infer(
-        fixture.app_home,
-        caller_plugin_id=AGENT_PLUGIN_ID,
-        provider_id=MODEL_INFER_PROVIDER_ID,
-        provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-        model_id=RETENTION_MODEL_ID,
-        provider_class="deterministic_test",
-        data_egress_class="none",
-        connection_type_id=None,
-    )
-    if memory_mode == "bound":
-        grant_scoped_model_infer(
-            fixture.app_home,
-            caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-            provider_id=MODEL_INFER_PROVIDER_ID,
-            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-            model_id=RETENTION_MODEL_ID,
-            provider_class="deterministic_test",
-            data_egress_class="none",
-            connection_type_id=None,
+    with runtime_result_handoff(runtime, owned=True):
+        _require_runtime_ready(runtime)
+        fixture = replace(base, runtime=runtime)
+        child = _model_child(fixture, contextual=bool(exact_artifact_inputs))
+
+        def grant_model(caller: str) -> None:
+            grant_scoped_model_infer(
+                fixture.app_home,
+                caller_plugin_id=caller,
+                provider_id=MODEL_INFER_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                model_id=RETENTION_MODEL_ID,
+                provider_class="deterministic_test",
+                data_egress_class="none",
+                connection_type_id=None,
+            )
+
+        grant_model(AGENT_PLUGIN_ID)
+        if memory_mode == "bound":
+            grant_model(PROVIDER_ONE_PLUGIN_ID)
+
+        mounted = mount_plugin_runtime(
+            home=fixture.app_home,
+            loading_result=runtime,
+            source_roots=(fixture.source_root,),
         )
 
-    mounted = mount_plugin_runtime(
-        home=fixture.app_home,
-        loading_result=runtime,
-        source_roots=(fixture.source_root,),
-    )
-    runtime_scope = mounted.open_operation_scope()
+    runtime_scope = None
+    computer_process_gates = None
     worker: AgentRunSequentialWorkerBootstrapSession | None = None
     memory_admission: SequentialBoundMemoryAdmission | None = None
     memory_coordination: SequentialBoundMemoryCoordination | None = None
     memory_owners: SequentialBoundMemoryRuntimeOwners | None = None
-    computer_process_gates = ComputerExecutionProcessGates()
     try:
+        runtime_scope = mounted.open_operation_scope()
+        computer_process_gates = ComputerExecutionProcessGates()
         child = _preseal_model_inference_child(
             caller_activation=child.caller_activation,
             provider=child.provider,
@@ -575,19 +575,23 @@ def sequential_runtime_fixture(
             model_child=child,
         )
     finally:
-        if worker is not None and not worker.is_closed:
-            with suppress(BaseException):
-                worker.terminate()
-        with suppress(BaseException):
-            runtime_scope.revoke()
-        if memory_owners is not None:
-            memory_owners.close()
-        if memory_coordination is not None:
-            memory_coordination.revoke()
-        elif memory_admission is not None:
-            memory_admission.revoke()
-        computer_process_gates.finish_shutdown(timeout_seconds=0.0)
-        asyncio.run(mounted.stop())
+        try:
+            if worker is not None and not worker.is_closed:
+                with suppress(BaseException):
+                    worker.terminate()
+            if runtime_scope is not None:
+                with suppress(BaseException):
+                    runtime_scope.revoke()
+            if memory_owners is not None:
+                memory_owners.close()
+            if memory_coordination is not None:
+                memory_coordination.revoke()
+            elif memory_admission is not None:
+                memory_admission.revoke()
+            if computer_process_gates is not None:
+                computer_process_gates.finish_shutdown(timeout_seconds=0.0)
+        finally:
+            asyncio.run(mounted.stop())
 
 
 def _bound_model(
