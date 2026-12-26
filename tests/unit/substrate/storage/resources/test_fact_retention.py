@@ -37,11 +37,11 @@ from branespace.kernel.ports.substrate.transactions import (
 
 class FixedStorageProgramTests(unittest.TestCase):
     def test_changed_fact_or_admission_reader_disables_closed_acquisition(self):
-        from branespace.data_layer.common.authorization_journal import identity
         from branespace.data_layer.common.runtime import history
         from branespace.data_layer.common.transactions import fact_readers
         from branespace.data_layer.common.transactions.admission import evidence
         from branespace.data_layer.common.transactions.fact_readers import authority
+        from branespace.data_layer.common.transactions.query_parts import identity
 
         components = fact_readers.installed_fact_components("sqlite")
         self.assertTrue(fact_readers.fixed_fact_program(components))

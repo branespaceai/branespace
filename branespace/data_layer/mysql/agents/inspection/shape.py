@@ -4,7 +4,7 @@ from typing import Any
 
 from pymysql import Connection
 
-from branespace.data_layer.common.agent_custody.move_aggregate import move_aggregate_error
+from branespace.data_layer.common.sequential.move_aggregate import move_aggregate_error
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows

@@ -4,7 +4,7 @@ from typing import Any
 
 from psycopg import Connection
 
-from branespace.data_layer.common.agent_custody.move_aggregate import move_aggregate_error
+from branespace.data_layer.common.sequential.move_aggregate import move_aggregate_error
 from branespace.kernel.ports.tools.inspection import SequentialInspectionVocabulary
 
 

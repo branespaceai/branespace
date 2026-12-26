@@ -104,7 +104,7 @@ class InvocationGraphAdapter:
 
     def __init__(self, dialect, *classes):
         from branespace.data_layer.common.agent_custody.turns import personal_operations
-        from branespace.data_layer.common.authorization_journal import identity as identity_facts
+        from branespace.data_layer.common.transactions.query_parts import identity as identity_facts
 
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)

@@ -1,6 +1,6 @@
 """Fresh, bounded canonical identity facts; no permission result is retained."""
 
-from branespace.data_layer.common.authorization_journal.identity import (
+from branespace.data_layer.common.transactions.query_parts.identity import (
     _COLUMNS,
     _MAX_ROWS,
     _group_records,
@@ -8,10 +8,10 @@ from branespace.data_layer.common.authorization_journal.identity import (
     groups_allowing_absent_binding,
     local_identity,
 )
-from branespace.data_layer.common.authorization_journal.identity import (
+from branespace.data_layer.common.transactions.query_parts.identity import (
     _ROLES as _ROLES,
 )
-from branespace.data_layer.common.authorization_journal.identity import (
+from branespace.data_layer.common.transactions.query_parts.identity import (
     _record as _record,
 )
 from branespace.kernel.domain.governance.identity import (

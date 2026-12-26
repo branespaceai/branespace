@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.common.agent_custody.move_aggregate import move_aggregate_error
+from branespace.data_layer.common.sequential.move_aggregate import move_aggregate_error
 from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
