@@ -2,7 +2,12 @@
 
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.storage import (
+    CORE_ANCHOR_BRANE_TYPE,
+    CORE_ANCHOR_RELATION,
+    CORE_HISTORY_BRANE_TYPE,
+    CORE_HISTORY_RELATION,
     CORE_STORE_EVENT_SOURCE,
+    CoreAnchorEnrollment,
     CoreHistoryAdmission,
     CoreHistoryTransition,
     CoreStorageUnavailable,
@@ -43,3 +48,61 @@ def _require_history_admission(current, expected_history):
             raise CoreStorageUnavailable("Enrolled storage requires exact history admission.")
     elif type(expected_history) is not CoreHistoryAdmission or current != expected_history:
         raise CoreStorageUnavailable("Core history differs from its admitted history.")
+
+
+def _inspect_enrolled_history(store, identity, heads, anchors, transitions):
+    """Validate a server store's decoded history against the same native heads."""
+    anchor = _parse(anchors[0], CoreAnchorEnrollment)
+    if anchor.identity != identity:
+        raise CoreStorageUnavailable("Core anchor belongs to another initialization.")
+    store._projection(
+        anchors[0],
+        anchor,
+        anchor.anchor_id,
+        "anchor",
+        CORE_ANCHOR_BRANE_TYPE,
+        CORE_ANCHOR_RELATION,
+    )
+    if not transitions:
+        if heads["latest_projection"] is not None:
+            raise CoreStorageUnavailable("Core history canonical receipt is unavailable.")
+        return CoreHistoryAdmission(
+            identity,
+            identity.history_id,
+            anchor_id=anchor.anchor_id,
+            anchor_digest=anchor.anchor_digest,
+        )
+    event = transitions[0]
+    value = _parse(event, CoreHistoryTransition)
+    if value.identity != identity or (value.anchor_id, value.anchor_digest) != (
+        anchor.anchor_id,
+        anchor.anchor_digest,
+    ):
+        raise CoreStorageUnavailable("Core history belongs to another anchor.")
+    created_sequence = store._projection(
+        event,
+        value,
+        value.history_id,
+        "history",
+        CORE_HISTORY_BRANE_TYPE,
+        CORE_HISTORY_RELATION,
+    )
+    indexed_latest = heads["latest_projection"]
+    previous_history = (
+        identity.history_id
+        if len(transitions) == 1
+        else _parse(transitions[1], CoreHistoryTransition).history_id
+    )
+    backup_head = store._events.get_event(value.backup_event_id)
+    if (
+        indexed_latest is None
+        or indexed_latest != event.id
+        or value.backup_history_id != previous_history
+        or backup_head is None
+        or backup_head.sequence != value.backup_event_sequence
+        or not anchors[0].sequence <= backup_head.sequence < created_sequence
+        or len(transitions) == 2
+        and transitions[1].sequence > backup_head.sequence
+    ):
+        raise CoreStorageUnavailable("Core history backup provenance is inconsistent.")
+    return value.admission(event.id, event.sequence)
