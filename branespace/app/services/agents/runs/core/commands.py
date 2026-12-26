@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -320,10 +321,15 @@ def _invoke_prepared_agent_run(
     prepared = preparation.binding
     source_roots = preparation.source_roots
     vault = preparation.vault
-    caller_plugin_id = prepared.caller_plugin_id
-    agent_provider_id = preparation.requested_agent_provider_id
-    model_provider_id = preparation.requested_model_provider_id
-    model_id = preparation.selected_model_id
+    run_result = partial(
+        invocation_result,
+        app_home=app_home,
+        decision=decision,
+        caller_plugin_id=prepared.caller_plugin_id,
+        agent_provider_id=preparation.requested_agent_provider_id,
+        model_provider_id=preparation.requested_model_provider_id,
+        model_id=preparation.selected_model_id,
+    )
     storage_provider = preparation._storage_provider
 
     if agent_run_invocation_id is None:
@@ -333,13 +339,7 @@ def _invoke_prepared_agent_run(
             if str(uuid.UUID(agent_run_invocation_id)) != agent_run_invocation_id:
                 raise ValueError
         except AttributeError, TypeError, ValueError:
-            return invocation_result(
-                app_home=app_home,
-                decision=decision,
-                caller_plugin_id=caller_plugin_id,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
+            return run_result(
                 state="payload_invalid",
                 reason=PAYLOAD_INVALID_REASON,
             )
@@ -362,37 +362,19 @@ def _invoke_prepared_agent_run(
     )
     if initialized.rejection is not None:
         state, reason = initialized.rejection
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state=state,
             reason=reason,
         )
     if initialized.state == "outcome_unknown":
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="outcome_unknown",
             reason=terminal_values.OUTCOME_UNKNOWN_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=initialized.lifecycle,
         )
     if initialized.state != "initialized" or initialized.lifecycle is None:
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="unavailable",
             reason=INITIALIZATION_UNAVAILABLE_REASON,
         )
@@ -448,13 +430,7 @@ def _invoke_prepared_agent_run(
     except Exception:
         initialized_facts = None
     if initialized_facts is None or initialized_facts.validation_state == "unavailable":
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="unavailable",
             reason=INITIALIZATION_UNAVAILABLE_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -467,13 +443,7 @@ def _invoke_prepared_agent_run(
             agent_run_invocation_id=agent_run_invocation_id,
         ),
     ):
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="unavailable",
             reason=terminal_values.LIFECYCLE_INVALID_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -615,13 +585,7 @@ def _invoke_prepared_agent_run(
             provider_result_valid=provider_result is not None,
         )
     except AgentRunContractValidationError:
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="unavailable",
             reason=AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -635,13 +599,7 @@ def _invoke_prepared_agent_run(
             model_input_message_ids=model_input_message_ids,
         )
     if handler_outcome.state == "outcome_unknown":
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="outcome_unknown",
             reason=terminal_values.OUTCOME_UNKNOWN_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -679,13 +637,7 @@ def _invoke_prepared_agent_run(
         storage_provider=storage_provider,
     )
     if terminal.state == "outcome_unknown":
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="outcome_unknown",
             reason=terminal_values.OUTCOME_UNKNOWN_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -697,13 +649,7 @@ def _invoke_prepared_agent_run(
             model_input_message_ids=model_input_message_ids,
         )
     if terminal.state == "structural_invalid":
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="unavailable",
             reason=terminal_values.LIFECYCLE_INVALID_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -715,13 +661,7 @@ def _invoke_prepared_agent_run(
             model_input_message_ids=model_input_message_ids,
         )
     if terminal.state == "unavailable":
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
+        return run_result(
             state="unavailable",
             reason=terminal_values.TERMINALIZATION_UNAVAILABLE_REASON,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -761,13 +701,7 @@ def _invoke_prepared_agent_run(
             move_id=lifecycle.move_id,
             provider_result=provider_result,
         )
-    return invocation_result(
-        app_home=app_home,
-        decision=decision,
-        caller_plugin_id=caller_plugin_id,
-        agent_provider_id=agent_provider_id,
-        model_provider_id=model_provider_id,
-        model_id=model_id,
+    return run_result(
         state="succeeded",
         reason="agent run completed.",
         agent_run_invocation_id=agent_run_invocation_id,
