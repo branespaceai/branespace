@@ -28,6 +28,7 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
     selection_relation,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_operations import (
+    check_record_before_pointer,
     publish_selection,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -49,7 +50,6 @@ from branespace.data_layer.oracle.tools.registrations import (
 )
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.external_authorizations.registrations import (
-    ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
 from branespace.kernel.domain.substrate.connections import (
@@ -69,7 +69,6 @@ from branespace.kernel.services.connections.oauth._journals.selection_events imp
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
     SELECTION_PUBLISHED_EVENT,
-    replay_selection_event,
     selection_head,
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
@@ -232,39 +231,7 @@ class OracleAuthorizationRegistrationSelectionStore:
                 event=_event,
             )
         )
-        last = heads[0] if heads else None
-        records = {}
-        slot = ExternalRegistrationSlot(slot_digest)
-        if last is not None:
-            if (last.source, last.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
-                raise RegistrationSelectionUnavailable
-            slot, selection = selection_head(last.event_type, last.payload)
-            predecessor = ExternalRegistrationSlot(slot_digest)
-            if len(heads) > 1:
-                previous = heads[1]
-                if (previous.source, previous.actor_id) != (
-                    SELECTION_EVENT_SOURCE,
-                    "local.node.operator",
-                ):
-                    raise RegistrationSelectionUnavailable
-                predecessor, _ = selection_head(previous.event_type, previous.payload)
-            try:
-                observed = replay_selection_event(predecessor, last.event_type, last.payload)
-            except ExternalRegistrationConflict:
-                raise RegistrationSelectionUnavailable from None
-            if observed != (slot, selection):
-                raise RegistrationSelectionUnavailable
-            if selection is not None:
-                selected_id = selection.payload["selection_id"]
-                if self._validated_record(selected_id, **parent) != (selection, last):
-                    raise RegistrationSelectionUnavailable
-                records[selected_id] = (selection, last)
-        if (last is None and row is not None) or (
-            last is not None
-            and (row is None or tuple(row.values()) != self._pointer(slot, last.id))
-        ):
-            raise RegistrationSelectionUnavailable
-        return slot, records
+        return check_record_before_pointer(self, slot_digest, heads, row, parent)
 
     def _heads(self, slot_digest):
         rows = native_rows(

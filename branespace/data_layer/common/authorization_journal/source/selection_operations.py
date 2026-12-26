@@ -4,6 +4,7 @@ from contextlib import contextmanager
 
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
+    ExternalRegistrationSlot,
 )
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionConflict,
@@ -104,3 +105,63 @@ def clear(self, *, scope, expected):
         if self.get_slot(expected.slot_digest) != cleared:
             raise RegistrationSelectionUnavailable
         return cleared
+
+
+def _replayed_head(slot_digest, head, heads):
+    slot, record = selection_head(head.event_type, head.payload)
+    previous = ExternalRegistrationSlot(slot_digest)
+    if len(heads) > 1:
+        prior = heads[1]
+        if (prior.source, prior.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
+            raise RegistrationSelectionUnavailable
+        previous, _ = selection_head(prior.event_type, prior.payload)
+    try:
+        observed = replay_selection_event(previous, head.event_type, head.payload)
+    except ExternalRegistrationConflict:
+        raise RegistrationSelectionUnavailable from None
+    if observed != (slot, record):
+        raise RegistrationSelectionUnavailable
+    return slot, record
+
+
+def check_pointer_before_record(store, slot_digest, heads, row, parent):
+    if not heads:
+        if row is not None:
+            raise RegistrationSelectionUnavailable
+        return ExternalRegistrationSlot(slot_digest), {}
+    head = heads[0]
+    if head.source != SELECTION_EVENT_SOURCE:
+        raise RegistrationSelectionUnavailable
+    slot, record = _replayed_head(slot_digest, head, heads)
+    if row is None or tuple(row.values()) != store._pointer(slot, head.id):
+        raise RegistrationSelectionUnavailable
+    records = {}
+    if record is not None:
+        if store._validated_record(record.payload["selection_id"], **parent) != (record, head):
+            raise RegistrationSelectionUnavailable
+        if head.actor_id != "local.node.operator":
+            raise RegistrationSelectionUnavailable
+        records[record.payload["selection_id"]] = (record, head)
+    elif head.actor_id != "local.node.operator":
+        raise RegistrationSelectionUnavailable
+    return slot, records
+
+
+def check_record_before_pointer(store, slot_digest, heads, row, parent):
+    last = heads[0] if heads else None
+    records = {}
+    slot = ExternalRegistrationSlot(slot_digest)
+    if last is not None:
+        if (last.source, last.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
+            raise RegistrationSelectionUnavailable
+        slot, selection = _replayed_head(slot_digest, last, heads)
+        if selection is not None:
+            selected_id = selection.payload["selection_id"]
+            if store._validated_record(selected_id, **parent) != (selection, last):
+                raise RegistrationSelectionUnavailable
+            records[selected_id] = (selection, last)
+    if (last is None and row is not None) or (
+        last is not None and (row is None or tuple(row.values()) != store._pointer(slot, last.id))
+    ):
+        raise RegistrationSelectionUnavailable
+    return slot, records

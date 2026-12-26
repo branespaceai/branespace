@@ -30,6 +30,7 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
     selection_relation,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_operations import (
+    check_pointer_before_record,
     publish_selection,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -50,7 +51,6 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     postgresql_read_snapshot,
 )
 from branespace.kernel.domain.external_authorizations.registrations import (
-    ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
 from branespace.kernel.domain.substrate.connections import (
@@ -73,7 +73,6 @@ from branespace.kernel.services.connections.oauth._journals.selection_events imp
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
     SELECTION_PUBLISHED_EVENT,
-    replay_selection_event,
     selection_head,
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
@@ -243,38 +242,7 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
                 event=_event,
             )
         )
-        if not heads:
-            if row is not None:
-                raise RegistrationSelectionUnavailable
-            return ExternalRegistrationSlot(slot_digest), {}
-        head = heads[0]
-        if head.source != SELECTION_EVENT_SOURCE:
-            raise RegistrationSelectionUnavailable
-        slot, record = selection_head(head.event_type, head.payload)
-        previous = ExternalRegistrationSlot(slot_digest)
-        if len(heads) > 1:
-            prior = heads[1]
-            if (prior.source, prior.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
-                raise RegistrationSelectionUnavailable
-            previous, _ = selection_head(prior.event_type, prior.payload)
-        try:
-            observed = replay_selection_event(previous, head.event_type, head.payload)
-        except ExternalRegistrationConflict:
-            raise RegistrationSelectionUnavailable from None
-        if observed != (slot, record):
-            raise RegistrationSelectionUnavailable
-        if row is None or tuple(row.values()) != self._pointer(slot, head.id):
-            raise RegistrationSelectionUnavailable
-        records = {}
-        if record is not None:
-            if self._validated_record(record.payload["selection_id"], **parent) != (record, head):
-                raise RegistrationSelectionUnavailable
-            if head.actor_id != "local.node.operator":
-                raise RegistrationSelectionUnavailable
-            records[record.payload["selection_id"]] = (record, head)
-        elif head.actor_id != "local.node.operator":
-            raise RegistrationSelectionUnavailable
-        return slot, records
+        return check_pointer_before_record(self, slot_digest, heads, row, parent)
 
     def _audit_slot(self, slot_digest):
         slot, records = self._lineage(slot_digest)
