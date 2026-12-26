@@ -9,6 +9,10 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     preparation_program,
     prepare_unopposed,
 )
+from branespace.data_layer.common.sequential.challenge_transitions import (
+    MUTABLE_COLUMNS as _MUTABLE_COLUMNS,
+)
+from branespace.data_layer.common.sequential.challenge_transitions import challenge_transition_error
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.challenges import records as _preparation_records
 from branespace.data_layer.sqlite.agents.challenges.records import (
@@ -65,16 +69,6 @@ _ACTIVE_STATES = frozenset(
         SequentialRunSupervisedChallengeState.PREPARED,
         SequentialRunSupervisedChallengeState.APPROVED,
     }
-)
-_MUTABLE_COLUMNS = (
-    "state",
-    "state_changed_at",
-    "approved_at",
-    "consumed_at",
-    "job_id",
-    "run_id",
-    "delegation_id",
-    "invalidation_code",
 )
 
 
@@ -542,36 +536,14 @@ class SQLiteSequentialRunChallengeStore:
         expected: SequentialRunDurableSupervisedChallenge,
         replacement: SequentialRunDurableSupervisedChallenge,
     ) -> None:
-        if type(expected) is not type(replacement):
-            raise SequentialRunChallengePersistenceError(
-                "initial Run challenge transition changed contract family."
-            )
-        immutable_fields = tuple(
-            field_name for field_name in expected.payload if field_name not in _MUTABLE_COLUMNS
+        error = challenge_transition_error(
+            expected,
+            replacement,
+            mutable_columns=_MUTABLE_COLUMNS,
+            states=SequentialRunSupervisedChallengeState,
         )
-        if any(
-            expected.payload[field_name] != replacement.payload[field_name]
-            for field_name in immutable_fields
-        ):
-            raise SequentialRunChallengePersistenceError(
-                "initial Run challenge transition changed immutable fields."
-            )
-        allowed = {
-            SequentialRunSupervisedChallengeState.PREPARED: {
-                SequentialRunSupervisedChallengeState.APPROVED,
-                SequentialRunSupervisedChallengeState.EXPIRED,
-                SequentialRunSupervisedChallengeState.INVALIDATED,
-            },
-            SequentialRunSupervisedChallengeState.APPROVED: {
-                SequentialRunSupervisedChallengeState.CONSUMED,
-                SequentialRunSupervisedChallengeState.EXPIRED,
-                SequentialRunSupervisedChallengeState.INVALIDATED,
-            },
-        }
-        if replacement.state not in allowed.get(expected.state, set()):
-            raise SequentialRunChallengePersistenceError(
-                "initial Run challenge transition is not admitted."
-            )
+        if error is not None:
+            raise SequentialRunChallengePersistenceError(error)
         if require_timestamp(
             "replacement.state_changed_at",
             replacement.payload["state_changed_at"],
