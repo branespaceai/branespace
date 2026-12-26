@@ -99,12 +99,12 @@ def _invoke_memory_recall_plan(
         lanes: list[_MemoryRecallFanoutLaneResult] = []
         items: list[_MemoryRecallAttributedItem] = []
 
-        for index, admitted_lane in enumerate(plan.lanes):
+        for admitted_lane in plan.lanes:
             participant = admitted_lane.participant
             operation_id = admitted_lane.operation_nonce
             gate_state = gate()
             if gate_state is not None:
-                _append_unattempted_recall_lanes(lanes, final_plan.participants[index:])
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(gate_state, lanes=tuple(lanes), items=())
 
             try:
@@ -135,10 +135,7 @@ def _invoke_memory_recall_plan(
             if invocation_state == "succeeded":
                 gate_state = gate()
                 if gate_state is not None:
-                    _append_unattempted_recall_lanes(
-                        lanes,
-                        final_plan.participants[index + 1 :],
-                    )
+                    _append_unattempted_recall_lanes(lanes, final_plan.participants)
                     return _recall_result(gate_state, lanes=tuple(lanes), items=())
                 items.extend(
                     _attributed_recall_items(
@@ -150,16 +147,10 @@ def _invoke_memory_recall_plan(
                 continue
 
             if gate.failure_state is not None:
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(gate.failure_state, lanes=tuple(lanes), items=())
             if participant.selection.participant_required:
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(
                     _required_recall_failure_state(invocation_state),
                     lanes=tuple(lanes),
@@ -220,17 +211,14 @@ def _invoke_memory_observe_plan(
         lanes: list[_MemoryObserveFanoutLaneResult] = []
         outcome_unknown = False
 
-        for index, admitted_lane in enumerate(plan.lanes):
+        for admitted_lane in plan.lanes:
             participant = admitted_lane.participant
             operation_id = admitted_lane.operation_nonce
             persistence_denied = _observe_participant_omits_persistence(participant)
             if not persistence_denied:
                 gate_state = gate()
                 if gate_state is not None:
-                    _append_unattempted_observe_lanes(
-                        lanes,
-                        final_plan.participants[index:],
-                    )
+                    _append_unattempted_observe_lanes(lanes, final_plan.participants)
                     return _observe_result(
                         "outcome_unknown" if outcome_unknown else gate_state,
                         lanes=tuple(lanes),
@@ -269,10 +257,7 @@ def _invoke_memory_observe_plan(
             lanes.append(lane)
             outcome_unknown = outcome_unknown or invocation_state == "outcome_unknown"
             if gate.failure_state is not None:
-                _append_unattempted_observe_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_observe_lanes(lanes, final_plan.participants)
                 return _observe_result(
                     "outcome_unknown" if outcome_unknown else gate.failure_state,
                     lanes=tuple(lanes),
@@ -336,17 +321,11 @@ def _invoke_memory_recall_profile_plan(
             participant_token, operation_id = lane_identity
             participant = final_plan.participants[index]
             if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index:],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result("unavailable", lanes=tuple(lanes), items=())
             gate_state = gate()
             if gate_state is not None:
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index:],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(gate_state, lanes=tuple(lanes), items=())
 
             try:
@@ -376,10 +355,7 @@ def _invoke_memory_recall_profile_plan(
             )
             lanes.append(lane)
             if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(
                     "outcome_unknown" if invocation_state == "outcome_unknown" else "unavailable",
                     lanes=tuple(lanes),
@@ -389,20 +365,14 @@ def _invoke_memory_recall_profile_plan(
             if invocation_state == "succeeded":
                 gate_state = gate()
                 if gate_state is not None:
-                    _append_unattempted_recall_lanes(
-                        lanes,
-                        final_plan.participants[index + 1 :],
-                    )
+                    _append_unattempted_recall_lanes(lanes, final_plan.participants)
                     return _recall_result(
                         gate_state,
                         lanes=tuple(lanes),
                         items=(),
                     )
                 if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
-                    _append_unattempted_recall_lanes(
-                        lanes,
-                        final_plan.participants[index + 1 :],
-                    )
+                    _append_unattempted_recall_lanes(lanes, final_plan.participants)
                     return _recall_result(
                         "unavailable",
                         lanes=tuple(lanes),
@@ -418,20 +388,14 @@ def _invoke_memory_recall_profile_plan(
                 continue
 
             if gate.failure_state is not None:
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(
                     gate.failure_state,
                     lanes=tuple(lanes),
                     items=(),
                 )
             if participant.selection.participant_required:
-                _append_unattempted_recall_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_recall_lanes(lanes, final_plan.participants)
                 return _recall_result(
                     _required_recall_failure_state(invocation_state),
                     lanes=tuple(lanes),
@@ -504,10 +468,7 @@ def _invoke_memory_observe_profile_plan(
             participant_token, operation_id = lane_identity
             participant = final_plan.participants[index]
             if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
-                _append_unattempted_observe_lanes(
-                    lanes,
-                    final_plan.participants[index:],
-                )
+                _append_unattempted_observe_lanes(lanes, final_plan.participants)
                 return _observe_result(
                     "outcome_unknown" if outcome_unknown else "unavailable",
                     lanes=tuple(lanes),
@@ -516,10 +477,7 @@ def _invoke_memory_observe_profile_plan(
             if not persistence_denied:
                 gate_state = gate()
                 if gate_state is not None:
-                    _append_unattempted_observe_lanes(
-                        lanes,
-                        final_plan.participants[index:],
-                    )
+                    _append_unattempted_observe_lanes(lanes, final_plan.participants)
                     return _observe_result(
                         "outcome_unknown" if outcome_unknown else gate_state,
                         lanes=tuple(lanes),
@@ -560,19 +518,13 @@ def _invoke_memory_observe_profile_plan(
             lanes.append(lane)
             outcome_unknown = outcome_unknown or invocation_state == "outcome_unknown"
             if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
-                _append_unattempted_observe_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_observe_lanes(lanes, final_plan.participants)
                 return _observe_result(
                     "outcome_unknown" if outcome_unknown else "unavailable",
                     lanes=tuple(lanes),
                 )
             if gate.failure_state is not None:
-                _append_unattempted_observe_lanes(
-                    lanes,
-                    final_plan.participants[index + 1 :],
-                )
+                _append_unattempted_observe_lanes(lanes, final_plan.participants)
                 return _observe_result(
                     "outcome_unknown" if outcome_unknown else gate.failure_state,
                     lanes=tuple(lanes),

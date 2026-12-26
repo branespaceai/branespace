@@ -294,7 +294,7 @@ def _attributed_recall_items(
 
 def _append_unattempted_recall_lanes(
     lanes: list[_MemoryRecallFanoutLaneResult],
-    participants: tuple[PreparedMemoryRecallParticipant, ...],
+    all_participants: tuple[PreparedMemoryRecallParticipant, ...],
 ) -> None:
     lanes.extend(
         _MemoryRecallFanoutLaneResult(
@@ -304,13 +304,13 @@ def _append_unattempted_recall_lanes(
             lane_operation_id=None,
             item_count=0,
         )
-        for participant in participants
+        for participant in all_participants[len(lanes) :]
     )
 
 
 def _append_unattempted_observe_lanes(
     lanes: list[_MemoryObserveFanoutLaneResult],
-    participants: tuple[PreparedMemoryObserveParticipant, ...],
+    all_participants: tuple[PreparedMemoryObserveParticipant, ...],
 ) -> None:
     lanes.extend(
         _MemoryObserveFanoutLaneResult(
@@ -320,7 +320,7 @@ def _append_unattempted_observe_lanes(
             lane_operation_id=None,
             disposition=None,
         )
-        for participant in participants
+        for participant in all_participants[len(lanes) :]
     )
 
 
