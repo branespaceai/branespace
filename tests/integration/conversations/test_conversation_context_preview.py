@@ -42,25 +42,16 @@ from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.conversations.fixtures import (
     append_sqlite_text,
-    seed_sqlite_text,
+    seeded_conversation,
 )
 from tests.support.conversations.relations import attach_extra_text_content_object
-from tests.support.substrate.home import initialized_home
+
+_FOUR_MESSAGES = ("zq0z", "zq1z", "zq2z", "zq3z")
 
 
 class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_selects_newest_whole_messages_and_hides_text_by_default(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_four_messages(app_home)
-
-            result = preview_sqlite(
-                app_home,
-                created.conversation_id,
-                message_limit=4,
-                text_character_budget=8,
-                reveal_selected_text=False,
-            )
+        result = _preview_four_messages(reveal_selected_text=False)
 
         self.assertIsNone(result.database_error)
         self.assertTrue(result.found)
@@ -89,32 +80,16 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn("zq3z", repr(result))
 
     def test_preview_reveals_only_selected_text_when_explicitly_requested(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_four_messages(app_home)
-
-            result = preview_sqlite(
-                app_home,
-                created.conversation_id,
-                message_limit=4,
-                text_character_budget=8,
-                reveal_selected_text=True,
-            )
+        result = _preview_four_messages(reveal_selected_text=True)
 
         self.assertEqual(content_text_blocks(result), [(), (), ("zq2z",), ("zq3z",)])
 
     def test_preview_blocks_older_text_when_newest_valid_message_exceeds_budget(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "old")
+        with seeded_conversation("old") as (app_home, created):
             appended = append_sqlite_text(app_home, created.conversation_id, "newest-too-long")
 
-            result = preview_sqlite(
-                app_home,
-                created.conversation_id,
-                message_limit=2,
-                text_character_budget=3,
-                reveal_selected_text=True,
+            result = _preview_text(
+                app_home, created.conversation_id, message_limit=2, text_character_budget=3
             )
 
         self.assertEqual(result.included_count, 0)
@@ -132,9 +107,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertIsNone(result.newest_cursor)
 
     def test_preview_uses_bounded_latest_adjacency_read_and_remains_read_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_four_messages(app_home)
+        with seeded_conversation(*_FOUR_MESSAGES) as (app_home, created):
             before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
             original_latest = SQLiteRelationStore.read_adjacency_window
             observed_limits: list[int] = []
@@ -186,10 +159,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 self.assertFalse(app_home.exists())
 
     def test_preview_reports_missing_and_wrong_type_conversations_without_content(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "message brane text")
-
+        with seeded_conversation("message brane text") as (app_home, created):
             missing = preview_sqlite(app_home, "missing-conversation")
             wrong_type = preview_sqlite(app_home, created.message_id)
 
@@ -202,20 +172,12 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn("message brane text", repr(wrong_type))
 
     def test_preview_omits_corrupt_content_without_echoing_bytes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "safe before corruption")
+        with seeded_conversation("safe before corruption") as (app_home, created):
             corrupt_content(
                 app_home, created.content_object_id, b'{"text":"corrupt secret preview bytes"}'
             )
 
-            result = preview_sqlite(
-                app_home,
-                created.conversation_id,
-                message_limit=1,
-                text_character_budget=100,
-                reveal_selected_text=True,
-            )
+            result = _preview_text(app_home, created.conversation_id)
 
         self.assertEqual(result.included_count, 0)
         self.assertEqual(result.omitted_count, 1)
@@ -226,9 +188,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn("safe before corruption", repr(result))
 
     def test_preview_rejects_oversized_object_from_metadata_without_reading_it(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "safe before oversized replacement")
+        with seeded_conversation("safe before oversized replacement") as (app_home, created):
             oversized_bytes = raw_message_content_bytes("raw-sensitive-oversized-content")
             corrupt_content(app_home, created.content_object_id, oversized_bytes)
 
@@ -241,13 +201,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")),
                 patch.object(MessageContentReader, "get_bounded") as bounded_read,
             ):
-                result = preview_sqlite(
-                    app_home,
-                    created.conversation_id,
-                    message_limit=1,
-                    text_character_budget=100,
-                    reveal_selected_text=True,
-                )
+                result = _preview_text(app_home, created.conversation_id)
 
         bounded_read.assert_not_called()
         self.assertEqual(result.included_count, 0)
@@ -257,9 +211,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn(oversized_bytes.decode("ascii"), repr(result))
 
     def test_preview_accepts_multibyte_utf8_content_at_exact_decode_limits(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, created):
             text = "\u00e9\U0001f642"
             content_bytes = raw_message_content_bytes(text)
             message_id, object_id = append_raw_content_message(
@@ -275,12 +227,8 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 MAX_CONTEXT_CANDIDATE_OBJECT_BYTES=len(content_bytes),
                 MAX_CONTEXT_CONTENT_TEXT_CHARACTERS=len(text),
             ):
-                result = preview_sqlite(
-                    app_home,
-                    created.conversation_id,
-                    message_limit=1,
-                    text_character_budget=len(text),
-                    reveal_selected_text=True,
+                result = _preview_text(
+                    app_home, created.conversation_id, text_character_budget=len(text)
                 )
 
         self.assertEqual(result.included_count, 1)
@@ -290,9 +238,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertEqual(result.messages[0].content_objects[0].text_blocks, (text,))
 
     def test_preview_omits_decoded_text_over_character_cap_without_leakage(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, created):
             secret_text = "private-\u00e9-text"
             content_bytes = raw_message_content_bytes(secret_text)
             append_raw_content_message(
@@ -307,13 +253,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 MAX_CONTEXT_CANDIDATE_OBJECT_BYTES=len(content_bytes),
                 MAX_CONTEXT_CONTENT_TEXT_CHARACTERS=len(secret_text) - 1,
             ):
-                result = preview_sqlite(
-                    app_home,
-                    created.conversation_id,
-                    message_limit=1,
-                    text_character_budget=100,
-                    reveal_selected_text=True,
-                )
+                result = _preview_text(app_home, created.conversation_id)
 
         self.assertEqual(result.included_count, 0)
         self.assertEqual(result.messages[0].omission_reason, "content_too_large")
@@ -324,9 +264,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn(secret_text, repr(result))
 
     def test_preview_applies_total_object_byte_budget_newest_first(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "older-private-text")
+        with seeded_conversation("older-private-text") as (app_home, created):
             appended = append_sqlite_text(app_home, created.conversation_id, "newest-text")
             observed_object_ids: list[str] = []
             original_get_bounded = MessageContentReader.get_bounded
@@ -345,13 +283,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 ),
                 patch.object(MessageContentReader, "get_bounded", new=recording_get_bounded),
             ):
-                result = preview_sqlite(
-                    app_home,
-                    created.conversation_id,
-                    message_limit=2,
-                    text_character_budget=100,
-                    reveal_selected_text=True,
-                )
+                result = _preview_text(app_home, created.conversation_id, message_limit=2)
 
         self.assertEqual(observed_object_ids, [appended.content_object_id])
         self.assertEqual(
@@ -369,22 +301,14 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn("older-private-text", repr(result))
 
     def test_preview_omits_multiple_content_objects_without_revealing_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "first text")
+        with seeded_conversation("first text") as (app_home, created):
             attach_extra_text_content_object(
                 app_home,
                 message_id=created.message_id,
                 text="second secret text",
             )
 
-            result = preview_sqlite(
-                app_home,
-                created.conversation_id,
-                message_limit=1,
-                text_character_budget=100,
-                reveal_selected_text=True,
-            )
+            result = _preview_text(app_home, created.conversation_id)
 
         self.assertEqual(result.included_count, 0)
         self.assertEqual(result.omitted_count, 1)
@@ -396,6 +320,27 @@ class ConversationContextPreviewTests(unittest.TestCase):
         )
         self.assertNotIn("first text", repr(result))
         self.assertNotIn("second secret text", repr(result))
+
+
+def _preview_four_messages(*, reveal_selected_text: bool):
+    with seeded_conversation(*_FOUR_MESSAGES) as (home, first):
+        return preview_sqlite(
+            home,
+            first.conversation_id,
+            message_limit=4,
+            text_character_budget=8,
+            reveal_selected_text=reveal_selected_text,
+        )
+
+
+def _preview_text(home, conversation_id, *, message_limit=1, text_character_budget=100):
+    return preview_sqlite(
+        home,
+        conversation_id,
+        message_limit=message_limit,
+        text_character_budget=text_character_budget,
+        reveal_selected_text=True,
+    )
 
 
 def preview_sqlite(
@@ -414,13 +359,6 @@ def content_text_blocks(result):
     return [
         content.text_blocks for message in result.messages for content in message.content_objects
     ]
-
-
-def seed_four_messages(app_home: Path):
-    created = seed_sqlite_text(app_home, "zq0z")
-    for text in ("zq1z", "zq2z", "zq3z"):
-        append_sqlite_text(app_home, created.conversation_id, text)
-    return created
 
 
 def raw_message_content_bytes(text: str) -> bytes:
