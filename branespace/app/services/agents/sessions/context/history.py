@@ -316,15 +316,6 @@ def _materialize_bounded_conversation_history(
     )
 
 
-def _require_history_candidate_graph(*, branes, relations, conversation_id, candidate):
-    return _require_history_candidate_graphs(
-        branes=branes,
-        relations=relations,
-        conversation_id=conversation_id,
-        candidates=(candidate,),
-    )
-
-
 def _require_history_candidate_graphs(
     *, branes, relations, conversation_id, candidates, read_graph_counts=None, creation_events=None
 ):
