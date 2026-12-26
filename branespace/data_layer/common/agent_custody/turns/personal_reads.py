@@ -579,13 +579,16 @@ class PersonalTurnReadAdapter:
         self.readers = graph_reader_implementations(*classes)
         self.ownership = loaded_modules[classes[3].__module__]
         self.personal = loaded_modules[classes[0].__module__]
-        from branespace.data_layer.common.agent_custody.turns import personal_operations
+        from branespace.data_layer.common.agent_custody.turns import (
+            personal_operations,
+            store_operations,
+        )
         from branespace.data_layer.common.transactions.query_parts import (
             ownership as ownership_facts,
         )
 
         modules = {loaded_modules[cls.__module__] for cls in classes}
-        modules.update((personal_operations, ownership_facts))
+        modules.update((personal_operations, store_operations, ownership_facts))
         root = f"branespace.data_layer.{dialect}."
         self.attachments = None
         if dialect == "sqlite":
