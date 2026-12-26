@@ -147,26 +147,6 @@ def _snapshot_expectations(snapshot, plan):
     return snapshot._expectations()
 
 
-def _inspect_memory_plan_snapshot_authorities(*, app_home, snapshots, runtime_snapshot=None):
-    """One current grant set for the pair; each lane keeps its exact policy result."""
-    expectations = tuple(_snapshot_expectations(snapshot, plan) for snapshot, plan in snapshots)
-    grants = tuple(dict.fromkeys(grant for lane in expectations for grant, _ in lane))
-    records = (
-        _read_scoped_permission_grant_snapshot(
-            app_home, runtime_snapshot=runtime_snapshot, grants=grants
-        )
-        if grants
-        else ()
-    )
-    if type(records) is not tuple or len(records) != len(grants):
-        raise ValueError
-    by_grant = dict(zip(grants, records, strict=True))
-    return tuple(
-        _inspect_memory_plan_records(lane, tuple(by_grant[grant] for grant, _ in lane))
-        for lane in expectations
-    )
-
-
 def _inspect_memory_observe_plan_authority(
     *,
     app_home: _Path,
