@@ -4,12 +4,11 @@ import unittest
 from dataclasses import replace
 from uuid import uuid4
 
-from branespace.kernel.domain.agents.sessions.deletion import permanent_exclusions_digest
 from branespace.kernel.domain.substrate.storage import (
     CoreAnchorEnrollment,
-    CoreHistoryTransition,
     CoreStorageRevision,
 )
+from tests.integration.substrate.restore.contracts.recovery import history_transition
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.oracle_identity import initialize_fixture
 
@@ -108,25 +107,7 @@ class OracleRestoreFixture(unittest.TestCase):
     def transition(self, history, departed):
         with self.provider(history).session() as session, session.read_snapshot():
             head = session.events.get_event_at_sequence(session.events.head_sequence())
-        return CoreHistoryTransition(
-            self.identity,
-            str(uuid4()),
-            "3" * 64,
-            departed.history_id,
-            departed.generation,
-            history.history_id,
-            head.id,
-            head.sequence,
-            str(uuid4()),
-            2_000_000_001,
-            "4" * 64,
-            "5" * 64,
-            "6" * 64,
-            "7" * 64,
-            permanent_exclusions_digest(()),
-            history.anchor_id,
-            history.anchor_digest,
-        )
+        return history_transition(self.identity, history, departed, head)
 
     def publish_next(self, history):
         namespace = self.bound_namespace(history)
