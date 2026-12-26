@@ -41,24 +41,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 class OraclePersonalTurnStore:
     complete_history_before = read_complete_history
 
-    def __init__(
-        self,
-        connection,
-        transactions,
-        *,
-        turns,
-        identities,
-        ownership,
-        history,
-        expected_history=None,
-        no_work_proof=None,
-        read_adapter=None,
-    ):
-        self._connection, self._transactions = connection, transactions
-        self._turns, self._identities, self._ownership = turns, identities, ownership
-        self._history, self._expected_history = history, expected_history
-        self._no_work_proof = no_work_proof
-        self._read_adapter = read_adapter
+    __init__ = personal_operations.__init__
 
     @contextmanager
     def _snapshot(self, principal_scope, allowed_profiles, scope):

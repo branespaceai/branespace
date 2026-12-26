@@ -22,6 +22,26 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
+def __init__(
+    self,
+    connection,
+    transactions,
+    *,
+    turns,
+    identities,
+    ownership,
+    history,
+    expected_history=None,
+    no_work_proof=None,
+    read_adapter=None,
+):
+    self._connection, self._transactions = connection, transactions
+    self._turns, self._identities, self._ownership = turns, identities, ownership
+    self._history, self._expected_history = history, expected_history
+    self._no_work_proof = no_work_proof
+    self._read_adapter = read_adapter
+
+
 def read_server_turn(
     self, turn_id, principal_scope, current, *, before_sequence=None, ownership=None
 ):
