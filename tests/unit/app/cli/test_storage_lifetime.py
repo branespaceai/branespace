@@ -30,6 +30,18 @@ from branespace.kernel.services.extensions.plugins.activation import (
 )
 
 
+def _assert_storage_commands(case, module, selected, provider):
+    for function in module.STORAGE_COMMANDS:
+        with (
+            case.subTest(command=function.__name__),
+            patch.object(module, function.__name__, return_value=0) as command,
+            patch.object(module, "STORAGE_COMMANDS", (command,)),
+        ):
+            args = SimpleNamespace(func=command)
+            case.assertEqual(cli._dispatch(args, selected_storage=selected), 0)
+            command.assert_called_once_with(args, storage_provider=provider)
+
+
 class CliStorageLifetimeTests(unittest.TestCase):
     def test_owned_command_closes_once_after_consumers_and_keeps_reported_outcome(self):
         phases = []
@@ -290,19 +302,7 @@ class CliStorageLifetimeTests(unittest.TestCase):
     def test_registry_dispatch_uses_selected_configuration_facet(self):
         provider = object()
         selected = SimpleNamespace(plugin_configuration_storage=lambda: provider)
-        for function in plugin_registries.STORAGE_COMMANDS:
-            with (
-                self.subTest(command=function.__name__),
-                patch.object(
-                    plugin_registries,
-                    function.__name__,
-                    return_value=0,
-                ) as command,
-                patch.object(plugin_registries, "STORAGE_COMMANDS", (command,)),
-            ):
-                args = SimpleNamespace(func=command)
-                self.assertEqual(cli._dispatch(args, selected_storage=selected), 0)
-                command.assert_called_once_with(args, storage_provider=provider)
+        _assert_storage_commands(self, plugin_registries, selected, provider)
 
     def test_runtime_receives_all_facets_from_the_same_selection(self):
         conversation, statistics, memory = object(), object(), object()
@@ -410,38 +410,20 @@ class CapabilityCliStorageTests(unittest.TestCase):
         selected = SimpleNamespace(
             conversation_storage=lambda: provider, native_statistics_repository=lambda: statistics
         )
+        preset_actions = (
+            "list",
+            "show",
+            "create",
+            "replace",
+            "delete",
+            "set_default",
+            "clear_default",
+        )
         groups = (
-            (
-                agents,
-                (
-                    *(
-                        f"run_agent_run_presets_{name}"
-                        for name in (
-                            "list",
-                            "show",
-                            "create",
-                            "replace",
-                            "delete",
-                            "set_default",
-                            "clear_default",
-                        )
-                    ),
-                ),
-            ),
+            (agents, tuple(f"run_agent_run_presets_{name}" for name in preset_actions)),
             (
                 model_embedding_presets,
-                tuple(
-                    f"run_model_embedding_presets_{name}"
-                    for name in (
-                        "list",
-                        "show",
-                        "create",
-                        "replace",
-                        "delete",
-                        "set_default",
-                        "clear_default",
-                    )
-                ),
+                tuple(f"run_model_embedding_presets_{name}" for name in preset_actions),
             ),
             (
                 sequential_agent_run_presets,
@@ -482,15 +464,7 @@ class CapabilityCliStorageTests(unittest.TestCase):
 
         provider = object()
         selected = SimpleNamespace(conversation_storage=lambda: provider)
-        for function in capabilities.STORAGE_COMMANDS:
-            with (
-                self.subTest(command=function.__name__),
-                patch.object(capabilities, function.__name__, return_value=0) as command,
-                patch.object(capabilities, "STORAGE_COMMANDS", (command,)),
-            ):
-                args = SimpleNamespace(func=command)
-                self.assertEqual(cli._dispatch(args, selected_storage=selected), 0)
-                command.assert_called_once_with(args, storage_provider=provider)
+        _assert_storage_commands(self, capabilities, selected, provider)
 
     def test_real_cli_inspections_use_one_owner_and_match_standalone_results(self):
         from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
