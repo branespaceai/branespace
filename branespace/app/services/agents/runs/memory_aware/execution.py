@@ -168,15 +168,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 custody = self.__custody
                 recall = self.__recall
                 observe = self.__observe
-            loading_result = mounted_runtime.loading_result_for_host(
-                app_home=app_home,
-                source_roots=source_roots,
-            )
-            if (
-                type(loading_result) is not PluginRuntimeLoadingResult
-                or loading_result is not mounted_runtime.loading_result
-            ):
-                raise _unavailable()
+            _require_current_mount(mounted_runtime, app_home, source_roots)
             custody._revalidate_currentness()
             recall._revalidate_agent_execution_pair(observe)
             recall._revalidate_agent_execution_join(
@@ -531,15 +523,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 binding = self.__binding
                 authority_scope = self.__authority_scope
                 custody = self.__custody
-            loading_result = mounted_runtime.loading_result_for_host(
-                app_home=app_home,
-                source_roots=source_roots,
-            )
-            if (
-                type(loading_result) is not PluginRuntimeLoadingResult
-                or loading_result is not mounted_runtime.loading_result
-            ):
-                raise _unavailable()
+            _require_current_mount(mounted_runtime, app_home, source_roots)
             custody._revalidate_currentness()
             first = _inspect_agent_run_memory_aware_outer_authority(
                 storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
@@ -565,15 +549,7 @@ class _PreparedAgentRunMemoryAwareExecution:
             if second is not _AgentRunMemoryAwareAuthorityState.READY:
                 return "unavailable"
             custody._revalidate_currentness()
-            loading_result = mounted_runtime.loading_result_for_host(
-                app_home=app_home,
-                source_roots=source_roots,
-            )
-            if (
-                type(loading_result) is not PluginRuntimeLoadingResult
-                or loading_result is not mounted_runtime.loading_result
-            ):
-                raise _unavailable()
+            _require_current_mount(mounted_runtime, app_home, source_roots)
             with self.__lock:
                 if (
                     self.__state not in {"lifecycle_initialized", "invoking_agent"}
@@ -662,15 +638,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 initiator = self.__initiator
                 binding = self.__binding
                 authority_scope = self.__authority_scope
-            loading_result = mounted_runtime.loading_result_for_host(
-                app_home=app_home,
-                source_roots=source_roots,
-            )
-            if (
-                type(loading_result) is not PluginRuntimeLoadingResult
-                or loading_result is not mounted_runtime.loading_result
-            ):
-                raise _unavailable()
+            _require_current_mount(mounted_runtime, app_home, source_roots)
             first_authority = _inspect_agent_run_memory_aware_outer_authority(
                 storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
@@ -697,15 +665,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 expected_failure_reason=expected_failure_reason,
             ):
                 raise _unavailable()
-            loading_result = mounted_runtime.loading_result_for_host(
-                app_home=app_home,
-                source_roots=source_roots,
-            )
-            if (
-                type(loading_result) is not PluginRuntimeLoadingResult
-                or loading_result is not mounted_runtime.loading_result
-            ):
-                raise _unavailable()
+            _require_current_mount(mounted_runtime, app_home, source_roots)
             second_authority = _inspect_agent_run_memory_aware_outer_authority(
                 storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
@@ -763,6 +723,20 @@ class _PreparedAgentRunMemoryAwareExecution:
         return "<prepared Memory-aware agent execution>"
 
 
+def _require_current_mount(
+    mounted_runtime: MountedPluginRuntime, app_home: Path, source_roots: tuple[Path, ...]
+) -> None:
+    loading_result = mounted_runtime.loading_result_for_host(
+        app_home=app_home,
+        source_roots=source_roots,
+    )
+    if (
+        type(loading_result) is not PluginRuntimeLoadingResult
+        or loading_result is not mounted_runtime.loading_result
+    ):
+        raise _unavailable()
+
+
 def _prepare_agent_run_memory_aware_execution(
     *,
     home: Path | None,
@@ -797,15 +771,7 @@ def _prepare_agent_run_memory_aware_execution(
             not root.is_dir() for root in source_roots
         ):
             raise _unavailable()
-        loading_result = mounted_runtime.loading_result_for_host(
-            app_home=app_home,
-            source_roots=source_roots,
-        )
-        if (
-            type(loading_result) is not PluginRuntimeLoadingResult
-            or loading_result is not mounted_runtime.loading_result
-        ):
-            raise _unavailable()
+        _require_current_mount(mounted_runtime, app_home, source_roots)
         validate_agent_run_memory_aware_authority_scope_matches_binding(
             authority_scope,
             binding,
