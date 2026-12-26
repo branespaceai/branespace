@@ -8,6 +8,7 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.agent_custody.tool_invocations import approval_evidence
 from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     final_approval_snapshot,
     read_approval_snapshot,
@@ -29,7 +30,6 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_TYPE,
     TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
     ToolOperationApproval,
-    replay_tool_approval_transition,
     tool_approval_transition_fact,
 )
 from branespace.kernel.domain.tools.agent.authority.delegation_records import (
@@ -66,6 +66,10 @@ from branespace.kernel.ports.tools.approvals import (
 
 
 class PostgreSQLToolOperationApprovalStore:
+    _replay_lineage = staticmethod(approval_evidence.replay_lineage)
+    _require_projection = staticmethod(approval_evidence.require_projection)
+    _require_reservation = staticmethod(approval_evidence.require_reservation)
+
     def __init__(self, connection: Connection, *, transactions: PostgreSQLUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
@@ -148,27 +152,7 @@ class PostgreSQLToolOperationApprovalStore:
                 self._delegations.require_operation(canonical)
             if canonical.remembered:
                 self._remembered.require_operation(canonical)
-            if row is None:
-                raise ToolApprovalPersistenceError("approval_projection_missing")
-            projected = ToolOperationApproval(
-                parse_bounded_json(row["record_json"], maximum_bytes=16_384, require_canonical=True)
-            )
-            if (
-                projected.payload != canonical.payload
-                or row["source_event_id"] != latest
-                or row["record_digest"] != canonical.digest
-                or any(
-                    row[key] != canonical.payload[key]
-                    for key in (
-                        "approval_id",
-                        "run_id",
-                        "source_model_move_id",
-                        "state",
-                        "revision",
-                    )
-                )
-            ):
-                raise ToolApprovalPersistenceError("approval_projection_mismatch")
+            self._require_projection(row, canonical, latest)
             return canonical
 
     def source_event_id(self, approval: ToolOperationApproval) -> str:
@@ -313,17 +297,7 @@ class PostgreSQLToolOperationApprovalStore:
                 approved.payload["job_id"],
             ),
         ).fetchall()
-        if (
-            len(row) != 1
-            or reservation.approval != approved
-            or ToolInvocationReservation.from_reserved_fact(
-                parse_bounded_json(row[0]["payload_json"], maximum_bytes=49_152)
-            )
-            != reservation
-        ):
-            raise ToolApprovalPersistenceError("approval_reservation_missing")
-        if row[0]["parent_live"] != 1:
-            raise ToolApprovalPersistenceError("approval_reservation_parent_not_live")
+        self._require_reservation(row, approved, reservation)
 
     def rebuild_projection(
         self, *, scope: TransactionScope, approval_id: str
@@ -356,15 +330,7 @@ class PostgreSQLToolOperationApprovalStore:
             _APPROVAL_LINEAGE_SQL,
             (approval_id,),
         ).fetchall()
-        if len(rows) > 3:
-            raise ToolApprovalPersistenceError("approval_event_lineage_invalid")
-        current = None
-        for row in rows:
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
-            current = replay_tool_approval_transition(current, fact)
-            if current.payload["approval_id"] != approval_id:
-                raise ToolApprovalPersistenceError("approval_event_lineage_invalid")
-        return current, rows[-1]["id"] if rows else None, rows[0]["id"] if rows else None
+        return self._replay_lineage(rows, approval_id)
 
     def _require_brane(self, approval_id: str, first_event_id: str | None, schema_id: str) -> None:
         brane = self._branes.get_brane(approval_id)
