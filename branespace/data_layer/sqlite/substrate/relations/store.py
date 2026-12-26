@@ -4,7 +4,10 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
-from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_page
+from branespace.data_layer.common.agent_custody.graph_sets.read import (
+    group_relation_rows,
+    read_relation_page,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -169,29 +172,7 @@ class SQLiteRelationStore:
             batch = identities[offset : offset + 500]
             placeholders = ",".join("?" for _ in batch)
             found = self._connection.execute(query.format(placeholders), batch).fetchall()
-            grouped = {}
-            for row in found:
-                record, participants = grouped.setdefault(
-                    row["id"],
-                    (
-                        {
-                            key: row[key]
-                            for key in (
-                                "id",
-                                "relation_type",
-                                "source_event_id",
-                                "created_at",
-                                "weight",
-                                "schema_version",
-                            )
-                        },
-                        [],
-                    ),
-                )
-                if row["position"] is not None:
-                    participants.append(
-                        {key: row[key] for key in ("role", "target_type", "target_id", "position")}
-                    )
+            grouped = group_relation_rows(found)
             result.update(
                 {
                     identity: relation_from_rows(record, participants)

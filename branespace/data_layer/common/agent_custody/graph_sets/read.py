@@ -750,6 +750,18 @@ _HEAD = ("id", "relation_type", "source_event_id", "created_at", "weight", "sche
 _PARTICIPANT = ("position", "role", "target_type", "target_id")
 
 
+def group_relation_rows(rows):
+    """Retain each first head and all its participants, including heads with no members."""
+    grouped = {}
+    for row in rows:
+        _, participants = grouped.setdefault(
+            row["id"], ({field: row[field] for field in _FIELDS}, [])
+        )
+        if row["position"] is not None:
+            participants.append({field: row[field] for field in _PARTICIPANTS})
+    return grouped
+
+
 def read_relation_page(connection, heads, parameters, *, dialect, decode, collation=""):
     """The inner page limits relations before the outer join expands participants.
 

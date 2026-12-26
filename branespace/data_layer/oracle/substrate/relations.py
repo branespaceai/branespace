@@ -6,7 +6,10 @@ from collections.abc import Sequence
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.common.agent_custody.graph_sets.read import read_relation_page
+from branespace.data_layer.common.agent_custody.graph_sets.read import (
+    group_relation_rows,
+    read_relation_page,
+)
 from branespace.data_layer.common.agent_custody.graph_sets.write import create_native_relation
 from branespace.data_layer.oracle.database.statements import rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
@@ -88,32 +91,7 @@ class OracleRelationStore:
             parameters = {f"id{index}": value for index, value in enumerate(batch)}
             placeholders = ",".join(":" + name for name in parameters)
             found = rows(self._connection, query.format(placeholders), parameters)
-            grouped = {}
-            for found_row in found:
-                record, participants = grouped.setdefault(
-                    found_row["id"],
-                    (
-                        {
-                            key: found_row[key]
-                            for key in (
-                                "id",
-                                "relation_type",
-                                "source_event_id",
-                                "created_at",
-                                "weight",
-                                "schema_version",
-                            )
-                        },
-                        [],
-                    ),
-                )
-                if found_row["position"] is not None:
-                    participants.append(
-                        {
-                            key: found_row[key]
-                            for key in ("role", "target_type", "target_id", "position")
-                        }
-                    )
+            grouped = group_relation_rows(found)
             result.update(
                 {
                     identity: _relation(record, participants)
