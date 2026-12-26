@@ -168,3 +168,30 @@ def require_operation_outputs(parent, artifacts, rows):
         for row in rows
     ):
         raise MessageVectorStorageError("Vector output conflicts with its exact operation.")
+
+
+def require_facet_identities(wanted, old_facets, plugin, facets):
+    for facet in wanted:
+        old = old_facets.get(facet)
+        if old is not None and (old["source_plugin_id"], old["facet_id"]) != (
+            plugin,
+            facets[facet],
+        ):
+            raise ProjectionGenerationError("Vector facet identity conflicts.")
+
+
+def require_artifact_values(artifacts, old_metadata, old_payload, term_rows):
+    old_terms = {}
+    if len(term_rows) > 65536:
+        raise ProjectionGenerationError("Vector artifact terms exceed their bound.")
+    for row in term_rows:
+        old_terms.setdefault(row["artifact_digest"], []).append((row["token"], row["term_count"]))
+    for item in artifacts:
+        old = old_metadata.get(item.artifact_digest)
+        if old is not None and tuple(old.values()) != item.metadata:
+            raise ProjectionGenerationError("Vector artifact metadata conflicts.")
+        if item.artifact_digest in old_payload and (
+            old_payload[item.artifact_digest] != item.vector_data
+            or tuple(old_terms.get(item.artifact_digest, ())) != item.lexical_terms
+        ):
+            raise ProjectionGenerationError("Vector artifact payload conflicts.")

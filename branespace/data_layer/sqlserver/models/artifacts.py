@@ -3,7 +3,9 @@
 from branespace.data_layer.common.relevance.vectors.artifact_values import (
     artifact_value,
     inherited_scope_coordinates,
+    require_artifact_values,
     require_base_membership,
+    require_facet_identities,
     require_generation_match,
     require_operation_outputs,
     scope_coordinates,
@@ -110,13 +112,7 @@ class SQLServerVectorArtifacts:
             )
         }
         plugin = parent.authorization.payload["source_plugin_id"]
-        for facet in wanted:
-            old = old_facets.get(facet)
-            if old is not None and (old["source_plugin_id"], old["facet_id"]) != (
-                plugin,
-                facets[facet],
-            ):
-                raise ProjectionGenerationError("Vector facet identity conflicts.")
+        require_facet_identities(wanted, old_facets, plugin, facets)
         execute_many(
             self.db,
             "INSERT INTO relevance_vector_facets VALUES (%(1)s,%(2)s,%(3)s)",
@@ -141,27 +137,12 @@ class SQLServerVectorArtifacts:
                 ids,
             )
         }
-        old_terms = {}
         term_rows = self.rows(
             "SELECT TOP (65537) artifact_digest,token,term_count FROM relevance_artifact_terms "
             "WHERE artifact_digest IN (" + markers + ") ORDER BY artifact_digest,token",
             ids,
         )
-        if len(term_rows) > 65536:
-            raise ProjectionGenerationError("Vector artifact terms exceed their bound.")
-        for row in term_rows:
-            old_terms.setdefault(row["artifact_digest"], []).append(
-                (row["token"], row["term_count"])
-            )
-        for item in artifacts:
-            old = old_metadata.get(item.artifact_digest)
-            if old is not None and tuple(old.values()) != item.metadata:
-                raise ProjectionGenerationError("Vector artifact metadata conflicts.")
-            if item.artifact_digest in old_payload and (
-                old_payload[item.artifact_digest] != item.vector_data
-                or tuple(old_terms.get(item.artifact_digest, ())) != item.lexical_terms
-            ):
-                raise ProjectionGenerationError("Vector artifact payload conflicts.")
+        require_artifact_values(artifacts, old_metadata, old_payload, term_rows)
         execute_many(
             self.db,
             "INSERT INTO relevance_vector_artifacts VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s)",
