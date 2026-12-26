@@ -1,8 +1,10 @@
 """Canonical routing receipts and coherent native lookup projections."""
 
-from uuid import UUID, uuid5
-
-from branespace.data_layer.common.agent_custody.inputs.routing_reads import RoutingReadAdapter
+from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
+    RoutingReadAdapter,
+    one_attempt,
+    relation_fields,
+)
 from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot, decode
@@ -21,7 +23,6 @@ from branespace.kernel.domain.agents.routing.attempts import (
     require_routing_attempt_facts,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
@@ -118,11 +119,7 @@ class PostgreSQLRoutingAttemptStore:
                 raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
             return records
 
-    @staticmethod
-    def _one(records):
-        if len(records) > 1:
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return records[0] if records else None
+    _one = staticmethod(one_attempt)
 
     def by_request(self, digest):
         require_digest(digest)
@@ -304,18 +301,7 @@ class PostgreSQLRoutingAttemptStore:
             payload=record.payload(),
         )
 
-    def _relation_fields(self, record, role, target_id, event_id):
-        return dict(
-            relation_id=str(uuid5(UUID(record.attempt_id), role)),
-            relation_type="core.conversation.routing_attempt." + role,
-            source_event_id=event_id,
-            participants=(
-                RelationParticipant(
-                    "routing_attempt", RelationTargetType.BRANE, record.attempt_id, 1
-                ),
-                RelationParticipant(role, RelationTargetType.BRANE, target_id, 2),
-            ),
-        )
+    _relation_fields = relation_fields
 
     def _create_relation(self, record, role, target_id, event_id):
         self._relations.create_relation(**self._relation_fields(record, role, target_id, event_id))

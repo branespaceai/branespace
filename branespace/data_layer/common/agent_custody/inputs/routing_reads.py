@@ -18,11 +18,33 @@ from branespace.kernel.domain.agents.routing.attempts import (
     RoutingAttemptConflict,
     require_routing_attempt_facts,
 )
-from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
+from branespace.kernel.domain.substrate.branes import (
+    Relation,
+    RelationParticipant,
+    RelationTargetType,
+)
 
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _RELATION = ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version")
 _PARTICIPANT = ("role", "target_type", "target_id", "position")
+
+
+def one_attempt(records):
+    if len(records) > 1:
+        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+    return records[0] if records else None
+
+
+def relation_fields(self, record, role, target_id, event_id):
+    return dict(
+        relation_id=str(uuid5(UUID(record.attempt_id), role)),
+        relation_type="core.conversation.routing_attempt." + role,
+        source_event_id=event_id,
+        participants=(
+            RelationParticipant("routing_attempt", RelationTargetType.BRANE, record.attempt_id, 1),
+            RelationParticipant(role, RelationTargetType.BRANE, target_id, 2),
+        ),
+    )
 
 
 def observed_active_route(store, session_id, read):
