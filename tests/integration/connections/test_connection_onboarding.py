@@ -216,13 +216,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 )
                 before_delete_sequence = last_event_sequence(app_home)
 
-                deleted = delete_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_id=onboarded.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=vault,
-                )
+                deleted = _delete_local(app_home, onboarded.connection_id, vault)
                 events = read_events_after(app_home, before_delete_sequence)
 
                 self.assertEqual(deleted.status, "deleted")
@@ -256,13 +250,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 )
             before_delete_sequence = last_event_sequence(app_home)
 
-            deleted = delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            deleted = _delete_local(app_home, created.connection_id, vault)
             events = read_events_after(app_home, before_delete_sequence)
 
         self.assertEqual(deleted.status, "deleted")
@@ -279,22 +267,10 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             onboarded = _onboard_personal_connection(app_home, vault)
-            first = delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=onboarded.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            first = _delete_local(app_home, onboarded.connection_id, vault)
             before_second_delete_sequence = last_event_sequence(app_home)
 
-            second = delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=onboarded.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=vault,
-            )
+            second = _delete_local(app_home, onboarded.connection_id, vault)
             events = read_events_after(app_home, before_second_delete_sequence)
 
         generated_ref = f"os:{onboarded.connection_id}.api_key"
@@ -318,13 +294,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             failing_vault = FailingDeleteSecretVault(raw_failure_detail)
 
             with self.assertRaises(ConnectionCommandError) as context:
-                delete_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_id=onboarded.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=failing_vault,
-                )
+                _delete_local(app_home, onboarded.connection_id, failing_vault)
 
             inspected = get_connection(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -352,22 +322,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             onboarded = _onboard_personal_connection(app_home, onboard_vault)
             with self.assertRaises(ConnectionCommandError):
-                delete_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_id=onboarded.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=FailingDeleteSecretVault(raw_failure_detail),
+                _delete_local(
+                    app_home, onboarded.connection_id, FailingDeleteSecretVault(raw_failure_detail)
                 )
             retry_vault = RecordingSecretVault()
 
-            result = delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=onboarded.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=retry_vault,
-            )
+            result = _delete_local(app_home, onboarded.connection_id, retry_vault)
 
         generated_ref = f"os:{onboarded.connection_id}.api_key"
         self.assertTrue(result.already_deleted)
@@ -394,13 +354,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 patch.object(SQLiteEventStore, "append", fail_delete_metadata),
                 self.assertRaises(ConnectionCommandError) as context,
             ):
-                delete_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_id=onboarded.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=vault,
-                )
+                _delete_local(app_home, onboarded.connection_id, vault)
 
             inspected = get_connection(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -755,6 +709,18 @@ class FailingDeleteSecretVault:
 
     def delete_secret(self, secret_ref: SecretRef) -> None:
         raise SecretBackendUnavailable(self.raw_failure_detail)
+
+
+def _delete_local(
+    app_home: Path, connection_id: str, vault: RecordingSecretVault | FailingDeleteSecretVault
+):
+    return delete_connection(
+        storage_provider=sqlite_storage_provider(app_home),
+        home=app_home,
+        connection_id=connection_id,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=vault,
+    )
 
 
 def _onboard_personal_connection(
