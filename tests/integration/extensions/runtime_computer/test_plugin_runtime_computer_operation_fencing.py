@@ -39,25 +39,48 @@ from tests.support.computer.resources.mounts import (
 )
 
 
+def _prepare(catalog, record):
+    return catalog.prepare_resource(
+        resource_reference=record.descriptor.resource_reference,
+        identity=_identity(catalog, record.descriptor.resource_reference),
+        durable_quarantined_physical_resource_lock_ids=(),
+    )
+
+
 class MountedComputerResourceCatalogTests(unittest.TestCase):
+    def _mount_provider(self):
+        catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+        self.addCleanup(catalog.stop)
+        return catalog
+
+    def _assert_interruption_fences(self, interruption, *, operation_id: str) -> None:
+        with _patched_supervisor() as manager:
+            catalog = self._mount_provider()
+            (record,) = _inspect(catalog)
+            preparation = _prepare(catalog, record)
+            with interruption, self.assertRaises(MountedComputerResourcesUnavailable):
+                _freeze_resource(catalog, preparation=preparation, operation_id=operation_id)
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                _prepare(catalog, record)
+
+        self.assertEqual(manager.launch_count, 1)
+        self.assertEqual(manager.restart_count, 0)
+        self.assertGreaterEqual(manager.close_count, 2)
+        with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
+            manager.leases[-1].invoke()
+        self.assertEqual(manager.leases[-1].invocation_count, 0)
+
     def test_handoff_rejects_forked_claim_without_touching_an_inherited_lock(
         self,
     ) -> None:
-        manager = _FakeSupervisorManager()
-        with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+        with _patched_supervisor() as manager:
+            catalog = self._mount_provider()
             (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(catalog, record.descriptor.resource_reference),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
-            handoff = ComputerResourceOperationHandoff()
-            catalog.freeze_prepared_resource(
+            preparation = _prepare(catalog, record)
+            handoff = _freeze_resource(
+                catalog,
                 preparation=preparation,
                 operation_id="00000000-0000-4000-8000-000000000118",
-                durable_quarantined_physical_resource_lock_ids=(),
-                handoff=handoff,
             )
             with (
                 patch(
@@ -75,28 +98,15 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         manager = _FakeSupervisorManager()
         operation_id = "00000000-0000-4000-8000-000000000103"
         with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            catalog = self._mount_provider()
             (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(catalog, record.descriptor.resource_reference),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            preparation = _prepare(catalog, record)
             manager.interrupt_ready_recognition = True
             with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.freeze_prepared_resource(
-                    preparation=preparation,
-                    operation_id=operation_id,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
+                _freeze_resource(catalog, preparation=preparation, operation_id=operation_id)
             manager.interrupt_ready_recognition = False
             with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.prepare_resource(
-                    resource_reference=record.descriptor.resource_reference,
-                    identity=_identity(catalog, record.descriptor.resource_reference),
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
+                _prepare(catalog, record)
 
         self.assertEqual(manager.launch_count, 1)
         self.assertEqual(manager.restart_count, 0)
@@ -106,53 +116,20 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     def test_scope_revocation_interruption_after_freeze_fences_unpublished_lease(
         self,
     ) -> None:
-        manager = _FakeSupervisorManager()
         original_revoke = PluginRuntimeOperationScope.revoke
 
         def revoke_then_interrupt(scope: PluginRuntimeOperationScope) -> None:
             original_revoke(scope)
             raise KeyboardInterrupt
 
-        with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-            (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(catalog, record.descriptor.resource_reference),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
-            with (
-                patch.object(
-                    PluginRuntimeOperationScope,
-                    "revoke",
-                    new=revoke_then_interrupt,
-                ),
-                self.assertRaises(MountedComputerResourcesUnavailable),
-            ):
-                catalog.freeze_prepared_resource(
-                    preparation=preparation,
-                    operation_id="00000000-0000-4000-8000-000000000111",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.prepare_resource(
-                    resource_reference=record.descriptor.resource_reference,
-                    identity=_identity(catalog, record.descriptor.resource_reference),
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-
-        self.assertEqual(manager.launch_count, 1)
-        self.assertEqual(manager.restart_count, 0)
-        self.assertGreaterEqual(manager.close_count, 2)
-        with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-            manager.leases[-1].invoke()
-        self.assertEqual(manager.leases[-1].invocation_count, 0)
+        self._assert_interruption_fences(
+            patch.object(PluginRuntimeOperationScope, "revoke", new=revoke_then_interrupt),
+            operation_id="00000000-0000-4000-8000-000000000111",
+        )
 
     def test_scope_runner_post_freeze_interruption_fences_unpublished_lease(
         self,
     ) -> None:
-        manager = _FakeSupervisorManager()
         original_run = PluginRuntimeOperationScope._run_while_active
 
         def run_then_interrupt(
@@ -162,46 +139,14 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             original_run(scope, work)
             raise KeyboardInterrupt
 
-        with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-            (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(catalog, record.descriptor.resource_reference),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
-            with (
-                patch.object(
-                    PluginRuntimeOperationScope,
-                    "_run_while_active",
-                    new=run_then_interrupt,
-                ),
-                self.assertRaises(MountedComputerResourcesUnavailable),
-            ):
-                catalog.freeze_prepared_resource(
-                    preparation=preparation,
-                    operation_id="00000000-0000-4000-8000-000000000112",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.prepare_resource(
-                    resource_reference=record.descriptor.resource_reference,
-                    identity=_identity(catalog, record.descriptor.resource_reference),
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-
-        self.assertEqual(manager.launch_count, 1)
-        self.assertEqual(manager.restart_count, 0)
-        self.assertGreaterEqual(manager.close_count, 2)
-        with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-            manager.leases[-1].invoke()
-        self.assertEqual(manager.leases[-1].invocation_count, 0)
+        self._assert_interruption_fences(
+            patch.object(PluginRuntimeOperationScope, "_run_while_active", new=run_then_interrupt),
+            operation_id="00000000-0000-4000-8000-000000000112",
+        )
 
     def test_catalog_runner_wrapper_post_freeze_interruption_is_outer_fenced(
         self,
     ) -> None:
-        manager = _FakeSupervisorManager()
         original_run = MountedComputerResourceCatalog._run_in_operation_scope
 
         def run_then_interrupt(
@@ -217,41 +162,12 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             )
             raise KeyboardInterrupt
 
-        with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-            (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(catalog, record.descriptor.resource_reference),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
-            with (
-                patch.object(
-                    MountedComputerResourceCatalog,
-                    "_run_in_operation_scope",
-                    new=run_then_interrupt,
-                ),
-                self.assertRaises(MountedComputerResourcesUnavailable),
-            ):
-                catalog.freeze_prepared_resource(
-                    preparation=preparation,
-                    operation_id="00000000-0000-4000-8000-000000000113",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.prepare_resource(
-                    resource_reference=record.descriptor.resource_reference,
-                    identity=_identity(catalog, record.descriptor.resource_reference),
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-
-        self.assertEqual(manager.launch_count, 1)
-        self.assertEqual(manager.restart_count, 0)
-        self.assertGreaterEqual(manager.close_count, 2)
-        with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-            manager.leases[-1].invoke()
-        self.assertEqual(manager.leases[-1].invocation_count, 0)
+        self._assert_interruption_fences(
+            patch.object(
+                MountedComputerResourceCatalog, "_run_in_operation_scope", new=run_then_interrupt
+            ),
+            operation_id="00000000-0000-4000-8000-000000000113",
+        )
 
     def test_quarantine_between_prepare_and_freeze_denies_and_local_union_is_alias_wide(
         self,
@@ -272,15 +188,9 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         )
         with _patched_supervisor(manager):
             catalog = _mount(facets)
+            self.addCleanup(catalog.stop)
             records = _inspect(catalog)
-            first = catalog.prepare_resource(
-                resource_reference=records[0].descriptor.resource_reference,
-                identity=_identity(
-                    catalog,
-                    records[0].descriptor.resource_reference,
-                ),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            first = _prepare(catalog, records[0])
             with self.assertRaises(MountedComputerResourcesUnavailable):
                 catalog.freeze_prepared_resource(
                     preparation=first,
@@ -290,32 +200,20 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                     ),
                     handoff=ComputerResourceOperationHandoff(),
                 )
-            quarantine_source = catalog.prepare_resource(
-                resource_reference=records[0].descriptor.resource_reference,
-                identity=_identity(
-                    catalog,
-                    records[0].descriptor.resource_reference,
-                ),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            quarantine_source = _prepare(catalog, records[0])
             quarantine_handoff = _freeze_resource(
                 catalog,
                 preparation=quarantine_source,
                 operation_id=operation_id,
             )
-            pre_frozen_alias = catalog.prepare_resource(
-                resource_reference=records[1].descriptor.resource_reference,
-                identity=_identity(
-                    catalog,
-                    records[1].descriptor.resource_reference,
-                ),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            self.addCleanup(quarantine_handoff.close_proven_pre_t1)
+            pre_frozen_alias = _prepare(catalog, records[1])
             alias_handoff = _freeze_resource(
                 catalog,
                 preparation=pre_frozen_alias,
                 operation_id="00000000-0000-4000-8000-000000000108",
             )
+            self.addCleanup(alias_handoff.close_proven_pre_t1)
             catalog.retain_process_local_quarantine(quarantine_source)
             quarantined = _inspect(catalog)
 
@@ -340,20 +238,16 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     def test_quarantine_close_interruption_cannot_report_success_and_retry_fences_lease(
         self,
     ) -> None:
-        manager = _FakeSupervisorManager()
-        with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+        with _patched_supervisor() as manager:
+            catalog = self._mount_provider()
             (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(catalog, record.descriptor.resource_reference),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            preparation = _prepare(catalog, record)
             handoff = _freeze_resource(
                 catalog,
                 preparation=preparation,
                 operation_id="00000000-0000-4000-8000-000000000110",
             )
+            self.addCleanup(handoff.close_proven_pre_t1)
             manager.interrupt_close_once = True
             with self.assertRaises(MountedComputerResourcesUnavailable):
                 catalog.retain_process_local_quarantine(preparation)
@@ -382,17 +276,10 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ),
             _patched_host_facts(),
         ):
-            first_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-            second_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            first_catalog = self._mount_provider()
+            second_catalog = self._mount_provider()
             (record,) = _inspect(first_catalog)
-            preparation = first_catalog.prepare_resource(
-                resource_reference=record.descriptor.resource_reference,
-                identity=_identity(
-                    first_catalog,
-                    record.descriptor.resource_reference,
-                ),
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            preparation = _prepare(first_catalog, record)
             with self.assertRaises(MountedComputerResourcesUnavailable):
                 second_catalog.retain_process_local_quarantine(preparation)
 
