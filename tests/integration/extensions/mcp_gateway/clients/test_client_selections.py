@@ -43,19 +43,9 @@ from tests.support.substrate.home import sqlite_storage_provider
 from . import test_client_options as fixture
 
 
-class RemoteClientSelectionTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.RemoteClientOptionsTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.RemoteClientOptionsTests.tearDownClass()
-
+class RemoteClientSelectionTests(fixture.ClientOptionsFixture, unittest.TestCase):
     def setUp(self):
-        self.f = fixture.RemoteClientOptionsTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        super().setUp()
         self.options = self.f.catalog.issue(**self.f.query)
         self.values = dict(
             **self.f.query,
@@ -175,8 +165,8 @@ class RemoteClientSelectionTests(unittest.TestCase):
         original = SQLiteUnitOfWork.transaction
 
         @contextmanager
-        def lost(owner):
-            with original(owner) as scope:
+        def lost(owner, *, defer_unstarted=False):
+            with original(owner, defer_unstarted=defer_unstarted) as scope:
                 yield scope
             raise TransactionCommitOutcomeUnknownError("fixture_ack_lost")
 

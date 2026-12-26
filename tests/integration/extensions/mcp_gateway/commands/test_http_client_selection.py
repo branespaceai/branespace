@@ -26,19 +26,9 @@ AUTHORIZATION = {"Authorization": "Bearer fixture-local-authority"}
 ROUTES = "branespace.surfaces.http.features.governance.connections.remote_tool_routes"
 
 
-class RemoteClientHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.RemoteClientOptionsTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.RemoteClientOptionsTests.tearDownClass()
-
+class RemoteClientHttpTests(fixture.ClientOptionsFixture, unittest.TestCase):
     def setUp(self):
-        self.f = fixture.RemoteClientOptionsTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        super().setUp()
         self.profiles = self.profile_endpoint()
         self.endpoint = self.profiles.remote_tools
         self.client = self.http(self.profiles)

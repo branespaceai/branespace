@@ -29,9 +29,9 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
         cls.roots = (plugins,)
 
     def setUp(self):
-        # A mounted runtime closes its own storage on stop. Share the inert
-        # fixture files across tests and open a fresh runtime for each mount.
+        # Only the inert files are shared. Each test owns its borrowed mount's runtime.
         self.runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+        self.addCleanup(self.runtime.close)
         fixture.RemoteClientOptionsTests.setUp(self)
 
     create = fixture.RemoteClientOptionsTests.create

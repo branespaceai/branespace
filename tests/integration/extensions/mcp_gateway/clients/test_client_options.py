@@ -5,13 +5,12 @@ import json
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import resolve_plugin_runtime_artifact_stage
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.governance.connections import (
     create_connection,
     disable_connection,
@@ -34,6 +33,7 @@ from branespace.kernel.domain.substrate.connections import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import PLUGIN, load_gateway
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
@@ -41,31 +41,36 @@ MODULE = "branespace.app.services.governance.connections.catalog.client_options"
 ENDPOINT = "https://mcp.example/endpoint"
 
 
+def _mount(case, runtime):
+    return borrowed_mount(
+        case.runtime, home=case.home, loading_result=runtime, source_roots=case.roots
+    )
+
+
 class RemoteClientOptionsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temp.name).resolve()
-        cls.runtime, _ = load_gateway(cls.root, include_sources=True)
-        cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
+        with ExitStack() as cleanup:
+            cls.root = Path(cleanup.enter_context(tempfile.TemporaryDirectory())).resolve()
+            cls.runtime, _ = load_gateway(cls.root, include_sources=True)
+            cleanup.callback(cls.runtime.close)
+            cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
+            cls.cleanup = cleanup.pop_all()
 
     @classmethod
     def tearDownClass(cls):
-        cls.temp.cleanup()
+        cls.cleanup.close()
 
     def setUp(self):
         self.now = [10.0]
-        self.mounted = mount_plugin_runtime(
-            home=self.home, loading_result=self.runtime, source_roots=self.roots
-        )
-        self.catalog = self.new_catalog()
+        catalogs = self.enterContext(ExitStack())
+        self.mounted = self.enterContext(_mount(self, self.runtime))
+        self.catalog = catalogs.enter_context(closing(self.new_catalog()))
         self.connection = self.create()
         self.query = {
             "source_id": OWNER + ".source.public",
             "connection_id": self.connection.connection_id,
         }
-        self.addCleanup(self.catalog.close)
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
 
     def new_catalog(self):
         return RemoteToolClientOptionsCatalog(
@@ -221,16 +226,15 @@ class RemoteClientOptionsTests(unittest.TestCase):
 
     def test_expiry_capacity_and_cross_catalog_ids_never_auto_select_or_evict(self):
         snapshot = self.catalog.issue(**self.query)
-        other = self.new_catalog()
-        try:
-            with self.assertRaises(RemoteToolClientOptionsConflict):
-                other.resolve(
-                    **self.query,
-                    remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
-                    option_id=snapshot.options[0].option_id,
-                )
-        finally:
-            other.close()
+        with (
+            closing(self.new_catalog()) as other,
+            self.assertRaises(RemoteToolClientOptionsConflict),
+        ):
+            other.resolve(
+                **self.query,
+                remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
+                option_id=snapshot.options[0].option_id,
+            )
         for _ in range(15):
             self.catalog.issue(**self.query)
         with self.assertRaises(RemoteToolClientOptionsUnavailable):
@@ -255,17 +259,9 @@ class RemoteClientOptionsTests(unittest.TestCase):
             self.select(snapshot)
         # Replacement invalidates the old publication owner. Exercise stopping
         # independently with a fresh mount of the actual loaded release.
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=self.runtime, source_roots=self.roots
-        )
-        catalog = RemoteToolClientOptionsCatalog(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=mounted,
-        )
-        self.addCleanup(catalog.close)
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        catalogs = self.enterContext(ExitStack())
+        mounted = self.enterContext(_mount(self, self.runtime))
+        catalog = catalogs.enter_context(closing(self._catalog_for(mounted)))
         current = catalog.issue(**self.query)
         asyncio.run(mounted.stop())
         with self.assertRaises(RemoteToolClientOptionsUnavailable):
@@ -275,10 +271,35 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 option_id=current.options[0].option_id,
             )
 
-    def test_source_gateway_artifact_and_steward_edits_preserve_published_selection(self):
-        gateway = next(
+    def _catalog_for(self, mounted):
+        return RemoteToolClientOptionsCatalog(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=mounted,
+        )
+
+    @contextmanager
+    def _changed_catalog(self, runtime):
+        with _mount(self, runtime) as mounted, closing(self._catalog_for(mounted)) as catalog:
+            yield catalog
+
+    def _gateway(self):
+        return next(
             item for item in self.runtime.function_tool_contributions if item.plugin_id == PLUGIN
         )
+
+    def _replace_clients(self, gateway, clients):
+        return replace(
+            self.runtime,
+            function_tool_contributions=tuple(
+                replace(item, remote_clients=clients) if item is gateway else item
+                for item in self.runtime.function_tool_contributions
+            ),
+        )
+
+    def test_source_gateway_artifact_and_steward_edits_preserve_published_selection(self):
+        gateway = self._gateway()
         stage = resolve_plugin_runtime_artifact_stage(
             app_home=self.home,
             plugin_id=PLUGIN,
@@ -327,52 +348,32 @@ class RemoteClientOptionsTests(unittest.TestCase):
             path.write_text(original)
 
     def test_zero_or_multiple_compatible_clients_never_supply_a_default_selection(self):
-        gateway = next(
-            item for item in self.runtime.function_tool_contributions if item.plugin_id == PLUGIN
-        )
+        gateway = self._gateway()
         (client,) = gateway.remote_clients
         second = type(client)(
             dict(client.payload) | {"client_id": client.payload["client_id"] + ".second"}
         )
         for clients in ((), (client, second)):
-            changed = replace(
-                self.runtime,
-                function_tool_contributions=tuple(
-                    replace(item, remote_clients=clients) if item is gateway else item
-                    for item in self.runtime.function_tool_contributions
-                ),
-            )
-            mounted = mount_plugin_runtime(
-                home=self.home, loading_result=changed, source_roots=self.roots
-            )
-            catalog = RemoteToolClientOptionsCatalog(
-                storage_provider=sqlite_storage_provider(self.home),
-                home=self.home,
-                plugin_source_roots=self.roots,
-                mounted_runtime=mounted,
-            )
-            try:
-                with patch(MODULE + ".load_plugin_runtime_providers", return_value=changed):
-                    snapshot = catalog.issue(**self.query)
-                    self.assertEqual(len(snapshot.options), len(clients))
-                    with self.assertRaises(RemoteToolClientOptionsConflict):
-                        catalog.resolve(
-                            **self.query,
-                            remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
-                            option_id=None,
-                        )
-                    for option in snapshot.options:
-                        selected = catalog.resolve(
-                            **self.query,
-                            remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
-                            option_id=option.option_id,
-                        )
-                        self.assertEqual(
-                            selected.client_binding.payload["client_id"], option.client_id
-                        )
-            finally:
-                catalog.close()
-                asyncio.run(mounted.stop())
+            changed = self._replace_clients(gateway, clients)
+            with (
+                self._changed_catalog(changed) as catalog,
+                patch(MODULE + ".load_plugin_runtime_providers", return_value=changed),
+            ):
+                snapshot = catalog.issue(**self.query)
+                self.assertEqual(len(snapshot.options), len(clients))
+                with self.assertRaises(RemoteToolClientOptionsConflict):
+                    catalog.resolve(
+                        **self.query,
+                        remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
+                        option_id=None,
+                    )
+                for option in snapshot.options:
+                    selected = catalog.resolve(
+                        **self.query,
+                        remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
+                        option_id=option.option_id,
+                    )
+                    self.assertEqual(selected.client_binding.payload["client_id"], option.client_id)
 
     def test_missing_or_duplicated_retained_roles_cannot_supply_client_options(self):
         for name in (
@@ -383,29 +384,15 @@ class RemoteClientOptionsTests(unittest.TestCase):
             values = getattr(self.runtime, name)
             for replacement in (values[:-1], values + (values[-1],)):
                 changed = replace(self.runtime, **{name: replacement})
-                mounted = mount_plugin_runtime(
-                    home=self.home, loading_result=changed, source_roots=self.roots
-                )
-                catalog = RemoteToolClientOptionsCatalog(
-                    storage_provider=sqlite_storage_provider(self.home),
-                    home=self.home,
-                    plugin_source_roots=self.roots,
-                    mounted_runtime=mounted,
-                )
-                try:
-                    with (
-                        self.subTest(name=name, count=len(replacement)),
-                        self.assertRaises(RemoteToolClientOptionsUnavailable),
-                    ):
-                        catalog.issue(**self.query)
-                finally:
-                    catalog.close()
-                    asyncio.run(mounted.stop())
+                with (
+                    self._changed_catalog(changed) as catalog,
+                    self.subTest(name=name, count=len(replacement)),
+                    self.assertRaises(RemoteToolClientOptionsUnavailable),
+                ):
+                    catalog.issue(**self.query)
 
     def test_complete_catalog_accepts_256_clients_and_rejects_overflow_without_a_prefix(self):
-        gateway = next(
-            item for item in self.runtime.function_tool_contributions if item.plugin_id == PLUGIN
-        )
+        gateway = self._gateway()
         (client,) = gateway.remote_clients
         for count in (256, 257):
             clients = tuple(
@@ -415,43 +402,39 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 )
                 for index in range(count)
             )
-            changed = replace(
-                self.runtime,
-                function_tool_contributions=tuple(
-                    replace(item, remote_clients=clients) if item is gateway else item
-                    for item in self.runtime.function_tool_contributions
-                ),
-            )
-            mounted = mount_plugin_runtime(
-                home=self.home, loading_result=changed, source_roots=self.roots
-            )
-            catalog = RemoteToolClientOptionsCatalog(
-                storage_provider=sqlite_storage_provider(self.home),
-                home=self.home,
-                plugin_source_roots=self.roots,
-                mounted_runtime=mounted,
-            )
-            try:
-                with patch(MODULE + ".load_plugin_runtime_providers", return_value=changed):
-                    if count == 257:
-                        with self.assertRaises(RemoteToolClientOptionsUnavailable):
-                            catalog.issue(**self.query)
-                        self.assertEqual(catalog._snapshots, {})
-                    else:
-                        snapshot = catalog.issue(**self.query)
-                        self.assertEqual(len(snapshot.options), 256)
-                        selected = catalog.resolve(
-                            **self.query,
-                            remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
-                            option_id=snapshot.options[-1].option_id,
-                        )
-                        self.assertEqual(
-                            selected.client_binding.payload["client_id"],
-                            clients[-1].payload["client_id"],
-                        )
-            finally:
-                catalog.close()
-                asyncio.run(mounted.stop())
+            changed = self._replace_clients(gateway, clients)
+            with (
+                self._changed_catalog(changed) as catalog,
+                patch(MODULE + ".load_plugin_runtime_providers", return_value=changed),
+            ):
+                if count == 257:
+                    with self.assertRaises(RemoteToolClientOptionsUnavailable):
+                        catalog.issue(**self.query)
+                    self.assertEqual(catalog._snapshots, {})
+                else:
+                    snapshot = catalog.issue(**self.query)
+                    self.assertEqual(len(snapshot.options), 256)
+                    selected = catalog.resolve(
+                        **self.query,
+                        remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
+                        option_id=snapshot.options[-1].option_id,
+                    )
+                    self.assertEqual(
+                        selected.client_binding.payload["client_id"],
+                        clients[-1].payload["client_id"],
+                    )
+
+
+class ClientOptionsFixture:
+    @classmethod
+    def setUpClass(cls):
+        RemoteClientOptionsTests.setUpClass()
+        cls.addClassCleanup(RemoteClientOptionsTests.tearDownClass)
+
+    def setUp(self):
+        self.f = RemoteClientOptionsTests()
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
+        self.f.setUp()
 
 
 if __name__ == "__main__":
