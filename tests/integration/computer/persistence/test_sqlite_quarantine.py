@@ -48,36 +48,37 @@ class SelectedQuarantineReadTests(_ComputerExecutionSQLiteFixtureMixin, unittest
     initialize_storage = staticmethod(initialize_selected_core)
 
     def test_selected_reader_observes_an_intent_after_a_proven_empty_inventory(self):
-        selected = select_core_storage(self.app_home)
-        self.addCleanup(selected.close)
-        provider = selected.conversation_storage()
+        with select_core_storage(self.app_home) as selected:
+            provider = selected.conversation_storage()
 
-        def locks():
-            with (
-                provider.phase_session(readonly=True) as owner,
-                owner.admitted_read() as (session, _),
-            ):
-                return session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+            def locks():
+                with (
+                    provider.phase_session(readonly=True) as owner,
+                    owner.admitted_read() as (session, _),
+                ):
+                    return (
+                        session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                    )
 
-        self.assertEqual(locks(), ())
-        approved = self._approve(self._prepare(_prepared_challenge(695)), now=ONE_MINUTE_LATER)
-        _, _, operation, _ = self._record_intent(
-            approved,
-            authority_id=_uuid(695_001),
-            operation_id=_uuid(695_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
-        self.assertEqual(locks(), (operation.physical_resource_lock_id,))
-        # Reproduce an incomplete external restore with only canonical intent left.
-        self.connection.execute("PRAGMA foreign_keys = OFF")
-        try:
-            self.connection.execute(
-                "DELETE FROM computer_execution_operations WHERE operation_id = ?",
-                (operation.operation_id,),
+            self.assertEqual(locks(), ())
+            approved = self._approve(self._prepare(_prepared_challenge(695)), now=ONE_MINUTE_LATER)
+            _, _, operation, _ = self._record_intent(
+                approved,
+                authority_id=_uuid(695_001),
+                operation_id=_uuid(695_002),
+                recorded_at=ONE_MINUTE_LATER,
             )
-        finally:
-            self.connection.execute("PRAGMA foreign_keys = ON")
-        self.assertEqual(locks(), (operation.physical_resource_lock_id,))
+            self.assertEqual(locks(), (operation.physical_resource_lock_id,))
+            # Reproduce an incomplete external restore with only canonical intent left.
+            self.connection.execute("PRAGMA foreign_keys = OFF")
+            try:
+                self.connection.execute(
+                    "DELETE FROM computer_execution_operations WHERE operation_id = ?",
+                    (operation.operation_id,),
+                )
+            finally:
+                self.connection.execute("PRAGMA foreign_keys = ON")
+            self.assertEqual(locks(), (operation.physical_resource_lock_id,))
 
 
 class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
@@ -167,21 +168,51 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             (corrupt_first, moved_second),
         )
 
-    def test_corrupt_terminal_projection_remains_quarantining_and_blocks_reuse(self) -> None:
+    def _intent_with_second_approval(self, intent_id: int, second_id: int):
         approved = self._approve(
-            self._prepare(_prepared_challenge(71)),
-            now=ONE_MINUTE_LATER,
+            self._prepare(_prepared_challenge(intent_id)), now=ONE_MINUTE_LATER
         )
         already_approved = self._approve(
-            self._prepare(_prepared_challenge(72)),
-            now=ONE_MINUTE_LATER,
+            self._prepare(_prepared_challenge(second_id)), now=ONE_MINUTE_LATER
         )
         _, _, operation, _ = self._record_intent(
             approved,
-            authority_id=_uuid(71_001),
-            operation_id=_uuid(71_002),
+            authority_id=_uuid(intent_id * 1_000 + 1),
+            operation_id=_uuid(intent_id * 1_000 + 2),
             recorded_at=ONE_MINUTE_LATER,
         )
+        return operation, already_approved
+
+    def _assert_reuse_blocked(
+        self,
+        already_approved,
+        *,
+        second_id: int,
+        candidate_id: int,
+        error: type[ComputerExecutionPersistenceError],
+    ) -> None:
+        candidate = _prepared_challenge(candidate_id)
+        result = self._prepare_result(candidate, now=NOW)
+        self.assertEqual(
+            result.state,
+            ComputerChallengePreparationState.RESOURCE_QUARANTINED,
+        )
+        self.assertIsNone(result.challenge)
+        self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
+        with self.assertRaises(error):
+            self._record_intent(
+                already_approved,
+                authority_id=_uuid(second_id * 1_000 + 1),
+                operation_id=_uuid(second_id * 1_000 + 2),
+                recorded_at=TWO_MINUTES_LATER,
+            )
+        self.assertEqual(
+            self.store.get_challenge(already_approved.challenge_id),
+            already_approved,
+        )
+
+    def test_corrupt_terminal_projection_remains_quarantining_and_blocks_reuse(self) -> None:
+        operation, already_approved = self._intent_with_second_approval(71, 72)
         invalid_terminal = self.events.append(
             event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
             actor_id=COMPUTER_EXECUTION_ACTOR_ID,
@@ -216,41 +247,15 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             terminal,
         )
 
-        candidate = _prepared_challenge(720)
-        result = self._prepare_result(candidate, now=NOW)
-        self.assertEqual(
-            result.state,
-            ComputerChallengePreparationState.RESOURCE_QUARANTINED,
-        )
-        self.assertIsNone(result.challenge)
-        self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
-        with self.assertRaises(ComputerExecutionResourceLockedError):
-            self._record_intent(
-                already_approved,
-                authority_id=_uuid(72_001),
-                operation_id=_uuid(72_002),
-                recorded_at=TWO_MINUTES_LATER,
-            )
-        self.assertEqual(
-            self.store.get_challenge(already_approved.challenge_id),
+        self._assert_reuse_blocked(
             already_approved,
+            second_id=72,
+            candidate_id=720,
+            error=ComputerExecutionResourceLockedError,
         )
 
     def test_moved_intent_projection_remains_owned_by_its_canonical_event_lock(self) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(73)),
-            now=ONE_MINUTE_LATER,
-        )
-        already_approved = self._approve(
-            self._prepare(_prepared_challenge(74)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, _ = self._record_intent(
-            approved,
-            authority_id=_uuid(73_001),
-            operation_id=_uuid(73_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        operation, already_approved = self._intent_with_second_approval(73, 74)
         moved_lock = _digest(73_999)
         self.assertNotEqual(moved_lock, operation.physical_resource_lock_id)
         self.connection.execute(
@@ -270,41 +275,15 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             ),
             moved,
         )
-        candidate = _prepared_challenge(740)
-        result = self._prepare_result(candidate, now=NOW)
-        self.assertEqual(
-            result.state,
-            ComputerChallengePreparationState.RESOURCE_QUARANTINED,
-        )
-        self.assertIsNone(result.challenge)
-        self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
-        with self.assertRaises(ComputerExecutionResourceLockedError):
-            self._record_intent(
-                already_approved,
-                authority_id=_uuid(74_001),
-                operation_id=_uuid(74_002),
-                recorded_at=TWO_MINUTES_LATER,
-            )
-        self.assertEqual(
-            self.store.get_challenge(already_approved.challenge_id),
+        self._assert_reuse_blocked(
             already_approved,
+            second_id=74,
+            candidate_id=740,
+            error=ComputerExecutionResourceLockedError,
         )
 
     def test_deleted_intent_projection_remains_quarantining_after_restart(self) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(75)),
-            now=ONE_MINUTE_LATER,
-        )
-        already_approved = self._approve(
-            self._prepare(_prepared_challenge(76)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, _ = self._record_intent(
-            approved,
-            authority_id=_uuid(75_001),
-            operation_id=_uuid(75_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        operation, already_approved = self._intent_with_second_approval(75, 76)
         self.connection.execute("PRAGMA foreign_keys = OFF")
         self.connection.execute(
             "DELETE FROM computer_execution_operations WHERE operation_id = ?",
@@ -338,24 +317,11 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
                 operation.physical_resource_lock_id
             )
 
-        candidate = _prepared_challenge(760)
-        result = self._prepare_result(candidate, now=NOW)
-        self.assertEqual(
-            result.state,
-            ComputerChallengePreparationState.RESOURCE_QUARANTINED,
-        )
-        self.assertIsNone(result.challenge)
-        self.assertIsNone(self.store.get_challenge(candidate.challenge_id))
-        with self.assertRaises(ComputerExecutionPersistenceError):
-            self._record_intent(
-                already_approved,
-                authority_id=_uuid(76_001),
-                operation_id=_uuid(76_002),
-                recorded_at=TWO_MINUTES_LATER,
-            )
-        self.assertEqual(
-            self.store.get_challenge(already_approved.challenge_id),
+        self._assert_reuse_blocked(
             already_approved,
+            second_id=76,
+            candidate_id=760,
+            error=ComputerExecutionPersistenceError,
         )
 
     def test_corrupt_direct_sql_evidence_fails_closed_on_read(self) -> None:
