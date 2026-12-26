@@ -17,12 +17,12 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     _MemoryActiveGenerationPinQuery,
     _MemoryActiveGenerationPinResolverContext,
     _MemoryActiveGenerationPinState,
-    _MemoryActiveGenerationPinUnavailable,
     _MemoryObservePrebindingSelection,
     _MemoryRecallPrebindingSelection,
     _pin_unavailable,
     _ResolvedMemoryActiveGenerationPin,
     _revoke_resolved_pin_no_raise,
+    _should_sanitize_pin_failure,
     _snapshot_prebinding_selection,
     _validate_operation_nonce,
     _validate_pin_result,
@@ -236,14 +236,12 @@ def _materialize_memory_recall_profile_participant(
             ),
             embedding_currentness,
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_resolved_pin_no_raise(resolved)
-        raise
-    except Exception:
-        _revoke_resolved_pin_no_raise(resolved)
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_resolved_pin_no_raise(resolved)
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
@@ -375,14 +373,12 @@ def _materialize_memory_observe_profile_participant(
             ),
             (embedding_seal,),
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_resolved_pin_no_raise(resolved)
-        raise
-    except Exception:
-        _revoke_resolved_pin_no_raise(resolved)
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_resolved_pin_no_raise(resolved)
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
@@ -663,14 +659,12 @@ def _materialize_memory_recall_participant(
             pin_state=resolved.state,
             _active_pin=resolved._active_pin,
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_resolved_pin_no_raise(resolved)
-        raise
-    except Exception:
-        _revoke_resolved_pin_no_raise(resolved)
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_resolved_pin_no_raise(resolved)
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
@@ -740,14 +734,12 @@ def _materialize_memory_observe_participant(
             pin_state=resolved.state,
             _active_pin=resolved._active_pin,
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_resolved_pin_no_raise(resolved)
-        raise
-    except Exception:
-        _revoke_resolved_pin_no_raise(resolved)
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_resolved_pin_no_raise(resolved)
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 

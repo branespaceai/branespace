@@ -24,6 +24,7 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     _MemoryRecallPrebindingPlan,
     _MemoryRecallPrebindingSelection,
     _pin_unavailable,
+    _should_sanitize_pin_failure,
     _snapshot_prebinding_selection,
 )
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
@@ -240,14 +241,12 @@ def _admit_memory_recall_plan(
             lanes=tuple(admitted),
             _claim=_VolatileMemoryPlanAdmissionClaim(),
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_admitted_lanes_no_raise(tuple(admitted))
-        raise
-    except Exception:
-        _revoke_admitted_lanes_no_raise(tuple(admitted))
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
@@ -308,14 +307,12 @@ def _admit_memory_observe_plan(
             lanes=tuple(admitted),
             _claim=_VolatileMemoryPlanAdmissionClaim(),
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_admitted_lanes_no_raise(tuple(admitted))
-        raise
-    except Exception:
-        _revoke_admitted_lanes_no_raise(tuple(admitted))
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
@@ -403,14 +400,12 @@ def _admit_memory_recall_profile_plan(
             lanes=tuple(admitted),
             _claim=claim,
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
-        raise
-    except Exception:
-        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
@@ -505,14 +500,12 @@ def _admit_memory_observe_profile_plan(
             lanes=tuple(admitted),
             _claim=claim,
         )
-    except _MemoryActiveGenerationPinUnavailable:
+    except BaseException as error:
+        sanitize = _should_sanitize_pin_failure(error)
+        del error
         _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
-        raise
-    except Exception:
-        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
-        raise _pin_unavailable() from None
-    except BaseException:
-        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        if sanitize:
+            raise _pin_unavailable() from None
         raise
 
 
