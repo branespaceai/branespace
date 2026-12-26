@@ -3,9 +3,12 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from pathlib import Path
 
 from branespace.app.services.governance.connections import (
     ConnectionCommandError,
+    ConnectionCommandResult,
+    ConnectionDefaultResult,
     create_connection,
     delete_connection,
     disable_connection,
@@ -42,7 +45,7 @@ from tests.support.connections.fixtures import (
     PLUGIN_SOURCE_ROOTS,
     RAW_SECRET,
     RecordingSecretVault,
-    activate_openai_plugin,
+    active_openai_home,
     closed_object_schema,
     initialized_home,
     last_event_sequence,
@@ -50,6 +53,38 @@ from tests.support.connections.fixtures import (
     read_events_after,
 )
 from tests.support.substrate.home import sqlite_storage_provider
+
+
+def _create_personal_cli(home: Path, *, connection_type_id: str) -> ConnectionCommandResult:
+    return create_connection(
+        storage_provider=sqlite_storage_provider(home),
+        home=home,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        connection_type_id=connection_type_id,
+        display_name="OpenAI personal",
+        settings={},
+        secret_refs={"api_key": "os:openai.personal"},
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def _set_default(home: Path, connection_id: str, *, origin: str) -> ConnectionDefaultResult:
+    return set_global_default_connection(
+        storage_provider=sqlite_storage_provider(home),
+        home=home,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        connection_id=connection_id,
+        command_origin=origin,
+    )
+
+
+def _command_target(home: Path, connection_id: str, *, origin: str):
+    return dict(
+        storage_provider=sqlite_storage_provider(home),
+        home=home,
+        connection_id=connection_id,
+        command_origin=origin,
+    )
 
 
 class ConnectionCommandTests(unittest.TestCase):
@@ -111,10 +146,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 )
 
     def test_local_http_commands_record_local_http_connection_event_origins(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             created = create_connection(
                 storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
@@ -135,24 +167,12 @@ class ConnectionCommandTests(unittest.TestCase):
                 secret_refs={"api_key": "env:OPENAI_API_KEY"},
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
-            set_global_default_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
+            _set_default(app_home, created.connection_id, origin=LOCAL_HTTP_COMMAND_ORIGIN)
             disable_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                **_command_target(app_home, created.connection_id, origin=LOCAL_HTTP_COMMAND_ORIGIN)
             )
             delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                **_command_target(app_home, created.connection_id, origin=LOCAL_HTTP_COMMAND_ORIGIN)
             )
             events = read_events(app_home)
 
@@ -185,9 +205,7 @@ class ConnectionCommandTests(unittest.TestCase):
         )
 
     def test_local_http_delete_generated_owned_secret_records_local_http_origins(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
@@ -206,10 +224,9 @@ class ConnectionCommandTests(unittest.TestCase):
             before_delete_sequence = last_event_sequence(app_home)
 
             deleted = delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=onboarded.connection_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                **_command_target(
+                    app_home, onboarded.connection_id, origin=LOCAL_HTTP_COMMAND_ORIGIN
+                ),
                 vault=vault,
             )
             events = read_events_after(app_home, before_delete_sequence)
@@ -227,10 +244,7 @@ class ConnectionCommandTests(unittest.TestCase):
         )
 
     def test_create_update_disable_delete_list_and_inspect_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             created = create_connection(
                 storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
@@ -252,16 +266,10 @@ class ConnectionCommandTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             disabled = disable_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                **_command_target(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
             )
             deleted = delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                **_command_target(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
             )
             listed = list_connections(
                 storage_provider=sqlite_storage_provider(app_home), home=app_home
@@ -305,16 +313,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 ConnectionCommandError,
                 "connection type is not activated",
             ):
-                create_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    display_name="OpenAI personal",
-                    settings={},
-                    secret_refs={"api_key": "os:openai.personal"},
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _create_personal_cli(app_home, connection_type_id=OPENAI_CONNECTION_TYPE_ID)
 
     def test_create_maps_malformed_connection_type_id_to_command_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -323,16 +322,7 @@ class ConnectionCommandTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 ConnectionCommandError, "connection_type_id must be a lowercase dotted identifier"
             ) as context:
-                create_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id="not valid",
-                    display_name="OpenAI personal",
-                    settings={},
-                    secret_refs={"api_key": "os:openai.personal"},
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _create_personal_cli(app_home, connection_type_id="not valid")
 
         self.assertNotIsInstance(context.exception, ConnectionValidationError)
 
@@ -385,21 +375,21 @@ class ConnectionCommandTests(unittest.TestCase):
             ),
         )
         for settings, secret_refs, message in invalid_cases:
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                activate_openai_plugin(app_home)
-
-                with self.assertRaisesRegex(ConnectionCommandError, message):
-                    create_connection(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                        display_name="OpenAI personal",
-                        settings=settings,
-                        secret_refs=secret_refs,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    )
+            with (
+                self.subTest(message=message),
+                active_openai_home() as app_home,
+                self.assertRaisesRegex(ConnectionCommandError, message),
+            ):
+                create_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    display_name="OpenAI personal",
+                    settings=settings,
+                    secret_refs=secret_refs,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
 
     def test_connection_settings_reject_explicitly_permitted_secret_like_fields(self) -> None:
         schema = closed_object_schema(
@@ -543,69 +533,26 @@ class ConnectionCommandTests(unittest.TestCase):
                     validate_connection_settings_against_schema({}, schema)
 
     def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-            created = create_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI personal",
-                settings={},
-                secret_refs={"api_key": "os:openai.personal"},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        with active_openai_home() as app_home:
+            created = _create_personal_cli(app_home, connection_type_id=OPENAI_CONNECTION_TYPE_ID)
 
-            result = set_global_default_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            result = _set_default(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
             disable_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                **_command_target(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
             )
             with self.assertRaisesRegex(
                 ConnectionCommandError, "default connection is unavailable"
             ):
-                set_global_default_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    connection_id=created.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _set_default(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
 
         self.assertEqual(result.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
         self.assertEqual(result.connection_id, created.connection_id)
         self.assertIsNotNone(result.set_at)
 
     def test_resolve_global_default_connection_returns_active_valid_default(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-            created = create_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI personal",
-                settings={},
-                secret_refs={"api_key": "os:openai.personal"},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            set_global_default_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        with active_openai_home() as app_home:
+            created = _create_personal_cli(app_home, connection_type_id=OPENAI_CONNECTION_TYPE_ID)
+            _set_default(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
 
             result = resolve_global_default_connection(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -625,39 +572,22 @@ class ConnectionCommandTests(unittest.TestCase):
     ) -> None:
         cases = ("disabled", "deleted", "digest_mismatch")
         for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                activate_openai_plugin(app_home)
-                created = create_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    display_name="OpenAI personal",
-                    settings={},
-                    secret_refs={"api_key": "os:openai.personal"},
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            with self.subTest(case=case), active_openai_home() as app_home:
+                created = _create_personal_cli(
+                    app_home, connection_type_id=OPENAI_CONNECTION_TYPE_ID
                 )
-                set_global_default_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    connection_id=created.connection_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _set_default(app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN)
                 if case == "disabled":
                     disable_connection(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        connection_id=created.connection_id,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        **_command_target(
+                            app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN
+                        )
                     )
                 elif case == "deleted":
                     delete_connection(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        connection_id=created.connection_id,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        **_command_target(
+                            app_home, created.connection_id, origin=LOCAL_CLI_COMMAND_ORIGIN
+                        )
                     )
                 else:
                     with closing(connect_database(database_path(app_home))) as connection:
