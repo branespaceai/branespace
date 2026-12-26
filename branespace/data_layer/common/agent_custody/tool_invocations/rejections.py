@@ -19,6 +19,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_PROPOSAL_REJECTED_EVENT,
@@ -73,6 +74,39 @@ def append_rejection_event(store, value, run, metadata, prior):
     if store._read(run.id) != prior + (event,):
         raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
     return event
+
+
+def rejection_source(store, value, metadata):
+    move = store._runtime.get_move(value["source_model_move_id"])
+    selected = {
+        SavedToolBinding(item).digest for item in metadata["binding"]["function_tool_bindings"]
+    }
+    if (
+        move is None
+        or move.run_id != value["run_id"]
+        or move.state is not MoveState.COMPLETED
+        or move.move_type != "agent.run.model_inference.v1"
+        or move.payload.get("binding_digest") != metadata["binding_digest"]
+        or move.payload.get("execution_profile") != metadata["execution_profile"]
+        or (value["binding_digest"] is not None and value["binding_digest"] not in selected)
+    ):
+        raise ToolProposalRejectionPersistenceError("tool_rejection_source_invalid")
+    return move
+
+
+def checked_rejection_sequence(store, value, move, rows):
+    if len(rows) > 1:
+        raise ToolProposalRejectionPersistenceError("tool_rejection_approval_invalid")
+    for row in rows:
+        approval = store._approvals.get_by_id(row["approval_id"])
+        if (
+            approval is None
+            or approval.payload["run_id"] != value["run_id"]
+            or approval.payload["source_model_move_id"] != move.id
+            or approval.payload["state"] not in {"denied", "expired", "invalidated"}
+        ):
+            raise ToolProposalRejectionPersistenceError("tool_rejection_approval_not_terminal")
+    return move.sequence
 
 
 @lru_cache(maxsize=5)

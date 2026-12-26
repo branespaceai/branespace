@@ -9,9 +9,11 @@ from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.common.agent_custody.tool_invocations.rejections import (
     append_rejection_event,
+    checked_rejection_sequence,
     read_rejection_ledger,
     rejection_predecessor,
     rejection_root,
+    rejection_source,
     replay_rejections,
 )
 from branespace.data_layer.common.transactions.observations import graph_reader_implementations
@@ -23,9 +25,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.approvals import TOOL_APPROVAL_EVENT_TYPE
-from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_PROPOSAL_REJECTED_EVENT,
@@ -114,20 +114,7 @@ class PostgreSQLToolProposalRejectionStore:
         return rejection_root(job, run)
 
     def _require_source(self, value, metadata):
-        move = self._runtime.get_move(value["source_model_move_id"])
-        selected = {
-            SavedToolBinding(item).digest for item in metadata["binding"]["function_tool_bindings"]
-        }
-        if (
-            move is None
-            or move.run_id != value["run_id"]
-            or move.state is not MoveState.COMPLETED
-            or move.move_type != "agent.run.model_inference.v1"
-            or move.payload.get("binding_digest") != metadata["binding_digest"]
-            or move.payload.get("execution_profile") != metadata["execution_profile"]
-            or (value["binding_digest"] is not None and value["binding_digest"] not in selected)
-        ):
-            raise ToolProposalRejectionPersistenceError("tool_rejection_source_invalid")
+        move = rejection_source(self, value, metadata)
         invoked = self._connection.execute(
             """SELECT 1 FROM events WHERE event_type = %s
                AND (payload_json::jsonb ->> 'source_model_move_id') COLLATE "C" = %s
@@ -143,18 +130,7 @@ class PostgreSQLToolProposalRejectionStore:
                AND jsonb_typeof(payload_json::jsonb -> 'source_model_move_id') = 'string' LIMIT 2""",
             (TOOL_APPROVAL_EVENT_TYPE, move.id),
         ).fetchall()
-        if len(rows) > 1:
-            raise ToolProposalRejectionPersistenceError("tool_rejection_approval_invalid")
-        for row in rows:
-            approval = self._approvals.get_by_id(row["approval_id"])
-            if (
-                approval is None
-                or approval.payload["run_id"] != value["run_id"]
-                or approval.payload["source_model_move_id"] != move.id
-                or approval.payload["state"] not in {"denied", "expired", "invalidated"}
-            ):
-                raise ToolProposalRejectionPersistenceError("tool_rejection_approval_not_terminal")
-        return move.sequence
+        return checked_rejection_sequence(self, value, move, rows)
 
     @contextmanager
     def _read_boundary(self):
