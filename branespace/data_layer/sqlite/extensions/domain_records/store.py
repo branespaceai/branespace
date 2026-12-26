@@ -4,6 +4,7 @@ import sqlite3
 
 from branespace.data_layer.common.domain_record_fields import semantic
 from branespace.data_layer.common.domain_record_fields.current_set import (
+    decode_current_row,
     decode_rows,
     require_owned_ids,
 )
@@ -604,24 +605,4 @@ FROM plugin_domain_record_current
 
 
 def _row_from_sqlite(row: sqlite3.Row) -> DomainRecordCurrentRow:
-    return DomainRecordCurrentRow(
-        declaring_plugin_id=row["declaring_plugin_id"],
-        record_type_id=row["record_type_id"],
-        record_id=row["record_id"],
-        declaration_digest=row["declaration_digest"],
-        stable_brane_type=row["stable_brane_type"],
-        version_brane_type=row["version_brane_type"],
-        revision=row["revision"],
-        current_version_brane_id=row["current_version_brane_id"],
-        content_object_id=row["content_object_id"],
-        lifecycle_state=DomainRecordLifecycleState(row["lifecycle_state"]),
-        label=row["label"],
-        summary=row["summary"],
-        semantic_text=row["semantic_text"],
-        created_event_id=row["created_event_id"],
-        created_event_sequence=row["created_event_sequence"],
-        created_event_at=row["created_event_at"],
-        changed_event_id=row["changed_event_id"],
-        changed_event_sequence=row["changed_event_sequence"],
-        changed_event_at=row["changed_event_at"],
-    )
+    return decode_current_row(row)
