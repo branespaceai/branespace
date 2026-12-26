@@ -11,6 +11,7 @@ from unittest.mock import patch
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.registry import (
     RegistryHttpResponse,
+    RegistryReadTransport,
     RegistryTransportError,
 )
 from branespace.app.services.extensions.registry_sources import (
@@ -46,6 +47,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 OFFICIAL_ORIGIN = "https://registry.branespace.ai"
 CUSTOM_ORIGIN = "https://registry.company.lan"
 SOURCE_ID = "registry_source_00000000000000000000000000000001"
+UNCONFIRMED_DIGEST = "sha256:" + "0" * 64
 ACTIVE_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode("ascii").rstrip("=")
 
 
@@ -61,14 +63,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 recommendation = recommend_plugin_registry_source()
                 listed = list_plugin_registry_sources(home=home)
             registry_read.assert_not_called()
-            with closing(connect_database(database_path(home))) as connection:
-                events = SQLiteEventStore(connection).list_events_by_type(
-                    event_types=(
-                        "kernel.plugin_registry_source.created",
-                        "kernel.plugin_registry_source.replaced",
-                        "kernel.plugin_registry_source.deleted",
-                    )
-                )
+            events = _source_events(home)
 
         self.assertEqual(recommendation.base_url, OFFICIAL_ORIGIN)
         self.assertTrue(recommendation.requires_explicit_confirmation)
@@ -102,24 +97,16 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             home = _initialized_home(tmpdir)
             for source_id, origin, registry_id, priority in configurations:
                 discovery = _discovery(origin=origin, registry_id=registry_id)
-                probe = probe_plugin_registry_source(
-                    base_url=origin,
-                    allow_insecure_http=False,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=_FakeTransport([_json_response(discovery)]),
-                )
-                create_plugin_registry_source(
-                    home=home,
+                probe = _probe_source(_FakeTransport([_json_response(discovery)]), base_url=origin)
+                _create_source(
+                    home,
+                    _FakeTransport([_json_response(discovery)]),
                     kind="custom",
                     base_url=origin,
                     display_name=registry_id,
-                    enabled=True,
                     priority=priority,
-                    allow_insecure_http=False,
                     expected_registry_id=probe.registry_id,
                     expected_identity_digest=probe.identity_digest,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=_FakeTransport([_json_response(discovery)]),
                     source_id_factory=lambda value=source_id: value,
                 )
 
@@ -145,25 +132,12 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
-            probe = probe_plugin_registry_source(
-                base_url=OFFICIAL_ORIGIN,
-                allow_insecure_http=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=transport,
-            )
-            created = create_plugin_registry_source(
-                home=home,
-                kind="official",
-                base_url=OFFICIAL_ORIGIN,
-                display_name="Official registry",
-                enabled=True,
-                priority=10,
-                allow_insecure_http=False,
+            probe = _probe_source(transport)
+            created = _create_source(
+                home,
+                transport,
                 expected_registry_id=probe.registry_id,
                 expected_identity_digest=probe.identity_digest,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=transport,
-                source_id_factory=lambda: SOURCE_ID,
             )
             listed = list_plugin_registry_sources(home=home)
             disabled = replace_plugin_registry_source(
@@ -177,12 +151,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             )
             calls_before_rejected_catalog = len(transport.calls)
             with self.assertRaisesRegex(PluginRegistrySourceQueryError, "disabled"):
-                list_plugin_registry_catalog(
-                    home=home,
-                    source_id=SOURCE_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=transport,
-                )
+                _list_catalog(home, transport)
             self.assertEqual(len(transport.calls), calls_before_rejected_catalog)
             enabled = replace_plugin_registry_source(
                 home=home,
@@ -193,15 +162,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 priority=disabled.source.priority,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            catalog = list_plugin_registry_catalog(
-                home=home,
-                source_id=SOURCE_ID,
-                q="memory",
-                page=1,
-                page_size=12,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=transport,
-            )
+            catalog = _list_catalog(home, transport, q="memory", page=1, page_size=12)
             deleted = delete_plugin_registry_source(
                 home=home,
                 source_id=SOURCE_ID,
@@ -209,17 +170,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             after_delete = list_plugin_registry_sources(home=home)
-            with closing(connect_database(database_path(home))) as connection:
-                event_types = tuple(
-                    event.event_type
-                    for event in SQLiteEventStore(connection).list_events_by_type(
-                        event_types=(
-                            "kernel.plugin_registry_source.created",
-                            "kernel.plugin_registry_source.replaced",
-                            "kernel.plugin_registry_source.deleted",
-                        )
-                    )
-                )
+            event_types = tuple(event.event_type for event in _source_events(home))
 
         self.assertTrue(created.changed)
         self.assertEqual(listed.sources, (created.source,))
@@ -247,48 +198,15 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
             with self.assertRaises(PluginRegistrySourceCommandConflict):
-                create_plugin_registry_source(
-                    home=home,
-                    kind="official",
-                    base_url=OFFICIAL_ORIGIN,
-                    display_name="Official registry",
-                    enabled=True,
-                    priority=10,
-                    allow_insecure_http=False,
-                    expected_registry_id=OFFICIAL_PLUGIN_REGISTRY_ID,
-                    expected_identity_digest="sha256:" + "0" * 64,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=transport,
-                    source_id_factory=lambda: SOURCE_ID,
-                )
+                _create_source(home, transport, expected_identity_digest=UNCONFIRMED_DIGEST)
             listed = list_plugin_registry_sources(home=home)
-            with closing(connect_database(database_path(home))) as connection:
-                events = SQLiteEventStore(connection).list_events_by_type(
-                    event_types=(
-                        "kernel.plugin_registry_source.created",
-                        "kernel.plugin_registry_source.replaced",
-                        "kernel.plugin_registry_source.deleted",
-                    )
-                )
+            events = _source_events(home)
 
         self.assertEqual(len(transport.calls), 1)
         self.assertEqual(listed.sources, ())
         self.assertEqual(events, ())
 
     def test_malformed_create_input_is_rejected_before_registry_egress(self) -> None:
-        baseline: dict[str, object] = {
-            "home": None,
-            "kind": "official",
-            "base_url": OFFICIAL_ORIGIN,
-            "display_name": "Official registry",
-            "enabled": True,
-            "priority": 10,
-            "allow_insecure_http": False,
-            "expected_registry_id": OFFICIAL_PLUGIN_REGISTRY_ID,
-            "expected_identity_digest": "sha256:" + "0" * 64,
-            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
-            "source_id_factory": lambda: SOURCE_ID,
-        }
         cases = (
             ("kind", "community"),
             ("display_name", ""),
@@ -307,13 +225,11 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 with self.subTest(field_name=field_name, invalid_value=invalid_value):
                     transport = _FakeTransport([_json_response(_discovery())])
                     arguments = {
-                        **baseline,
-                        "home": home,
+                        "expected_identity_digest": UNCONFIRMED_DIGEST,
                         field_name: invalid_value,
-                        "transport": transport,
                     }
                     with self.assertRaises(PluginRegistrySourceCommandError):
-                        create_plugin_registry_source(**arguments)
+                        _create_source(home, transport, **arguments)
                     self.assertEqual(transport.calls, [])
 
             self.assertEqual(list_plugin_registry_sources(home=home).sources, ())
@@ -340,29 +256,24 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 ):
                     probe_transport = _FakeTransport([_json_response(_discovery())])
                     with self.assertRaises(PluginRegistrySourceQueryError):
-                        probe_plugin_registry_source(
+                        _probe_source(
+                            probe_transport,
                             base_url=base_url,
                             allow_insecure_http=allow_insecure_http,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            transport=probe_transport,
                         )
                     self.assertEqual(probe_transport.calls, [])
 
                     create_transport = _FakeTransport([_json_response(_discovery())])
                     with self.assertRaises(PluginRegistrySourceCommandError):
-                        create_plugin_registry_source(
-                            home=home,
+                        _create_source(
+                            home,
+                            create_transport,
                             kind="custom",
                             base_url=base_url,
                             display_name="Registry",
-                            enabled=True,
-                            priority=10,
                             allow_insecure_http=allow_insecure_http,
                             expected_registry_id="com.company.registry",
-                            expected_identity_digest="sha256:" + "0" * 64,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            transport=create_transport,
-                            source_id_factory=lambda: SOURCE_ID,
+                            expected_identity_digest=UNCONFIRMED_DIGEST,
                         )
                     self.assertEqual(create_transport.calls, [])
 
@@ -381,37 +292,19 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
-            probe = probe_plugin_registry_source(
-                base_url=OFFICIAL_ORIGIN,
-                allow_insecure_http=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=_FakeTransport([_json_response(initial)]),
-            )
-            create_plugin_registry_source(
-                home=home,
-                kind="official",
-                base_url=OFFICIAL_ORIGIN,
-                display_name="Official registry",
-                enabled=True,
-                priority=10,
-                allow_insecure_http=False,
+            probe = _probe_source(_FakeTransport([_json_response(initial)]))
+            _create_source(
+                home,
+                _FakeTransport([_json_response(initial)]),
                 expected_registry_id=probe.registry_id,
                 expected_identity_digest=probe.identity_digest,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=_FakeTransport([_json_response(initial)]),
-                source_id_factory=lambda: SOURCE_ID,
             )
             drift_transport = _FakeTransport([_json_response(drifted)])
             with self.assertRaisesRegex(
                 PluginRegistrySourceQueryError,
                 "no longer matches",
             ):
-                list_plugin_registry_catalog(
-                    home=home,
-                    source_id=SOURCE_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=drift_transport,
-                )
+                _list_catalog(home, drift_transport)
 
         self.assertEqual(len(drift_transport.calls), 1)
 
@@ -419,25 +312,12 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
         discovery = _discovery()
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
-            probe = probe_plugin_registry_source(
-                base_url=OFFICIAL_ORIGIN,
-                allow_insecure_http=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=_FakeTransport([_json_response(discovery)]),
-            )
-            create_plugin_registry_source(
-                home=home,
-                kind="official",
-                base_url=OFFICIAL_ORIGIN,
-                display_name="Official registry",
-                enabled=True,
-                priority=10,
-                allow_insecure_http=False,
+            probe = _probe_source(_FakeTransport([_json_response(discovery)]))
+            _create_source(
+                home,
+                _FakeTransport([_json_response(discovery)]),
                 expected_registry_id=probe.registry_id,
                 expected_identity_digest=probe.identity_digest,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=_FakeTransport([_json_response(discovery)]),
-                source_id_factory=lambda: SOURCE_ID,
             )
             cases = (
                 {"q": "x" * 129},
@@ -453,13 +333,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 with self.subTest(override=override):
                     transport = _FakeTransport([])
                     with self.assertRaises(PluginRegistrySourceQueryError):
-                        list_plugin_registry_catalog(
-                            home=home,
-                            source_id=SOURCE_ID,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            transport=transport,
-                            **override,
-                        )
+                        _list_catalog(home, transport, **override)
                     self.assertEqual(transport.calls, [])
 
     def test_host_curated_kind_and_insecure_acknowledgement_cannot_be_spoofed(
@@ -498,28 +372,23 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 )
                 with tempfile.TemporaryDirectory() as tmpdir:
                     home = _initialized_home(tmpdir)
-                    probe = probe_plugin_registry_source(
-                        base_url=origin,
-                        allow_insecure_http=allow_insecure,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        transport=_FakeTransport(
+                    probe = _probe_source(
+                        _FakeTransport(
                             [_json_response(_discovery(origin=origin, registry_id=registry_id))]
                         ),
+                        base_url=origin,
+                        allow_insecure_http=allow_insecure,
                     )
                     with self.assertRaises(PluginRegistrySourceCommandError):
-                        create_plugin_registry_source(
-                            home=home,
+                        _create_source(
+                            home,
+                            transport,
                             kind=kind,
                             base_url=origin,
                             display_name="Spoofed presentation",
-                            enabled=True,
-                            priority=10,
                             allow_insecure_http=allow_insecure,
                             expected_registry_id=probe.registry_id,
                             expected_identity_digest=probe.identity_digest,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            transport=transport,
-                            source_id_factory=lambda: SOURCE_ID,
                         )
                     self.assertEqual(
                         list_plugin_registry_sources(home=home).sources,
@@ -529,31 +398,21 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
     def test_create_rejects_a_discovery_without_anonymous_read_access(self) -> None:
         discovery = _discovery(origin=CUSTOM_ORIGIN, registry_id="com.company.registry")
         discovery["anonymousAccess"] = False
-        probe = probe_plugin_registry_source(
-            base_url=CUSTOM_ORIGIN,
-            allow_insecure_http=False,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            transport=_FakeTransport([_json_response(discovery)]),
-        )
+        probe = _probe_source(_FakeTransport([_json_response(discovery)]), base_url=CUSTOM_ORIGIN)
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
             with self.assertRaisesRegex(
                 PluginRegistrySourceCommandError,
                 "anonymous",
             ):
-                create_plugin_registry_source(
-                    home=home,
+                _create_source(
+                    home,
+                    _FakeTransport([_json_response(discovery)]),
                     kind="custom",
                     base_url=CUSTOM_ORIGIN,
                     display_name="Private registry",
-                    enabled=True,
-                    priority=10,
-                    allow_insecure_http=False,
                     expected_registry_id=probe.registry_id,
                     expected_identity_digest=probe.identity_digest,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=_FakeTransport([_json_response(discovery)]),
-                    source_id_factory=lambda: SOURCE_ID,
                 )
             self.assertEqual(list_plugin_registry_sources(home=home).sources, ())
 
@@ -575,20 +434,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
         ):
             home = _initialized_home(tmpdir)
-            create_plugin_registry_source(
-                home=home,
-                kind="official",
-                base_url=OFFICIAL_ORIGIN,
-                display_name="Official registry",
-                enabled=True,
-                priority=10,
-                allow_insecure_http=False,
-                expected_registry_id=OFFICIAL_PLUGIN_REGISTRY_ID,
-                expected_identity_digest="sha256:" + "0" * 64,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=failed,
-                source_id_factory=lambda: SOURCE_ID,
-            )
+            _create_source(home, failed, expected_identity_digest=UNCONFIRMED_DIGEST)
         self.assertNotIsInstance(raised.exception, PluginRegistrySourceCommandOutcomeUnknown)
         self.assertNotIn(private_sentinel, str(raised.exception))
 
@@ -598,12 +444,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
         transport = _FakeTransport([_json_response(_discovery())])
         with tempfile.TemporaryDirectory() as tmpdir:
             home = _initialized_home(tmpdir)
-            probe = probe_plugin_registry_source(
-                base_url=OFFICIAL_ORIGIN,
-                allow_insecure_http=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                transport=_FakeTransport([_json_response(_discovery())]),
-            )
+            probe = _probe_source(_FakeTransport([_json_response(_discovery())]))
             with (
                 patch(
                     "branespace.app.services.extensions.registry_sources.commands."
@@ -612,19 +453,11 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 ),
                 self.assertRaises(PluginRegistrySourceCommandOutcomeUnknown),
             ):
-                create_plugin_registry_source(
-                    home=home,
-                    kind="official",
-                    base_url=OFFICIAL_ORIGIN,
-                    display_name="Official registry",
-                    enabled=True,
-                    priority=10,
-                    allow_insecure_http=False,
+                _create_source(
+                    home,
+                    transport,
                     expected_registry_id=probe.registry_id,
                     expected_identity_digest=probe.identity_digest,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    transport=transport,
-                    source_id_factory=lambda: SOURCE_ID,
                 )
 
     def test_missing_mutations_and_projection_failures_keep_distinct_taxonomy(self) -> None:
@@ -695,6 +528,62 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 "private-projection-sentinel",
                 str(projection_failure.exception),
             )
+
+
+def _source_events(home: Path):
+    with closing(connect_database(database_path(home))) as connection:
+        return SQLiteEventStore(connection).list_events_by_type(
+            event_types=(
+                "kernel.plugin_registry_source.created",
+                "kernel.plugin_registry_source.replaced",
+                "kernel.plugin_registry_source.deleted",
+            )
+        )
+
+
+def _probe_source(
+    transport: RegistryReadTransport,
+    *,
+    base_url: str = OFFICIAL_ORIGIN,
+    allow_insecure_http: bool = False,
+):
+    return probe_plugin_registry_source(
+        base_url=base_url,
+        allow_insecure_http=allow_insecure_http,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        transport=transport,
+    )
+
+
+def _create_source(
+    home: Path, transport: RegistryReadTransport, *, expected_identity_digest: str, **overrides
+):
+    arguments: dict[str, object] = {
+        "home": home,
+        "kind": "official",
+        "base_url": OFFICIAL_ORIGIN,
+        "display_name": "Official registry",
+        "enabled": True,
+        "priority": 10,
+        "allow_insecure_http": False,
+        "expected_registry_id": OFFICIAL_PLUGIN_REGISTRY_ID,
+        "expected_identity_digest": expected_identity_digest,
+        "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+        "transport": transport,
+        "source_id_factory": lambda: SOURCE_ID,
+        **overrides,
+    }
+    return create_plugin_registry_source(**arguments)
+
+
+def _list_catalog(home: Path, transport: RegistryReadTransport, **options):
+    return list_plugin_registry_catalog(
+        home=home,
+        source_id=SOURCE_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        transport=transport,
+        **options,
+    )
 
 
 class _FakeTransport:
