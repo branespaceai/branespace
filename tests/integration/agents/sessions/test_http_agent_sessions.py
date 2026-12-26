@@ -50,8 +50,20 @@ def _http_service():
         yield service, {"preset_id": preset_id, "preset_revision": revision}, open_client
 
 
+def _headers(key: str):
+    return {**AUTHORIZATION, "Idempotency-Key": key}
+
+
+def _presenter_headers(key: str):
+    return {
+        **_headers(key),
+        "Origin": SHELL_ORIGIN,
+        "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID,
+    }
+
+
 def _create_session(client: TestClient, key: str):
-    return client.post(PATH, headers={**AUTHORIZATION, "Idempotency-Key": key}, json={})
+    return client.post(PATH, headers=_headers(key), json={})
 
 
 @contextmanager
@@ -75,6 +87,14 @@ def _recording_client(key: str):
         yield client, recording, f"{PATH}/{created.session.session_id}/turns", preset
 
 
+def _text_turn(preset, text: str, *, model_id: str | None = None):
+    return {
+        **preset,
+        "model_id": model_id,
+        "goal": [{"type": "text", "text": text}],
+    }
+
+
 def _sequential_body(preset):
     return {
         **preset,
@@ -93,7 +113,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             created = _create_session(client, "receipt-create")
             session_id = created.json()["session"]["session_id"]
             url = f"{PATH}/{session_id}/turn-submission?agent_provider_id=ai.example.agent.default"
-            headers = {**AUTHORIZATION, "Idempotency-Key": "original-request"}
+            headers = _headers("original-request")
             before = client.get(url, headers=headers)
             self.assertEqual(before.json(), {"turn_id": None})
             self.assertEqual(before.headers["cache-control"], "no-store")
@@ -148,17 +168,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             submitted = submit_historical_artifact_turn(
                 client,
                 f"{PATH}/{session_id}/turns",
-                headers={**AUTHORIZATION, "Idempotency-Key": "pdf-http-submit"},
-                json={
-                    **preset,
-                    "model_id": None,
-                    "goal": [
-                        {
-                            "type": "text",
-                            "text": "Create a one-page PDF about John von Neumann.",
-                        }
-                    ],
-                },
+                headers=_headers("pdf-http-submit"),
+                json=_text_turn(preset, "Create a one-page PDF about John von Neumann."),
             )
             turn_id = submitted.json()["turn"]["turn_id"]
             generation_id = new_worker_generation_id()
@@ -215,15 +226,12 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
 
             reopened = client.get(f"{PATH}/{session_id}", headers=AUTHORIZATION)
             artifact = reopened.json()["turns"][0]["output_artifacts"][0]
-            content = client.get(
+            content_url = (
                 f"{PATH}/{session_id}/turns/{turn_id}/artifacts/"
-                f"{artifact['artifact_version_id']}/content",
-                headers=AUTHORIZATION,
+                f"{artifact['artifact_version_id']}/content"
             )
-            unauthenticated = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/artifacts/"
-                f"{artifact['artifact_version_id']}/content",
-            )
+            content = client.get(content_url, headers=AUTHORIZATION)
+            unauthenticated = client.get(content_url)
 
         self.assertEqual(reopened.status_code, 200, reopened.text)
         self.assertEqual(artifact["display_name"], "john-von-neumann.pdf")
@@ -238,24 +246,20 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self,
     ) -> None:
         with _http_service() as (service, preset, open_client):
-            imported = import_artifact(
-                home=service.app_home,
-                plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
-                content=b"exact http attachment",
-                display_name="diagram.png",
-                media_type="image/png",
-                command_origin="local.cli",
-                actor_id="local.node.operator",
-            )
-            foreign = import_artifact(
-                home=service.app_home,
-                plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
-                content=b"foreign http attachment",
-                display_name="foreign.png",
-                media_type="image/png",
-                command_origin="local.cli",
-                actor_id="local.node.operator",
-            )
+
+            def import_png(content: bytes, display_name: str):
+                return import_artifact(
+                    home=service.app_home,
+                    plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
+                    content=content,
+                    display_name=display_name,
+                    media_type="image/png",
+                    command_origin="local.cli",
+                    actor_id="local.node.operator",
+                )
+
+            imported = import_png(b"exact http attachment", "diagram.png")
+            foreign = import_png(b"foreign http attachment", "foreign.png")
             client = open_client()
             created = _create_session(client, "contextual-http-create")
             session_id = created.json()["session"]["session_id"]
@@ -268,40 +272,26 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 "media_type": imported.media_type,
                 "size_bytes": imported.content_size_bytes,
             }
-            unconfirmed = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "contextual-http-unconfirmed",
-                },
-                json={
-                    **preset,
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Inspect the diagram."}],
-                    "attachments": [selector],
-                    "attachment_egress_confirmed": False,
-                },
-            )
-            submitted = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "contextual-http-confirmed",
-                },
-                json={
-                    **preset,
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Inspect the diagram."}],
-                    "attachments": [selector],
-                    "attachment_egress_confirmed": True,
-                },
-            )
+
+            def submit(key: str, *, confirmed: bool):
+                return client.post(
+                    f"{PATH}/{session_id}/turns",
+                    headers=_headers(key),
+                    json={
+                        **_text_turn(preset, "Inspect the diagram."),
+                        "attachments": [selector],
+                        "attachment_egress_confirmed": confirmed,
+                    },
+                )
+
+            unconfirmed = submit("contextual-http-unconfirmed", confirmed=False)
+            submitted = submit("contextual-http-confirmed", confirmed=True)
             reopened = client.get(f"{PATH}/{session_id}", headers=AUTHORIZATION)
             turn_id = submitted.json()["turn"]["turn_id"]
-            content = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/artifacts/{imported.version_id}/content",
-                headers=AUTHORIZATION,
+            content_url = (
+                f"{PATH}/{session_id}/turns/{turn_id}/artifacts/{imported.version_id}/content"
             )
+            content = client.get(content_url, headers=AUTHORIZATION)
             foreign_artifact = client.get(
                 f"{PATH}/{session_id}/turns/{turn_id}/artifacts/{foreign.version_id}/content",
                 headers=AUTHORIZATION,
@@ -311,20 +301,12 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 f"{imported.version_id}/content",
                 headers=AUTHORIZATION,
             )
-            unauthenticated = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/artifacts/{imported.version_id}/content",
-            )
+            unauthenticated = client.get(content_url)
             archived = client.delete(
                 f"{PATH}/{session_id}",
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "contextual-http-content-archive",
-                },
+                headers=_headers("contextual-http-content-archive"),
             )
-            archived_content = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/artifacts/{imported.version_id}/content",
-                headers=AUTHORIZATION,
-            )
+            archived_content = client.get(content_url, headers=AUTHORIZATION)
 
         self.assertEqual(unconfirmed.status_code, 422, unconfirmed.text)
         self.assertNotIn("exact http attachment", unconfirmed.text)
@@ -355,22 +337,14 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             client = open_client()
             created = _create_session(client, "http-delete-create")
             session_id = created.json()["session"]["session_id"]
-            rejected = client.post(
-                f"{PATH}/{session_id}/delete-permanently",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-delete-rejected"},
-            )
+            delete_url = f"{PATH}/{session_id}/delete-permanently"
+            rejected = client.post(delete_url, headers=_headers("http-delete-rejected"))
             archived = client.delete(
                 f"{PATH}/{session_id}",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-delete-archive"},
+                headers=_headers("http-delete-archive"),
             )
-            deleted = client.post(
-                f"{PATH}/{session_id}/delete-permanently",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-delete-confirmed"},
-            )
-            duplicate = client.post(
-                f"{PATH}/{session_id}/delete-permanently",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-delete-confirmed"},
-            )
+            deleted = client.post(delete_url, headers=_headers("http-delete-confirmed"))
+            duplicate = client.post(delete_url, headers=_headers("http-delete-confirmed"))
             listed = client.get(f"{PATH}?include_archived=true", headers=AUTHORIZATION)
             missing = client.get(f"{PATH}/{session_id}", headers=AUTHORIZATION)
 
@@ -398,12 +372,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
-                headers={**AUTHORIZATION, "Idempotency-Key": "submit-http-turn"},
-                json={
-                    **preset,
-                    "model_id": "per-run-model",
-                    "goal": [{"type": "text", "text": "Continue without this page."}],
-                },
+                headers=_headers("submit-http-turn"),
+                json=_text_turn(preset, "Continue without this page.", model_id="per-run-model"),
             )
             listed = client.get(PATH, headers=AUTHORIZATION)
             reopened = client.get(f"{PATH}/{session_id}", headers=AUTHORIZATION)
@@ -438,12 +408,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         with _recording_client("presenter-http") as (client, recording, url, preset):
             response = client.post(
                 url,
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "presenter-http-submit",
-                    "Origin": SHELL_ORIGIN,
-                    "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID,
-                },
+                headers=_presenter_headers("presenter-http-submit"),
                 json=_sequential_body(preset),
             )
 
@@ -478,17 +443,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 "model_id": None,
                 "goal": [{"type": "text", "text": "Use the computer."}],
             }
-            headers = {
-                **AUTHORIZATION,
-                "Idempotency-Key": "presenter-replay-submit",
-                "Origin": SHELL_ORIGIN,
-                "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID,
-            }
-            accepted = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers=headers,
-                json=body,
-            )
+            headers = _presenter_headers("presenter-replay-submit")
+            url = f"{PATH}/{session_id}/turns"
+            accepted = client.post(url, headers=headers, json=body)
             control.presenter_available = False
             receipt = client.get(
                 f"{PATH}/{session_id}/turn-submission",
@@ -497,13 +454,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             )
             self.assertEqual(receipt.status_code, 200, receipt.text)
             self.assertEqual(receipt.json(), {"turn_id": accepted.json()["turn"]["turn_id"]})
-            duplicate = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers=headers,
-                json=body,
-            )
+            duplicate = client.post(url, headers=headers, json=body)
             changed_selector = client.post(
-                f"{PATH}/{session_id}/turns",
+                url,
                 headers={
                     **headers,
                     "Branespace-Presenter-Session-Id": ("00000000-0000-4000-8000-000000000a49"),
@@ -511,7 +464,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             fresh_key = client.post(
-                f"{PATH}/{session_id}/turns",
+                url,
                 headers={**headers, "Idempotency-Key": "presenter-replay-fresh"},
                 json=body,
             )
@@ -582,39 +535,16 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 ("Authorization", "Bearer local-secret"),
                 ("Branespace-Presenter-Session-Id", PRESENTER_SESSION_ID),
             ]
-            missing = client.post(
-                url,
-                headers=[*base_headers, ("Idempotency-Key", "origin-missing")],
-                json=body,
-            )
-            duplicate = client.post(
-                url,
-                headers=[
-                    *base_headers,
-                    ("Idempotency-Key", "origin-duplicate"),
-                    ("Origin", SHELL_ORIGIN),
-                    ("Origin", "http://localhost:5173"),
-                ],
-                json=body,
-            )
-            remote = client.post(
-                url,
-                headers=[
-                    *base_headers,
-                    ("Idempotency-Key", "origin-remote"),
-                    ("Origin", "https://example.invalid:443"),
-                ],
-                json=body,
-            )
-            noncanonical = client.post(
-                url,
-                headers=[
-                    *base_headers,
-                    ("Idempotency-Key", "origin-noncanonical"),
-                    ("Origin", f"{SHELL_ORIGIN}/"),
-                ],
-                json=body,
-            )
+
+            def post(key: str, *origins: str):
+                headers = [*base_headers, ("Idempotency-Key", key)]
+                headers.extend(("Origin", origin) for origin in origins)
+                return client.post(url, headers=headers, json=body)
+
+            missing = post("origin-missing")
+            duplicate = post("origin-duplicate", SHELL_ORIGIN, "http://localhost:5173")
+            remote = post("origin-remote", "https://example.invalid:443")
+            noncanonical = post("origin-noncanonical", f"{SHELL_ORIGIN}/")
 
         for response in (missing, duplicate, remote, noncanonical):
             self.assertEqual(response.status_code, 401, response.text)
@@ -625,11 +555,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self,
     ) -> None:
         with _recording_client("generic-origin") as (client, recording, url, preset):
-            body = {
-                **preset,
-                "model_id": None,
-                "goal": [{"type": "text", "text": "Use one move."}],
-            }
+            body = _text_turn(preset, "Use one move.")
             accepted = client.post(
                 url,
                 headers={
@@ -641,12 +567,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             )
             rejected = client.post(
                 url,
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "generic-origin-rejected",
-                    "Origin": SHELL_ORIGIN,
-                    "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID,
-                },
+                headers=_presenter_headers("generic-origin-rejected"),
                 json=body,
             )
 
@@ -669,27 +590,16 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
-                headers={**AUTHORIZATION, "Idempotency-Key": "challenge-submit"},
-                json={
-                    **preset,
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Use a computer tool."}],
-                },
+                headers=_headers("challenge-submit"),
+                json=_text_turn(preset, "Use a computer tool."),
             )
             turn_id = submitted.json()["turn"]["turn_id"]
 
-            inactive = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/sequential-challenge",
-                headers=AUTHORIZATION,
-            )
+            url = f"{PATH}/{session_id}/turns/{turn_id}/sequential-challenge"
+            inactive = client.get(url, headers=AUTHORIZATION)
             control.challenge_ids[turn_id] = "challenge-exact"
-            active = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/sequential-challenge",
-                headers=AUTHORIZATION,
-            )
-            unauthenticated = client.get(
-                f"{PATH}/{session_id}/turns/{turn_id}/sequential-challenge",
-            )
+            active = client.get(url, headers=AUTHORIZATION)
+            unauthenticated = client.get(url)
             wrong_session = client.get(
                 f"{PATH}/00000000-0000-4000-8000-000000000000/turns/{turn_id}/sequential-challenge",
                 headers=AUTHORIZATION,
@@ -726,12 +636,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
-                headers={**AUTHORIZATION, "Idempotency-Key": "failure-code-submit"},
-                json={
-                    **preset,
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Project one safe code."}],
-                },
+                headers=_headers("failure-code-submit"),
+                json=_text_turn(preset, "Project one safe code."),
             )
             turn_id = submitted.json()["turn"]["turn_id"]
             reopened = client.get(f"{PATH}/{session_id}", headers=AUTHORIZATION)
@@ -794,7 +700,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
 
         private_body = denied.post(
             f"{PATH}/not-an-id/turns",
-            headers={**AUTHORIZATION, "Idempotency-Key": "private-key"},
+            headers=_headers("private-key"),
             content="private-sentinel-not-json",
         )
         private_query = denied.get(
@@ -824,7 +730,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         client = self.enterContext(closing(TestClient(route_app(endpoint))))
         extra = client.post(
             PATH,
-            headers={**AUTHORIZATION, "Idempotency-Key": "create-extra"},
+            headers=_headers("create-extra"),
             json={"private-sentinel": "raw"},
         )
         missing_key = client.post(PATH, headers=AUTHORIZATION, json={})
