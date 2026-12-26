@@ -30,6 +30,28 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 from . import test_catalog_caller_runtime as fixture
 
 
+def _commit_change(case, owner, sql, values, *, external):
+    if not external:
+        with owner._provider.session() as storage, storage.transaction():
+            storage._connection.execute(sql, values).close()
+        return
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
+            "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
+            str(database_path(case.f.home)),
+            sql,
+            json.dumps(values),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    case.assertEqual(result.returncode, 0, result.stderr)
+
+
 class CatalogPromptObservationTests(unittest.TestCase):
     setUp = fixture.CatalogCallerRuntimeTests.setUp
 
@@ -71,25 +93,7 @@ class CatalogPromptObservationTests(unittest.TestCase):
             "UPDATE connections SET status='disabled', disabled_at=created_at WHERE connection_id=?"
         )
         values = (self.requirement.selection.connection_id,)
-        if external:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                    str(database_path(self.f.home)),
-                    sql,
-                    json.dumps(values),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-        else:
-            with self.f.authority._provider.session() as storage, storage.transaction():
-                storage._connection.execute(sql, values)
+        _commit_change(self, self.f.authority, sql, values, external=external)
         with self.assertRaises(RuntimeError):
             self.check()
 
@@ -314,25 +318,7 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
             "UPDATE connections SET status='disabled', disabled_at=created_at WHERE connection_id=?"
         )
         values = (self.selection.connection_id,)
-        if external:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                    str(database_path(self.f.home)),
-                    sql,
-                    json.dumps(values),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-        else:
-            with self.f.catalog._provider.session() as storage, storage.transaction():
-                storage._connection.execute(sql, values)
+        _commit_change(self, self.f.catalog, sql, values, external=external)
         with (
             patch.object(self.f.vault, "read_secret", side_effect=AssertionError("Vault used")),
             self.assertRaises(RuntimeError),
@@ -367,25 +353,7 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
             source = storage.remote_sources.get(identity)
         sql = "DELETE FROM relation_participants WHERE relation_id=?"
         values = (source.relation_id,)
-        if external:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                    str(database_path(self.f.home)),
-                    sql,
-                    json.dumps(values),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-        else:
-            with self.f.catalog._provider.session() as storage, storage.transaction():
-                storage._connection.execute(sql, values).close()
+        _commit_change(self, self.f.catalog, sql, values, external=external)
         with self.assertRaises(RuntimeError):
             self.check_options()
 
