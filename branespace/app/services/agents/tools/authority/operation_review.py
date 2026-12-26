@@ -138,7 +138,7 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
             if read_only
             else "Approve one typed tool call",
             *(
-                _connection_review(owner, binding, endpoint)
+                _connection_review(owner, binding, endpoint, remember_scopes)
                 if "request_connection" in remember_scopes
                 else ()
             ),
@@ -212,13 +212,19 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
     return text
 
 
-def _connection_review(owner, binding, endpoint):
+def _connection_review(owner, binding, endpoint, remember_scopes):
     lines = ["Allow all for this request covers these selected tools on " + _quoted(endpoint) + ":"]
     for tool in selected_connection_tools(owner, binding):
         effect = tool.payload["effective_policy"]["effect_floor"]
         label = "read-only" if effect == "read_only" else "may make changes"
         lines.append(f"  {_quoted(tool.payload['remote_tool_id'])} ({label})")
-    return (*lines, "Each may use different arguments until this prompt finishes.")
+    lines.append("Each may use different arguments until this prompt finishes.")
+    if "conversation_connection" in remember_scopes:
+        lines.append(
+            "When offered, Allow all for this conversation covers this list in this conversation and "
+            "Profile until revoked, including future arguments and any permitted changes."
+        )
+    return lines
 
 
 def _channel_review(binding, endpoint, arguments, model, *, mcp):

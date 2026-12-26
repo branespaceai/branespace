@@ -204,15 +204,21 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(standing["approvals"], [])
 
     def test_connection_choice_uses_one_signed_review_for_both_selected_tools(self):
+        self._check_connection_choice("request")
+
+    def test_conversation_connection_covers_both_tools_in_the_first_run(self):
+        self._check_connection_choice("conversation")
+
+    def _check_connection_choice(self, duration):
         bindings, other = self._second_tool_proposal()
         self.responses.insert(1, other)
-        result, seen, receipt = self.execute(remember_scope="request_connection")
+        result, seen, receipt = self.execute(remember_scope=f"{duration}_connection")
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(receipt.state, "approved")
         self.assertEqual(len(seen), 2)
         (consent,) = self._consents()
         self.assertEqual(set(consent["members"]), {item.digest for item in bindings})
-        self.assertEqual(consent["scope"], "request")
+        self.assertEqual(consent["scope"], duration)
 
     def test_second_tool_on_same_mcp_connection_gets_its_own_review(self):
         bindings, other = self._second_tool_proposal()
@@ -280,14 +286,68 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
                 self.responses.insert(0, other)
             return reply(body, {"content": [{"type": "text", "text": "first result"}]})
 
-        result, calls, receipt = self.execute(decision="deny", behavior=after_first_call)
+        outcome = self.execute(decision="deny", behavior=after_first_call)
+        (consent,) = self._consents()
+        self._assert_conversation_followup(outcome, bindings[0], consent)
+
+    def test_overlapping_reviews_cannot_leave_two_active_connection_approvals(self):
+        self._prepare_followup("conversation_connection")
+        (original,) = self._consents()
+        # Simulate another review prepared before the first approval became visible.
+        with patch(
+            "branespace.app.services.agents.tools.authority.operation_approval.find_remembered_consent",
+            return_value=None,
+        ):
+            result, calls, receipt = self.execute(remember_scope="conversation_connection")
+        self.assertEqual(
+            (result.state.value, len(calls), receipt.state), ("completed", 1, "approved")
+        )
+        self.assertEqual(self._consents(), [original])
+
+    def test_conversation_connection_covers_sibling_until_revoked_in_a_new_run(self):
+        self._prepare_followup("conversation_connection")
+        original = self.responses[0]
+        original["proposal"]["arguments_json"] = '{"message":"follow-up"}'
+        bindings, sibling = self._second_tool_proposal()
+        self.responses[0] = sibling
+        (consent,) = self._consents()
+        self.assertEqual(set(consent["members"]), {tool.digest for tool in bindings})
+        for tool in bindings:
+            self.assertIn(f'"{tool.payload["remote_tool_id"]}"', consent["tool_name"])
+        revoked = []
+
+        def after_sibling(body, _):
+            # Only queue the two fresh reviews if the sibling actually reached MCP.
+            if not revoked:
+                revoked.append(
+                    revoke_remembered_tool_consent(
+                        storage_provider=sqlite_storage_provider(self.h.home),
+                        profile_id=consent["profile_id"],
+                        consent_id=consent["consent_id"],
+                        expected_revision=consent["revision"],
+                        command_origin="local.http",
+                    )
+                )
+                self.responses[:0] = [sibling, original]
+            return reply(body, {"content": [{"type": "text", "text": "sibling result"}]})
+
+        outcome = self.execute(
+            decision="deny", behavior=after_sibling, additional_decisions=(("deny", None),)
+        )
+        self._assert_conversation_followup(outcome, bindings[1], consent)
+        active, withdrawn = self._consents()
+        self.assertEqual(active, consent)
+        self.assertEqual(withdrawn["consent_id"], consent["consent_id"])
+        self.assertEqual(withdrawn["state"], "revoked")
+
+    def _assert_conversation_followup(self, outcome, binding, consent):
+        result, calls, receipt = outcome
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(receipt.state, "denied")
         self.assertEqual(len(calls), 1)
         _, _, body = calls[0]
-        self.assertEqual(body["params"]["name"], bindings[0].payload["remote_tool_id"])
+        self.assertEqual(body["params"]["name"], binding.payload["remote_tool_id"])
         self.assertEqual(body["params"]["arguments"], {"message": "follow-up"})
-        (consent,) = self._consents()
         self.assertEqual(consent["scope"], "conversation")
         self.assertEqual(consent["conversation_id"], self.turn.conversation_id)
         self.assertIsNotNone(consent["source_approval"]["presenter_decision_proof_digest"])

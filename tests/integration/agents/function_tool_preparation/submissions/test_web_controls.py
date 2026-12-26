@@ -130,12 +130,19 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
             modern = read(**query)
             legacy = read(**(query | {"wait_ms": 0}), request_scope=False)
             group = read(**(query | {"wait_ms": 0}), request_scope="connection")
-            self.assertEqual(group["approval_id"], modern["approval_id"])
+            conversation = read(**(query | {"wait_ms": 0}), request_scope="conversation")
             self.assertIn("request_connection", group["remember_scopes"])
-            # The Shell verifies the digest of exactly these printable bytes before enabling either button.
+            self.assertEqual(
+                set(conversation["remember_scopes"]),
+                {*group["remember_scopes"], "conversation_connection"},
+            )
+            self.assertIn("Allow all for this conversation", conversation["rendering"])
+            # Every client verifies the same signed, printable bytes.
             self.assertRegex(group["rendering"], r"\A[\t\r\n\x20-\x7e]+\Z")
-            for record in (legacy, modern):
-                self.assertEqual(record["rendering"], group["rendering"])
+            for record in (legacy, modern, group):
+                self.assertNotIn("conversation_connection", record["remember_scopes"])
+                self.assertEqual(record["approval_id"], conversation["approval_id"])
+                self.assertEqual(record["rendering"], conversation["rendering"])
             for character in ("—", "\x1b", "\u202e"):
                 with self.subTest(character=ascii(character)):
                     invalid = group["rendering"] + character
@@ -150,7 +157,6 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                             }
                         )
                     self.assertEqual(caught.exception.errors()[0]["loc"], ("rendering",))
-            self.assertEqual(legacy["approval_id"], modern["approval_id"])
             self.assertEqual(legacy["remember_scopes"], ["conversation", "profile"])
             self.assertEqual(modern["remember_scopes"], ["request", *legacy["remember_scopes"]])
             return modern
@@ -405,9 +411,11 @@ class _HttpControls:
     def tool_approval(self, *, request_scope=True, **query):
         headers = self.headers(query)
         if request_scope:
-            profile = (
-                "request-domain-approval" if request_scope == "connection" else "request-approval"
-            )
+            profile = {
+                True: "request-approval",
+                "connection": "request-domain-approval",
+                "conversation": "conversation-domain-approval",
+            }[request_scope]
             headers["Accept"] = f"application/json; profile={profile}"
         job = query.pop("job_id")
         return self.request(
