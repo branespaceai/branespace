@@ -259,10 +259,22 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         runtimes.enter_context(prepared.runtime_loading_result)
         return prepared
 
-    def _reload(self, prepared, runtimes: ExitStack):
+    def _assert_downstream_ready(self, prepared):
+        runtime = prepared.runtime_loading_result
+        self.assertIn(
+            DOWNSTREAM_MODEL_PROVIDER_ID,
+            runtime.active_capabilities.providers_for(MODEL_INFER_CAPABILITY_NAME),
+        )
+        self.assertIn(
+            DOWNSTREAM_MODEL_PROVIDER_ID,
+            [handler.provider_id for handler in runtime.provider_handlers],
+        )
+
+    def _reload_with_prepared_storage(self, prepared, runtimes: ExitStack):
         runtime = load_plugin_runtime_providers(
             home=self.app_home,
             plugin_source_roots=(self.plugin_source_root,),
+            storage_provider=prepared._storage_provider,
         )
         return replace(prepared, runtime_loading_result=runtimes.enter_context(runtime))
 
@@ -271,13 +283,20 @@ class ModelInferenceInvocationTests(unittest.TestCase):
     ) -> None:
         with ExitStack() as runtimes:
             prepared = self._prepare_delegated(runtimes)
+            self._assert_downstream_ready(prepared)
 
             disable_plugin(
                 home=self.app_home,
                 plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            prepared = self._reload(prepared, runtimes)
+            prepared = self._reload_with_prepared_storage(prepared, runtimes)
+            self.assertNotIn(
+                DOWNSTREAM_MODEL_PROVIDER_ID,
+                prepared.runtime_loading_result.active_capabilities.providers_for(
+                    MODEL_INFER_CAPABILITY_NAME
+                ),
+            )
             result = invoke_prepared_model_inference_provider(prepared)
 
             self.assertEqual(result.invocation_state, "not_routed")
@@ -293,6 +312,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
     ) -> None:
         with ExitStack() as runtimes:
             prepared = self._prepare_delegated(runtimes)
+            self._assert_downstream_ready(prepared)
 
             write_model_provider_fixture(
                 self.plugin_source_root,
@@ -302,7 +322,16 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 call_log_path=self.downstream_call_log_path,
                 handlerless=True,
             )
-            prepared = self._reload(prepared, runtimes)
+            prepared = self._reload_with_prepared_storage(prepared, runtimes)
+            runtime = prepared.runtime_loading_result
+            self.assertIn(
+                DOWNSTREAM_MODEL_PROVIDER_ID,
+                runtime.active_capabilities.providers_for(MODEL_INFER_CAPABILITY_NAME),
+            )
+            self.assertNotIn(
+                DOWNSTREAM_MODEL_PROVIDER_ID,
+                [handler.provider_id for handler in runtime.provider_handlers],
+            )
             result = invoke_prepared_model_inference_provider(prepared)
 
             self.assertEqual(result.invocation_state, "not_routed")
@@ -349,7 +378,11 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 self.plugin_source_root,
                 call_log_path=self.call_log_path,
             )
-            prepared = self._reload(prepared, runtimes)
+            runtime = load_plugin_runtime_providers(
+                home=self.app_home,
+                plugin_source_roots=(self.plugin_source_root,),
+            )
+            prepared = replace(prepared, runtime_loading_result=runtimes.enter_context(runtime))
             result = invoke_prepared_model_inference_provider(prepared)
 
             self.assertEqual(result.invocation_state, "admission_denied")
