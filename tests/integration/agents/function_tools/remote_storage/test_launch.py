@@ -40,6 +40,42 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 _CONFIRM = "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review"
 
 
+def _revoke_remote(case, remote):
+    authority = remote.authority_scope
+    with case.reopen().session() as writer:
+        return ScopedPermissionGrantService(
+            grants=writer.scoped_permissions, events=writer.events, transactions=writer
+        ).revoke(
+            caller_plugin_id=case.profile.agent.caller_activation.plugin_id,
+            capability_name="mcp.tool.invoke",
+            risk_class=RiskClass.CRITICAL,
+            authority_scope_schema_id=authority.schema_id,
+            authority_scope_digest=authority.digest,
+            actor_id="fixture.operator",
+        )
+
+
+def _revoke_in_other_process(home, fields):
+    script = """import json,sys
+from pathlib import Path
+from tests.support.substrate.home import sqlite_storage_provider
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+home,fields=json.loads(sys.stdin.read())
+with sqlite_storage_provider(Path(home)).session() as writer:
+ result=ScopedPermissionGrantService(grants=writer.scoped_permissions,
+  events=writer.events,transactions=writer).revoke(**fields)
+ assert result.grant_found and not result.already_revoked
+"""
+    subprocess.run(
+        [sys.executable, "-c", script],
+        input=json.dumps([str(home), fields]),
+        text=True,
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+
+
 class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
     authority = initial.LiveOwnerContract.authority
     command = initial.LiveOwnerContract.command
@@ -68,9 +104,10 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
         owner = self.prepare_owner()
         with patch(initial._PRESENTER, return_value=True):
             result = owner.present_and_consume()
+            if result.custody is not None:
+                self.addCleanup(result.custody.close)
         self.assertEqual(result.state.value, "initialized")
         self.launch_custody = result.custody
-        self.addCleanup(result.custody.close)
         return result.custody
 
     def launch_remote(
@@ -245,18 +282,7 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
     def test_decision_observes_revocation_after_human_reentry_without_dispatch(self):
         def revoke(review):
             self.source.set_response(worker.FINAL)
-            authority = self.profile.remote_tools[0].authority_scope
-            with self.reopen().session() as writer:
-                ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer
-                ).revoke(
-                    caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                    capability_name="mcp.tool.invoke",
-                    risk_class=RiskClass.CRITICAL,
-                    authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest,
-                    actor_id="fixture.operator",
-                )
+            _revoke_remote(self, self.profile.remote_tools[0])
 
         result, seen = self.launch_remote(on_review=revoke)
         self.assertEqual(result.state, "succeeded", result.reason_code)
@@ -305,18 +331,7 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
 
     def test_initialization_rejects_revoked_tool_before_model_disclosure(self):
         def revoke(remote):
-            authority = remote.authority_scope
-            with self.reopen().session() as writer:
-                ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer
-                ).revoke(
-                    caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                    capability_name="mcp.tool.invoke",
-                    risk_class=RiskClass.CRITICAL,
-                    authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest,
-                    actor_id="fixture.operator",
-                )
+            _revoke_remote(self, remote)
 
         self._reject_initial_tool(revoke)
 
@@ -451,19 +466,7 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
 
         def revoke_after(executor, **values):
             result = invoke(executor, **values)
-            remote = self.profile.remote_tools[0]
-            authority = remote.authority_scope
-            with self.reopen().session() as writer:
-                ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions, events=writer.events, transactions=writer
-                ).revoke(
-                    caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                    capability_name="mcp.tool.invoke",
-                    risk_class=RiskClass.CRITICAL,
-                    authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest,
-                    actor_id="fixture.operator",
-                )
+            _revoke_remote(self, self.profile.remote_tools[0])
             revoked.append(True)
             return result
 
@@ -508,25 +511,8 @@ class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
                 self.assertEqual(self.provider.connection_owner.state().active, 0)
                 value = read(reference)
                 if foreign:
-                    script = """import json,sys
-from pathlib import Path
-from tests.support.substrate.home import sqlite_storage_provider
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-home,fields=json.loads(sys.stdin.read())
-with sqlite_storage_provider(Path(home)).session() as writer:
- result=ScopedPermissionGrantService(grants=writer.scoped_permissions,
-  events=writer.events,transactions=writer).revoke(**fields)
- assert result.grant_found and not result.already_revoked
-"""
                     generation = selected.local_changes.prompt_generation
-                    subprocess.run(
-                        [sys.executable, "-c", script],
-                        input=json.dumps([str(self.home), fields]),
-                        text=True,
-                        check=True,
-                        capture_output=True,
-                        timeout=10,
-                    )
+                    _revoke_in_other_process(self.home, fields)
                     self.assertEqual(selected.local_changes.prompt_generation, generation)
                 else:
                     generation = selected.local_changes.prompt_generation
