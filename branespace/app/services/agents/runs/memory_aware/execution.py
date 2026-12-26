@@ -170,65 +170,15 @@ class _PreparedAgentRunMemoryAwareExecution:
                 observe = self.__observe
             _require_current_mount(mounted_runtime, app_home, source_roots)
             custody._revalidate_currentness()
-            recall._revalidate_agent_execution_pair(observe)
-            recall._revalidate_agent_execution_join(
-                app_home=app_home,
-                source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                binding=binding,
-                authority_scope=authority_scope,
+            _revalidate_memory_pair(
+                recall, observe, source_roots, app_home, mounted_runtime, binding, authority_scope
             )
-            observe._revalidate_agent_execution_join(
-                app_home=app_home,
-                source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                binding=binding,
-                authority_scope=authority_scope,
+            _require_execution_authority(
+                recall, observe, initiator, app_home, mounted_runtime, binding, authority_scope
             )
-            authority_states = (
-                _inspect_agent_run_memory_aware_outer_authority(
-                    storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
-                    app_home=app_home,
-                    binding=binding,
-                    authority_scope=authority_scope,
-                    initiator=initiator,
-                ),
-                recall._inspect_current_plan_authority(app_home=app_home),
-                observe._inspect_current_plan_authority(app_home=app_home),
-            )
-            if any(
-                state
-                in {
-                    _AgentRunMemoryAwareAuthorityState.DENIED,
-                    _MemoryOperationAuthorityInspectionState.DENIED,
-                }
-                for state in authority_states
-            ):
-                raise _authority_denied()
-            if any(
-                state
-                not in {
-                    _AgentRunMemoryAwareAuthorityState.READY,
-                    _MemoryOperationAuthorityInspectionState.READY,
-                }
-                for state in authority_states
-            ):
-                raise _unavailable()
             custody._revalidate_currentness()
-            recall._revalidate_agent_execution_pair(observe)
-            recall._revalidate_agent_execution_join(
-                app_home=app_home,
-                source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                binding=binding,
-                authority_scope=authority_scope,
-            )
-            observe._revalidate_agent_execution_join(
-                app_home=app_home,
-                source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                binding=binding,
-                authority_scope=authority_scope,
+            _revalidate_memory_pair(
+                recall, observe, source_roots, app_home, mounted_runtime, binding, authority_scope
             )
             with self.__lock:
                 if (
@@ -737,6 +687,60 @@ def _require_current_mount(
         raise _unavailable()
 
 
+def _revalidate_memory_pair(
+    recall: _PreparedMemoryRecallProfileCoordination,
+    observe: _PreparedMemoryObserveProfileCoordination,
+    source_roots: tuple[Path, ...],
+    app_home: Path,
+    mounted_runtime: MountedPluginRuntime,
+    binding: AgentRunMemoryAwareBinding,
+    authority_scope: AgentRunMemoryAwareAuthorityScope,
+) -> None:
+    recall._revalidate_agent_execution_pair(observe)
+    for role in (recall, observe):
+        role._revalidate_agent_execution_join(
+            app_home=app_home,
+            source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            binding=binding,
+            authority_scope=authority_scope,
+        )
+
+
+def _require_execution_authority(
+    recall: _PreparedMemoryRecallProfileCoordination,
+    observe: _PreparedMemoryObserveProfileCoordination,
+    initiator: AgentRunInitiator,
+    app_home: Path,
+    mounted_runtime: MountedPluginRuntime,
+    binding: AgentRunMemoryAwareBinding,
+    authority_scope: AgentRunMemoryAwareAuthorityScope,
+) -> None:
+    authority_states = (
+        _inspect_agent_run_memory_aware_outer_authority(
+            storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
+            app_home=app_home,
+            binding=binding,
+            authority_scope=authority_scope,
+            initiator=initiator,
+        ),
+        recall._inspect_current_plan_authority(app_home=app_home),
+        observe._inspect_current_plan_authority(app_home=app_home),
+    )
+    denied = {
+        _AgentRunMemoryAwareAuthorityState.DENIED,
+        _MemoryOperationAuthorityInspectionState.DENIED,
+    }
+    if any(state in denied for state in authority_states):
+        raise _authority_denied()
+    ready = {
+        _AgentRunMemoryAwareAuthorityState.READY,
+        _MemoryOperationAuthorityInspectionState.READY,
+    }
+    if any(state not in ready for state in authority_states):
+        raise _unavailable()
+
+
 def _prepare_agent_run_memory_aware_execution(
     *,
     home: Path | None,
@@ -782,50 +786,12 @@ def _prepare_agent_run_memory_aware_execution(
             source_roots=source_roots,
         )
         outer_prebinding._revalidate_outer_binding_roles(binding)
-        recall._revalidate_agent_execution_pair(observe)
-        recall._revalidate_agent_execution_join(
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            binding=binding,
-            authority_scope=authority_scope,
+        _revalidate_memory_pair(
+            recall, observe, source_roots, app_home, mounted_runtime, binding, authority_scope
         )
-        observe._revalidate_agent_execution_join(
-            app_home=app_home,
-            source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            binding=binding,
-            authority_scope=authority_scope,
+        _require_execution_authority(
+            recall, observe, initiator, app_home, mounted_runtime, binding, authority_scope
         )
-        authority_states = (
-            _inspect_agent_run_memory_aware_outer_authority(
-                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
-                app_home=app_home,
-                binding=binding,
-                authority_scope=authority_scope,
-                initiator=initiator,
-            ),
-            recall._inspect_current_plan_authority(app_home=app_home),
-            observe._inspect_current_plan_authority(app_home=app_home),
-        )
-        if any(
-            state
-            in {
-                _AgentRunMemoryAwareAuthorityState.DENIED,
-                _MemoryOperationAuthorityInspectionState.DENIED,
-            }
-            for state in authority_states
-        ):
-            raise _authority_denied()
-        if any(
-            state
-            not in {
-                _AgentRunMemoryAwareAuthorityState.READY,
-                _MemoryOperationAuthorityInspectionState.READY,
-            }
-            for state in authority_states
-        ):
-            raise _unavailable()
         custody = outer_prebinding._claim_outer_invocation_custody(
             binding=binding,
             authority_scope=authority_scope,
