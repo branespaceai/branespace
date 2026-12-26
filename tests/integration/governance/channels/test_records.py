@@ -5,10 +5,13 @@ import shutil
 import tempfile
 import threading
 import unittest
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     load_migrations,
@@ -38,6 +41,7 @@ from branespace.kernel.domain.governance.remote_channels import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.permissions.remote_channels import RemoteChannelAuthority
+from tests.integration.substrate.persistence import test_conversation_storage as storage
 
 
 def compose(connection):
@@ -51,26 +55,8 @@ def compose(connection):
     ), uow
 
 
-class ChannelRecordTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.baseline_directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.baseline_directory.cleanup)
-        cls.baseline = Path(cls.baseline_directory.name) / "baseline.sqlite3"
-        connection = connect_database(cls.baseline)
-        try:
-            run_migrations(connection, load_migrations())
-        finally:
-            connection.close()
-
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "channels.sqlite3"
-        shutil.copyfile(self.baseline, self.path)
-        self.connection = connect_database(self.path)
-        self.addCleanup(self.connection.close)
-        self.service, self.uow = compose(self.connection)
+class ChannelRecordsContract:
+    def prepare_route(self):
         self.configuration = ChannelRouteConfiguration(
             "route-a",
             "provider-a",
@@ -107,12 +93,11 @@ class ChannelRecordTests(unittest.TestCase):
                 ).actor_id,
                 payload={"conversation_id": "session-a", "command_origin": "remote.channel"},
             )
-            for brane_id in ("session-a",):
-                self.service.branes.create_brane(
-                    brane_id=brane_id,
-                    brane_type="fixture",
-                    source_event_id=self.source.id,
-                )
+            self.service.branes.create_brane(
+                brane_id="session-a",
+                brane_type="fixture",
+                source_event_id=self.source.id,
+            )
             self.service.events.append(
                 event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
                 source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
@@ -126,6 +111,18 @@ class ChannelRecordTests(unittest.TestCase):
                 scope=scope,
             )
 
+    def admit_source(self, authority, scope):
+        return authority.record_admission(
+            self.configuration.binding(
+                revision=self.route.revision, host_generation="generation-a"
+            ),
+            self.message,
+            not_before=self.now - timedelta(seconds=1),
+            now=self.now,
+            result_event_id=self.source.id,
+            scope=scope,
+        )
+
     def enable(self):
         with self.uow.transaction() as scope:
             self.route = self.service.transition_route(
@@ -135,34 +132,6 @@ class ChannelRecordTests(unittest.TestCase):
                 actor_id=CHANNEL_LOCAL_ACTOR,
                 scope=scope,
             )
-
-    def test_managed_host_policy_is_durable_and_legacy_routes_remain_cli_only(self):
-        self.assertIsNone(self.service.route("route-a").configuration.host_policy)
-        self.assertNotIn("host_policy", self.configuration.payload())
-        policy = ChannelHostPolicy(
-            (
-                {
-                    "schema_id": "computer.execute.predicate.run_delegated.v1",
-                    "schema_version": 1,
-                    "predicate_ordinal": 1,
-                    "approval_requirement": "per_operation",
-                    "predicate_kind": "exact_executable",
-                    "executable": "/bin/echo",
-                },
-            ),
-            16,
-            900,
-        )
-        configuration = replace(self.configuration, route_id="route-managed", host_policy=policy)
-        with self.uow.transaction() as scope:
-            created = self.service.create_route(
-                configuration, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope
-            )
-        self.assertEqual(created.configuration.host_policy, policy)
-        rebuilt, _ = compose(self.connection)
-        read = rebuilt.route("route-managed")
-        self.assertEqual(read.configuration, configuration)
-        self.assertEqual(read.configuration.transport_settings, {})
 
     def test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action(self):
         self.enable()
@@ -305,20 +274,6 @@ class ChannelRecordTests(unittest.TestCase):
                 scope=scope,
             )
 
-    def test_restart_preserves_pending_send_without_replay_authority(self):
-        self.enable()
-        initial = self.begin()
-        self.assertTrue(initial.fresh)
-        reopened = connect_database(self.path)
-        try:
-            service, uow = compose(reopened)
-            again = self.begin(service=service, uow=uow)
-            self.assertFalse(again.fresh)
-            self.assertEqual(again.delivery, initial.delivery)
-            self.assertEqual(again.delivery.state, "dispatching")
-        finally:
-            reopened.close()
-
     def test_unknown_send_stays_unknown_and_blocks_later_chunks(self):
         self.enable()
         initial = self.begin()
@@ -405,52 +360,6 @@ class ChannelRecordTests(unittest.TestCase):
         self.assertIsNone(self.service.admission("route-a", "external-message"))
         self.assertIsNone(self.service.records.event(original.id))
 
-    def test_concurrent_duplicate_admission_returns_original_without_new_record(self):
-        self.enable()
-        outcomes, failures = [], []
-        barrier = threading.Barrier(3)
-
-        def admit():
-            connection = connect_database(self.path)
-            try:
-                service, uow = compose(connection)
-                barrier.wait(timeout=3)
-                with uow.transaction() as scope:
-                    outcomes.append(
-                        service.record_admission(
-                            self.configuration.binding(
-                                revision=self.route.revision, host_generation="generation-a"
-                            ),
-                            self.message,
-                            not_before=self.now - timedelta(seconds=1),
-                            now=self.now,
-                            result_event_id=self.source.id,
-                            scope=scope,
-                        )
-                    )
-            except Exception as exc:
-                failures.append(type(exc).__name__)
-            finally:
-                connection.close()
-
-        threads = [threading.Thread(target=admit) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        barrier.wait(timeout=3)
-        for thread in threads:
-            thread.join(timeout=5)
-        self.assertEqual(failures, [])
-        self.assertEqual(outcomes, [self.source.id, self.source.id])
-        events = self.service.events.list_events()
-        admissions = [
-            event
-            for event in events
-            if event.source == CHANNEL_EVENT_SOURCE and event.payload["kind"] == "admission"
-        ]
-        self.assertEqual(len(admissions), 1)
-        self.assertNotIn("Private goal", str(admissions[0].payload))
-        self.assertNotIn("external-message", str(admissions[0].payload))
-
     def test_delivery_facts_do_not_contain_reply_body(self):
         self.enable()
         intent = self.begin(content="Private reply never belongs in a send receipt")
@@ -503,119 +412,115 @@ class ChannelRecordTests(unittest.TestCase):
                 )
 
 
-class SelectedChannelRecordsContract:
-    enable = ChannelRecordTests.enable
-    begin = ChannelRecordTests.begin
-    finish = ChannelRecordTests.finish
-    test_pairing_is_inactive_and_only_local_revision_fenced_commands_enable = (
-        ChannelRecordTests.test_pairing_is_inactive_and_only_local_revision_fenced_commands_enable
-    )
-    test_creation_requires_transaction_and_canonical_targets = (
-        ChannelRecordTests.test_creation_requires_transaction_and_canonical_targets
-    )
-    test_changed_profile_revision_invalidates_an_enabled_route = (
-        ChannelRecordTests.test_changed_profile_revision_invalidates_an_enabled_route
-    )
-    test_only_one_enabled_route_can_own_an_exact_destination = (
-        ChannelRecordTests.test_only_one_enabled_route_can_own_an_exact_destination
-    )
-    test_unknown_send_stays_unknown_and_blocks_later_chunks = (
-        ChannelRecordTests.test_unknown_send_stays_unknown_and_blocks_later_chunks
-    )
-    test_ordered_chunks_require_prior_acceptance_and_never_replace_content = (
-        ChannelRecordTests.test_ordered_chunks_require_prior_acceptance_and_never_replace_content
-    )
-    test_inflight_delivery_can_settle_after_revocation_without_reactivation = (
-        ChannelRecordTests.test_inflight_delivery_can_settle_after_revocation_without_reactivation
-    )
-    test_approval_disclosure_is_independent_of_reply_disclosure = (
-        ChannelRecordTests.test_approval_disclosure_is_independent_of_reply_disclosure
-    )
-    test_admission_commits_or_rolls_back_with_original_event = (
-        ChannelRecordTests.test_admission_commits_or_rolls_back_with_original_event
-    )
-    test_delivery_facts_do_not_contain_reply_body = (
-        ChannelRecordTests.test_delivery_facts_do_not_contain_reply_body
-    )
+class ChannelRecordTests(ChannelRecordsContract, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = cls.enterClassContext(tempfile.TemporaryDirectory())
+        cls.baseline = Path(folder) / "baseline.sqlite3"
+        with closing(connect_database(cls.baseline)) as connection:
+            run_migrations(connection, load_migrations())
 
-    def test_atomic_admission_rechecks_identity_freshness_and_original_remote_actor(self):
-        ChannelRecordTests.test_atomic_admission_rechecks_identity_freshness_and_original_remote_actor(
-            self
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(folder) / "channels.sqlite3"
+        shutil.copyfile(self.baseline, self.path)
+        self.connection = self.enterContext(closing(connect_database(self.path)))
+        self.service, self.uow = compose(self.connection)
+        self.prepare_route()
+
+    def test_managed_host_policy_is_durable_and_legacy_routes_remain_cli_only(self):
+        self.assertIsNone(self.service.route("route-a").configuration.host_policy)
+        self.assertNotIn("host_policy", self.configuration.payload())
+        policy = ChannelHostPolicy(
+            (
+                {
+                    "schema_id": "computer.execute.predicate.run_delegated.v1",
+                    "schema_version": 1,
+                    "predicate_ordinal": 1,
+                    "approval_requirement": "per_operation",
+                    "predicate_kind": "exact_executable",
+                    "executable": "/bin/echo",
+                },
+            ),
+            16,
+            900,
         )
-
-    test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action = (
-        ChannelRecordTests.test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action
-    )
-
-    def prepare_records(self):
-        from branespace.app.services.governance.remote_channels.queries import _channel_records
-
-        self.service, self.uow = self.enterContext(_channel_records(self.provider, readonly=False))
-        self.configuration = ChannelRouteConfiguration(
-            "route-a",
-            "provider-a",
-            "plugin-a",
-            "release-a",
-            "account-a",
-            "chat-a",
-            "participant-a",
-            "session-a",
-            "profile-a",
-            "revision-a",
-            {},
-            True,
-            True,
-            True,
-            direction="incoming",
-        )
-        self.now = datetime.now(UTC)
-        self.message = ChannelIncomingText(
-            "external-message",
-            "account-a",
-            "chat-a",
-            "participant-a",
-            "incoming",
-            self.now.isoformat(),
-            "Private goal",
-        )
-        with self.uow.transaction():
-            self.source = self.service.events.append(
-                event_type="fixture.source",
-                source="fixture",
-                actor_id=self.configuration.binding(
-                    revision=1, host_generation="generation-a"
-                ).actor_id,
-                payload={"conversation_id": "session-a", "command_origin": "remote.channel"},
-            )
-            for brane_id in ("session-a",):
-                self.service.branes.create_brane(
-                    brane_id=brane_id,
-                    brane_type="fixture",
-                    source_event_id=self.source.id,
-                )
-            self.service.events.append(
-                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                payload={"preset_id": "profile-a", "revision": "revision-a", "status": "active"},
-            )
+        configuration = replace(self.configuration, route_id="route-managed", host_policy=policy)
         with self.uow.transaction() as scope:
-            self.route = self.service.create_route(
-                self.configuration,
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
+            created = self.service.create_route(
+                configuration, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope
             )
+        self.assertEqual(created.configuration.host_policy, policy)
+        rebuilt, _ = compose(self.connection)
+        read = rebuilt.route("route-managed")
+        self.assertEqual(read.configuration, configuration)
+        self.assertEqual(read.configuration.transport_settings, {})
+
+    def test_restart_preserves_pending_send_without_replay_authority(self):
+        self.enable()
+        initial = self.begin()
+        self.assertTrue(initial.fresh)
+        with closing(connect_database(self.path)) as reopened:
+            service, uow = compose(reopened)
+            again = self.begin(service=service, uow=uow)
+            self.assertFalse(again.fresh)
+            self.assertEqual(again.delivery, initial.delivery)
+            self.assertEqual(again.delivery.state, "dispatching")
+
+    def test_concurrent_duplicate_admission_returns_original_without_new_record(self):
+        self.enable()
+        outcomes, failures = [], []
+        barrier = threading.Barrier(3)
+
+        def admit():
+            connection = connect_database(self.path)
+            try:
+                service, uow = compose(connection)
+                barrier.wait(timeout=3)
+                with uow.transaction() as scope:
+                    outcomes.append(self.admit_source(service, scope))
+            except Exception as exc:
+                failures.append(type(exc).__name__)
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=admit) for _ in range(2)]
+        with ExitStack() as workers:
+            for thread in threads:
+                thread.start()
+                workers.callback(thread.join, timeout=5)
+            barrier.wait(timeout=3)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(failures, [])
+        self.assertEqual(outcomes, [self.source.id, self.source.id])
+        events = self.service.events.list_events()
+        admissions = [
+            event
+            for event in events
+            if event.source == CHANNEL_EVENT_SOURCE and event.payload["kind"] == "admission"
+        ]
+        self.assertEqual(len(admissions), 1)
+        self.assertNotIn("Private goal", str(admissions[0].payload))
+        self.assertNotIn("external-message", str(admissions[0].payload))
+
+
+class SelectedChannelRecordsContract(ChannelRecordsContract):
+    def setUp(self):
+        self.storage_fixture.setUp(self)
+        self.service, self.uow = self.enterContext(_channel_records(self.provider, readonly=False))
+        self.prepare_route()
+
+    def reopen(self):
+        return self.storage_fixture.reopen(self)
 
     def test_foreign_participant_or_closed_scope_cannot_change_routes(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
         with self.reopen().session() as other:
-            with self.uow.transaction() as scope:
-                participant = self.uow.channel_records
-                self.uow.channel_records = other.channel_records
-                with self.assertRaises(TransactionScopeError):
-                    self.uow.require_participants(scope)
-                self.uow.channel_records = participant
+            with (
+                self.uow.transaction() as scope,
+                patch.object(self.uow, "channel_records", other.channel_records),
+                self.assertRaises(TransactionScopeError),
+            ):
+                self.uow.require_participants(scope)
             with self.assertRaises(TransactionScopeError):
                 self.service.transition_route(
                     self.configuration.route_id,
@@ -627,8 +532,6 @@ class SelectedChannelRecordsContract:
         self.assertEqual(self.service.route(self.configuration.route_id), self.route)
 
     def test_reopen_preserves_unknown_delivery_without_replay(self):
-        from branespace.app.services.governance.remote_channels.queries import _channel_records
-
         self.enable()
         first = self.begin()
         self.finish(first.delivery.delivery_id, "outcome_unknown")
@@ -678,8 +581,6 @@ class SelectedChannelRecordsContract:
     def test_concurrent_duplicate_admission_retains_one_receipt(self):
         from concurrent.futures import ThreadPoolExecutor
 
-        from branespace.app.services.governance.remote_channels.queries import _channel_records
-
         self.enable()
 
         def admit(_):
@@ -687,16 +588,7 @@ class SelectedChannelRecordsContract:
                 _channel_records(self.reopen(), readonly=False) as (authority, tx),
                 tx.transaction() as scope,
             ):
-                return authority.record_admission(
-                    self.configuration.binding(
-                        revision=self.route.revision, host_generation="generation-a"
-                    ),
-                    self.message,
-                    not_before=self.now - timedelta(seconds=1),
-                    now=self.now,
-                    result_event_id=self.source.id,
-                    scope=scope,
-                )
+                return self.admit_source(authority, scope)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(admit, range(2)))
@@ -712,40 +604,14 @@ class SelectedChannelRecordsContract:
 
 
 class SQLiteSelectedChannelRecordsTests(SelectedChannelRecordsContract, unittest.TestCase):
-    def setUp(self):
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            SQLiteConversationStorageTests,
-        )
-
-        SQLiteConversationStorageTests.setUp(self)
-        self.prepare_records()
-
-    def reopen(self):
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            SQLiteConversationStorageTests,
-        )
-
-        return SQLiteConversationStorageTests.reopen(self)
+    storage_fixture = storage.SQLiteConversationStorageTests
 
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLSelectedChannelRecordsTests(SelectedChannelRecordsContract, unittest.TestCase):
-    def setUp(self):
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            PostgreSQLConversationStorageTests,
-        )
-
-        PostgreSQLConversationStorageTests.setUp(self)
-        self.prepare_records()
-
-    def reopen(self):
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            PostgreSQLConversationStorageTests,
-        )
-
-        return PostgreSQLConversationStorageTests.reopen(self)
+    storage_fixture = storage.PostgreSQLConversationStorageTests
 
 
 if __name__ == "__main__":
