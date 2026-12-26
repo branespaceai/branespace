@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -109,6 +109,21 @@ def managed_session_service():
         service, preset_id, revision = configured_service(Path(directory))
         with closing(service):
             yield service, preset_id, revision
+
+
+@contextmanager
+def restartable_session_service():
+    """Keep the original service live and close each reopened one before it."""
+    with managed_session_service() as (service, preset_id, revision), ExitStack() as owners:
+
+        def reopen():
+            restarted = AgentSessionService(
+                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
+            )
+            owners.callback(restarted.close)
+            return restarted
+
+        yield service, preset_id, revision, reopen
 
 
 def _create_qwen_sequential_preset(

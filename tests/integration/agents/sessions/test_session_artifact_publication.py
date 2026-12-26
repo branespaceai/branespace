@@ -1,16 +1,13 @@
 from __future__ import annotations
 
 import base64
-import tempfile
 import unittest
 from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions import (
     AgentSessionConflict,
     AgentSessionNotFound,
-    AgentSessionService,
     AgentSessionUnavailable,
 )
 from branespace.app.services.artifacts import import_artifact
@@ -44,14 +41,13 @@ from tests.support.agents.runs.session_facts import (
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     CORE_PLUGIN_SOURCE_ROOT,
-    configured_service,
+    restartable_session_service,
 )
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_input_origin_is_exact_per_conversation_and_survives_reopen(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             artifact = import_artifact(
                 home=service.app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
@@ -101,9 +97,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             )
             inherited = submit(first_session, "origin-inherited")
             self.assertFalse(inherited.attachments[0].is_first_appearance)
-            reopened = AgentSessionService(
-                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
-            )
+            reopened = reopen()
             self.assertTrue(
                 reopened.get_turn(session_id=first_session, turn_id=first.turn_id)
                 .attachments[0]
@@ -132,8 +126,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             self.assertEqual(unproved.submitted_text_blocks, first.submitted_text_blocks)
 
     def test_historical_artifact_turn_publishes_reopens_and_reads_exact_pdf(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -226,10 +219,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 agent_run_authority_scope=AUTHORITY_SCOPE,
             )
 
-            reopened_service = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
+            reopened_service = reopen()
             reopened = reopened_service.get_turn(
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
@@ -324,8 +314,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_contextual_turn_requires_confirmation_and_materializes_exact_local_artifact(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             content = b"exact private attachment bytes"
             imported = import_artifact(
                 home=service.app_home,
@@ -397,10 +386,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 claimed=claimed,
                 generation_id=generation_id,
             )
-            reopened_service = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
+            reopened_service = reopen()
             reopened = reopened_service.get_turn(
                 session_id=created.session.session_id,
                 turn_id=submitted.turn.turn_id,

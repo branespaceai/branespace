@@ -51,9 +51,10 @@ from tests.support.agents.runs.session_facts import (
 )
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
-    CORE_PLUGIN_SOURCE_ROOT,
     configured_service,
     create_and_submit,
+    managed_session_service,
+    restartable_session_service,
 )
 
 
@@ -98,8 +99,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             )
 
     def test_turn_token_usage_survives_restart_and_http_projection_without_reexecution(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, revision, reopen):
             submitted = create_and_submit(
                 service, preset_id=preset_id, preset_revision=revision, suffix="usage"
             )
@@ -150,9 +150,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 model_input_message_ids=tuple(message.message_id for message in history.messages),
                 agent_run_authority_scope=AUTHORITY_SCOPE,
             )
-            restarted = AgentSessionService(
-                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
-            )
+            restarted = reopen()
             restored = restarted.get_turn(
                 session_id=submitted.session_id, turn_id=submitted.turn_id
             )
@@ -198,19 +196,16 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 self.assertNotIn("private detail", unavailable.text)
 
     def test_idle_claim_does_not_acquire_a_writer_lock(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, _, _ = configured_service(Path(tmpdir))
-            with (
-                closing(service),
-                closing(connect_existing_database(database_path(service.app_home))) as writer,
-            ):
-                writer.execute("BEGIN IMMEDIATE")
-                self.assertIsNone(service.claim_next_turn(generation_id=new_worker_generation_id()))
-                self.assertIsNone(service.poll_next_turn(generation_id=new_worker_generation_id()))
+        with (
+            managed_session_service() as (service, _, _),
+            closing(connect_existing_database(database_path(service.app_home))) as writer,
+        ):
+            writer.execute("BEGIN IMMEDIATE")
+            self.assertIsNone(service.claim_next_turn(generation_id=new_worker_generation_id()))
+            self.assertIsNone(service.poll_next_turn(generation_id=new_worker_generation_id()))
 
     def test_concurrent_queue_prechecks_still_claim_a_turn_only_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             submitted = create_and_submit(
                 service, preset_id=preset_id, preset_revision=preset_revision, suffix="claim-race"
             )
@@ -239,12 +234,8 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             self.assertEqual(claimed[0].state, AgentSessionTurnState.RUNNING)
 
     def test_ready_schema_is_verified_once_per_service_generation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            configured, _, _ = configured_service(Path(tmpdir))
-            service = AgentSessionService(
-                app_home=configured.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
+        with restartable_session_service() as (_, _, _, reopen):
+            service = reopen()
             with patch(
                 "branespace.app.services.agents.sessions.personal.storage.select_core_storage",
                 wraps=select_core_storage,
@@ -255,9 +246,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(inspect.call_count, 1)
 
     def test_session_rename_archive_and_restore_survive_reopen(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            service, _, _ = configured_service(Path(tmpdir))
-            resources.callback(service.close)
+        with restartable_session_service() as (service, _, _, reopen):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -278,11 +267,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="metadata-archive",
             )
 
-            reopened = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
-            resources.callback(reopened.close)
+            reopened = reopen()
             visible = reopened.list_sessions()
             including_archived = reopened.list_sessions(include_archived=True)
             restored = reopened.restore_session(
@@ -304,9 +289,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_permanent_deletion_requires_archive_and_removes_unshared_message_graph(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            resources.callback(service.close)
+        with managed_session_service() as (service, preset_id, preset_revision):
             shared_text = "The same local message content"
             authority = dict(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN, authority_scope=AUTHORITY_SCOPE
@@ -480,8 +463,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             self.assertFalse(objects.exists(content_id))
 
     def test_queued_cancellation_is_terminal_idempotent_and_never_dispatched(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             submitted = create_and_submit(
                 service,
                 preset_id=preset_id,
@@ -510,8 +492,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertIsNone(claimed)
 
     def test_restart_marks_cancellation_requested_turn_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with managed_session_service() as (service, preset_id, preset_revision):
             submitted = create_and_submit(
                 service,
                 preset_id=preset_id,
@@ -541,9 +522,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(current.state, AgentSessionTurnState.OUTCOME_UNKNOWN.value)
 
     def test_acceptance_is_idempotent_busy_safe_and_restart_readable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            resources.callback(service.close)
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -586,11 +565,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     idempotency_key="submit-turn-2",
                 )
 
-            reopened_service = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
-            resources.callback(reopened_service.close)
+            reopened_service = reopen()
             reopened = reopened_service.get_session(session_id=created.session.session_id)
             reopened_claim = reopened_service.claim_next_turn(
                 generation_id=new_worker_generation_id()
@@ -616,8 +591,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         )
 
     def test_restart_marks_dispatched_unknown_but_preserves_queued_work(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             first = create_and_submit(
                 service,
                 preset_id=preset_id,
@@ -628,10 +602,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             claimed = service.claim_next_turn(generation_id=generation_id)
             self.assertIsNotNone(claimed)
 
-            restarted = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
+            restarted = reopen()
             recovered = restarted.reconcile_interrupted_turns()
             view = restarted.get_turn(
                 session_id=first.session_id,
@@ -654,8 +625,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(queued.state, AgentSessionTurnState.QUEUED.value)
 
     def test_completed_legacy_turn_is_eligible_for_new_history_profile(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
@@ -739,10 +709,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 model_invocation_terminal_event_id=result.model_terminal_event_id,
                 agent_run_authority_scope=AUTHORITY_SCOPE,
             )
-            restarted = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            )
+            restarted = reopen()
             restarted.submit_turn(
                 session_id=created.session.session_id,
                 preset_id=preset_id,
