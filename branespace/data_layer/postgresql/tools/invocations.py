@@ -19,6 +19,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     expected_tool_moves,
     next_call_ordinal,
     require_live_prefix,
+    require_reservation_prefix,
     reservation_call_ordinal,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
@@ -260,14 +261,7 @@ class PostgreSQLToolInvocationStore:
             require_unused_reservation(
                 self, exact, dialect="postgresql", implementations=_READBACK_READERS
             )
-            from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
-                confirmed_reservation_prefix,
-            )
-
-            if not confirmed_reservation_prefix(self, exact):
-                self._require_live(exact)
-                self._require_new_move_prefix(exact)
-            self._require_budget(exact)
+            require_reservation_prefix(self, exact)
             if approved.delegated:
                 self._approvals.delegations.require_available(
                     approved, now=exact.payload["issued_at"]

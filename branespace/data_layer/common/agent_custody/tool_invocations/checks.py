@@ -46,6 +46,17 @@ def _require_current(
     return current
 
 
+def require_reservation_prefix(store, exact: ToolInvocationReservation) -> None:
+    from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
+        confirmed_reservation_prefix,
+    )
+
+    if not confirmed_reservation_prefix(store, exact):
+        store._require_live(exact)
+        store._require_new_move_prefix(exact)
+    store._require_budget(exact)
+
+
 def _require_new_move_prefix(self, reservation: ToolInvocationReservation) -> None:
     approved = reservation.approval
     moves = self._runtime.list_moves_for_run(approved.payload["run_id"])
