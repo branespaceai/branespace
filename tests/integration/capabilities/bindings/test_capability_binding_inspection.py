@@ -18,7 +18,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.governance.capabilities.bindings import inspect_capability_bindings
 from branespace.app.services.governance.capabilities.bindings import queries as binding_queries
-from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.home.paths import ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -355,7 +355,7 @@ class SelectedCapabilityBindingContract:
             side_effect=CoreStorageUnavailable("private connection detail must not be presented"),
         ) as select:
             result = self.inspect_binding()
-        select.assert_called_once_with(self.home)
+        select.assert_called_once_with(resolve_home(self.home))
         self.assertFalse(result.binding_available)
         self.assertEqual(result.database_error, "Core storage unavailable")
         self.assertNotIn("private connection detail", repr(result))
