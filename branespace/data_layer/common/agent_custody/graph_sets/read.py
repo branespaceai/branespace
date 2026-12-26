@@ -13,6 +13,7 @@ from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.ports.substrate.relations import (
     RelationMatch,
     RelationReadError,
+    RelationReadResult,
     RelationTargetWindow,
 )
 
@@ -774,6 +775,22 @@ def validate_adjacency_window(limit, after_sequence, before_sequence):
     for value, minimum in ((after_sequence, 0), (before_sequence, 1)):
         if value is not None and (type(value) is not int or not minimum <= value <= (1 << 63) - 1):
             raise RelationReadError("relation window cursor is invalid.")
+
+
+def relation_read_result(record, participants, *, decode) -> RelationReadResult:
+    relation, error = None, None
+    try:
+        relation = decode(record, participants)
+    except TypeError, ValueError:
+        error = "relation registry contains invalid data."
+    return RelationReadResult(
+        relation_id=record["id"],
+        relation_type=record["relation_type"],
+        source_event_id=record["source_event_id"],
+        created_at=record["created_at"],
+        relation=relation,
+        error=error,
+    )
 
 
 def read_relation_page(connection, heads, parameters, *, dialect, decode, collation=""):

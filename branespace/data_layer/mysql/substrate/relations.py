@@ -9,6 +9,7 @@ from pymysql import Connection, Error
 from branespace.data_layer.common.agent_custody.graph_sets.read import (
     group_relation_rows,
     read_relation_page,
+    relation_read_result,
     validate_adjacency_window,
 )
 from branespace.data_layer.mysql.database.statements import rows
@@ -320,19 +321,7 @@ def _relation(record: dict, participants: list[dict]) -> Relation:
 
 
 def _read_result(record: dict, participants: list[dict]) -> RelationReadResult:
-    relation, error = None, None
-    try:
-        relation = _relation(record, participants)
-    except TypeError, ValueError:
-        error = "relation registry contains invalid data."
-    return RelationReadResult(
-        relation_id=record["id"],
-        relation_type=record["relation_type"],
-        source_event_id=record["source_event_id"],
-        created_at=record["created_at"],
-        relation=relation,
-        error=error,
-    )
+    return relation_read_result(record, participants, decode=_relation)
 
 
 _MODEL_RELATION_STORE = MySQLRelationStore
