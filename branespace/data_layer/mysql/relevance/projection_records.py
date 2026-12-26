@@ -15,10 +15,14 @@ from branespace.data_layer.common.relevance.current.projection_checks import aba
 from branespace.data_layer.common.relevance.current.projection_records import (
     COLUMN_NAMES,
     COLUMNS,
-    JOB_COLUMNS,
     coordination_record_from_row,
+    group_current_operation_rows,
     operation_columns,
     operation_parameters,
+    single_operation_row,
+)
+from branespace.data_layer.common.relevance.current.projection_records import (
+    JOB_COLUMNS as JOB_COLUMNS,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     QUALIFIED_COLUMNS as QUALIFIED_COLUMNS,
@@ -155,24 +159,7 @@ def current_operation_query_parts(request, *, known_grant_head=None):
 
 
 def decode_current_operation_records(records, request, *, retained_grant=None):
-    groups = {name: [] for name in ("durable", "frozen", "job", "grant", "abandoned")}
-    for row in records:
-        role = row["record_role"].removeprefix("operation_")
-        if role not in groups:
-            raise ValueError("Projection operation facts have an unexpected role.")
-        groups[role].append(row)
-
-    def one(role, names):
-        rows = groups[role]
-        if len(rows) != 1:
-            raise ValueError("Projection operation facts are missing or ambiguous.")
-        return {name: rows[0]["operation_" + role + "_" + name] for name in names}
-
-    durable = one("durable", COLUMN_NAMES)
-    job = one("job", JOB_COLUMNS)
-    if len(groups["frozen"]) > 1:
-        raise ValueError("Source has ambiguous durable relevance projection coordination.")
-    frozen = one("frozen", COLUMN_NAMES) if groups["frozen"] else None
+    groups, durable, job, frozen = group_current_operation_rows(records)
     grant = grant_revision = abandoned = None
     if retained_grant is not None:
         if (
@@ -195,7 +182,7 @@ def decode_current_operation_records(records, request, *, retained_grant=None):
     elif groups["grant"]:
         raise ValueError("Recovery cannot acquire a maintenance grant.")
     if request.mode == "abandon_generation":
-        row = one("abandoned", ABANDONMENT_COLUMNS)
+        row = single_operation_row(groups, "abandoned", ABANDONMENT_COLUMNS)
         event_row = {
             name: groups["abandoned"][0]["operation_abandonment_event_" + name]
             for name in EVENT_COLUMNS

@@ -92,6 +92,29 @@ def operation_columns() -> list[str]:
     ]
 
 
+def single_operation_row(groups, role, names):
+    rows = groups[role]
+    if len(rows) != 1:
+        raise ValueError("Projection operation facts are missing or ambiguous.")
+    return {name: rows[0]["operation_" + role + "_" + name] for name in names}
+
+
+def group_current_operation_rows(records):
+    groups = {name: [] for name in ("durable", "frozen", "job", "grant", "abandoned")}
+    for row in records:
+        role = row["record_role"].removeprefix("operation_")
+        if role not in groups:
+            raise ValueError("Projection operation facts have an unexpected role.")
+        groups[role].append(row)
+
+    durable = single_operation_row(groups, "durable", COLUMN_NAMES)
+    job = single_operation_row(groups, "job", JOB_COLUMNS)
+    if len(groups["frozen"]) > 1:
+        raise ValueError("Source has ambiguous durable relevance projection coordination.")
+    frozen = single_operation_row(groups, "frozen", COLUMN_NAMES) if groups["frozen"] else None
+    return groups, durable, job, frozen
+
+
 def initial_coordination_values(
     authorization: RelevanceHostProjectionJobAuthorization,
     target_corpus_revision: int,
