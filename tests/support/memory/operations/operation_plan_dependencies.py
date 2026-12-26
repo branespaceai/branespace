@@ -69,7 +69,11 @@ from tests.support.models.embedding_provider import (
     _copy_contract_steward,
     _write_provider_plugin,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.plugins.lifecycle import (
+    install_enable_activate_plugin,
+    runtime_manifest_data,
+    write_fixture_json,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.memory_dependency_models"
@@ -335,10 +339,7 @@ def _add_model_requirements_to_memory_provider(
             },
             "required": ["retention_target", "embedding_target"],
         }
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    write_fixture_json(manifest_path, manifest)
 
 
 def _make_memory_observe_call_retention(source_root: Path) -> None:
@@ -367,13 +368,11 @@ def _write_model_provider(
 ) -> None:
     plugin_dir = source_root / "memory_dependency_models"
     plugin_dir.mkdir(parents=True)
-    manifest = {
-        "id": MODEL_PROVIDER_PLUGIN_ID,
-        "name": MODEL_PROVIDER_PLUGIN_ID,
-        "version": "0.1.0",
-        "type": "provider",
-        "entrypoints": {"python": "runtime:register"},
-        "capabilities": {
+    manifest = runtime_manifest_data(
+        plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+        plugin_type="provider",
+        entrypoints={"python": "runtime:register"},
+        capabilities={
             "provides": [
                 {
                     "name": MODEL_INFER_CAPABILITY_NAME,
@@ -386,19 +385,9 @@ def _write_model_provider(
             ],
             "requires": [],
         },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-        "runtime_artifacts": ["runtime.py"],
-    }
-    (plugin_dir / "plugin.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+        runtime_artifacts=["runtime.py"],
     )
+    write_fixture_json(plugin_dir / "plugin.json", manifest)
     runtime_options = {
         "behavior": behavior,
         "fixed_output_text": fixed_output_text,
