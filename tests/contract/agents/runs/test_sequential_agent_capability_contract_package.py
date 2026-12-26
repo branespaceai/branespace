@@ -192,36 +192,38 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             if record.manifest.id == STEWARD_PLUGIN_ID
         )
         catalog = DeclaredCapabilityContractCatalog.from_source_records(discovery.records)
-        cls.artifact_package = next(
-            package
-            for package in catalog.packages()
-            if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
-            and package.contract_id == ARTIFACT_CONTRACT_ID
-        )
-        cls.package = next(
-            package
-            for package in catalog.packages()
-            if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
-            and package.contract_id == CONTRACT_ID
-        )
-        cls.contextual_package = next(
-            package
-            for package in catalog.packages()
-            if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
-            and package.contract_id == CONTEXTUAL_CONTRACT_ID
-        )
-        cls.transform_package = next(
-            package
-            for package in catalog.packages()
-            if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
-            and package.contract_id == TRANSFORM_CONTRACT_ID
-        )
+
+        def declared_package(contract_id: str):
+            return next(
+                package
+                for package in catalog.packages()
+                if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
+                and package.contract_id == contract_id
+            )
+
+        cls.artifact_package = declared_package(ARTIFACT_CONTRACT_ID)
+        cls.package = declared_package(CONTRACT_ID)
+        cls.contextual_package = declared_package(CONTEXTUAL_CONTRACT_ID)
+        cls.transform_package = declared_package(TRANSFORM_CONTRACT_ID)
         cls.tool_packages = {
             package.contract_id: package
             for package in catalog.packages()
             if package.declared_steward_plugin_id == STEWARD_PLUGIN_ID
             and package.contract_id in CONVERSATION_TOOL_CONTRACT_IDS
         }
+
+    def _raw_package(self, contract_id: str) -> dict[str, Any]:
+        return next(
+            package
+            for package in self.raw_manifest["capabilities"]["contracts"]
+            if package["contract_id"] == contract_id
+        )
+
+    def _reproduce_digests(self, contract_id: str) -> dict[str, str]:
+        return _independent_digest_vector(
+            steward_plugin_id=STEWARD_PLUGIN_ID,
+            package=self._raw_package(contract_id),
+        )
 
     def test_steward_manifest_publishes_exact_inert_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
@@ -240,11 +242,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                 *CONVERSATION_TOOL_CONTRACT_IDS,
             ),
         )
-        unified = next(
-            package
-            for package in self.raw_manifest["capabilities"]["contracts"]
-            if package["contract_id"] == UNIFIED_FUNCTION_TOOLS_CONTRACT_ID
-        )
+        unified = self._raw_package(UNIFIED_FUNCTION_TOOLS_CONTRACT_ID)
         self.assertEqual(
             _independent_digest_vector(steward_plugin_id=STEWARD_PLUGIN_ID, package=unified),
             {
@@ -412,15 +410,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         )
 
     def test_literal_digests_match_independent_standard_library_reproduction(self) -> None:
-        raw_package = next(
-            package
-            for package in self.raw_manifest["capabilities"]["contracts"]
-            if package["contract_id"] == CONTRACT_ID
-        )
-        independently_reproduced = _independent_digest_vector(
-            steward_plugin_id=STEWARD_PLUGIN_ID,
-            package=raw_package,
-        )
+        independently_reproduced = self._reproduce_digests(CONTRACT_ID)
 
         self.assertEqual(
             independently_reproduced,
@@ -437,15 +427,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(self.package.contract_digest, CONTRACT_DIGEST)
 
     def test_artifact_literal_digests_match_independent_reproduction(self) -> None:
-        raw_package = next(
-            package
-            for package in self.raw_manifest["capabilities"]["contracts"]
-            if package["contract_id"] == ARTIFACT_CONTRACT_ID
-        )
-        independently_reproduced = _independent_digest_vector(
-            steward_plugin_id=STEWARD_PLUGIN_ID,
-            package=raw_package,
-        )
+        independently_reproduced = self._reproduce_digests(ARTIFACT_CONTRACT_ID)
 
         self.assertEqual(
             independently_reproduced,
@@ -474,15 +456,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         )
 
     def test_contextual_literal_digests_match_independent_reproduction(self) -> None:
-        raw_package = next(
-            package
-            for package in self.raw_manifest["capabilities"]["contracts"]
-            if package["contract_id"] == CONTEXTUAL_CONTRACT_ID
-        )
-        independently_reproduced = _independent_digest_vector(
-            steward_plugin_id=STEWARD_PLUGIN_ID,
-            package=raw_package,
-        )
+        independently_reproduced = self._reproduce_digests(CONTEXTUAL_CONTRACT_ID)
         self.assertEqual(
             independently_reproduced,
             {
@@ -498,15 +472,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         )
 
     def test_transform_literal_digests_match_independent_reproduction(self) -> None:
-        raw_package = next(
-            package
-            for package in self.raw_manifest["capabilities"]["contracts"]
-            if package["contract_id"] == TRANSFORM_CONTRACT_ID
-        )
-        independently_reproduced = _independent_digest_vector(
-            steward_plugin_id=STEWARD_PLUGIN_ID,
-            package=raw_package,
-        )
+        independently_reproduced = self._reproduce_digests(TRANSFORM_CONTRACT_ID)
 
         self.assertEqual(
             independently_reproduced,
@@ -552,11 +518,7 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
     def test_transform_declared_request_and_response_schema_objects_are_exact(
         self,
     ) -> None:
-        raw_package = next(
-            package
-            for package in self.raw_manifest["capabilities"]["contracts"]
-            if package["contract_id"] == TRANSFORM_CONTRACT_ID
-        )
+        raw_package = self._raw_package(TRANSFORM_CONTRACT_ID)
 
         self.assertEqual(
             raw_package["request_schema"]["schema"],
