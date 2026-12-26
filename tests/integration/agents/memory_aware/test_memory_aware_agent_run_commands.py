@@ -169,16 +169,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     def test_planning_cancellation_revokes_each_owner_immediately(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            joined = _build_profile_fixture_with_model(
-                root,
-                model_calls=root / "model-calls.log",
-                recall_count=0,
-                observe_count=0,
-                agent_runtime_source=_agent_runtime_source(
-                    """    raise RuntimeError("must not be invoked")"""
-                ),
-            )
-            try:
+            with _uninvoked_profile(root) as joined:
                 outer = _CancellationOwner()
                 recall_claim = _RevocableOwner()
                 with (
@@ -237,8 +228,6 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                     self.assertRaises(KeyboardInterrupt),
                 ):
                     _invoke_zero_memory(joined)
-            finally:
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
             self.assertTrue(recall_admitted.revoked)
             self.assertTrue(observe_claim.revoked)
@@ -248,9 +237,10 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     def test_retention_dependency_comes_from_exact_memory_settings_without_model_call(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_call_log = _retention_fixture(Path(tmpdir))
-
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            _retention_fixture(Path(tmpdir)) as (fixture, model_call_log),
+        ):
             dependency = retention_dependencies._resolve_memory_retention_dependency_from_settings(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
@@ -279,8 +269,10 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     def test_retention_dependency_selects_v1_when_provider_has_contextual_sidecar(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_call_log = _retention_fixture(Path(tmpdir))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            _retention_fixture(Path(tmpdir)) as (fixture, model_call_log),
+        ):
             baseline = next(
                 sidecar
                 for sidecar in fixture.runtime.provider_contract_sidecars
@@ -317,9 +309,10 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
             self.assertFalse(model_call_log.exists())
 
     def test_trusted_retention_option_rejection_fails_before_model_call(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_call_log = _retention_fixture(Path(tmpdir))
-
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            _retention_fixture(Path(tmpdir)) as (fixture, model_call_log),
+        ):
             with (
                 patch.object(
                     retention_dependencies,
@@ -346,16 +339,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     def test_known_authority_denial_is_distinct_from_unavailable_inspection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            joined = _build_profile_fixture_with_model(
-                root,
-                model_calls=root / "model-calls.log",
-                recall_count=0,
-                observe_count=0,
-                agent_runtime_source=_agent_runtime_source(
-                    """    raise RuntimeError("must not be invoked")"""
-                ),
-            )
-            try:
+            with _uninvoked_profile(root) as joined:
                 with patch.object(
                     memory_aware_commands,
                     "_prepare_agent_run_memory_aware_execution",
@@ -372,8 +356,6 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                     ),
                 ):
                     unavailable = _invoke_zero_memory(joined)
-            finally:
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
             self.assertEqual(denied.invocation_state, "admission_denied")
             self.assertEqual(unavailable.invocation_state, "not_routed")
@@ -420,17 +402,8 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             model_calls = root / "model-calls.log"
-            joined = _build_profile_fixture_with_model(
-                root,
-                model_calls=model_calls,
-                recall_count=0,
-                observe_count=0,
-                agent_runtime_source=_agent_runtime_source(
-                    """    raise RuntimeError("must not be invoked")"""
-                ),
-            )
-            _grant_final_model_authority(joined)
-            try:
+            with _uninvoked_profile(root) as joined:
+                _grant_final_model_authority(joined)
                 with (
                     patch.object(
                         memory_aware_commands,
@@ -443,8 +416,6 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                     ) as coordinate,
                 ):
                     result = _invoke_zero_memory(joined)
-            finally:
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
             self.assertEqual(result.invocation_state, "not_routed")
             coordinate.assert_not_called()
@@ -455,17 +426,8 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             model_calls = root / "model-calls.log"
-            joined = _build_profile_fixture_with_model(
-                root,
-                model_calls=model_calls,
-                recall_count=0,
-                observe_count=0,
-                agent_runtime_source=_agent_runtime_source(
-                    """    raise RuntimeError("must not be invoked")"""
-                ),
-            )
-            _grant_final_model_authority(joined)
-            try:
+            with _uninvoked_profile(root) as joined:
+                _grant_final_model_authority(joined)
                 with patch(
                     "branespace.app.services.agents.runs.memory_aware.execution."
                     "_inspect_agent_run_memory_aware_outer_authority",
@@ -476,8 +438,6 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                     ),
                 ) as inspect_authority:
                     result = _invoke_zero_memory(joined)
-            finally:
-                asyncio.run(joined.fixture.mounted_runtime.stop())
 
             self.assertEqual(
                 result.invocation_state,
@@ -786,6 +746,23 @@ class _RevocableOwner:
         self.revoked = True
 
 
+@contextmanager
+def _uninvoked_profile(root: Path):
+    joined = _build_profile_fixture_with_model(
+        root,
+        model_calls=root / "model-calls.log",
+        recall_count=0,
+        observe_count=0,
+        agent_runtime_source=_agent_runtime_source(
+            """    raise RuntimeError("must not be invoked")"""
+        ),
+    )
+    try:
+        yield joined
+    finally:
+        asyncio.run(joined.fixture.mounted_runtime.stop())
+
+
 def _invoke_zero_memory(joined: object) -> object:
     fixture = joined.fixture.memory  # type: ignore[attr-defined]
     binding = joined.binding  # type: ignore[attr-defined]
@@ -844,6 +821,7 @@ def _profile_authority_arguments(
     }
 
 
+@contextmanager
 def _retention_fixture(root: Path):
     app_home = initialized_home(root)
     source_root = root / "plugins"
@@ -891,26 +869,26 @@ def _retention_fixture(root: Path):
             plugin_id,
             source_root,
         )
-    runtime = load_plugin_runtime_providers(
+    with load_plugin_runtime_providers(
         home=app_home,
         plugin_source_roots=(source_root,),
-    )
-    replace_plugin_settings(
-        storage_provider=sqlite_storage_provider(app_home),
-        home=app_home,
-        plugin_source_roots=(source_root,),
-        plugin_id=PROVIDER_ONE_PLUGIN_ID,
-        settings={
-            "retention_target": {
-                "provider_id": MODEL_INFER_PROVIDER_ID,
-                "model_id": RETENTION_MODEL_ID,
-            }
-        },
-        expected_revision=None,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        runtime_snapshot=runtime,
-    )
-    return _Fixture(app_home, source_root, runtime, logs), model_call_log
+    ) as runtime:
+        replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(app_home),
+            home=app_home,
+            plugin_source_roots=(source_root,),
+            plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            settings={
+                "retention_target": {
+                    "provider_id": MODEL_INFER_PROVIDER_ID,
+                    "model_id": RETENTION_MODEL_ID,
+                }
+            },
+            expected_revision=None,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            runtime_snapshot=runtime,
+        )
+        yield _Fixture(app_home, source_root, runtime, logs), model_call_log
 
 
 if __name__ == "__main__":
