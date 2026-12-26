@@ -13,7 +13,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import (
+    close_selected_storage,
+    initialize_selected_core,
+)
 from branespace.app.services.agents.tools.preparation import options as tool_options
 from branespace.app.services.agents.tools.preparation.options import (
     FunctionToolOptionsCatalog,
@@ -154,29 +157,21 @@ def register(context):
     context.declare_agent_tool_projection(declaration={dict(projection, projection_id=PROJECTION + "_second")!r})
 """,
         )
+        model_contracts = {
+            "model.infer.v1": MODEL_INFER_CONTRACT_DIGEST,
+            "model.infer.tools.v1": MODEL_INFER_TOOLS_CONTRACT_DIGEST,
+            "model.infer.contextual_tools.v1": MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
+            "model.infer.contextual_tools.v2": MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+            "model.infer.contextual_tools.v3": MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST,
+            "model.infer.contextual_tools.v4": MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_DIGEST,
+        }
         refs = [
             {
                 "steward_plugin_id": "ai.branespace.core.models",
                 "contract_id": contract_id,
                 "contract_digest": digest,
             }
-            for contract_id, digest in (
-                ("model.infer.v1", MODEL_INFER_CONTRACT_DIGEST),
-                ("model.infer.tools.v1", MODEL_INFER_TOOLS_CONTRACT_DIGEST),
-                ("model.infer.contextual_tools.v1", MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST),
-                (
-                    "model.infer.contextual_tools.v2",
-                    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
-                ),
-                (
-                    "model.infer.contextual_tools.v3",
-                    MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_DIGEST,
-                ),
-                (
-                    "model.infer.contextual_tools.v4",
-                    MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_DIGEST,
-                ),
-            )
+            for contract_id, digest in model_contracts.items()
         ]
         model_manifest = base_manifest_data(
             plugin_id=MODEL_PLUGIN,
@@ -230,17 +225,22 @@ def register(context):
 """,
         )
         runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))
-        self.assertEqual(
-            {
-                item.plugin_id: item.state
-                for item in runtime.plugin_results
-                if item.plugin_id != "ai.branespace.core.models"
-            },
-            {STEWARD: "loaded", PROVIDER_PLUGIN: "loaded", MODEL_PLUGIN: "loaded"},
-        )
-        self.mounted = mount_plugin_runtime(
-            home=self.home, source_roots=(self.root,), loading_result=runtime
-        )
+        try:
+            self.assertEqual(
+                {
+                    item.plugin_id: item.state
+                    for item in runtime.plugin_results
+                    if item.plugin_id != "ai.branespace.core.models"
+                },
+                {STEWARD: "loaded", PROVIDER_PLUGIN: "loaded", MODEL_PLUGIN: "loaded"},
+            )
+            self.mounted = mount_plugin_runtime(
+                home=self.home, source_roots=(self.root,), loading_result=runtime
+            )
+        except BaseException as error:
+            close_selected_storage(runtime, error=error)
+            raise
+        # Other fixtures stop this mount and replace it before cleanup.
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.now = 100.0
         self.catalog = FunctionToolOptionsCatalog(
@@ -260,8 +260,10 @@ def register(context):
         )
         from branespace.app.services.governance.connections.catalog.discovery import (
             RemoteCatalogDiscovery,
+            RemoteCatalogDiscoveryUnavailable,
         )
 
+        identity = "11111111-1111-4111-8111-111111111111"
         remote = object.__new__(RemoteCatalogDiscovery)
         remote._lock, remote._observations = RLock(), {}
         remote._expire = Mock()
@@ -273,20 +275,13 @@ def register(context):
             ) as load,
             self.assertRaises(FunctionToolConnectionOptionsUnavailable),
         ):
-            self.catalog.issue(
-                **QUERY, remote_catalog_operation_ids=("11111111-1111-4111-8111-111111111111",)
-            )
+            self.catalog.issue(**QUERY, remote_catalog_operation_ids=(identity,))
         load.assert_not_called()
         remote._expire.assert_called_once()
 
         # Presence is not approval: a surviving transient entry must still pass
         # the ordinary binding/currentness check after runtime preparation.
-        identity = "11111111-1111-4111-8111-111111111111"
         remote._observations[identity] = object()
-        from branespace.app.services.governance.connections.catalog.discovery import (
-            RemoteCatalogDiscoveryUnavailable,
-        )
-
         with (
             patch(
                 "branespace.app.services.agents.tools.preparation.options.remote_catalog_binding_choices",
@@ -586,15 +581,10 @@ def register(context):
             self.assertRaises(FunctionToolOptionsUnavailable),
         ):
             self.catalog.issue(**QUERY)
-        for values in ({"preset_id": PRESET}, {"preset_revision": "rev_" + "a" * 32}):
+        coordinates = {"preset_id": PRESET, "preset_revision": "rev_" + "a" * 32}
+        for name, value in coordinates.items():
+            values = {name: value}
             with self.subTest(values=values), self.assertRaises(ValueError):
                 self.catalog.issue(**(QUERY | values))
-        snapshot = self.catalog.issue(
-            **(QUERY | {"preset_id": PRESET, "preset_revision": "rev_" + "a" * 32})
-        )
-        self.assertEqual(
-            self.resolve(
-                snapshot, [], preset_id=PRESET, preset_revision="rev_" + "a" * 32
-            ).bindings,
-            (),
-        )
+        snapshot = self.catalog.issue(**(QUERY | coordinates))
+        self.assertEqual(self.resolve(snapshot, [], **coordinates).bindings, ())
