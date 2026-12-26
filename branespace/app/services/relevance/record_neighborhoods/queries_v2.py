@@ -49,6 +49,9 @@ from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticPageCursorStore,
     SpatialSemanticPageSnapshot,
 )
+from branespace.app.services.relevance.spatial_neighborhoods.provider_invocation import (
+    _validate_deadline,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
@@ -96,8 +99,6 @@ from .page_projection_v2 import (
     _result,
     _result_from_items,
     _selection_failure,
-    _uuid,
-    _validate_deadline,
     _validate_focus_page,
     _validate_rank_envelope,
     _ValidatedPageItem,
@@ -112,6 +113,7 @@ from .queries import (
     SpatialSemanticRecordNeighborhoodConflict,
     SpatialSemanticRecordNeighborhoodNotFound,
     SpatialSemanticRecordNeighborhoodUnavailable,
+    _uuid,
 )
 from .query_inputs import (
     SpatialSemanticRecordNeighborhoodV2CursorExpired,

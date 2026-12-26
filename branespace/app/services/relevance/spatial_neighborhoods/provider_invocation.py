@@ -172,11 +172,11 @@ class _ProviderSelection:
     runtime_route: object | None = None
 
 
-def _validate_deadline(value: float) -> None:
+def _validate_deadline(value: float, field_name: str = "deadline_seconds") -> None:
     if (
         isinstance(value, bool)
         or not isinstance(value, int | float)
         or not math.isfinite(value)
         or value <= 0
     ):
-        raise ValueError("deadline_seconds must be a finite positive number.")
+        raise ValueError(f"{field_name} must be a finite positive number.")

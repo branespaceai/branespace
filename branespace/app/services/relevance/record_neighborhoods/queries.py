@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -75,6 +74,7 @@ from branespace.app.services.relevance.spatial_neighborhoods.provider_invocation
     _ProviderPreflightInspector,
     _ProviderRuntimeRouteRevalidator,
     _ProviderRuntimeRouteSealer,
+    _validate_deadline,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -912,16 +912,6 @@ def _deadline_failure(state: str) -> tuple[str, str]:
         "provider_invocation_unavailable",
         "The local semantic-record provider could not be invoked.",
     )
-
-
-def _validate_deadline(value: float) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or not math.isfinite(value)
-        or value <= 0
-    ):
-        raise ValueError("deadline_seconds must be a finite positive number.")
 
 
 def _uuid(value: str, field_name: str) -> str:

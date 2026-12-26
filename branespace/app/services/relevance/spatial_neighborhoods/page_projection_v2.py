@@ -555,23 +555,6 @@ def _page_text(value: object, field_name: str, *, allow_empty: bool = False) -> 
     return value
 
 
-def _validate_deadline(value: float, field_name: str) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or not math.isfinite(value)
-        or value <= 0
-    ):
-        raise ValueError(f"{field_name} must be a finite positive number.")
-
-
-def _uuid(value: str, field_name: str) -> str:
-    try:
-        return validate_uuid(field_name, value)
-    except AgentSessionTurnValidationError as exc:
-        raise SpatialSemanticNeighborhoodConflict(f"{field_name} is invalid.") from exc
-
-
 def _caller_coordinate(value: object) -> str:
     if (
         type(value) is not str

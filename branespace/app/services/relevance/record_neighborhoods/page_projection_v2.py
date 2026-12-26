@@ -17,7 +17,6 @@ from branespace.app.services.extensions.domain_records.semantic_authorities impo
 )
 from branespace.app.services.relevance.spatial_neighborhoods.materialization import _read_text
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AgentSessionTurnValidationError,
     validate_uuid,
 )
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2 import (
@@ -433,23 +432,6 @@ def _positive_int(value: object) -> int:
     if type(value) is not int or value < 1:
         raise ValueError("semantic-record page integer is invalid.")
     return value
-
-
-def _validate_deadline(value: float, field_name: str) -> None:
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or not math.isfinite(value)
-        or value <= 0
-    ):
-        raise ValueError(f"{field_name} must be a finite positive number.")
-
-
-def _uuid(value: str, field_name: str) -> str:
-    try:
-        return validate_uuid(field_name, value)
-    except AgentSessionTurnValidationError as exc:
-        raise SpatialSemanticRecordNeighborhoodConflict(f"{field_name} is invalid.") from exc
 
 
 def _caller_coordinate(value: object) -> str:

@@ -78,8 +78,6 @@ from .page_projection_v2 import (
     _result,
     _result_from_items,
     _selection_failure,
-    _uuid,
-    _validate_deadline,
     _validate_focus_page,
     _validate_focus_page_cursor,
     _validate_rank_response_envelope,
@@ -94,6 +92,7 @@ from .pagination import (
     SpatialSemanticPageCursorStore,
     SpatialSemanticPageSnapshot,
 )
+from .provider_invocation import _validate_deadline
 from .provider_v2 import (
     SpatialMessageRankProvider,
     _provider_coordinate,
@@ -106,6 +105,7 @@ from .queries import (
     SpatialSemanticNeighborhoodConflict,
     SpatialSemanticNeighborhoodNotFound,
     SpatialSemanticNeighborhoodUnavailable,
+    _uuid,
 )
 
 _ALLOWED_ORIGINS = frozenset((LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN))
