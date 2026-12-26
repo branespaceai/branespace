@@ -104,6 +104,17 @@ def register(context):
 """
 
 
+def _grant_arguments(case, capability, risk_class):
+    return dict(
+        home=case.home,
+        storage_provider=case.storage_provider,
+        caller_plugin_id=_PLUGIN,
+        capability_name=capability,
+        risk_class=risk_class,
+        command_origin="local.cli",
+    )
+
+
 class ChannelRuntimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -126,6 +137,14 @@ class ChannelRuntimeTests(unittest.TestCase):
                 "RECEIVE_MODE", repr(str(cls.receive_mode))
             )
         )
+
+        def contract(name, digest):
+            return {
+                "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
+                "contract_id": name + ".v1",
+                "contract_digest": digest,
+            }
+
         (provider / "plugin.json").write_text(
             json.dumps(
                 {
@@ -141,26 +160,14 @@ class ChannelRuntimeTests(unittest.TestCase):
                             {
                                 "name": name,
                                 "risk_class": CHANNEL_SETUP_RISKS.get(name, "high"),
-                                "contract_references": [
-                                    {
-                                        "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
-                                        "contract_id": name + ".v1",
-                                        "contract_digest": digest,
-                                    }
-                                ],
+                                "contract_references": [contract(name, digest)],
                             }
                             for name, digest in _CONTRACTS.items()
                         ],
                         "contract_requirements": [
                             {
                                 "name": name,
-                                "accepts": [
-                                    {
-                                        "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
-                                        "contract_id": name + ".v1",
-                                        "contract_digest": digest,
-                                    }
-                                ],
+                                "accepts": [contract(name, digest)],
                             }
                             for name, digest in _CONTRACTS.items()
                         ],
@@ -213,14 +220,7 @@ class ChannelRuntimeTests(unittest.TestCase):
 
     def paired(self):
         for capability in (CHANNEL_RECEIVE_CAPABILITY, CHANNEL_SEND_CAPABILITY):
-            grant_permission(
-                home=self.home,
-                storage_provider=self.storage_provider,
-                caller_plugin_id=_PLUGIN,
-                capability_name=capability,
-                risk_class="high",
-                command_origin="local.cli",
-            )
+            grant_permission(**_grant_arguments(self, capability, "high"))
         provider = self.calls.require_current(CHANNEL_RECEIVE_CAPABILITY)
         route_id = str(uuid4())
         session_id = str(uuid4())
@@ -288,14 +288,7 @@ class ChannelRuntimeTests(unittest.TestCase):
         with self.assertRaises(RemoteChannelUnavailable):
             self.invoke()
         self.assertEqual(self.invocations, [])
-        grant = dict(
-            home=self.home,
-            storage_provider=self.storage_provider,
-            caller_plugin_id=_PLUGIN,
-            capability_name=CHANNEL_INSPECT_CAPABILITY,
-            risk_class="high",
-            command_origin="local.cli",
-        )
+        grant = _grant_arguments(self, CHANNEL_INSPECT_CAPABILITY, "high")
         grant_permission(**grant)
         self.assertEqual(self.invoke()["destinations"], ())
         self.assertEqual(self.invocations, [CHANNEL_INSPECT_CAPABILITY])
@@ -319,38 +312,25 @@ class ChannelRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(status["helper_state"], "missing")
         payload = {"schema_version": 1, "action_id": "open_messages", "settings_json": ""}
+
+        def action(origin, request):
+            return self.calls.invoke(
+                CHANNEL_SETUP_ACTION_CAPABILITY,
+                request,
+                command_origin=origin,
+                require_authority=lambda: True,
+            )
+
         for origin in ("remote.channel", "local.http"):
             with self.assertRaises(RemoteChannelUnavailable):
-                self.calls.invoke(
-                    CHANNEL_SETUP_ACTION_CAPABILITY,
-                    payload,
-                    command_origin=origin,
-                    require_authority=lambda: True,
-                )
+                action(origin, payload)
         self.assertEqual(self.invocations, [CHANNEL_SETUP_INSPECT_CAPABILITY])
-        grant = dict(
-            home=self.home,
-            storage_provider=self.storage_provider,
-            caller_plugin_id=_PLUGIN,
-            capability_name=CHANNEL_SETUP_ACTION_CAPABILITY,
-            risk_class="critical",
-            command_origin="local.cli",
-        )
+        grant = _grant_arguments(self, CHANNEL_SETUP_ACTION_CAPABILITY, "critical")
         grant_permission(**grant)
         self.addCleanup(lambda: revoke_permission(**grant))
-        result = self.calls.invoke(
-            CHANNEL_SETUP_ACTION_CAPABILITY,
-            payload,
-            command_origin="local.http",
-            require_authority=lambda: True,
-        )
+        result = action("local.http", payload)
         self.assertEqual(result["state"], "completed")
-        result = self.calls.invoke(
-            CHANNEL_SETUP_ACTION_CAPABILITY,
-            {**payload, "action_id": "uncertain"},
-            command_origin="local.http",
-            require_authority=lambda: True,
-        )
+        result = action("local.http", {**payload, "action_id": "uncertain"})
         self.assertEqual(result["state"], "outcome_unknown")
         self.assertEqual(
             self.invocations,
@@ -398,14 +378,7 @@ class ChannelRuntimeTests(unittest.TestCase):
 
     def test_send_keeps_fresh_authority_after_contributed_string_validation(self):
         transport, source = self.paired()
-        grant = dict(
-            home=self.home,
-            storage_provider=self.storage_provider,
-            caller_plugin_id=_PLUGIN,
-            capability_name=CHANNEL_SEND_CAPABILITY,
-            risk_class="high",
-            command_origin="local.cli",
-        )
+        grant = _grant_arguments(self, CHANNEL_SEND_CAPABILITY, "high")
 
         class RevokingText(str):
             def startswith(self, *args, **kwargs):
@@ -430,14 +403,7 @@ class ChannelRuntimeTests(unittest.TestCase):
     def test_send_rechecks_revocation_after_intent_without_replaying_its_dispatch(self):
         transport, source = self.paired()
         invoke = self.calls.invoke
-        grant = dict(
-            home=self.home,
-            storage_provider=self.storage_provider,
-            caller_plugin_id=_PLUGIN,
-            capability_name=CHANNEL_SEND_CAPABILITY,
-            risk_class="high",
-            command_origin="local.cli",
-        )
+        grant = _grant_arguments(self, CHANNEL_SEND_CAPABILITY, "high")
 
         def revoked(*args, **kwargs):
             revoke_permission(**grant)
@@ -575,11 +541,11 @@ class ChannelParticipantLifetimeTests(unittest.TestCase):
     def test_permission_cleanup_cannot_release_a_closed_channel_participant(self):
         # Closing a mount must not retire the shared class fixture of other tests.
         fixture = type("IsolatedChannelLifetimeFixture", (ChannelRuntimeTests,), {})
-        fixture.setUpClass()
         self.addCleanup(fixture.doClassCleanups)
+        fixture.setUpClass()
         case = fixture()
-        case.setUp()
         self.addCleanup(case.doCleanups)
+        case.setUp()
         case.paired()
         provider = case.calls._storage_provider
         acquire = type(provider).permission_admission_facts
