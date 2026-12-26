@@ -265,35 +265,25 @@ def capability_trace_event_from_read_result(
             created_at=result.created_at,
             event_error="trace event invalid",
         )
+
+    def invalid(reason: str) -> CapabilityInvocationTraceInspectResult:
+        return capability_trace_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            event_error=reason,
+        )
+
     if event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
-        return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error="trace event type unsupported",
-        )
+        return invalid("trace event type unsupported")
     if event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
-        return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error="trace event source unsupported",
-        )
+        return invalid("trace event source unsupported")
     try:
         payload = parse_capability_invocation_trace_payload(event.payload)
     except CapabilityInvocationTraceValidationError:
-        return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error="trace event payload invalid",
-        )
+        return invalid("trace event payload invalid")
 
     return CapabilityInvocationTraceInspectResult(
         event_id=event.id,

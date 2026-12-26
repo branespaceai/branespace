@@ -285,37 +285,27 @@ def terminal_event_from_read_result(
             created_at=result.created_at,
             event_error="terminal event invalid",
         )
+
+    def invalid(reason: str) -> TerminalModelInvocationEventInspectResult:
+        return terminal_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            event_error=reason,
+        )
+
     if event.event_type not in TERMINAL_MODEL_INVOCATION_EVENT_TYPES:
-        return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error="terminal event type unsupported",
-        )
+        return invalid("terminal event type unsupported")
     if event.source != MODEL_INVOCATION_EVENT_SOURCE:
-        return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error="terminal event source unsupported",
-        )
+        return invalid("terminal event source unsupported")
     try:
         payload = parse_model_invocation_terminal_payload(event.payload)
         if event.event_type != f"kernel.model.invocation.{payload['terminal_state']}":
             raise ModelInvocationValidationError("terminal event state is inconsistent.")
     except ModelInvocationValidationError:
-        return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error="terminal event payload invalid",
-        )
+        return invalid("terminal event payload invalid")
 
     return TerminalModelInvocationEventInspectResult(
         event_id=event.id,
