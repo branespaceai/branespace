@@ -194,3 +194,35 @@ def checked_selection_graph(store, selection, event, graph):
     ):
         raise RegistrationSelectionUnavailable
     return relation_id, participants, relation
+
+
+def ensure_selection_graph(store, selection, event, *, rebuild, delete_relation):
+    selected_id = selection.payload["selection_id"]
+    brane = store._branes.get_brane(selected_id)
+    if brane is None:
+        store._branes.create_brane(
+            brane_id=selected_id,
+            brane_type=OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
+            source_event_id=event.id,
+        )
+    elif not rebuild or (brane.brane_type, brane.source_event_id) != (
+        OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
+        event.id,
+    ):
+        raise RegistrationSelectionConflict
+    relation_id, participants = store._relation(selection)
+    old = store._relations.get_relation(relation_id)
+    if old is not None:
+        if not rebuild or (old.relation_type, old.source_event_id) != (
+            OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
+            event.id,
+        ):
+            raise RegistrationSelectionConflict
+        delete_relation(relation_id)
+    store._relations.create_relation(
+        relation_id=relation_id,
+        relation_type=OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
+        participants=participants,
+        source_event_id=event.id,
+    )
+    store._require_graph(selection, event)

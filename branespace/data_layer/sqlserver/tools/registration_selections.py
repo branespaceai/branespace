@@ -29,6 +29,7 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
 from branespace.data_layer.common.authorization_journal.source.selection_operations import (
     check_record_before_pointer,
     checked_selection_graph,
+    ensure_selection_graph,
     publish_selection,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -60,10 +61,6 @@ from branespace.kernel.ports.external_authorizations.selections import (
 )
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable as RegistrationSelectionUnavailable,
-)
-from branespace.kernel.services.connections.oauth import (
-    OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
-    OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
 )
 from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
@@ -355,37 +352,14 @@ class SQLServerAuthorizationRegistrationSelectionStore:
         return selection_relation(selection)
 
     def _ensure_graph(self, selection, event, *, rebuild):
-        selected_id = selection.payload["selection_id"]
-        brane = self._branes.get_brane(selected_id)
-        if brane is None:
-            self._branes.create_brane(
-                brane_id=selected_id,
-                brane_type=OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
-                source_event_id=event.id,
-            )
-        elif not rebuild or (brane.brane_type, brane.source_event_id) != (
-            OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
-            event.id,
-        ):
-            raise RegistrationSelectionConflict
-        relation_id, participants = self._relation(selection)
-        old = self._relations.get_relation(relation_id)
-        if old is not None:
-            if not rebuild or (old.relation_type, old.source_event_id) != (
-                OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
-                event.id,
-            ):
-                raise RegistrationSelectionConflict
+        def delete_relation(relation_id):
             native_execute(
                 self._connection, "DELETE FROM relations WHERE id = %(1)s", (relation_id,)
             )
-        self._relations.create_relation(
-            relation_id=relation_id,
-            relation_type=OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
-            participants=participants,
-            source_event_id=event.id,
+
+        ensure_selection_graph(
+            self, selection, event, rebuild=rebuild, delete_relation=delete_relation
         )
-        self._require_graph(selection, event)
 
     def _require_graph(self, selection, event, *, graph=None):
         checked_selection_graph(self, selection, event, graph)
