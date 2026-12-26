@@ -133,19 +133,8 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
         self.assertNotIn("fixture-embedding-1", repr(resolver))
 
     def test_registration_collects_one_high_risk_authority_and_resolver(self) -> None:
-        context = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
-        context.provide_capability(
-            provider_id=PROVIDER_ID,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-            risk_class=RiskClass.HIGH,
-            handler=context_aware_handler,
-        )
-        context.declare_model_embedding_authority(
-            provider_id=PROVIDER_ID,
-            provider_class="local_runtime",
-            data_egress_class="local_process",
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        context = embedding_context()
+        declare_local_embedding_authority(context)
         context.declare_model_provider_options(
             provider_id=PROVIDER_ID,
             resolver=options_resolver,
@@ -179,12 +168,7 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
         for updates, expected_detail in cases:
             with self.subTest(updates=updates):
                 context = embedding_context()
-                context.declare_model_embedding_authority(
-                    provider_id=PROVIDER_ID,
-                    provider_class="local_runtime",
-                    data_egress_class="local_process",
-                    connection_type_id=CONNECTION_TYPE_ID,
-                )
+                declare_local_embedding_authority(context)
                 context._model_provider_option_resolvers.append(forged_options_resolver(**updates))
 
                 authorities, resolvers, error = (
@@ -237,12 +221,7 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                 raise AssertionError("plugin-owned resolver equality must not execute")
 
         context = embedding_context()
-        context.declare_model_embedding_authority(
-            provider_id=PROVIDER_ID,
-            provider_class="local_runtime",
-            data_egress_class="local_process",
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        declare_local_embedding_authority(context)
         context.declare_model_provider_options(
             provider_id=PROVIDER_ID,
             resolver=ResolverWithHostileEquality(),
@@ -318,12 +297,7 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                     )
 
                 with self.assertRaises(ValueError):
-                    context.declare_model_embedding_authority(
-                        provider_id=PROVIDER_ID,
-                        provider_class="local_runtime",
-                        data_egress_class="local_process",
-                        connection_type_id=CONNECTION_TYPE_ID,
-                    )
+                    declare_local_embedding_authority(context)
 
                 self.assertEqual(context.model_embedding_authorities, ())
                 self.assertEqual(context.model_provider_option_resolvers, ())
@@ -340,12 +314,7 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                 )
 
                 with self.assertRaises(ValueError):
-                    context.declare_model_embedding_authority(
-                        provider_id=PROVIDER_ID,
-                        provider_class="local_runtime",
-                        data_egress_class="local_process",
-                        connection_type_id=CONNECTION_TYPE_ID,
-                    )
+                    declare_local_embedding_authority(context)
 
                 self.assertEqual(context.model_embedding_authorities, ())
                 self.assertEqual(context.model_provider_option_resolvers, ())
@@ -376,19 +345,9 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                 self.assertEqual(context.model_provider_option_resolvers, ())
 
         context = embedding_context()
-        context.declare_model_embedding_authority(
-            provider_id=PROVIDER_ID,
-            provider_class="local_runtime",
-            data_egress_class="local_process",
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        declare_local_embedding_authority(context)
         with self.assertRaises(ValueError):
-            context.declare_model_embedding_authority(
-                provider_id=PROVIDER_ID,
-                provider_class="local_runtime",
-                data_egress_class="local_process",
-                connection_type_id=CONNECTION_TYPE_ID,
-            )
+            declare_local_embedding_authority(context)
         context.declare_model_provider_options(
             provider_id=PROVIDER_ID,
             resolver=options_resolver,
@@ -417,12 +376,7 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             runtime_artifact_revision=runtime_artifact_revision,
         )
         context = embedding_context()
-        context.declare_model_embedding_authority(
-            provider_id=PROVIDER_ID,
-            provider_class="local_runtime",
-            data_egress_class="local_process",
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        declare_local_embedding_authority(context)
         context.declare_model_provider_options(
             provider_id=PROVIDER_ID,
             resolver=options_resolver,
@@ -613,25 +567,15 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_loading_rejects_provider_without_authority(self) -> None:
-        with activated_embedding_runtime(
-            runtime_source=embedding_runtime_source(declare_authority=False)
-        ) as runtime:
-            assert_embedding_contribution_rejected(self, runtime)
-            self.assertIn("authority", embedding_plugin_result(runtime).detail)
+        self.assert_rejected_source(embedding_runtime_source(declare_authority=False), "authority")
 
     def test_loading_rejects_provider_without_options_resolver(self) -> None:
-        with activated_embedding_runtime(
-            runtime_source=embedding_runtime_source(declare_options=False)
-        ) as runtime:
-            assert_embedding_contribution_rejected(self, runtime)
-            self.assertIn("options resolver", embedding_plugin_result(runtime).detail)
+        self.assert_rejected_source(
+            embedding_runtime_source(declare_options=False), "options resolver"
+        )
 
     def test_loading_rejects_provider_without_exact_contract_sidecar(self) -> None:
-        with activated_embedding_runtime(
-            runtime_source=embedding_runtime_source(declare_sidecar=False)
-        ) as runtime:
-            assert_embedding_contribution_rejected(self, runtime)
-            self.assertIn("contract", embedding_plugin_result(runtime).detail)
+        self.assert_rejected_source(embedding_runtime_source(declare_sidecar=False), "contract")
 
     def test_loading_rejects_embedding_contribution_without_artifact_revision(self) -> None:
         with activated_embedding_runtime(
@@ -642,29 +586,22 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             self.assertIn("runtime artifact", embedding_plugin_result(runtime).detail)
 
     def test_loading_rejects_non_context_aware_embedding_handler(self) -> None:
-        with activated_embedding_runtime(
-            runtime_source=embedding_runtime_source(context_aware_handler=False)
-        ) as runtime:
-            assert_embedding_contribution_rejected(self, runtime)
-            self.assertIn("validation", embedding_plugin_result(runtime).detail)
+        self.assert_rejected_source(
+            embedding_runtime_source(context_aware_handler=False), "validation"
+        )
 
     def test_loading_rejects_composite_or_delegated_embedding_provider(self) -> None:
-        with activated_embedding_runtime(
-            runtime_source=embedding_runtime_source(
+        self.assert_rejected_source(
+            embedding_runtime_source(
                 provider_class="composite_model",
                 data_egress_class="delegated",
                 connection_type_id=None,
-            )
-        ) as runtime:
-            assert_embedding_contribution_rejected(self, runtime)
-            self.assertIn("validation", embedding_plugin_result(runtime).detail)
+            ),
+            "validation",
+        )
 
     def test_loading_rejects_resolver_outside_verified_runtime_artifacts(self) -> None:
-        with activated_embedding_runtime(
-            runtime_source=embedding_runtime_source(external_resolver=True)
-        ) as runtime:
-            assert_embedding_contribution_rejected(self, runtime)
-            self.assertIn("resolver", embedding_plugin_result(runtime).detail)
+        self.assert_rejected_source(embedding_runtime_source(external_resolver=True), "resolver")
 
     def test_loading_rejects_malformed_staged_authority_or_resolver_atomically(self) -> None:
         cases = (
@@ -678,14 +615,15 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             ),
         )
         for mutation, expected_detail in cases:
-            with (
-                self.subTest(mutation=mutation),
-                activated_embedding_runtime(
-                    runtime_source=embedding_runtime_source(staged_mutation=mutation)
-                ) as runtime,
-            ):
-                assert_embedding_contribution_rejected(self, runtime)
-                self.assertIn(expected_detail, embedding_plugin_result(runtime).detail)
+            with self.subTest(mutation=mutation):
+                self.assert_rejected_source(
+                    embedding_runtime_source(staged_mutation=mutation), expected_detail
+                )
+
+    def assert_rejected_source(self, source: str, expected_detail: str) -> None:
+        with activated_embedding_runtime(runtime_source=source) as runtime:
+            assert_embedding_contribution_rejected(self, runtime)
+            self.assertIn(expected_detail, embedding_plugin_result(runtime).detail)
 
 
 def embedding_context() -> RuntimeRegistrationContext:
@@ -697,6 +635,15 @@ def embedding_context() -> RuntimeRegistrationContext:
         handler=context_aware_handler,
     )
     return context
+
+
+def declare_local_embedding_authority(context: RuntimeRegistrationContext) -> None:
+    context.declare_model_embedding_authority(
+        provider_id=PROVIDER_ID,
+        provider_class="local_runtime",
+        data_egress_class="local_process",
+        connection_type_id=CONNECTION_TYPE_ID,
+    )
 
 
 def embedding_runtime_source(
