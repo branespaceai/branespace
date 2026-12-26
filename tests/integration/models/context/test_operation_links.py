@@ -252,24 +252,29 @@ class ContextOperationLinkTests(unittest.TestCase):
             )
 
     def test_committed_same_head_damage_refuses_public_progress_and_readback(self):
+        status = self.journal.read_status()
+        self.assertEqual(status.phase, "measuring")
         with self.fixture.provider.session() as session, session.transaction():
             before = session.history.current()
+            head = session.events.head_sequence()
             session.relations._connection.execute(
                 "UPDATE relation_participants SET role='wrong' WHERE relation_id=? AND position=1",
                 (self.identity,),
             )
             self.assertEqual(session.history.current(), before)
-        with self.assertRaises(RelationReadError):
+        # Fixed progress validates participants directly. Status reads check adjacency first.
+        with self.assertRaises(ResourceAuthorityError):
             self.journal.record_progress(self.command.progress)
         with self.assertRaises(RelationReadError):
             self.journal.read_status()
         with self.fixture.provider.session() as session, session.transaction():
+            self.assertEqual(session.events.head_sequence(), head)
             session.relations._connection.execute(
                 "UPDATE relation_participants SET role='conversation' "
                 "WHERE relation_id=? AND position=1",
                 (self.identity,),
             )
-        self.assertEqual(self.journal.read_status().phase, "measuring")
+        self.assertEqual(self.journal.read_status(), status)
 
     def test_typed_resource_ownership_still_refuses_wrong_resource_types(self):
         for identity in (self.fixture.conversation, self.journal.operation_id):
