@@ -8,7 +8,15 @@ from collections import defaultdict
 from functools import lru_cache
 from uuid import UUID, uuid5
 
-from branespace.kernel.domain.substrate.branes import Brane
+from branespace.kernel.domain.substrate.branes import Brane, RelationParticipant, RelationTargetType
+from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
+    EFFECT_OPERATION_RELATION,
+    INVOCATION_SCHEMA_ID,
+)
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
+    OAUTH_OPERATION_RECORD_SCHEMA_ID,
+    OAUTH_OPERATION_RELATION,
+)
 
 
 def ordinary_graph(graph, graph_type, brane_type, relation_type):
@@ -23,6 +31,42 @@ def ordinary_graph(graph, graph_type, brane_type, relation_type):
             and store._transactions is graph._transactions
             for store in (graph._branes, graph._relations)
         )
+    )
+
+
+def operation(self, record, event, authorization_event, *, repair=False):
+    value = record.payload
+    auth_id, op_id = (value["authorization_id"], value["operation_id"])
+    self._authorization(value, authorization_event, repair)
+    self._brane(op_id, OAUTH_OPERATION_RECORD_SCHEMA_ID, event, repair)
+    self._relation(
+        op_id,
+        OAUTH_OPERATION_RELATION,
+        (
+            RelationParticipant("operation", RelationTargetType.BRANE, op_id, 1),
+            RelationParticipant("authorization", RelationTargetType.BRANE, auth_id, 2),
+        ),
+        event,
+        repair,
+    )
+
+
+def approval(self, approval, event, *, repair=False):
+    self._brane(approval.payload["approval_id"], approval.payload["schema_id"], event, repair)
+
+
+def effect(self, invocation, event, *, repair=False):
+    v = invocation.payload
+    self._brane(v["effect_id"], INVOCATION_SCHEMA_ID, event, repair)
+    self._relation(
+        v["effect_id"],
+        EFFECT_OPERATION_RELATION,
+        (
+            RelationParticipant("effect", RelationTargetType.BRANE, v["effect_id"], 1),
+            RelationParticipant("operation", RelationTargetType.BRANE, v["operation_id"], 2),
+        ),
+        event,
+        repair,
     )
 
 
