@@ -339,13 +339,7 @@ class CapabilityInvocationEnvelopeMetadataResponse(BaseModel):
         cls,
         projection: CapabilityInvocationEnvelopeMetadataProjection,
     ) -> CapabilityInvocationEnvelopeMetadataResponse:
-        return cls(
-            invocation_id=projection.invocation_id,
-            selected_provider_id=projection.selected_provider_id,
-            selected_provider_plugin_id=projection.selected_provider_plugin_id,
-            selected_capability_name=projection.selected_capability_name,
-            selected_risk_class=projection.selected_risk_class,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class CapabilityInvocationResponseDataResponse(BaseModel):
@@ -409,26 +403,13 @@ class CapabilityInvocationResponse(BaseModel):
             else None
         )
         return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            caller_plugin_id=projection.caller_plugin_id,
-            capability_name=projection.capability_name,
-            requested_provider_id=projection.requested_provider_id,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            invocation_state=projection.invocation_state,
-            invocation_reason=projection.invocation_reason,
+            **{
+                field: getattr(projection, field)
+                for field in cls.model_fields
+                if field not in {"request_envelope", "response_envelope"}
+            },
             request_envelope=request_envelope,
             response_envelope=response_envelope,
-            trace_state=projection.trace_state,
-            trace_reason=projection.trace_reason,
-            trace_event_id=projection.trace_event_id,
-            trace_event_sequence=projection.trace_event_sequence,
         )
 
 
