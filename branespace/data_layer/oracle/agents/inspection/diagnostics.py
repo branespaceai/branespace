@@ -5,6 +5,7 @@ import json
 from oracledb import Connection
 
 from branespace.data_layer.common.sequential.diagnostics import (
+    failed_model_rows,
     invocation_events,
     model_events,
     observation_memory_ids,
@@ -24,13 +25,9 @@ from branespace.data_layer.oracle.extensions.runtime import OracleRuntimeStore, 
 from branespace.data_layer.oracle.sequential.delegations import OracleSequentialRunDelegationStore
 from branespace.data_layer.oracle.substrate.events import _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
-    pending_computer_approval_matches_root,
-)
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.tools.inspection import (
-    SequentialInspectionRows,
     SequentialInspectionVocabulary,
     SequentialMoveFactRows,
 )
@@ -99,48 +96,21 @@ class OracleSequentialDiagnosticReader:
         pending_approval = OracleSequentialComputerApprovalReader(
             connection, transactions=self._transactions
         ).get_nonterminal_for_run(run.id)
-        if pending_approval is not None and (
-            not pending_computer_approval_matches_root(
-                pending_approval,
-                job=job,
-                run=run,
-                delegation=delegation,
-                next_callback_ordinal=total + 1,
-            )
-        ):
-            raise ValueError("pending computer approval lineage is contradictory.")
-        pending_affinity = (None, None)
-        if pending_approval is not None:
-            pending_affinity = (
-                pending_approval.payload["worker_generation_id"],
-                pending_approval.payload["presenter_session_id"],
-            )
-        return SequentialInspectionRows(
+        return failed_model_rows(
             job=job,
             run=run,
             delegation=delegation,
-            observed_total=total,
-            completed_prefix_count=aggregate["completed"],
-            completed_computer_count=aggregate["completed_computer_moves"],
-            running_computer_count=aggregate["running_computer_moves"],
-            page=(),
+            total=total,
+            aggregate=aggregate,
             tail=tail,
-            next_after_sequence=None,
-            success_events=success,
-            closure_events=closures,
-            observation_claim_events=claims,
-            observation_terminal_events=observation_terminals,
-            observation_memory_events=observation_memory,
-            outer_shape_valid=outer_shape,
-            resource_quarantined=quarantined,
-            pending_computer_approval_id=None
-            if pending_approval is None
-            else pending_approval.approval_id,
-            pending_computer_approval_state=None
-            if pending_approval is None
-            else pending_approval.state.value,
-            pending_computer_approval_worker_generation_id=pending_affinity[0],
-            pending_computer_approval_presenter_session_id=pending_affinity[1],
+            success=success,
+            closures=closures,
+            claims=claims,
+            observation_terminals=observation_terminals,
+            observation_memory=observation_memory,
+            outer_shape=outer_shape,
+            quarantined=quarantined,
+            pending_approval=pending_approval,
         )
 
 
