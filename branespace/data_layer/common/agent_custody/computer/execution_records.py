@@ -26,6 +26,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentSessionMetadataValidationError,
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
+    COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
     ComputerExecutionFactValidationError,
     ComputerExecutionIntentFact,
     ComputerExecutionTerminalFact,
@@ -365,6 +366,15 @@ def _validate_terminal_evidence(
         raise ComputerExecutionPersistenceError(
             "terminal operation lacks its exact canonical fact."
         ) from exc
+
+
+def _canonical_intent_evidence(self) -> tuple[tuple[Event, ComputerExecutionIntentFact], ...]:
+    evidence: list[tuple[Event, ComputerExecutionIntentFact]] = []
+    for event in self._canonical_events_in_fixed_pages(
+        event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE
+    ):
+        evidence.append((event, self._intent_fact_from_event(event)))
+    return tuple(evidence)
 
 
 def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list[str]:

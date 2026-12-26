@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 from pymysql import Error
 
+from branespace.data_layer.common.agent_custody.computer import execution_records
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
     _admitted_intent_fact,
     _quarantine_locks_before_reservations,
@@ -137,13 +138,7 @@ class MySQLComputerQuarantineReader:
         )
         return tuple(dict.fromkeys(locks))
 
-    def _canonical_intent_evidence(self) -> tuple[tuple[Event, ComputerExecutionIntentFact], ...]:
-        evidence: list[tuple[Event, ComputerExecutionIntentFact]] = []
-        for event in self._canonical_events_in_fixed_pages(
-            event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE
-        ):
-            evidence.append((event, self._intent_fact_from_event(event)))
-        return tuple(evidence)
+    _canonical_intent_evidence = execution_records._canonical_intent_evidence
 
     def _canonical_run_quarantining_locks(
         self, *, excluded_operation: SequentialRunComputerOperationRecord | None = None
