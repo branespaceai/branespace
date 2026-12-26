@@ -10,6 +10,11 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     activation_dependencies,
     read_activation_configuration,
 )
+from branespace.data_layer.common.runtime.plugin_lifecycle import (
+    ACTIVATION_FACT_COLUMNS,
+    ACTIVATION_FACT_FROM,
+    decode_activation_rows,
+)
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
@@ -23,7 +28,6 @@ from branespace.kernel.domain.extensions.plugins import (
 from branespace.kernel.services.extensions.plugins.activation_current import (
     ACTIVATION_HISTORY_EVENT_TYPES,
     activation_plugin_id,
-    current_activation_fact,
     current_plugin_ids,
     latest_installed_activation_events,
 )
@@ -183,18 +187,6 @@ def _record(row) -> PluginLifecycleRecord:
     )
 
 
-# Exported SQL/decoder pair lets a larger current-state acquisition compose the
-# same exact facts without opening a second snapshot or replaying history.
-ACTIVATION_FACT_COLUMNS = (
-    "p.*, e.sequence AS activation_e_sequence, e.id AS activation_e_id, "
-    "e.event_type AS activation_e_event_type, e.actor_id AS activation_e_actor_id, "
-    "e.source AS activation_e_source, e.payload_json AS activation_e_payload_json, "
-    "e.created_at AS activation_e_created_at"
-)
-ACTIVATION_FACT_FROM = "plugin_lifecycle p LEFT JOIN events e ON e.id=p.activation_event_id"
-_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
-
-
 def activation_facts_query(*, plugin_ids=None):
     selected = current_plugin_ids(plugin_ids)
     parameters = {}
@@ -216,29 +208,9 @@ def decode_activation_facts(records, *, plugin_ids=None):
     from branespace.data_layer.postgresql.substrate.events import _event
 
     selected = current_plugin_ids(plugin_ids)
-    result, seen = [], set()
-    for record in records:
-        lifecycle = _record(record)
-        if lifecycle.plugin_id in seen or (
-            selected is not None and lifecycle.plugin_id not in selected
-        ):
-            raise PluginLifecycleValidationError("plugin activation inventory is inconsistent.")
-        seen.add(lifecycle.plugin_id)
-        event = (
-            None
-            if record["activation_e_id"] is None
-            else _event({name: record["activation_e_" + name] for name in _EVENT_FIELDS})
-        )
-        result.append(
-            current_activation_fact(
-                lifecycle,
-                event,
-                event_id=record["activation_event_id"],
-                event_sequence=record["activation_event_sequence"],
-                complete=record["activation_projection_complete"],
-            )
-        )
-    return tuple(sorted(result, key=lambda item: item.lifecycle.plugin_id))
+    return decode_activation_rows(
+        records, selected, lifecycle_from_row=_record, event_from_row=_event
+    )
 
 
 def project_activation_event(connection, event):

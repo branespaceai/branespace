@@ -309,6 +309,7 @@ def _writer_configuration_records(phase):
 
 def activation_dependencies(store_type):
     """Pin the bounded activation query/decoders when each native adapter loads."""
+    from branespace.data_layer.common.runtime import plugin_lifecycle
     from branespace.kernel.domain.extensions import plugins
     from branespace.kernel.ports.extensions.plugins import PluginActivationCurrentFacts
     from branespace.kernel.services.extensions.plugins import activation, activation_current
@@ -319,6 +320,7 @@ def activation_dependencies(store_type):
         modules[__name__],
         activation,
         activation_current,
+        plugin_lifecycle,
     ):
         namespace = vars(module)
         bindings.extend(
