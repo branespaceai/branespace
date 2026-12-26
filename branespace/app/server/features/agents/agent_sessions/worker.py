@@ -106,6 +106,14 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
 }
 
 
+def _sequential_final_move_id(result: AgentSessionSequentialRunResult) -> str | None:
+    if result.response_payload is not None:
+        candidate = result.response_payload.get("final_move_id")
+        if type(candidate) is str:
+            return candidate
+    return None
+
+
 class AgentSessionWorker:
     """Bounded Core-owned consumers for independent durable conversation turns."""
 
@@ -736,27 +744,19 @@ class AgentSessionWorker:
                     )
                     # The sequential lifecycle and any external effects may already
                     # be terminal. Never redispatch or retry a possibly effected Run.
-                    await self._terminalize_sequential_completion_uncertain(
+                    await self._terminalize_sequential_publication_failure(
                         claimed,
-                        result=result,
+                        uncertain_result=result,
                     )
                     return
-                except AgentSessionConflict:
+                except AgentSessionConflict, AgentSessionUnavailable:
                     _LOGGER.exception(
                         "A successful sequential Agent run was not published "
                         "to its durable conversation turn."
                     )
                     await self._terminalize_sequential_publication_failure(
                         claimed,
-                    )
-                    return
-                except AgentSessionUnavailable:
-                    _LOGGER.exception(
-                        "A successful sequential Agent run was not published "
-                        "to its durable conversation turn."
-                    )
-                    await self._terminalize_sequential_publication_failure(
-                        claimed,
+                        uncertain_result=None,
                     )
                     return
                 core_activity_sink(
@@ -778,11 +778,7 @@ class AgentSessionWorker:
                 "The sequential Agent Run did not complete this turn.",
             )
         )
-        move_id = None
-        if result.response_payload is not None:
-            candidate = result.response_payload.get("final_move_id")
-            if type(candidate) is str:
-                move_id = candidate
+        move_id = _sequential_final_move_id(result)
         try:
             await asyncio.to_thread(
                 self._service.fail_turn,
@@ -833,36 +829,39 @@ class AgentSessionWorker:
         except AgentSessionUnavailable:
             return
 
-    async def _terminalize_sequential_completion_uncertain(
+    async def _terminalize_sequential_publication_failure(
         self,
         claimed: AgentSessionTurnRecord,
         *,
-        result: AgentSessionSequentialRunResult,
+        uncertain_result: AgentSessionSequentialRunResult | None,
     ) -> None:
-        move_id = None
-        if result.response_payload is not None:
-            candidate = result.response_payload.get("final_move_id")
-            if type(candidate) is str:
-                move_id = candidate
-        invocation_id = result.agent_run_invocation_id
-        job_id = result.job_id
-        run_id = result.run_id
-        if not all(type(value) is str for value in (invocation_id, job_id, run_id, move_id)):
-            invocation_id = None
-            job_id = None
-            run_id = None
-            move_id = None
+        if uncertain_result is None:
+            reason_code = "sequential_turn_publication_failed"
+            reason = (
+                "The sequential Agent Run completed, but its result could not "
+                "be published to the conversation."
+            )
+            invocation_id = job_id = run_id = move_id = None
+        else:
+            reason_code = "sequential_turn_completion_uncertain"
+            reason = (
+                "The sequential Agent Run completed, but its conversation "
+                "result could not be durably published."
+            )
+            move_id = _sequential_final_move_id(uncertain_result)
+            invocation_id = uncertain_result.agent_run_invocation_id
+            job_id = uncertain_result.job_id
+            run_id = uncertain_result.run_id
+            if not all(type(value) is str for value in (invocation_id, job_id, run_id, move_id)):
+                invocation_id = job_id = run_id = move_id = None
         try:
             await asyncio.to_thread(
                 self._service.fail_turn,
                 claimed=claimed,
                 generation_id=self._generation_id,
-                reason_code="sequential_turn_completion_uncertain",
-                reason=(
-                    "The sequential Agent Run completed, but its conversation "
-                    "result could not be durably published."
-                ),
-                outcome_unknown=True,
+                reason_code=reason_code,
+                reason=reason,
+                outcome_unknown=uncertain_result is not None,
                 agent_run_invocation_id=invocation_id,
                 job_id=job_id,
                 run_id=run_id,
@@ -878,11 +877,7 @@ class AgentSessionWorker:
         *,
         result: AgentSessionSequentialRunResult,
     ) -> None:
-        move_id = None
-        if result.response_payload is not None:
-            candidate = result.response_payload.get("final_move_id")
-            if type(candidate) is str:
-                move_id = candidate
+        move_id = _sequential_final_move_id(result)
         try:
             await asyncio.to_thread(
                 self._service.fail_turn,
@@ -898,30 +893,6 @@ class AgentSessionWorker:
                 job_id=result.job_id,
                 run_id=result.run_id,
                 move_id=move_id,
-                agent_run_authority_scope=self._authority_scope,
-            )
-        except AgentSessionConflict, AgentSessionUnavailable:
-            return
-
-    async def _terminalize_sequential_publication_failure(
-        self,
-        claimed: AgentSessionTurnRecord,
-    ) -> None:
-        try:
-            await asyncio.to_thread(
-                self._service.fail_turn,
-                claimed=claimed,
-                generation_id=self._generation_id,
-                reason_code="sequential_turn_publication_failed",
-                reason=(
-                    "The sequential Agent Run completed, but its result could not "
-                    "be published to the conversation."
-                ),
-                outcome_unknown=False,
-                agent_run_invocation_id=None,
-                job_id=None,
-                run_id=None,
-                move_id=None,
                 agent_run_authority_scope=self._authority_scope,
             )
         except AgentSessionConflict, AgentSessionUnavailable:
