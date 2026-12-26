@@ -5,8 +5,9 @@ import json
 import shutil
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,6 +16,7 @@ import branespace.app.services.agents.runs.memory_aware.authority_commands as me
 import branespace.app.services.agents.runs.memory_aware.commands as memory_aware_commands
 import branespace.app.services.agents.runs.memory_aware.profile_preparation as memory_aware_profile_preparation
 import branespace.app.services.memory.operation_coordination.plans.retention_dependencies as retention_dependencies
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core.dtos import (
     MemoryAwareAgentRunInvocationResult,
 )
@@ -57,6 +59,8 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
+from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 from tests.support.agents.memory_aware.coordination import (
     _MODEL_OUTPUT_SENTINEL,
     _build_profile_fixture_with_model,
@@ -83,6 +87,7 @@ from tests.support.memory.operations.operation_plans import (
     _write_caller,
     _write_provider,
 )
+from tests.support.memory.profiles.profile_coordination import _JoinFixture
 from tests.support.memory.providers.plugin import model_selector_schema
 from tests.support.models.embedding_provider import _copy_contract_steward
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
@@ -362,28 +367,13 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
 
     def test_zero_memory_lane_local_operator_run_uses_public_composer(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            from datetime import UTC, datetime
-
-            from branespace.app.runtime.storage.selection import select_core_storage
-            from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
-
             root = Path(tmpdir)
-            with self._reporting_fixture(root) as joined:
-                repository = select_core_storage(
-                    joined.fixture.memory.app_home
-                ).native_statistics_repository()
-                result = invoke_memory_aware_agent_run_from_local_operator(
-                    native_stats_repository=repository,
-                    home=joined.fixture.memory.app_home,
-                    request_payload=_request().payload,
-                    profile_plan=MemoryAwareAgentRunProfilePlan(),
-                    agent_provider_id=(joined.binding.payload["agent_provider"]["provider_id"]),
-                    model_provider_id=(joined.binding.payload["model_provider"]["provider_id"]),
-                    model_id=joined.binding.payload["selected_model_id"],
-                    mounted_runtime=joined.fixture.mounted_runtime,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(joined.fixture.memory.source_root,),
-                )
+            with (
+                self._reporting_fixture(root) as joined,
+                select_core_storage(joined.fixture.memory.app_home) as selected,
+            ):
+                repository = selected.native_statistics_repository()
+                result = _invoke_zero_memory(joined, native_stats_repository=repository)
 
                 self.assertEqual(result.invocation_state, "succeeded", result)
                 self.assertIs(type(result), MemoryAwareAgentRunInvocationResult)
@@ -471,9 +461,9 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     }"""
                 ),
             )
-            profile_plan = _profile_plan(joined)
-            common = _profile_authority_arguments(joined, profile_plan)
             try:
+                profile_plan = _profile_plan(joined)
+                common = _profile_authority_arguments(joined, profile_plan)
                 with (
                     patch.object(
                         memory_aware_profile_preparation._AdmittedMemoryRecallProfilePlan,
@@ -578,11 +568,8 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     def test_cli_memory_child_statistics_use_startup_composition(self):
         import io
         from contextlib import redirect_stderr, redirect_stdout
-        from datetime import UTC, datetime
 
         from branespace.app.cli.main import main
-        from branespace.app.runtime.storage.selection import select_core_storage
-        from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -613,23 +600,22 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                     )
                 self.assertEqual(code, 0, output.getvalue() + error.getvalue())
                 self.assertEqual(error.getvalue(), "")
-                repository = select_core_storage(home).native_statistics_repository()
-                summary = token_usage_summary(repository, days=30, today=datetime.now(UTC).date())
+                with select_core_storage(home) as selected:
+                    repository = selected.native_statistics_repository()
+                    summary = token_usage_summary(
+                        repository, days=30, today=datetime.now(UTC).date()
+                    )
                 self.assertEqual((summary.total_tokens, summary.reported_calls), (5, 1))
                 self.assertEqual(len((root / "model-calls.log").read_text().splitlines()), 1)
 
     def test_http_memory_child_statistics_preserve_success_when_reporting_fails(self):
-        from datetime import UTC, datetime
-
         from fastapi.testclient import TestClient
 
-        from branespace.app.runtime.storage.selection import select_core_storage
         from branespace.app.server.features.agents.agent_runs.composition import (
             AppMemoryAwareAgentRunCommand,
         )
         from branespace.kernel.domain.substrate.json_values import to_json_compatible
         from branespace.kernel.domain.substrate.status import KernelStatus
-        from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
         from branespace.surfaces.http.application.asgi import create_asgi_app
         from branespace.surfaces.http.application.services import HttpServices
         from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
@@ -650,9 +636,11 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as directory,
             ):
                 root = Path(directory)
-                with self._reporting_fixture(root) as joined:
+                with (
+                    self._reporting_fixture(root) as joined,
+                    select_core_storage(joined.fixture.memory.app_home) as selected,
+                ):
                     home = joined.fixture.memory.app_home
-                    selected = select_core_storage(home)
                     repository = selected.native_statistics_repository()
                     failed = FailedStatistics()
                     binding = joined.binding.payload
@@ -667,7 +655,7 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
                             mounted_runtime=joined.fixture.mounted_runtime,
                         ),
                     )
-                    with TestClient(create_asgi_app(services=services)) as client:
+                    with closing(TestClient(create_asgi_app(services=services))) as client, client:
                         response = client.post(
                             "/api/v1/agent-runs/memory-aware",
                             headers={
@@ -717,8 +705,8 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
     }"""
             ),
         )
-        _grant_final_model_authority(joined)
         try:
+            _grant_final_model_authority(joined)
             yield joined
         finally:
             asyncio.run(joined.fixture.mounted_runtime.stop())
@@ -763,23 +751,26 @@ def _uninvoked_profile(root: Path):
         asyncio.run(joined.fixture.mounted_runtime.stop())
 
 
-def _invoke_zero_memory(joined: object) -> object:
-    fixture = joined.fixture.memory  # type: ignore[attr-defined]
-    binding = joined.binding  # type: ignore[attr-defined]
+def _invoke_zero_memory(
+    joined: _JoinFixture, *, native_stats_repository: NativeStatsRepository | None = None
+) -> object:
+    fixture = joined.fixture.memory
+    binding = joined.binding
     return invoke_memory_aware_agent_run_from_local_operator(
+        native_stats_repository=native_stats_repository,
         home=fixture.app_home,
         request_payload=_request().payload,
         profile_plan=MemoryAwareAgentRunProfilePlan(),
         agent_provider_id=binding.payload["agent_provider"]["provider_id"],
         model_provider_id=binding.payload["model_provider"]["provider_id"],
         model_id=binding.payload["selected_model_id"],
-        mounted_runtime=joined.fixture.mounted_runtime,  # type: ignore[attr-defined]
+        mounted_runtime=joined.fixture.mounted_runtime,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         plugin_source_roots=(fixture.source_root,),
     )
 
 
-def _profile_plan(joined: object) -> MemoryAwareAgentRunProfilePlan:
+def _profile_plan(joined: _JoinFixture) -> MemoryAwareAgentRunProfilePlan:
     return MemoryAwareAgentRunProfilePlan(
         recall=tuple(
             AgentRunMemoryRecallSelection(
@@ -787,7 +778,7 @@ def _profile_plan(joined: object) -> MemoryAwareAgentRunProfilePlan:
                 memory_scope_id=participant.selection.memory_scope.memory_scope_id,
                 required=participant.selection.participant_required,
             )
-            for participant in joined.recall_admitted.plan.participants  # type: ignore[attr-defined]
+            for participant in joined.recall_admitted.plan.participants
         ),
         observe=tuple(
             AgentRunMemoryObserveSelection(
@@ -795,29 +786,25 @@ def _profile_plan(joined: object) -> MemoryAwareAgentRunProfilePlan:
                 memory_scope_id=participant.selection.memory_scope.memory_scope_id,
                 required=participant.selection.participant_required,
             )
-            for participant in joined.observe_admitted.plan.participants  # type: ignore[attr-defined]
+            for participant in joined.observe_admitted.plan.participants
         ),
     )
 
 
 def _profile_authority_arguments(
-    joined: object,
+    joined: _JoinFixture,
     profile_plan: MemoryAwareAgentRunProfilePlan,
 ) -> dict[str, object]:
     return {
-        "home": joined.fixture.memory.app_home,  # type: ignore[attr-defined]
+        "home": joined.fixture.memory.app_home,
         "storage_provider": joined.fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
         "profile_plan": profile_plan,
-        "agent_provider_id": joined.binding.payload["agent_provider"][  # type: ignore[attr-defined]
-            "provider_id"
-        ],
-        "model_provider_id": joined.binding.payload["model_provider"][  # type: ignore[attr-defined]
-            "provider_id"
-        ],
-        "model_id": joined.binding.payload["selected_model_id"],  # type: ignore[attr-defined]
-        "mounted_runtime": joined.fixture.mounted_runtime,  # type: ignore[attr-defined]
+        "agent_provider_id": joined.binding.payload["agent_provider"]["provider_id"],
+        "model_provider_id": joined.binding.payload["model_provider"]["provider_id"],
+        "model_id": joined.binding.payload["selected_model_id"],
+        "mounted_runtime": joined.fixture.mounted_runtime,
         "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
-        "plugin_source_roots": (joined.fixture.memory.source_root,),  # type: ignore[attr-defined]
+        "plugin_source_roots": (joined.fixture.memory.source_root,),
     }
 
 
