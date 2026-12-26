@@ -22,7 +22,9 @@ from branespace.app.cli.sequential.sequential_response_construction_runtime impo
 )
 from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletion,
-    LocalCliSequentialResponseConstructionCompletionState,
+)
+from branespace.app.cli.sequential.sequential_response_construction_sink import (
+    LocalCliSequentialResponseConstructionCompletionState as CompletionState,
 )
 from branespace.app.cli.sequential.sequential_response_construction_terminal import (
     _best_effort_close,
@@ -40,8 +42,12 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResult,
-    AgentRunSequentialResponseConstructionCommandResultState,
-    canonical_agent_run_sequential_response_construction_command_result_bytes,
+)
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
+    AgentRunSequentialResponseConstructionCommandResultState as CommandState,
+)
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
+    canonical_agent_run_sequential_response_construction_command_result_bytes as command_result_bytes,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialObservationLaneState,
@@ -54,6 +60,14 @@ class _AttemptStream(io.BytesIO):
         self.mode = mode
         self.write_calls = 0
         self.flush_calls = 0
+        self.diagnostic = io.StringIO()
+
+    def emit(self, result: AgentRunSequentialResponseConstructionCommandResult) -> int:
+        return _emit_projected_result(
+            result=result,
+            output=LocalCliSequentialResponseConstructionOutput(self),
+            diagnostic_stream=self.diagnostic,
+        )
 
     def write(self, value: bytes) -> int:
         self.write_calls += 1
@@ -117,66 +131,44 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
         self.assertEqual(control.calls, 1)
 
     def test_projected_non_success_makes_one_exact_output_attempt(self) -> None:
-        result = _projected_result(
-            AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE
-        )
+        result = _projected_result(CommandState.UNAVAILABLE)
         stream = _AttemptStream()
-        diagnostic = io.StringIO()
 
-        exit_code = _emit_projected_result(
-            result=result,
-            output=LocalCliSequentialResponseConstructionOutput(stream),
-            diagnostic_stream=diagnostic,
-        )
+        exit_code = stream.emit(result)
 
         self.assertEqual(exit_code, 1)
-        self.assertEqual(
-            stream.getvalue(),
-            canonical_agent_run_sequential_response_construction_command_result_bytes(result)
-            + b"\n",
-        )
+        self.assertEqual(stream.getvalue(), command_result_bytes(result) + b"\n")
         self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        self.assertEqual(diagnostic.getvalue(), "")
+        self.assertEqual(stream.diagnostic.getvalue(), "")
 
     def test_projected_outcome_unknown_uses_exact_semantic_diagnostic(self) -> None:
         stream = _AttemptStream()
-        diagnostic = io.StringIO()
 
-        exit_code = _emit_projected_result(
-            result=_projected_result(
-                AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN
-            ),
-            output=LocalCliSequentialResponseConstructionOutput(stream),
-            diagnostic_stream=diagnostic,
-        )
+        exit_code = stream.emit(_projected_result(CommandState.OUTCOME_UNKNOWN))
 
         self.assertEqual(exit_code, 1)
         self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
         self.assertEqual(
-            diagnostic.getvalue(),
+            stream.diagnostic.getvalue(),
             "Sequential agent response disclosure outcome is unknown.\n",
         )
 
     def test_projected_withheld_makes_one_content_free_handoff_and_diagnostic(self) -> None:
-        result = _withheld_result()
-        stream = _AttemptStream()
-        diagnostic = io.StringIO()
-
-        exit_code = _emit_projected_result(
-            result=result,
-            output=LocalCliSequentialResponseConstructionOutput(stream),
-            diagnostic_stream=diagnostic,
+        result = _lifecycle_result(
+            state=CommandState.DISCLOSURE_WITHHELD,
+            reason_code="disclosure_withheld",
+            disclosure_disposition=AgentRunSequentialDisclosureDisposition.WITHHELD,
+            disclosure=None,
         )
+        stream = _AttemptStream()
+
+        exit_code = stream.emit(result)
 
         self.assertEqual(exit_code, 1)
-        self.assertEqual(
-            stream.getvalue(),
-            canonical_agent_run_sequential_response_construction_command_result_bytes(result)
-            + b"\n",
-        )
+        self.assertEqual(stream.getvalue(), command_result_bytes(result) + b"\n")
         self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
         self.assertEqual(
-            diagnostic.getvalue(),
+            stream.diagnostic.getvalue(),
             "Sequential agent response disclosure was withheld.\n",
         )
 
@@ -184,20 +176,13 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
         for mode, expected_flushes in (("short", 1), ("unknown", 0)):
             with self.subTest(mode=mode):
                 stream = _AttemptStream(mode=mode)
-                diagnostic = io.StringIO()
 
-                exit_code = _emit_projected_result(
-                    result=_projected_result(
-                        AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE
-                    ),
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                    diagnostic_stream=diagnostic,
-                )
+                exit_code = stream.emit(_projected_result(CommandState.UNAVAILABLE))
 
                 self.assertEqual(exit_code, 1)
                 self.assertEqual((stream.write_calls, stream.flush_calls), (1, expected_flushes))
                 self.assertEqual(
-                    diagnostic.getvalue(),
+                    stream.diagnostic.getvalue(),
                     "Sequential agent response disclosure failed.\n",
                 )
                 self.assertNotIn(b"PRIVATE_OUTPUT_CANARY", stream.getvalue())
@@ -205,7 +190,6 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
     def test_thrown_handoff_is_content_free_and_never_retried(self) -> None:
         stream = _AttemptStream()
         output = LocalCliSequentialResponseConstructionOutput(stream)
-        diagnostic = io.StringIO()
 
         with patch.object(
             LocalCliSequentialResponseConstructionOutput,
@@ -213,37 +197,35 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
             side_effect=BaseException("PRIVATE_HANDOFF_CANARY"),
         ) as handoff:
             exit_code = _emit_projected_result(
-                result=_projected_result(
-                    AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE
-                ),
+                result=_projected_result(CommandState.UNAVAILABLE),
                 output=output,
-                diagnostic_stream=diagnostic,
+                diagnostic_stream=stream.diagnostic,
             )
 
         self.assertEqual(exit_code, 1)
         handoff.assert_called_once()
         self.assertEqual((stream.write_calls, stream.flush_calls, stream.getvalue()), (0, 0, b""))
         self.assertEqual(
-            diagnostic.getvalue(),
+            stream.diagnostic.getvalue(),
             "Sequential agent response disclosure failed.\n",
         )
-        self.assertNotIn("PRIVATE_HANDOFF_CANARY", diagnostic.getvalue())
+        self.assertNotIn("PRIVATE_HANDOFF_CANARY", stream.diagnostic.getvalue())
 
     def test_operation_completion_matrix_never_writes_a_replacement(self) -> None:
         cases = (
-            (LocalCliSequentialResponseConstructionCompletionState.RELEASED, 0, ""),
+            (CompletionState.RELEASED, 0, ""),
             (
-                LocalCliSequentialResponseConstructionCompletionState.WITHHELD,
+                CompletionState.WITHHELD,
                 1,
                 "Sequential agent response disclosure was withheld.\n",
             ),
             (
-                LocalCliSequentialResponseConstructionCompletionState.FAILED,
+                CompletionState.FAILED,
                 1,
                 "Sequential agent response disclosure failed.\n",
             ),
             (
-                LocalCliSequentialResponseConstructionCompletionState.OUTCOME_UNKNOWN,
+                CompletionState.OUTCOME_UNKNOWN,
                 1,
                 "Sequential agent response disclosure failed.\n",
             ),
@@ -262,31 +244,32 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
 
     def test_direct_projector_rejects_disclosure_state_before_output(self) -> None:
         stream = _AttemptStream()
-        diagnostic = io.StringIO()
 
-        exit_code = _emit_projected_result(
-            result=_released_result(),
-            output=LocalCliSequentialResponseConstructionOutput(stream),
-            diagnostic_stream=diagnostic,
+        exit_code = stream.emit(
+            _lifecycle_result(
+                state=CommandState.SUCCEEDED,
+                reason_code=None,
+                disclosure_disposition=AgentRunSequentialDisclosureDisposition.RELEASED,
+                disclosure=AgentRunSequentialPublicResponseDisclosure(
+                    {
+                        "schema_id": AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
+                        "schema_version": 1,
+                        "blocks": [],
+                    }
+                ),
+            )
         )
 
         self.assertEqual(exit_code, 1)
         self.assertEqual((stream.write_calls, stream.flush_calls, stream.getvalue()), (0, 0, b""))
         self.assertEqual(
-            diagnostic.getvalue(),
+            stream.diagnostic.getvalue(),
             "Sequential agent response disclosure failed.\n",
         )
 
     def test_post_output_close_failure_cannot_reclassify_or_write_again(self) -> None:
         stream = _AttemptStream()
-        diagnostic = io.StringIO()
-        exit_code = _emit_projected_result(
-            result=_projected_result(
-                AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE
-            ),
-            output=LocalCliSequentialResponseConstructionOutput(stream),
-            diagnostic_stream=diagnostic,
-        )
+        exit_code = stream.emit(_projected_result(CommandState.UNAVAILABLE))
 
         class FailingClose:
             calls = 0
@@ -301,7 +284,7 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(connection.calls, 1)
         self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        self.assertEqual(diagnostic.getvalue(), "")
+        self.assertEqual(stream.diagnostic.getvalue(), "")
         self.assertNotIn(b"PRIVATE_DB_CLOSE_CANARY", stream.getvalue())
 
     def test_input_failures_clear_private_exception_context(self) -> None:
@@ -331,7 +314,7 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
 
 
 def _projected_result(
-    state: AgentRunSequentialResponseConstructionCommandResultState,
+    state: CommandState,
 ) -> AgentRunSequentialResponseConstructionCommandResult:
     return AgentRunSequentialResponseConstructionCommandResult(
         schema_id=AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
@@ -352,48 +335,28 @@ def _projected_result(
     )
 
 
-def _released_result() -> AgentRunSequentialResponseConstructionCommandResult:
-    return AgentRunSequentialResponseConstructionCommandResult(
-        schema_id=AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
-        schema_version=(AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION),
-        state=AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-        lifecycle_present=True,
-        challenge_id="00000000-0000-4000-8000-000000000001",
-        invocation_id="00000000-0000-4000-8000-000000000002",
-        job_id="00000000-0000-4000-8000-000000000003",
-        run_id="00000000-0000-4000-8000-000000000004",
-        delegation_id="00000000-0000-4000-8000-000000000005",
-        reason_code=None,
-        duplicate_state=None,
-        resource_quarantined=False,
-        disclosure_disposition=AgentRunSequentialDisclosureDisposition.RELEASED,
-        disclosure=AgentRunSequentialPublicResponseDisclosure(
-            {
-                "schema_id": AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
-                "schema_version": 1,
-                "blocks": [],
-            }
-        ),
-        observation_lane_state=AgentRunSequentialObservationLaneState.DISABLED,
-    )
-
-
-def _withheld_result() -> AgentRunSequentialResponseConstructionCommandResult:
+def _lifecycle_result(
+    *,
+    state: CommandState,
+    reason_code: str | None,
+    disclosure_disposition: AgentRunSequentialDisclosureDisposition,
+    disclosure: AgentRunSequentialPublicResponseDisclosure | None,
+) -> AgentRunSequentialResponseConstructionCommandResult:
     return AgentRunSequentialResponseConstructionCommandResult(
         schema_id=AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
         schema_version=AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
-        state=AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
+        state=state,
         lifecycle_present=True,
         challenge_id="00000000-0000-4000-8000-000000000001",
         invocation_id="00000000-0000-4000-8000-000000000002",
         job_id="00000000-0000-4000-8000-000000000003",
         run_id="00000000-0000-4000-8000-000000000004",
         delegation_id="00000000-0000-4000-8000-000000000005",
-        reason_code="disclosure_withheld",
+        reason_code=reason_code,
         duplicate_state=None,
         resource_quarantined=False,
-        disclosure_disposition=AgentRunSequentialDisclosureDisposition.WITHHELD,
-        disclosure=None,
+        disclosure_disposition=disclosure_disposition,
+        disclosure=disclosure,
         observation_lane_state=AgentRunSequentialObservationLaneState.DISABLED,
     )
 

@@ -12,7 +12,9 @@ from branespace.app.cli.sequential import sequential_response_construction_outpu
 from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
     LocalCliSequentialResponseConstructionOutputReceipt,
-    LocalCliSequentialResponseConstructionOutputState,
+)
+from branespace.app.cli.sequential.sequential_response_construction_output import (
+    LocalCliSequentialResponseConstructionOutputState as OutputState,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES,
@@ -51,6 +53,11 @@ class _RecordingBinaryStream(io.BytesIO):
         super().flush()
 
 
+def _recording_output():
+    stream = _RecordingBinaryStream()
+    return stream, LocalCliSequentialResponseConstructionOutput(stream)
+
+
 class _SecretBaseException(BaseException):
     pass
 
@@ -62,15 +69,11 @@ class _PreflightExceptionBinaryStream(_RecordingBinaryStream):
 
 class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
     def test_full_write_and_flush_succeeds_exactly_once(self) -> None:
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
 
         receipt = output.handoff(b'{"schema_id":"agent.run.sequential.command_result.v2"}')
 
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SUCCEEDED,
-        )
+        self.assertIs(receipt.state, OutputState.SUCCEEDED)
         self.assertEqual(
             stream.getvalue(),
             b'{"schema_id":"agent.run.sequential.command_result.v2"}\n',
@@ -89,10 +92,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
 
         receipt = output.handoff(b"{}")
 
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SHORT_WRITE,
-        )
+        self.assertIs(receipt.state, OutputState.SHORT_WRITE)
         self.assertEqual(stream.getvalue(), b"{}")
         self.assertEqual(stream.write_calls, 1)
         self.assertEqual(stream.flush_calls, 1)
@@ -102,40 +102,27 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
     def test_write_base_exception_is_unknown_without_a_flush_or_retry(self) -> None:
         stream = _RecordingBinaryStream()
         stream.write_error = _SecretBaseException("candidate-secret-from-write")
-        output = LocalCliSequentialResponseConstructionOutput(stream)
-
-        receipt = output.handoff(b'{"private":"candidate-secret"}')
-
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.OUTCOME_UNKNOWN,
-        )
-        self.assertEqual(stream.write_calls, 1)
-        self.assertEqual(stream.flush_calls, 0)
-        self.assertNotIn("candidate-secret", repr(receipt))
-        with self.assertRaises(RuntimeError):
-            output.handoff(b"{}")
+        self._assert_unknown_handoff(stream, expected_flushes=0)
 
     def test_flush_base_exception_is_unknown_without_a_second_write(self) -> None:
         stream = _RecordingBinaryStream()
         stream.flush_error = _SecretBaseException("candidate-secret-from-flush")
+        self._assert_unknown_handoff(stream, expected_flushes=1)
+
+    def _assert_unknown_handoff(self, stream, *, expected_flushes: int) -> None:
         output = LocalCliSequentialResponseConstructionOutput(stream)
 
         receipt = output.handoff(b'{"private":"candidate-secret"}')
 
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.OUTCOME_UNKNOWN,
-        )
+        self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
         self.assertEqual(stream.write_calls, 1)
-        self.assertEqual(stream.flush_calls, 1)
+        self.assertEqual(stream.flush_calls, expected_flushes)
         self.assertNotIn("candidate-secret", repr(receipt))
         with self.assertRaises(RuntimeError):
             output.handoff(b"{}")
 
     def test_receipt_failure_after_write_and_flush_is_unknown_without_retry(self) -> None:
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
 
         with patch.object(
             output_module,
@@ -144,10 +131,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
         ):
             receipt = output.handoff(b'{"private":"candidate-secret"}')
 
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.OUTCOME_UNKNOWN,
-        )
+        self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
         self.assertEqual(stream.write_calls, 1)
         self.assertEqual(stream.flush_calls, 1)
         self.assertEqual(stream.getvalue(), b'{"private":"candidate-secret"}\n')
@@ -155,16 +139,12 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
             output.handoff(b"{}")
 
     def test_invalid_receipt_after_write_and_flush_is_unknown(self) -> None:
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
 
         with patch.object(output_module, "_receipt", return_value=object()):
             receipt = output.handoff(b"{}")
 
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.OUTCOME_UNKNOWN,
-        )
+        self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
         self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
 
     def test_indeterminate_write_count_is_unknown_after_one_flush(self) -> None:
@@ -176,16 +156,12 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
 
                 receipt = output.handoff(b"{}")
 
-                self.assertIs(
-                    receipt.state,
-                    LocalCliSequentialResponseConstructionOutputState.OUTCOME_UNKNOWN,
-                )
+                self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
                 self.assertEqual(stream.write_calls, 1)
                 self.assertEqual(stream.flush_calls, 1)
 
     def test_invalid_payloads_do_not_consume_the_handoff(self) -> None:
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
         invalid_values = (
             bytearray(b"{}"),
             b'{"private":"candidate-secret"}\n',
@@ -201,22 +177,15 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
                 self.assertEqual(stream.flush_calls, 0)
 
         receipt = output.handoff(b"{}")
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SUCCEEDED,
-        )
+        self.assertIs(receipt.state, OutputState.SUCCEEDED)
 
     def test_exact_maximum_input_is_accepted_before_the_single_lf(self) -> None:
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
         maximum = b"x" * AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES
 
         receipt = output.handoff(maximum)
 
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SUCCEEDED,
-        )
+        self.assertIs(receipt.state, OutputState.SUCCEEDED)
         self.assertEqual(
             len(stream.getvalue()),
             AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES + 1,
@@ -231,8 +200,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "stream is ineligible"):
             LocalCliSequentialResponseConstructionOutput(object())
 
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
         stream.eligible = False
         with self.assertRaisesRegex(TypeError, "stream is ineligible"):
             output.handoff(b"candidate-secret")
@@ -241,10 +209,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
 
         stream.eligible = True
         receipt = output.handoff(b"{}")
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SUCCEEDED,
-        )
+        self.assertIs(receipt.state, OutputState.SUCCEEDED)
 
     def test_preflight_exception_is_not_attached_to_the_owned_error(self) -> None:
         with self.assertRaisesRegex(TypeError, "stream is ineligible") as raised:
@@ -256,8 +221,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
         self.assertNotIn("candidate-secret", repr(raised.exception))
 
     def test_concurrent_handoffs_share_one_locked_claim(self) -> None:
-        stream = _RecordingBinaryStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
+        stream, output = _recording_output()
         ready = threading.Barrier(2)
 
         def handoff() -> object:
@@ -283,10 +247,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
             for value in outcomes
             if type(value) is LocalCliSequentialResponseConstructionOutputReceipt
         )
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SUCCEEDED,
-        )
+        self.assertIs(receipt.state, OutputState.SUCCEEDED)
         self.assertEqual(stream.write_calls, 1)
         self.assertEqual(stream.flush_calls, 1)
 
@@ -301,10 +262,7 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
                 self.assertNotIn("candidate-secret", repr(raised.exception))
 
         receipt = output.handoff(b"{}")
-        self.assertIs(
-            receipt.state,
-            LocalCliSequentialResponseConstructionOutputState.SUCCEEDED,
-        )
+        self.assertIs(receipt.state, OutputState.SUCCEEDED)
 
 
 if __name__ == "__main__":
