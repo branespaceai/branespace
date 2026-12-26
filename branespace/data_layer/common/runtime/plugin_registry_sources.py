@@ -4,7 +4,9 @@ from branespace.kernel.domain.extensions.registry_sources import (
     PluginRegistrySourceDocument,
     PluginRegistrySourceRecord,
     PluginRegistrySourceStatus,
+    PluginRegistrySourceValidationError,
     PluginRegistryTrustedKey,
+    validate_plugin_registry_source_id,
 )
 from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
@@ -67,6 +69,36 @@ def prior_for_tombstone(
             "registry source tombstone changed its retained document."
         )
     return current
+
+
+def checked_projection(store, source_id: str) -> PluginRegistrySourceRecord | None:
+    projected = store._projection(source_id)
+    _, canonical = store._history(source_id)
+    if canonical != projected:
+        raise PluginRegistrySourceProjectionError(
+            "Registry projection and canonical history disagree."
+        )
+    return projected
+
+
+def inventory_records(
+    store, candidates, *, limit: int, include_deleted: bool
+) -> list[PluginRegistrySourceRecord]:
+    """Check each source against canonical history before filtering out tombstones."""
+    records = []
+    for row in candidates:
+        try:
+            source_id = validate_plugin_registry_source_id(row["source_id"])
+        except PluginRegistrySourceValidationError:
+            raise PluginRegistrySourceProjectionError("Registry inventory is invalid.") from None
+        record = store.get(source_id)
+        if record is None:
+            raise PluginRegistrySourceProjectionError("Registry inventory disappeared.")
+        if include_deleted or record.status is PluginRegistrySourceStatus.ACTIVE:
+            records.append(record)
+            if len(records) == limit:
+                break
+    return records
 
 
 def record_from_row(row, key_rows, *, decode_bool) -> PluginRegistrySourceRecord:

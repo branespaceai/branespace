@@ -17,7 +17,6 @@ from branespace.kernel.domain.extensions.registry_sources import (
     PLUGIN_REGISTRY_SOURCE_EVENT_SOURCE,
     PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE,
     PluginRegistrySourceRecord,
-    PluginRegistrySourceStatus,
     PluginRegistrySourceValidationError,
     validate_plugin_registry_list_limit,
     validate_plugin_registry_source_id,
@@ -200,13 +199,7 @@ class OraclePluginRegistrySourceStore:
     def get(self, source_id: str) -> PluginRegistrySourceRecord | None:
         source_id = validate_plugin_registry_source_id(source_id)
         with self._read_scope():
-            projected = self._projection(source_id)
-            _, canonical = self._history(source_id)
-            if canonical != projected:
-                raise PluginRegistrySourceProjectionError(
-                    "Registry projection and canonical history disagree."
-                )
-            return projected
+            return registry.checked_projection(self, source_id)
 
     def list_records(
         self, *, limit: int, after_source_id: str | None, include_deleted: bool
@@ -218,7 +211,6 @@ class OraclePluginRegistrySourceStore:
             None if after_source_id is None else validate_plugin_registry_source_id(after_source_id)
         )
         with self._read_scope():
-            records = []
             with closing(
                 iter_rows(
                     self._connection,
@@ -235,20 +227,9 @@ class OraclePluginRegistrySourceStore:
                     {"after_id": after},
                 )
             ) as candidates:
-                for row in candidates:
-                    try:
-                        source_id = validate_plugin_registry_source_id(row["source_id"])
-                    except PluginRegistrySourceValidationError:
-                        raise PluginRegistrySourceProjectionError(
-                            "Registry inventory is invalid."
-                        ) from None
-                    record = self.get(source_id)
-                    if record is None:
-                        raise PluginRegistrySourceProjectionError("Registry inventory disappeared.")
-                    if include_deleted or record.status is PluginRegistrySourceStatus.ACTIVE:
-                        records.append(record)
-                        if len(records) == limit:
-                            break
+                records = registry.inventory_records(
+                    self, candidates, limit=limit, include_deleted=include_deleted
+                )
             return tuple(records)
 
     def _insert_trusted_keys(self, record: PluginRegistrySourceRecord) -> None:
