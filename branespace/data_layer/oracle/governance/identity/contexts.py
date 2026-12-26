@@ -7,6 +7,7 @@ from oracledb import Connection
 from branespace.data_layer.common.agent_custody.managed.origin_records import (
     context_from_json_row,
     context_json_values,
+    read_context_projection,
     require_context_history,
 )
 from branespace.data_layer.oracle.database.event_queries import (
@@ -58,18 +59,7 @@ class OracleManagedContextStore:
             self._connection, MANAGED_CONTEXT_EVENTS, "context_id", context_id, first=False
         )
         brane = OracleBraneStore(self._connection, self._transactions).get_brane(context_id)
-        if record is None and (not first) and (not recent) and (brane is None):
-            return None
-        if record is None or len(first) != 1 or (not recent) or (brane is None):
-            raise ManagedContextError("Managed context projection needs repair.")
-        context = self._record(record)
-        if context.local_principal_id != local_principal_id:
-            raise ManagedContextError("Managed context does not belong to this local principal.")
-        if context.configuration.digest != record["configuration_digest"]:
-            raise ManagedContextError("Managed context configuration digest differs.")
-        self._history(context, first[0], recent)
-        self._graph(context, brane, first[0].sequence)
-        return context
+        return read_context_projection(self, record, first, recent, brane, local_principal_id)
 
     def list(self, local_principal_id: str) -> tuple[LocalManagedContext, ...]:
         self._local_owner(local_principal_id)

@@ -29,6 +29,10 @@ def context_from_flat_row(row):
             for item in fields(ManagedContextConfiguration)
         }
     )
+    return _context_from_row(row, configuration)
+
+
+def _context_from_row(row, configuration):
     return LocalManagedContext(
         row["context_id"],
         row["ownership_relation_id"],
@@ -67,17 +71,7 @@ def context_from_json_row(record):
             record["configuration_json"], object_pairs_hook=json_object_without_duplicate_keys
         )
     )
-    return LocalManagedContext(
-        record["context_id"],
-        record["ownership_relation_id"],
-        record["local_principal_id"],
-        configuration,
-        PrincipalScope(record["remote_principal_id"], record["remote_private_space_id"]),
-        record["state"],
-        record["revision"],
-        record["joined_event_id"],
-        record["source_event_id"],
-    )
+    return _context_from_row(record, configuration)
 
 
 def context_json_values(context):
@@ -100,6 +94,21 @@ def context_json_values(context):
         "joined_event_id": context.joined_event_id,
         "source_event_id": context.source_event_id,
     }
+
+
+def read_context_projection(store, row, first, recent, brane, local_principal_id):
+    if row is None and not first and not recent and brane is None:
+        return None
+    if row is None or len(first) != 1 or not recent or brane is None:
+        raise ManagedContextError("Managed context projection needs repair.")
+    context = store._record(row)
+    if context.local_principal_id != local_principal_id:
+        raise ManagedContextError("Managed context does not belong to this local principal.")
+    if context.configuration.digest != row["configuration_digest"]:
+        raise ManagedContextError("Managed context configuration digest differs.")
+    store._history(context, first[0], recent)
+    store._graph(context, brane, first[0].sequence)
+    return context
 
 
 def require_context_history(context, first, recent):

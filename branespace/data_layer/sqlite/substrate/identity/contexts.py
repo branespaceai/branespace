@@ -6,6 +6,7 @@ from dataclasses import replace
 from branespace.data_layer.common.agent_custody.managed.origin_records import (
     context_flat_values,
     context_from_flat_row,
+    read_context_projection,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
@@ -64,18 +65,7 @@ class SQLiteManagedContextStore:
             ).fetchall()
         )
         brane = SQLiteBraneStore(self._connection).get_brane(context_id)
-        if row is None and not first and not recent and brane is None:
-            return None
-        if row is None or len(first) != 1 or not recent or brane is None:
-            raise ManagedContextError("Managed context projection needs repair.")
-        context = self._record(row)
-        if context.local_principal_id != local_principal_id:
-            raise ManagedContextError("Managed context does not belong to this local principal.")
-        if context.configuration.digest != row["configuration_digest"]:
-            raise ManagedContextError("Managed context configuration digest differs.")
-        self._history(context, first[0], recent)
-        self._graph(context, brane, first[0].sequence)
-        return context
+        return read_context_projection(self, row, first, recent, brane, local_principal_id)
 
     def list(self, local_principal_id: str) -> tuple[LocalManagedContext, ...]:
         self._local_owner(local_principal_id)
