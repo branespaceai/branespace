@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -26,18 +27,13 @@ from . import test_http_client_selection as http_fixture
 
 
 class CatalogReviewExpiryHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        grant_fixture.RemoteCatalogGrantHttpTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        grant_fixture.RemoteCatalogGrantHttpTests.tearDownClass()
+    def setUp(self):
+        self.f = grant_fixture.RemoteCatalogGrantHttpTests()
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
+        self.f.setUp()
 
     def test_expired_review_conflicts_before_any_catalog_or_network_effect(self):
-        f = grant_fixture.RemoteCatalogGrantHttpTests()
-        self.addCleanup(f.doCleanups)
-        f.setUp()
+        f = self.f
         with patch("socket.getaddrinfo", side_effect=AssertionError("setup did DNS")):
             granted = f.client.put(f.base + "/catalog-authority", json=f.command(f.review()))
             self.assertEqual(granted.status_code, 200, granted.text)
@@ -78,9 +74,7 @@ class CatalogReviewExpiryHttpTests(unittest.TestCase):
         oauth_refresh.assert_not_called()
 
     def test_initial_gate_keeps_unknown_distinct_from_safe_rejection(self):
-        f = grant_fixture.RemoteCatalogGrantHttpTests()
-        self.addCleanup(f.doCleanups)
-        f.setUp()
+        f = self.f
         with patch("socket.getaddrinfo", side_effect=AssertionError("setup did DNS")):
             granted = f.client.put(f.base + "/catalog-authority", json=f.command(f.review()))
             self.assertEqual(granted.status_code, 200, granted.text)

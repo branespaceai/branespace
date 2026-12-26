@@ -6,12 +6,13 @@ import json
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.connections import (
     create_connection,
     disable_connection,
@@ -40,9 +41,17 @@ ENDPOINT = "https://mcp.example/endpoint"
 MODULE = "branespace.app.services.governance.connections.catalog.authority"
 
 
+def authority_fixture(case):
+    fixture = RemoteCatalogAuthorityTests()
+    fixture.addCleanup = case.enterContext(ExitStack()).callback
+    fixture.setUp()
+    return fixture
+
+
 class RemoteCatalogAuthorityTests(unittest.TestCase):
     def setUp(self):
-        if "runtime" not in vars(self):
+        owned = "runtime" not in vars(self)
+        if owned:
             self.temp = tempfile.TemporaryDirectory()
             self.addCleanup(self.temp.cleanup)
             self.root = Path(self.temp.name).resolve()
@@ -53,17 +62,18 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
             )
             self.home, self.roots = self.root / "home", (self.root / "plugins",)
         self.now = [10.0]
-        self.mounted = mount_plugin_runtime(
-            home=self.home, loading_result=self.runtime, source_roots=self.roots
-        )
-        self.authority = self.new_authority()
+        cleanup = self.enterContext(ExitStack())
+        with runtime_result_handoff(self.runtime, owned=owned):
+            self.mounted = mount_plugin_runtime(
+                home=self.home, loading_result=self.runtime, source_roots=self.roots
+            )
+        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        self.authority = cleanup.enter_context(closing(self.new_authority()))
         self.connection = self.create()
         self.query = {
             "source_id": OWNER + ".source.public",
             "connection_id": self.connection.connection_id,
         }
-        self.addCleanup(self.authority.close)
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         save_client_selection(
             self.authority, query=self.query, options=self.authority.client_options(**self.query)
         )

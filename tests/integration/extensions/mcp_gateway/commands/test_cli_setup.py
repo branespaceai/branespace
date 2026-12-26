@@ -18,15 +18,8 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
 
 class RemoteToolSetupCliTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.RemoteCatalogAuthorityTests.setUpClass()
-        cls.addClassCleanup(fixture.RemoteCatalogAuthorityTests.tearDownClass)
-
     def setUp(self):
-        self.f = fixture.RemoteCatalogAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f = fixture.authority_fixture(self)
         self.displays = []
         self.accept = True
 

@@ -19,18 +19,8 @@ from tests.support.connections.fixtures import last_event_sequence
 
 
 class CatalogGrantCommandTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.RemoteCatalogAuthorityTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.RemoteCatalogAuthorityTests.tearDownClass()
-
     def setUp(self):
-        self.f = fixture.RemoteCatalogAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f = fixture.authority_fixture(self)
 
     def inspect(self):
         return self.f.authority.inspect_saved(**self.f.query)

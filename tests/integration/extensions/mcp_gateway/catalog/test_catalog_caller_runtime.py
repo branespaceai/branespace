@@ -5,11 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
-import tempfile
 import unittest
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -31,7 +29,6 @@ from branespace.kernel.domain.tools.agent.declarations.facets import (
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
-from tests.support.extensions.mcp_gateway import load_gateway
 from tests.support.extensions.runtime_loading import write_manifest, write_runtime_module
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -51,16 +48,7 @@ def _legacy_loading_result(generation):
 
 class CatalogCallerRuntimeTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.f = fixture.RemoteCatalogAuthorityTests()
-        self.f.root = Path(self.directory.name).resolve()
-        self.f.runtime, _ = load_gateway(
-            self.f.root, include_sources=True, include_catalog_caller=True
-        )
-        self.f.home, self.f.roots = self.f.root / "home", (self.f.root / "plugins",)
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f = fixture.authority_fixture(self)
         inspection = self.f.inspect()
         self.requirement = self.f.authority._requirements[inspection.authority_requirement_id]
         self.enterContext(

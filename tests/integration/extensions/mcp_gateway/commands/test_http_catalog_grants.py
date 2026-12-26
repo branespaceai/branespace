@@ -29,18 +29,8 @@ from . import test_http_client_selection as http_fixture
 
 
 class RemoteCatalogGrantHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.RemoteCatalogAuthorityTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.RemoteCatalogAuthorityTests.tearDownClass()
-
     def setUp(self):
-        self.f = fixture.RemoteCatalogAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f = fixture.authority_fixture(self)
         self.profiles = AppFunctionToolPresetEndpoint(
             storage_provider=sqlite_storage_provider(self.f.home),
             app_home=self.f.home,
