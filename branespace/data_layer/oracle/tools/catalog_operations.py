@@ -28,6 +28,9 @@ from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
     read_public_saved_binding_facts,
     saved_binding_implementations,
 )
+from branespace.data_layer.common.authorization_journal.catalog.operations import (
+    has_catalog_projection,
+)
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     read_graph_observation,
@@ -214,19 +217,10 @@ class OracleCatalogOperationStore:
         return tuple(result[identity] for identity in identities)
 
     def _validated_snapshot(self, current, first, participants, brane, relation, *, related):
-        if current is None:
-            if brane is not None or relation is not None:
-                raise ValueError
+        if not has_catalog_projection(
+            self, current, first, participants, brane, relation, CATALOG_OPERATION_RELATION
+        ):
             return None
-        self._require_brane(brane, first)
-        if relation is None or (
-            relation.relation_type,
-            relation.participants,
-            relation.source_event_id,
-            relation.weight,
-            relation.schema_version,
-        ) != (CATALOG_OPERATION_RELATION, participants, first.id, 1.0, 1):
-            raise ValueError
         related = tuple(
             item for item in related if item.relation_type == CATALOG_OPERATION_RELATION
         )
