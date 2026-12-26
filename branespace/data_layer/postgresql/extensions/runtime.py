@@ -12,6 +12,7 @@ from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.runtime.runtime_rows import (
     _decode_payload,
     _encode_payload,
+    _require_inspection_limit,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
@@ -322,11 +323,6 @@ class PostgreSQLRuntimeStore:
             "SELECT * FROM moves WHERE run_id = %s ORDER BY sequence", (run_id,)
         ).fetchall()
         return tuple(_move(row) for row in rows)
-
-
-def _require_inspection_limit(limit):
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise RuntimeValidationError("limit must be between 1 and 100.")
 
 
 def _materialize_runtime_rows(label, rows, mapper):

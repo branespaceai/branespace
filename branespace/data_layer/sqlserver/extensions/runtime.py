@@ -15,6 +15,9 @@ from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.runtime.runtime_rows import (
     _decode_payload,
     _encode_payload,
+    _materialize_runtime_rows,
+    _require_inspection_limit,
+    _run,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
@@ -349,35 +352,12 @@ class SQLServerRuntimeStore:
         )
 
 
-def _require_inspection_limit(limit):
-    if type(limit) is not int or not 1 <= limit <= 100:
-        raise RuntimeValidationError("limit must be between 1 and 100.")
-
-
-def _materialize_runtime_rows(label, records, mapper):
-    try:
-        return tuple(mapper(record) for record in records)
-    except TypeError, ValueError, RecursionError:
-        pass
-    raise RuntimeReadError(f"runtime {label} contain invalid data.")
-
-
 def _job(record) -> Job:
     return Job(
         id=record["id"],
         job_type=record["job_type"],
         state=JobState(record["state"]),
         payload=_decode_payload(record["payload_json"]),
-        created_at=record["created_at"],
-        updated_at=record["updated_at"],
-    )
-
-
-def _run(record) -> Run:
-    return Run(
-        id=record["id"],
-        job_id=record["job_id"],
-        state=RunState(record["state"]),
         created_at=record["created_at"],
         updated_at=record["updated_at"],
     )
