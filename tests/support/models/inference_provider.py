@@ -22,6 +22,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
+from tests.support.substrate.home import initialized_home
 
 MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.model_provider"
 MODEL_PROVIDER_ID = "ai.branespace.fixture.model_provider.default"
@@ -442,6 +443,18 @@ def write_model_caller_fixture(source_root: Path) -> Path:
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
+
+
+def delegating_model_home(root: Path, **primary_options) -> tuple[Path, Path, Path, Path]:
+    home = initialized_home(root)
+    source = root / "plugins"
+    primary_calls = root / "primary-model-provider-calls.log"
+    downstream_calls = root / "downstream-model-provider-calls.log"
+    write_model_provider_fixture(
+        source, call_log_path=primary_calls, requires_model_infer=True, **primary_options
+    )
+    install_delegation_fixtures(home, source, downstream_calls)
+    return home, source, primary_calls, downstream_calls
 
 
 def install_delegation_fixtures(
