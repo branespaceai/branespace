@@ -110,7 +110,8 @@ def _invoke_prepared(
         final_result = agent_handler(request, context)
     except Exception:
         handler_failed = True
-    snapshot = controller.freeze_and_revoke()
+    finally:
+        snapshot = controller.freeze_and_revoke()
 
     if host.fatal_state == "outcome_unknown":
         return host.result(state="outcome_unknown", reason=PROOF_OUTCOME_UNKNOWN_REASON)

@@ -22,6 +22,8 @@ from tests.system.agents.runs.dynamic_callbacks.controller import (
     DynamicAgentCallbackController,
     DynamicAgentCallbackResult,
     DynamicAgentCallbackUnavailable,
+    DynamicAgentProofContext,
+    _revoked_host_callback,
 )
 from tests.system.agents.runs.dynamic_callbacks.operation import (
     DynamicAgentOperationPreparationDenied,
@@ -34,6 +36,10 @@ from tests.system.agents.runs.dynamic_callbacks.operation import (
 )
 from tests.system.agents.runs.dynamic_callbacks.preparation_fixture import (
     build_dynamic_agent_preparation_fixture,
+    build_granted_dynamic_agent_fixture,
+)
+from tests.system.agents.runs.dynamic_callbacks.proof import (
+    invoke_dynamic_agent_callback_proof,
 )
 from tests.system.agents.runs.dynamic_callbacks.restart_inspection import (
     DynamicAgentCallbackProofAssertions,
@@ -264,6 +270,27 @@ class DynamicAgentCallbackControllerTests(unittest.TestCase):
         self.assertEqual(after.callback_completed_count, 1)
         self.assertFalse(after.poisoned)
         self.assertEqual(after.results, (result,))
+
+    def test_handler_interruption_revokes_retained_callback(self) -> None:
+        retained: list[DynamicAgentProofContext] = []
+        interruption = KeyboardInterrupt()
+
+        def interrupt(_request: object, context: DynamicAgentProofContext) -> None:
+            retained.append(context)
+            raise interruption
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                invoke_dynamic_agent_callback_proof(fixture, agent_handler=interrupt)
+
+            self.assertIs(caught.exception, interruption)
+            self.assertEqual(len(retained), 1)
+            controller = retained[0]._controller
+            self.assertFalse(controller._active)
+            self.assertIs(controller._host_callback, _revoked_host_callback)
+            self.assertIsNotNone(controller._frozen_snapshot)
+            self.assertEqual(controller._attempt_count, 0)
 
 
 class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions, unittest.TestCase):
