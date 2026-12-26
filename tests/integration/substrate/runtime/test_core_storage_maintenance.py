@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -374,6 +374,8 @@ def copy_storage_package(source: Path, engine="sqlite") -> Path:
         "common/memory_corpus",
         "common/transactions",
         "common/native_files",
+        "common/runtime",
+        "common/sequential",
         "common/tool_results",
     )
     if engine != "sqlite":
@@ -400,7 +402,7 @@ class PackagedStorageFactoryTests(unittest.TestCase):
     """
 
     def test_packaged_adapter_initializes_retains_data_and_applies_forward_migration(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as owners:
             root = Path(directory)
             source = root / "source"
             package = copy_storage_package(source)
@@ -435,7 +437,9 @@ class PackagedStorageFactoryTests(unittest.TestCase):
                     manifest_path=str(snapshot.root_path / "storage-provider.json"),
                     runtime_artifact_snapshot=snapshot,
                 ) as (factory, _):
-                    return factory(CoreStorageContext(revision, destination, NoCredentials()))
+                    services = factory(CoreStorageContext(revision, destination, NoCredentials()))
+                    owners.callback(services.close)
+                    return services
 
             original = capture()
             before = CoreStorageRevision(
@@ -692,8 +696,12 @@ class NativeStoragePackageTests(NativeStoragePackageFixture, unittest.TestCase):
         )
         self.admit(digest)
         after = replace(before, artifact_digest=digest, selection_revision=2)
-        with personal_storage_maintenance(self.home):
-            services = _selected_provider(after, self.home).compose(self.home, after, None)
+        with (
+            personal_storage_maintenance(self.home),
+            closing(
+                _selected_provider(after, self.home).compose(self.home, after, None)
+            ) as services,
+        ):
             stage_maintenance(
                 self.home, CoreStorageMaintenance(before, after, services.migration_digest())
             )
