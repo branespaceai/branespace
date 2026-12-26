@@ -18,6 +18,22 @@ class FakeEventAppender(RecordingEventAppender):
     created_at = "2026-06-16T00:00:00.000Z"
 
 
+def _grant_key(*, caller_plugin_id: str = "core.chat"):
+    return {
+        "caller_plugin_id": caller_plugin_id,
+        "capability_name": "filesystem.write",
+        "risk_class": RiskClass.HIGH,
+    }
+
+
+def _service():
+    store = FakePermissionGrantStore()
+    events = FakeEventAppender()
+    transactions = FakeTransactionManager()
+    service = PermissionGrantService(grants=store, events=events, transactions=transactions)
+    return service, store, events, transactions
+
+
 class PermissionGrantRecordDomainTests(unittest.TestCase):
     def test_active_grant_record_rejects_revoke_metadata(self) -> None:
         for revoke_metadata in (
@@ -29,9 +45,7 @@ class PermissionGrantRecordDomainTests(unittest.TestCase):
                 self.assertRaises(PermissionValidationError),
             ):
                 PermissionGrantRecord(
-                    caller_plugin_id="core.chat",
-                    capability_name="filesystem.write",
-                    risk_class=RiskClass.HIGH,
+                    **_grant_key(),
                     granted_by="grant-user",
                     granted_at="2026-06-16T00:00:00.000Z",
                     status=PermissionGrantStatus.ACTIVE,
@@ -41,9 +55,7 @@ class PermissionGrantRecordDomainTests(unittest.TestCase):
     def test_revoked_grant_record_requires_revoked_at(self) -> None:
         with self.assertRaises(PermissionValidationError):
             PermissionGrantRecord(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
+                **_grant_key(),
                 granted_by="grant-user",
                 granted_at="2026-06-16T00:00:00.000Z",
                 status=PermissionGrantStatus.REVOKED,
@@ -53,9 +65,7 @@ class PermissionGrantRecordDomainTests(unittest.TestCase):
 
     def test_revoked_grant_record_to_grant_fails(self) -> None:
         record = PermissionGrantRecord(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
+            **_grant_key(),
             granted_by="grant-user",
             granted_at="2026-06-16T00:00:00.000Z",
             status=PermissionGrantStatus.REVOKED,
@@ -69,27 +79,10 @@ class PermissionGrantRecordDomainTests(unittest.TestCase):
 
 class PermissionGrantServiceTests(unittest.TestCase):
     def test_grant_persists_and_appends_event_once(self) -> None:
-        store = FakePermissionGrantStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PermissionGrantService(
-            grants=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = _service()
 
-        granted = service.grant(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="user",
-        )
-        granted_again = service.grant(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="user",
-        )
+        granted = service.grant(**_grant_key(), actor_id="user")
+        granted_again = service.grant(**_grant_key(), actor_id="user")
 
         self.assertEqual(granted_again, granted)
         self.assertEqual(transactions.calls, ["begin", "commit", "begin", "commit"])
@@ -107,55 +100,21 @@ class PermissionGrantServiceTests(unittest.TestCase):
         )
 
     def test_invalid_grant_is_rejected_before_transaction(self) -> None:
-        store = FakePermissionGrantStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PermissionGrantService(
-            grants=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, transactions = _service()
 
         with self.assertRaises(PermissionValidationError):
-            service.grant(
-                caller_plugin_id=" core.chat ",
-                capability_name="filesystem.write",
-                risk_class=RiskClass.HIGH,
-                actor_id="user",
-            )
+            service.grant(**_grant_key(caller_plugin_id=" core.chat "), actor_id="user")
 
         self.assertEqual(transactions.calls, [])
         self.assertEqual(events.appended, [])
         self.assertEqual(store.records, {})
 
     def test_revoke_active_grant_appends_revoked_event_once(self) -> None:
-        store = FakePermissionGrantStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PermissionGrantService(
-            grants=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, _, events, _ = _service()
 
-        service.grant(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="grant-user",
-        )
-        first = service.revoke(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="revoke-user",
-        )
-        second = service.revoke(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="revoke-user",
-        )
+        service.grant(**_grant_key(), actor_id="grant-user")
+        first = service.revoke(**_grant_key(), actor_id="revoke-user")
+        second = service.revoke(**_grant_key(), actor_id="revoke-user")
 
         self.assertTrue(first.grant_found)
         self.assertFalse(first.already_revoked)
@@ -179,21 +138,9 @@ class PermissionGrantServiceTests(unittest.TestCase):
         )
 
     def test_revoke_missing_grant_is_idempotent_noop(self) -> None:
-        store = FakePermissionGrantStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PermissionGrantService(
-            grants=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, store, events, _ = _service()
 
-        result = service.revoke(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="revoke-user",
-        )
+        result = service.revoke(**_grant_key(), actor_id="revoke-user")
 
         self.assertFalse(result.grant_found)
         self.assertTrue(result.already_revoked)
@@ -202,33 +149,11 @@ class PermissionGrantServiceTests(unittest.TestCase):
         self.assertEqual(store.records, {})
 
     def test_grant_reactivates_revoked_grant_and_appends_new_grant_event(self) -> None:
-        store = FakePermissionGrantStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = PermissionGrantService(
-            grants=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, _, events, _ = _service()
 
-        original = service.grant(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="grant-user",
-        )
-        service.revoke(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="revoke-user",
-        )
-        reactivated = service.grant(
-            caller_plugin_id="core.chat",
-            capability_name="filesystem.write",
-            risk_class=RiskClass.HIGH,
-            actor_id="grant-user-2",
-        )
+        original = service.grant(**_grant_key(), actor_id="grant-user")
+        service.revoke(**_grant_key(), actor_id="revoke-user")
+        reactivated = service.grant(**_grant_key(), actor_id="grant-user-2")
 
         self.assertEqual(original.granted_at, "2026-06-16T00:00:00.000Z")
         self.assertIs(reactivated.status, PermissionGrantStatus.ACTIVE)
