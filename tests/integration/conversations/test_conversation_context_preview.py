@@ -10,8 +10,6 @@ from unittest.mock import patch
 import branespace.app.services.agents.conversations.turns.context_preview as context_preview_service
 from branespace.app.services.agents.conversations import (
     ConversationCommandError,
-    append_text_message,
-    create_text_message,
     preview_context_for_conversation,
 )
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -48,9 +46,6 @@ from tests.integration.conversations.fixtures import (
     seed_sqlite_text,
 )
 from tests.support.conversations.relations import attach_extra_text_content_object
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
-
-PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 
 
 class ConversationContextPreviewTests(unittest.TestCase):
@@ -59,14 +54,12 @@ class ConversationContextPreviewTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             created = seed_four_messages(app_home)
 
-            result = preview_context_for_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
+            result = preview_sqlite(
+                app_home,
+                created.conversation_id,
                 message_limit=4,
                 text_character_budget=8,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertIsNone(result.database_error)
@@ -89,14 +82,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertEqual(
             [message.text_character_count for message in result.messages], [4, 4, 4, 4]
         )
-        self.assertEqual(
-            [
-                content.text_blocks
-                for message in result.messages
-                for content in message.content_objects
-            ],
-            [(), (), (), ()],
-        )
+        self.assertEqual(content_text_blocks(result), [(), (), (), ()])
         self.assertNotIn("zq0z", repr(result))
         self.assertNotIn("zq1z", repr(result))
         self.assertNotIn("zq2z", repr(result))
@@ -107,24 +93,15 @@ class ConversationContextPreviewTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             created = seed_four_messages(app_home)
 
-            result = preview_context_for_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
+            result = preview_sqlite(
+                app_home,
+                created.conversation_id,
                 message_limit=4,
                 text_character_budget=8,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-        self.assertEqual(
-            [
-                content.text_blocks
-                for message in result.messages
-                for content in message.content_objects
-            ],
-            [(), (), ("zq2z",), ("zq3z",)],
-        )
+        self.assertEqual(content_text_blocks(result), [(), (), ("zq2z",), ("zq3z",)])
 
     def test_preview_blocks_older_text_when_newest_valid_message_exceeds_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -132,14 +109,12 @@ class ConversationContextPreviewTests(unittest.TestCase):
             created = seed_sqlite_text(app_home, "old")
             appended = append_sqlite_text(app_home, created.conversation_id, "newest-too-long")
 
-            result = preview_context_for_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
+            result = preview_sqlite(
+                app_home,
+                created.conversation_id,
                 message_limit=2,
                 text_character_budget=3,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.included_count, 0)
@@ -152,14 +127,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
             [message.omission_reason for message in result.messages],
             ["text_budget_exceeded", "text_budget_exceeded"],
         )
-        self.assertEqual(
-            [
-                content.text_blocks
-                for message in result.messages
-                for content in message.content_objects
-            ],
-            [(), ()],
-        )
+        self.assertEqual(content_text_blocks(result), [(), ()])
         self.assertIsNone(result.oldest_cursor)
         self.assertIsNone(result.newest_cursor)
 
@@ -181,13 +149,8 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 autospec=True,
                 side_effect=recording_latest_window,
             ):
-                result = preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
-                    message_limit=3,
-                    text_character_budget=6,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                result = preview_sqlite(
+                    app_home, created.conversation_id, message_limit=3, text_character_budget=6
                 )
             after_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
@@ -201,70 +164,34 @@ class ConversationContextPreviewTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             with self.assertRaisesRegex(ConversationCommandError, "not allowed"):
-                preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id="missing",
+                preview_sqlite(
+                    app_home,
+                    "missing",
                     message_limit=1,
                     text_character_budget=1,
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
-            with self.assertRaisesRegex(ValueError, "message_limit must be positive"):
-                preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id="missing",
-                    message_limit=0,
-                    text_character_budget=1,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
-            with self.assertRaisesRegex(ValueError, "message_limit must not exceed 100"):
-                preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id="missing",
-                    message_limit=101,
-                    text_character_budget=1,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
-            with self.assertRaisesRegex(ValueError, "text_character_budget must be positive"):
-                preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id="missing",
-                    message_limit=1,
-                    text_character_budget=0,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
-            with self.assertRaisesRegex(ValueError, "text_character_budget must not exceed 200000"):
-                preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id="missing",
-                    message_limit=1,
-                    text_character_budget=200001,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+            self.assertFalse(app_home.exists())
 
-        self.assertFalse(app_home.exists())
+            for limit, budget, error in (
+                (0, 1, "message_limit must be positive"),
+                (101, 1, "message_limit must not exceed 100"),
+                (1, 0, "text_character_budget must be positive"),
+                (1, 200001, "text_character_budget must not exceed 200000"),
+            ):
+                with self.assertRaisesRegex(ValueError, error):
+                    preview_sqlite(
+                        app_home, "missing", message_limit=limit, text_character_budget=budget
+                    )
+                self.assertFalse(app_home.exists())
 
     def test_preview_reports_missing_and_wrong_type_conversations_without_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             created = seed_sqlite_text(app_home, "message brane text")
 
-            missing = preview_context_for_conversation(
-                home=app_home,
-                conversation_id="missing-conversation",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            wrong_type = preview_context_for_conversation(
-                home=app_home,
-                conversation_id=created.message_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            missing = preview_sqlite(app_home, "missing-conversation")
+            wrong_type = preview_sqlite(app_home, created.message_id)
 
         self.assertFalse(missing.found)
         self.assertIsNone(missing.type_error)
@@ -282,14 +209,12 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 app_home, created.content_object_id, b'{"text":"corrupt secret preview bytes"}'
             )
 
-            result = preview_context_for_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
+            result = preview_sqlite(
+                app_home,
+                created.conversation_id,
                 message_limit=1,
                 text_character_budget=100,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.included_count, 0)
@@ -308,27 +233,20 @@ class ConversationContextPreviewTests(unittest.TestCase):
             corrupt_content(app_home, created.content_object_id, oversized_bytes)
 
             with (
-                patch.object(
+                patch.multiple(
                     context_preview_service,
-                    "MAX_CONTEXT_CONTENT_OBJECT_BYTES",
-                    len(oversized_bytes) - 1,
-                ),
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CANDIDATE_OBJECT_BYTES",
-                    len(oversized_bytes) * 2,
+                    MAX_CONTEXT_CONTENT_OBJECT_BYTES=len(oversized_bytes) - 1,
+                    MAX_CONTEXT_CANDIDATE_OBJECT_BYTES=len(oversized_bytes) * 2,
                 ),
                 patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")),
                 patch.object(MessageContentReader, "get_bounded") as bounded_read,
             ):
-                result = preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
+                result = preview_sqlite(
+                    app_home,
+                    created.conversation_id,
                     message_limit=1,
                     text_character_budget=100,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         bounded_read.assert_not_called()
@@ -351,31 +269,18 @@ class ConversationContextPreviewTests(unittest.TestCase):
             )
             self.assertIn(b"\xc3\xa9", content_bytes)
 
-            with (
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CONTENT_OBJECT_BYTES",
-                    len(content_bytes),
-                ),
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CANDIDATE_OBJECT_BYTES",
-                    len(content_bytes),
-                ),
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CONTENT_TEXT_CHARACTERS",
-                    len(text),
-                ),
+            with patch.multiple(
+                context_preview_service,
+                MAX_CONTEXT_CONTENT_OBJECT_BYTES=len(content_bytes),
+                MAX_CONTEXT_CANDIDATE_OBJECT_BYTES=len(content_bytes),
+                MAX_CONTEXT_CONTENT_TEXT_CHARACTERS=len(text),
             ):
-                result = preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
+                result = preview_sqlite(
+                    app_home,
+                    created.conversation_id,
                     message_limit=1,
                     text_character_budget=len(text),
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertEqual(result.included_count, 1)
@@ -396,31 +301,18 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 content_bytes=content_bytes,
             )
 
-            with (
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CONTENT_OBJECT_BYTES",
-                    len(content_bytes),
-                ),
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CANDIDATE_OBJECT_BYTES",
-                    len(content_bytes),
-                ),
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CONTENT_TEXT_CHARACTERS",
-                    len(secret_text) - 1,
-                ),
+            with patch.multiple(
+                context_preview_service,
+                MAX_CONTEXT_CONTENT_OBJECT_BYTES=len(content_bytes),
+                MAX_CONTEXT_CANDIDATE_OBJECT_BYTES=len(content_bytes),
+                MAX_CONTEXT_CONTENT_TEXT_CHARACTERS=len(secret_text) - 1,
             ):
-                result = preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
+                result = preview_sqlite(
+                    app_home,
+                    created.conversation_id,
                     message_limit=1,
                     text_character_budget=100,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertEqual(result.included_count, 0)
@@ -444,26 +336,21 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 return original_get_bounded(store, object_id, max_bytes=max_bytes)
 
             with (
-                patch.object(
+                patch.multiple(
                     context_preview_service,
-                    "MAX_CONTEXT_CONTENT_OBJECT_BYTES",
-                    max(created.content_size_bytes, appended.content_size_bytes),
-                ),
-                patch.object(
-                    context_preview_service,
-                    "MAX_CONTEXT_CANDIDATE_OBJECT_BYTES",
-                    appended.content_size_bytes,
+                    MAX_CONTEXT_CONTENT_OBJECT_BYTES=max(
+                        created.content_size_bytes, appended.content_size_bytes
+                    ),
+                    MAX_CONTEXT_CANDIDATE_OBJECT_BYTES=appended.content_size_bytes,
                 ),
                 patch.object(MessageContentReader, "get_bounded", new=recording_get_bounded),
             ):
-                result = preview_context_for_conversation(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
+                result = preview_sqlite(
+                    app_home,
+                    created.conversation_id,
                     message_limit=2,
                     text_character_budget=100,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertEqual(observed_object_ids, [appended.content_object_id])
@@ -491,14 +378,12 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 text="second secret text",
             )
 
-            result = preview_context_for_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
+            result = preview_sqlite(
+                app_home,
+                created.conversation_id,
                 message_limit=1,
                 text_character_budget=100,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.included_count, 0)
@@ -513,23 +398,28 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn("second secret text", repr(result))
 
 
-def seed_four_messages(app_home: Path):
-    created = create_text_message(
-        home=app_home,
-        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-        text="zq0z",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+def preview_sqlite(
+    home: Path, conversation_id: str, *, command_origin: str = LOCAL_CLI_COMMAND_ORIGIN, **options
+):
+    return preview_context_for_conversation(
+        home=home,
+        conversation_id=conversation_id,
+        command_origin=command_origin,
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        **options,
     )
+
+
+def content_text_blocks(result):
+    return [
+        content.text_blocks for message in result.messages for content in message.content_objects
+    ]
+
+
+def seed_four_messages(app_home: Path):
+    created = seed_sqlite_text(app_home, "zq0z")
     for text in ("zq1z", "zq2z", "zq3z"):
-        append_text_message(
-            home=app_home,
-            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            conversation_id=created.conversation_id,
-            text=text,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-        )
+        append_sqlite_text(app_home, created.conversation_id, text)
     return created
 
 
