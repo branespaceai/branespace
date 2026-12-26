@@ -12,6 +12,11 @@ from branespace.data_layer.common.agent_custody.graph_sets.notifications import 
     projection_readiness,
     publication_candidate,
 )
+from branespace.data_layer.common.runtime.notifications import (
+    _EVENT_COLUMNS,
+    notification_facts,
+    notification_fields,
+)
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
@@ -27,10 +32,7 @@ from branespace.kernel.domain.substrate.notifications import (
     NOTIFICATION_BRANE_TYPE,
     NOTIFICATION_SCOPE,
     PUBLISHED,
-    READ,
     Notification,
-    NotificationDraft,
-    NotificationEvidence,
     NotificationPage,
     NotificationsUnavailable,
     identity,
@@ -42,15 +44,6 @@ from branespace.kernel.services.status.notifications import (
     require_notification_evidence,
 )
 
-_EVENT_COLUMNS = (
-    "sequence",
-    "id",
-    "event_type",
-    "actor_id",
-    "source",
-    "payload_json",
-    "created_at",
-)
 _COLUMNS = (
     "SELECT n.*,a.recipient_scope,a.read_event_sequence,a.dismissed_event_sequence,"
     "a.published_event_sequence AS attention_published_event_sequence,"
@@ -286,37 +279,7 @@ class PostgreSQLNotificationRepository:
 
     def _decode(self, row) -> Notification:
         try:
-            draft = NotificationDraft(
-                **{
-                    name: row[name]
-                    for name in (
-                        "source_kind",
-                        "source_id",
-                        "source_key",
-                        "source_scope",
-                        "release_id",
-                        "title",
-                        "body",
-                        "severity",
-                    )
-                },
-                evidence=tuple(
-                    NotificationEvidence(**item) for item in json.loads(row["evidence_json"])
-                ),
-            )
-            result = notification_from_event(_event(row, "p"), None)
-            if row["read_event_sequence"] is not None and (
-                row["read_event_sequence"] != row["dismissed_event_sequence"]
-            ):
-                read = _event(row, "r")
-                if read.event_type != READ:
-                    raise ValueError("read projection lacks its exact fact")
-                result = notification_from_event(read, result)
-            if row["dismissed_event_sequence"] is not None:
-                dismissed = _event(row, "d")
-                if dismissed.event_type != DISMISSED:
-                    raise ValueError("dismissed projection lacks its exact fact")
-                result = notification_from_event(dismissed, result)
+            draft, result = notification_facts(row, notification_fields(row))
             if (
                 row["recipient_scope"] != NOTIFICATION_SCOPE
                 or row["attention_published_event_sequence"] != result.published_sequence
@@ -331,12 +294,6 @@ class PostgreSQLNotificationRepository:
             return result
         except (TypeError, ValueError, KeyError, IndexError) as exc:
             raise NotificationsUnavailable("notification projection is invalid") from exc
-
-
-def _event(row, prefix) -> Event:
-    values = {name: row[f"{prefix}_{name}"] for name in _EVENT_COLUMNS}
-    values["payload"] = json.loads(values.pop("payload_json"))
-    return Event(**values)
 
 
 _PUBLICATION_METHODS = tuple(
