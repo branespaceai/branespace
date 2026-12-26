@@ -60,16 +60,27 @@ def fixed_clock() -> datetime:
     return NOW
 
 
+@contextmanager
+def _http_fixture(*, behavior: str = "success", grant_model: bool = True):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        source_root = root / "plugins"
+        write_fixture_plugins(source_root, behavior=behavior)
+        app_home = initialized_home(root)
+        activate_direct_plugins(app_home, source_root)
+        if grant_model:
+            grant_model_authority(app_home, source_root)
+        yield app_home, source_root
+
+
 class LocalHttpAgentRunTests(unittest.TestCase):
     def test_receipt_or_lifecycle_cleanup_failure_stops_before_model_effect(self):
         for target in (1, 2):
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                write_fixture_plugins(source_root, behavior="success")
-                app_home = initialized_home(root)
-                activate_direct_plugins(app_home, source_root)
-                grant_model_authority(app_home, source_root)
+            with (
+                self.subTest(target=target),
+                _http_fixture() as (app_home, source_root),
+                select_core_storage(app_home) as storage,
+            ):
 
                 class CleanupFailure:
                     def __init__(self, wrapped, target):
@@ -95,9 +106,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
                             if self.writes == self.target:
                                 raise ConversationStorageError("controlled cleanup failure")
 
-                provider = CleanupFailure(
-                    select_core_storage(app_home).conversation_storage(), target
-                )
+                provider = CleanupFailure(storage.conversation_storage(), target)
                 result = invoke_fixture(
                     app_home, source_root, goal=PRIVATE_GOAL, storage_provider=provider
                 )
@@ -112,13 +121,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
 
     def test_unknown_reservation_does_not_start_or_retry_an_agent_run(self):
         for outcome in ("commit", "rollback"):
-            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                write_fixture_plugins(source_root, behavior="success")
-                app_home = initialized_home(root)
-                activate_direct_plugins(app_home, source_root)
-                grant_model_authority(app_home, source_root)
+            with self.subTest(outcome=outcome), _http_fixture() as (app_home, source_root):
                 attempts = []
 
                 original = SQLiteUnitOfWork.transaction
@@ -153,14 +156,11 @@ class LocalHttpAgentRunTests(unittest.TestCase):
                     self.assertEqual(duplicate.result_state, "duplicate_in_progress")
 
     def test_falsey_selected_provider_is_retained_through_real_callback_and_finalization(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-            delegate = select_core_storage(app_home).conversation_storage()
+        with (
+            _http_fixture() as (app_home, source_root),
+            select_core_storage(app_home) as storage,
+        ):
+            delegate = storage.conversation_storage()
 
             class FalseyProvider:
                 def __bool__(self):
@@ -233,14 +233,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
         from tests.support.agents.performance.budgets import statement_executions
         from tests.support.agents.performance.timer import StageTimer
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-
+        with _http_fixture() as (app_home, source_root):
             timer = StageTimer(capture_statement_callsites=True)
             timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
             timer.watch(read_model_run_admission, kind="stage", label="model_run_admission")
@@ -295,13 +288,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
         self.assertNotIn(PRIVATE_OUTPUT, durable)
 
     def test_missing_exact_model_grant_denies_before_idempotency_or_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-
+        with _http_fixture(grant_model=False) as (app_home, source_root):
             with patch(
                 "branespace.app.services.governance.local_access.http_agent_runs.commands.reserve_command_idempotency"
             ) as reserve:
@@ -315,14 +302,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             reserve.assert_not_called()
 
     def test_same_key_with_changed_goal_conflicts_without_second_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-
+        with _http_fixture() as (app_home, source_root):
             first = invoke_fixture(app_home, source_root, goal="first goal")
             conflict = invoke_fixture(app_home, source_root, goal="different goal")
 
@@ -333,14 +313,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             self.assertEqual(len(read_jobs(database_path(app_home), limit=20)), 1)
 
     def test_failed_run_closes_idempotency_without_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="raise")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-
+        with _http_fixture(behavior="raise") as (app_home, source_root):
             result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
 
             self.assertEqual(result.result_state, "failed")
@@ -352,14 +325,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             self.assertIsNone(result.response_payload)
 
     def test_unexpected_host_failure_is_sanitized_and_suppresses_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-
+        with _http_fixture() as (app_home, source_root):
             with patch(
                 "branespace.app.services.governance.local_access.http_agent_runs.commands."
                 "_invoke_agent_run_from_local_http_with_id",
@@ -378,14 +344,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
 
     def test_returned_outcome_unknown_remains_in_progress_and_suppresses_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-
+        with _http_fixture() as (app_home, source_root):
             with patch(
                 "branespace.app.services.agents.runs.core.commands.initialize_agent_run_lifecycle",
                 return_value=AgentRunInitializationResult(
@@ -406,14 +365,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
     def test_stale_completion_is_reported_as_outcome_unknown_without_response_replay(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_direct_plugins(app_home, source_root)
-            grant_model_authority(app_home, source_root)
-
+        with _http_fixture() as (app_home, source_root):
             with patch(
                 "branespace.app.services.governance.local_access.http_agent_runs.commands."
                 "complete_command_idempotency",
