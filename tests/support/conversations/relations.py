@@ -44,11 +44,8 @@ def record_causality(
     )
 
 
-def create_model_input_relation(
-    app_home: Path,
-    *,
-    message_id: str,
-    terminal_event_id: str,
+def create_sqlite_relation(
+    app_home: Path, *, relation_type: str, participants: tuple[RelationParticipant, ...]
 ) -> str:
     with closing(connect_database(database_path(app_home))) as connection:
         transactions = SQLiteUnitOfWork(connection)
@@ -61,56 +58,58 @@ def create_model_input_relation(
         with transactions.transaction() as scope:
             relation = registry.create_relation_in_current_transaction(
                 scope=scope,
-                relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-                participants=(
-                    RelationParticipant(
-                        role="message",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=message_id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="model_invocation_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=terminal_event_id,
-                        position=2,
-                    ),
-                ),
+                relation_type=relation_type,
+                participants=participants,
                 actor_id="test",
             )
     return relation.id
+
+
+def create_model_input_relation(
+    app_home: Path,
+    *,
+    message_id: str,
+    terminal_event_id: str,
+) -> str:
+    return create_sqlite_relation(
+        app_home,
+        relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                role="message",
+                target_type=RelationTargetType.BRANE,
+                target_id=message_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="model_invocation_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=terminal_event_id,
+                position=2,
+            ),
+        ),
+    )
 
 
 def attach_extra_text_content_object(app_home: Path, *, message_id: str, text: str) -> str:
     stored_object = LocalObjectStore(root=app_home / "objects").put(
         message_content_bytes_from_text_blocks((text,))
     )
-    with closing(connect_database(database_path(app_home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        registry = BraneRegistryService(
-            branes=SQLiteBraneStore(connection),
-            relations=SQLiteRelationStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=transactions,
-        )
-        with transactions.transaction() as scope:
-            relation = registry.create_relation_in_current_transaction(
-                scope=scope,
-                relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                participants=(
-                    RelationParticipant(
-                        role="message",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=message_id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="content",
-                        target_type=RelationTargetType.OBJECT,
-                        target_id=stored_object.object_id.value,
-                        position=2,
-                    ),
-                ),
-                actor_id="test",
-            )
-    return relation.id
+    return create_sqlite_relation(
+        app_home,
+        relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                role="message",
+                target_type=RelationTargetType.BRANE,
+                target_id=message_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="content",
+                target_type=RelationTargetType.OBJECT,
+                target_id=stored_object.object_id.value,
+                position=2,
+            ),
+        ),
+    )

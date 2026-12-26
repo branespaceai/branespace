@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.agents.conversations import (
@@ -15,17 +14,12 @@ from branespace.app.services.agents.conversations.contracts.identities import (
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.conversations.fixtures import seed_sqlite_text
 from tests.support.conversations import selected as native_fixture
 from tests.support.conversations.events import (
@@ -33,7 +27,11 @@ from tests.support.conversations.events import (
     append_model_invocation_event,
 )
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
-from tests.support.conversations.relations import create_model_input_relation, record_causality
+from tests.support.conversations.relations import (
+    create_model_input_relation,
+    create_sqlite_relation,
+    record_causality,
+)
 from tests.support.substrate.home import initialized_home
 
 
@@ -211,35 +209,24 @@ def create_capability_result_relation(
     message_id: str,
     trace_event_id: str,
 ) -> str:
-    with closing(connect_database(database_path(app_home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        registry = BraneRegistryService(
-            branes=SQLiteBraneStore(connection),
-            relations=SQLiteRelationStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=transactions,
-        )
-        with transactions.transaction() as scope:
-            relation = registry.create_relation_in_current_transaction(
-                scope=scope,
-                relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
-                participants=(
-                    RelationParticipant(
-                        role="message",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=message_id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="capability_invocation_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=trace_event_id,
-                        position=2,
-                    ),
-                ),
-                actor_id="test",
-            )
-    return relation.id
+    return create_sqlite_relation(
+        app_home,
+        relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                role="message",
+                target_type=RelationTargetType.BRANE,
+                target_id=message_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="capability_invocation_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=trace_event_id,
+                position=2,
+            ),
+        ),
+    )
 
 
 class SelectedTurnStepContract:

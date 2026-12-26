@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.agents.conversations import (
@@ -15,21 +14,16 @@ from branespace.app.services.agents.conversations.contracts.identities import (
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.conversations.events import (
     append_capability_trace_event,
     append_model_invocation_event,
 )
-from tests.support.conversations.relations import record_causality
+from tests.support.conversations.relations import create_sqlite_relation, record_causality
 from tests.support.substrate.home import initialized_home
 
 
@@ -182,35 +176,24 @@ def create_malformed_model_anchor_relation(
     model_event_id: str,
     trace_event_id: str,
 ) -> str:
-    with closing(connect_database(database_path(app_home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        registry = BraneRegistryService(
-            branes=SQLiteBraneStore(connection),
-            relations=SQLiteRelationStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=transactions,
-        )
-        with transactions.transaction() as scope:
-            relation = registry.create_relation_in_current_transaction(
-                scope=scope,
-                relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-                participants=(
-                    RelationParticipant(
-                        role="wrong_model_role",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=model_event_id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="capability_invocation_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=trace_event_id,
-                        position=2,
-                    ),
-                ),
-                actor_id="test",
-            )
-    return relation.id
+    return create_sqlite_relation(
+        app_home,
+        relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                role="wrong_model_role",
+                target_type=RelationTargetType.EVENT,
+                target_id=model_event_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="capability_invocation_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=trace_event_id,
+                position=2,
+            ),
+        ),
+    )
 
 
 def create_extra_participant_model_anchor_relation(
@@ -220,41 +203,30 @@ def create_extra_participant_model_anchor_relation(
     trace_event_id: str,
     extra_event_id: str,
 ) -> str:
-    with closing(connect_database(database_path(app_home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        registry = BraneRegistryService(
-            branes=SQLiteBraneStore(connection),
-            relations=SQLiteRelationStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=transactions,
-        )
-        with transactions.transaction() as scope:
-            relation = registry.create_relation_in_current_transaction(
-                scope=scope,
-                relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-                participants=(
-                    RelationParticipant(
-                        role="model_invocation_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=model_event_id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="capability_invocation_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=trace_event_id,
-                        position=2,
-                    ),
-                    RelationParticipant(
-                        role="extra",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=extra_event_id,
-                        position=3,
-                    ),
-                ),
-                actor_id="test",
-            )
-    return relation.id
+    return create_sqlite_relation(
+        app_home,
+        relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                role="model_invocation_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=model_event_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="capability_invocation_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=trace_event_id,
+                position=2,
+            ),
+            RelationParticipant(
+                role="extra",
+                target_type=RelationTargetType.EVENT,
+                target_id=extra_event_id,
+                position=3,
+            ),
+        ),
+    )
 
 
 if __name__ == "__main__":
