@@ -693,73 +693,47 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
                 )
             )
             with ExitStack() as stack:
-                stack.enter_context(
-                    patch.object(runtime_module, "load_and_mount_plugin_runtime", load_runtime)
-                )
-                stack.enter_context(
-                    patch.object(runtime_module, "list_mounted_computer_resources", list_resources)
-                )
-                stack.enter_context(
-                    patch.object(runtime_module, "_resource_record_payloads", resource_payloads)
-                )
-                stack.enter_context(
+                for replacement in (
+                    patch.object(runtime_module, "load_and_mount_plugin_runtime", load_runtime),
+                    patch.object(runtime_module, "list_mounted_computer_resources", list_resources),
+                    patch.object(runtime_module, "_resource_record_payloads", resource_payloads),
                     patch.object(
-                        runtime_module,
-                        "_select_current_generation_resource",
-                        select_resource,
-                    )
-                )
-                stack.enter_context(
+                        runtime_module, "_select_current_generation_resource", select_resource
+                    ),
                     patch.object(
                         runtime_module,
                         "default_secret_vault_registry",
                         side_effect=lambda: (events.append("vault.create"), vault)[1],
-                    )
-                )
-                stack.enter_context(
-                    patch.object(runtime_module, "ComputerExecutionProcessGates", create_gates)
-                )
-                stack.enter_context(
+                    ),
+                    patch.object(runtime_module, "ComputerExecutionProcessGates", create_gates),
                     patch.object(
                         runtime_module, "SelectedSequentialEventReader", create_event_store
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module,
                         "prepare_memory_disabled_local_cli_sequential_run",
                         prepare_disabled,
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module,
                         "prepare_memory_bound_local_cli_sequential_run",
                         prepare_bound,
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module,
                         "invoke_prepared_memory_disabled_local_cli_sequential_run",
                         invoke_disabled,
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module,
                         "invoke_prepared_memory_bound_local_cli_sequential_run",
                         invoke_bound,
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module,
                         "create_sequential_agent_run_live_cancellation",
                         create_cancellation,
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module,
                         "signal",
@@ -768,42 +742,25 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
                             getsignal=lambda _signal_number: previous_signal_handler,
                             signal=set_signal,
                         ),
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
-                        runtime_module,
-                        "SelectedSequentialInspectionReader",
-                        _SnapshotReader,
-                    )
-                )
-                stack.enter_context(
-                    patch.object(projection_module, "SequentialAgentRunInspector", _Inspector)
-                )
-                stack.enter_context(
+                        runtime_module, "SelectedSequentialInspectionReader", _SnapshotReader
+                    ),
+                    patch.object(projection_module, "SequentialAgentRunInspector", _Inspector),
                     patch.object(
                         runtime_module, "LocalCliSequentialRunPreparationResult", _FakePreparation
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
                         runtime_module, "SequentialAgentRunExecutionResult", _FakeExecution
-                    )
-                )
-                stack.enter_context(
+                    ),
                     patch.object(
-                        projection_module,
-                        "SequentialAgentRunExecutionResult",
-                        _FakeExecution,
-                    )
-                )
-                stack.enter_context(
+                        projection_module, "SequentialAgentRunExecutionResult", _FakeExecution
+                    ),
                     patch.object(
-                        projection_module,
-                        "SequentialAgentRunInspection",
-                        _FakeInspection,
-                    )
-                )
+                        projection_module, "SequentialAgentRunInspection", _FakeInspection
+                    ),
+                ):
+                    stack.enter_context(replacement)
                 if control_start_error is not None:
                     stack.enter_context(
                         patch.object(
