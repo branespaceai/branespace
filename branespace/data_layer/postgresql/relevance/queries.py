@@ -8,6 +8,8 @@ from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.common.relevance.query.operations import (
     creation_values,
+    pending_records,
+    recover_pending_operations,
     terminal_replay,
     terminal_states,
 )
@@ -17,7 +19,6 @@ from branespace.data_layer.postgresql.relevance.journal import (
     query_mutation,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
-from branespace.kernel.domain.relevance.query_history import invalid_query_history
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationRecord,
@@ -250,23 +251,8 @@ class PostgreSQLRelevanceQueryOperationStore:
     ) -> tuple[int, int]:
         # Recovery only records the absence of the prior process. It never
         # retries an invocation and never calls a provider.
-        prepared, unknown = 0, 0
         with query_mutation(self._connection, self._transactions):
-            while records := self.list_prior_runtime_pending(runtime_generation=runtime_generation):
-                for record in records:
-                    before_dispatch = record.state is RelevanceQueryOperationState.PREPARED
-                    self.terminalize(
-                        operation_id=record.operation_id,
-                        expected_state=record.state,
-                        terminal_state=RelevanceQueryOperationState.FAILED
-                        if before_dispatch
-                        else RelevanceQueryOperationState.OUTCOME_UNKNOWN,
-                        failure_code="relevance.runtime_restarted",
-                        now=now,
-                    )
-                    prepared += int(before_dispatch)
-                    unknown += int(not before_dispatch)
-        return prepared, unknown
+            return recover_pending_operations(self, runtime_generation=runtime_generation, now=now)
 
     def list_prior_runtime_pending(
         self, *, runtime_generation: str, limit: int = 100
@@ -277,12 +263,7 @@ class PostgreSQLRelevanceQueryOperationStore:
             identities = self._journal.pending_ids(
                 runtime_generation=runtime_generation, limit=limit
             )
-            if any(type(identity) is not str for identity in identities):
-                invalid_query_history()
-            records = tuple(self.get(identity) for identity in identities)
-            if any(record is None for record in records):
-                invalid_query_history()
-            return records
+            return pending_records(self, identities)
 
     def _snapshot(self):
         return (

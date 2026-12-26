@@ -1,11 +1,15 @@
 """Storage checks and values shared by native relevance query operations."""
 
+from branespace.kernel.domain.relevance.query_history import invalid_query_history
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationRecord,
     RelevanceQueryOperationState,
     RelevanceQueryOperationValidationError,
 )
-from branespace.kernel.ports.relevance.relevance_queries import RelevanceQueryOperationConflict
+from branespace.kernel.ports.relevance.relevance_queries import (
+    RelevanceQueryOperationConflict,
+    RelevanceQueryOperationStore,
+)
 
 
 def creation_values(candidate: RelevanceQueryOperationRecord) -> tuple[str | None, ...]:
@@ -80,3 +84,36 @@ def terminal_replay(
     raise RelevanceQueryOperationConflict(
         "relevance query terminalization lost its operation fence."
     )
+
+
+def recover_pending_operations(
+    store: RelevanceQueryOperationStore, *, runtime_generation: str, now: str
+) -> tuple[int, int]:
+    """Record the previous runtime's absence inside the caller's mutation, without redispatch."""
+    prepared, unknown = 0, 0
+    while records := store.list_prior_runtime_pending(runtime_generation=runtime_generation):
+        for record in records:
+            before_dispatch = record.state is RelevanceQueryOperationState.PREPARED
+            store.terminalize(
+                operation_id=record.operation_id,
+                expected_state=record.state,
+                terminal_state=RelevanceQueryOperationState.FAILED
+                if before_dispatch
+                else RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+                failure_code="relevance.runtime_restarted",
+                now=now,
+            )
+            prepared += int(before_dispatch)
+            unknown += int(not before_dispatch)
+    return prepared, unknown
+
+
+def pending_records(
+    store: RelevanceQueryOperationStore, identities: tuple[str, ...]
+) -> tuple[RelevanceQueryOperationRecord, ...]:
+    if any(type(identity) is not str for identity in identities):
+        invalid_query_history()
+    records = tuple(store.get(identity) for identity in identities)
+    if any(record is None for record in records):
+        invalid_query_history()
+    return records
