@@ -179,6 +179,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 foreign._bind_local_cli_runtime_fence(binding=binding)
             _claim_fenced_evidence_parts(owner=owner, arranged=arranged)
+            self.assertTrue(arranged.base.runtime_scope.active)
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_production_fence_facade_rejects_child_before_inherited_lock(self) -> None:
