@@ -3,12 +3,12 @@
 import json
 
 from branespace.data_layer.common.agent_custody.inputs.intake_candidates import read_current_intake
+from branespace.data_layer.common.agent_custody.inputs.intake_operations import current_pending
 from branespace.data_layer.postgresql.agents.inputs.managed import PostgreSQLPendingInputStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
 from branespace.data_layer.postgresql.agents.scheduling.store import PostgreSQLScheduleStore
 from branespace.data_layer.postgresql.substrate.events import _event
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    INPUT_EVENT,
     PendingInputConflict,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
@@ -31,32 +31,7 @@ class PostgreSQLDirectIntakeGuard:
         )
 
     def _current_pending(self, conversation_id, events, rows, scope):
-        current = self._pending_inputs._current(scope)
-        actors, historical = {}, set()
-        for event in events:
-            if event.event_type != INPUT_EVENT:
-                continue
-            input_id = event.payload.get("input_id")
-            capture = self._pending_inputs.get_capture(conversation_id, input_id, scope=scope)
-            if capture is not None:
-                fact, _ = self._pending_inputs._read_input(
-                    conversation_id, input_id, scope=scope, capture=capture
-                )
-                if fact is None or fact.event_id != event.id:
-                    raise PendingInputConflict("Managed queue intake projection differs.")
-                if capture.authority_scope.history_id != current.history_id:
-                    historical.add(input_id)
-                else:
-                    actors[input_id] = capture.authority_scope.principal_scope.principal_id
-        # Historical captures were fully validated above. Unknown/orphan rows
-        # remain in the facts so the ordinary canonical-union validator rejects
-        # them; a history selector must never hide corrupt intake provenance.
-        events = [
-            event
-            for event in events
-            if not (event.event_type == INPUT_EVENT and event.payload.get("input_id") in historical)
-        ]
-        rows[1] = [row for row in rows[1] if row["input_id"] not in historical]
+        events, rows, actors = current_pending(self, conversation_id, events, rows, scope)
         events, rows[2] = PostgreSQLScheduleStore(
             self._connection, self._transactions
         )._current_intake(events, rows[2])

@@ -2,6 +2,7 @@
 
 import json
 
+from branespace.data_layer.common.agent_custody.inputs import intake_operations
 from branespace.data_layer.common.agent_custody.inputs.intake_candidates import read_current_intake
 from branespace.data_layer.mysql.agents.inputs.managed import MySQLPendingInputStore
 from branespace.data_layer.mysql.agents.routing.attempts import MySQLRoutingAttemptStore
@@ -9,7 +10,6 @@ from branespace.data_layer.mysql.agents.scheduling.store import MySQLScheduleSto
 from branespace.data_layer.mysql.database.statements import rows as native_rows
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    INPUT_EVENT,
     PendingInputConflict,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
@@ -31,31 +31,7 @@ class MySQLDirectIntakeGuard:
             else pending_inputs
         )
 
-    def _current_pending(self, conversation_id, events, rows, scope):
-        current = self._pending_inputs._current(scope)
-        actors, historical = ({}, set())
-        for event in events:
-            if event.event_type != INPUT_EVENT:
-                continue
-            input_id = event.payload.get("input_id")
-            capture = self._pending_inputs.get_capture(conversation_id, input_id, scope=scope)
-            if capture is not None:
-                fact, _ = self._pending_inputs._read_input(
-                    conversation_id, input_id, scope=scope, capture=capture
-                )
-                if fact is None or fact.event_id != event.id:
-                    raise PendingInputConflict("Managed queue intake projection differs.")
-                if capture.authority_scope.history_id != current.history_id:
-                    historical.add(input_id)
-                else:
-                    actors[input_id] = capture.authority_scope.principal_scope.principal_id
-        events = [
-            event
-            for event in events
-            if not (event.event_type == INPUT_EVENT and event.payload.get("input_id") in historical)
-        ]
-        rows[1] = [row for row in rows[1] if row["input_id"] not in historical]
-        return (events, rows, actors)
+    _current_pending = intake_operations.current_pending
 
     def require_direct_submission_available(self, conversation_id, idempotency_key, *, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)

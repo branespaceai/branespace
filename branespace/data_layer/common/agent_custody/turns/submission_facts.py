@@ -97,6 +97,10 @@ class SubmissionAdapter:
         dependencies.update(
             (graph_writes, brane_service, personal_operations, store_operations, ownership_facts)
         )
+        if dialect != "sqlite":
+            from branespace.data_layer.common.agent_custody.inputs import intake_operations
+
+            dependencies.add(intake_operations)
         if dialect in ("mysql", "oracle", "sqlserver"):
             # Relation projection resolves this fixed native module dynamically.
             dependencies.add(import_module(f"branespace.data_layer.{dialect}.database.statements"))
