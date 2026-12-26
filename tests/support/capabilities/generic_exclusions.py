@@ -26,23 +26,27 @@ class GenericInvocationFixture:
         self,
         *,
         preparation_capability_name: str,
-        request_capability_name: str,
-        selected_capability_name: str,
+        request_capability_name: str | None = None,
+        selected_capability_name: str | None = None,
+        preparation_state: str = "ready",
+        preparation_reason: str = "ready",
         command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
     ) -> PreparedCapabilityProviderInvocation:
-        request = CapabilityInvocationRequestEnvelope(
-            invocation_id=self.invocation_id,
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=command_origin,
-            caller_plugin_id=self.caller_plugin_id,
-            capability_name=request_capability_name,
-            requested_provider_id=self.provider_id,
-            selected_provider_id=self.provider_id,
-            selected_provider_plugin_id=self.provider_plugin_id,
-            selected_capability_name=selected_capability_name,
-            selected_risk_class="high",
-            payload={},
-        )
+        request = None
+        if request_capability_name is not None and selected_capability_name is not None:
+            request = CapabilityInvocationRequestEnvelope(
+                invocation_id=self.invocation_id,
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=command_origin,
+                caller_plugin_id=self.caller_plugin_id,
+                capability_name=request_capability_name,
+                requested_provider_id=self.provider_id,
+                selected_provider_id=self.provider_id,
+                selected_provider_plugin_id=self.provider_plugin_id,
+                selected_capability_name=selected_capability_name,
+                selected_risk_class="high",
+                payload={},
+            )
         preparation = SimpleNamespace(
             app_home=self.app_home,
             command_name="kernel.capability_invocations.invoke",
@@ -52,8 +56,8 @@ class GenericInvocationFixture:
             caller_plugin_id=self.caller_plugin_id,
             capability_name=preparation_capability_name,
             requested_provider_id=self.provider_id,
-            preparation_state="ready",
-            preparation_reason="ready",
+            preparation_state=preparation_state,
+            preparation_reason=preparation_reason,
             request_envelope=request,
         )
         return PreparedCapabilityProviderInvocation(
@@ -89,6 +93,26 @@ class GenericInvocationFixture:
             invocation_reason="forged",
             preparation=prepared.preparation,
             request_envelope=prepared.request_envelope,
+            response_envelope=None,
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=None,
+        )
+
+    def successful_result(self, capability_name: str) -> CapabilityProviderInvocationResult:
+        return CapabilityProviderInvocationResult(
+            app_home=None,
+            command_name="kernel.capability_invocations.invoke",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            command_allowed=True,
+            command_reason="command origin allowed.",
+            caller_plugin_id=self.caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=self.provider_id,
+            invocation_state="succeeded",
+            invocation_reason="provider handler returned a JSON object.",
+            preparation=None,
+            request_envelope=None,
             response_envelope=None,
             provider_error_type=None,
             provider_error_reason=None,

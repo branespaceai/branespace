@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import ProviderHandlerReference
@@ -17,8 +16,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
 )
 from branespace.app.services.governance.capabilities.invocations import (
-    CapabilityProviderInvocationResult,
-    PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
@@ -30,14 +27,12 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
 from branespace.app.services.governance.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
 from tests.support.substrate.home import sqlite_storage_provider
 
 GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
@@ -48,71 +43,12 @@ CALLER_PLUGIN_ID = "ai.example.caller"
 PROVIDER_ID = "ai.example.embedding"
 PROVIDER_PLUGIN_ID = "ai.example.embedding_plugin"
 
-
-def prepared_invocation(
-    *,
-    preparation_capability_name: str,
-    request_capability_name: str | None = None,
-    selected_capability_name: str | None = None,
-    preparation_state: str = "ready",
-    preparation_reason: str = "ready",
-    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
-) -> PreparedCapabilityProviderInvocation:
-    request = None
-    if request_capability_name is not None and selected_capability_name is not None:
-        request = CapabilityInvocationRequestEnvelope(
-            invocation_id="forged-embedding-invocation",
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=command_origin,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            capability_name=request_capability_name,
-            requested_provider_id=PROVIDER_ID,
-            selected_provider_id=PROVIDER_ID,
-            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-            selected_capability_name=selected_capability_name,
-            selected_risk_class="high",
-            payload={},
-        )
-    preparation = SimpleNamespace(
-        app_home=Path("/must/not/be/used"),
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=command_origin,
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=CALLER_PLUGIN_ID,
-        capability_name=preparation_capability_name,
-        requested_provider_id=PROVIDER_ID,
-        preparation_state=preparation_state,
-        preparation_reason=preparation_reason,
-        request_envelope=request,
-    )
-    return PreparedCapabilityProviderInvocation(
-        preparation=preparation,
-        request_envelope=request,
-        response_envelope=None,
-        plugin_source_roots=(),
-    )
-
-
-def successful_generic_result() -> CapabilityProviderInvocationResult:
-    return CapabilityProviderInvocationResult(
-        app_home=None,
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=CALLER_PLUGIN_ID,
-        capability_name=OTHER_CAPABILITY_NAME,
-        requested_provider_id=PROVIDER_ID,
-        invocation_state="succeeded",
-        invocation_reason="provider handler returned a JSON object.",
-        preparation=None,
-        request_envelope=None,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
+_INVOCATION = GenericInvocationFixture(
+    invocation_id="forged-embedding-invocation",
+    caller_plugin_id=CALLER_PLUGIN_ID,
+    provider_id=PROVIDER_ID,
+    provider_plugin_id=PROVIDER_PLUGIN_ID,
+)
 
 
 class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
@@ -172,7 +108,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
         preflight.assert_not_called()
 
     def test_direct_invocation_denies_without_preparation(self) -> None:
-        fallback = prepared_invocation(
+        fallback = _INVOCATION.prepared(
             preparation_capability_name=OTHER_CAPABILITY_NAME,
             preparation_state="command_denied",
             preparation_reason="unexpected preparation",
@@ -249,7 +185,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             request_capability_name,
             selected_capability_name,
         ) in cases:
-            prepared = prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_capability_name,
                 request_capability_name=request_capability_name,
                 selected_capability_name=selected_capability_name,
@@ -259,7 +195,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
                 patch(
                     "branespace.app.services.governance.capabilities.invocations.queries."
                     "_invoke_untyped_prepared_capability_provider",
-                    return_value=successful_generic_result(),
+                    return_value=_INVOCATION.successful_result(OTHER_CAPABILITY_NAME),
                 ) as raw_invoke,
             ):
                 result = invoke_prepared_capability_provider(prepared)
@@ -279,7 +215,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME),
         )
         for preparation_name, request_name, selected_name in cases:
-            prepared = prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_name,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -316,7 +252,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME),
         )
         for request_name, selected_name, handler_name in cases:
-            prepared = prepared_invocation(
+            prepared = _INVOCATION.prepared(
                 preparation_capability_name=OTHER_CAPABILITY_NAME,
                 request_capability_name=request_name,
                 selected_capability_name=selected_name,
@@ -350,13 +286,13 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             patch(
                 "branespace.app.services.governance.capabilities.invocation_traces.commands."
                 "invoke_capability_provider",
-                return_value=successful_generic_result(),
+                return_value=_INVOCATION.successful_result(OTHER_CAPABILITY_NAME),
             ) as invoke,
             patch(
                 "branespace.app.services.governance.capabilities.invocation_traces.commands."
                 "trace_capability_provider_invocation_result",
                 return_value=CapabilityProviderTracedInvocationResult(
-                    invocation_result=successful_generic_result(),
+                    invocation_result=_INVOCATION.successful_result(OTHER_CAPABILITY_NAME),
                     trace_state="skipped",
                     trace_reason="trace event skipped.",
                     trace_event_id=None,
@@ -385,7 +321,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
         trace.assert_not_called()
 
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
-        fallback = prepared_invocation(
+        fallback = _INVOCATION.prepared(
             preparation_capability_name=OTHER_CAPABILITY_NAME,
             preparation_state="command_denied",
             preparation_reason="unexpected preparation",
