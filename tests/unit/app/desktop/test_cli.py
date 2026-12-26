@@ -15,6 +15,23 @@ from branespace.app.runtime.desktop.runner import read_state
 from tests.unit.app.desktop.fixtures import prepared
 
 
+def _desktop(paths, action, *options):
+    with io.StringIO() as output, contextlib.redirect_stdout(output):
+        code = main(
+            [
+                "shell",
+                "desktop",
+                action,
+                "--resources",
+                str(paths.home.parent),
+                "--home",
+                str(paths.home),
+                *options,
+            ]
+        )
+        return code, output.getvalue()
+
+
 class DesktopCliTests(unittest.TestCase):
     def test_normal_update_failure_protocol_is_closed_and_never_reports_stopped(self):
         from uuid import uuid4
@@ -30,37 +47,22 @@ class DesktopCliTests(unittest.TestCase):
             (KeyboardInterrupt("private-provider-detail"), "update_incomplete"),
         )
         for error, reason in cases:
-            output = io.StringIO()
             with (
                 self.subTest(error=type(error).__name__),
                 patch.object(command, "paths_for", return_value=paths),
                 patch.object(application, "app_spec", return_value=selected.spec),
                 patch.object(command.direct_update, "apply_update", side_effect=error),
-                contextlib.redirect_stdout(output),
             ):
-                code = main(
-                    [
-                        "shell",
-                        "desktop",
-                        "normal-update",
-                        "--resources",
-                        str(paths.home.parent),
-                        "--home",
-                        str(paths.home),
-                        "--expected-update",
-                        "a" * 64,
-                    ]
-                )
+                code, output = _desktop(paths, "normal-update", "--expected-update", "a" * 64)
             expected = {"state": "needs_attention", "reason": reason}
             if isinstance(error, command.direct_update.DirectUpdateIncomplete):
                 expected.update(update_id=update_id, phase="registering")
-            self.assertEqual((code, json.loads(output.getvalue())), (1, expected))
+            self.assertEqual((code, json.loads(output)), (1, expected))
 
     def test_native_backup_passes_exact_app_and_returns_closed_result(self):
         paths, selected = prepared(self)
         for service_state in ("running", "stopped", "needs_attention"):
             with self.subTest(service_state=service_state):
-                output = io.StringIO()
                 destination = paths.home.parent / "archive"
                 native_tools = paths.home.parent / "database-tools"
                 with (
@@ -71,26 +73,18 @@ class DesktopCliTests(unittest.TestCase):
                         "create_backup",
                         return_value=SimpleNamespace(service_state=service_state),
                     ) as backup,
-                    contextlib.redirect_stdout(output),
                 ):
-                    code = main(
-                        [
-                            "shell",
-                            "desktop",
-                            "backup",
-                            "--resources",
-                            str(paths.home.parent),
-                            "--home",
-                            str(paths.home),
-                            "--destination",
-                            str(destination),
-                            "--native-tool-directory",
-                            str(native_tools),
-                        ]
+                    code, output = _desktop(
+                        paths,
+                        "backup",
+                        "--destination",
+                        str(destination),
+                        "--native-tool-directory",
+                        str(native_tools),
                     )
                 self.assertEqual(code, 0)
                 self.assertEqual(
-                    json.loads(output.getvalue()),
+                    json.loads(output),
                     {
                         "state": "backup_retained",
                         "service_state": service_state,
@@ -112,58 +106,21 @@ class DesktopCliTests(unittest.TestCase):
         )
         for error, reason in cases:
             with self.subTest(reason=reason):
-                output = io.StringIO()
                 with (
                     patch.object(command, "paths_for", return_value=paths),
                     patch.object(application, "app_spec", return_value=selected.spec),
                     patch.object(command.personal_backup, "create_backup", side_effect=error),
-                    contextlib.redirect_stdout(output),
                 ):
-                    code = main(
-                        [
-                            "shell",
-                            "desktop",
-                            "backup",
-                            "--resources",
-                            str(paths.home.parent),
-                            "--home",
-                            str(paths.home),
-                            "--destination",
-                            str(paths.home.parent / "archive"),
-                        ]
+                    code, output = _desktop(
+                        paths, "backup", "--destination", str(paths.home.parent / "archive")
                     )
                 self.assertEqual(code, 1)
-                self.assertEqual(
-                    json.loads(output.getvalue()), {"state": "needs_attention", "reason": reason}
-                )
+                self.assertEqual(json.loads(output), {"state": "needs_attention", "reason": reason})
 
-    def test_linux_desktop_status_uses_real_paths_without_opening_storage(self):
-        paths, selected = prepared(self, platform="linux")
-        paths.selection.unlink()
-        output = io.StringIO()
-        with (
-            patch("sys.platform", "linux"),
-            patch("pathlib.Path.home", return_value=paths.user_home),
-            patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}),
-            patch.object(application, "app_spec", return_value=selected.spec),
-            patch.object(application, "running_origin", return_value=None),
-            patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
-            contextlib.redirect_stdout(output),
-        ):
-            code = main(
-                [
-                    "shell",
-                    "desktop",
-                    "status",
-                    "--resources",
-                    str(paths.home.parent),
-                    "--home",
-                    str(paths.home),
-                ]
-            )
+    def _assert_prepared(self, code, output):
         self.assertEqual(code, 0)
         self.assertEqual(
-            json.loads(output.getvalue()),
+            json.loads(output),
             {
                 "state": "prepared",
                 "reason": "",
@@ -171,13 +128,26 @@ class DesktopCliTests(unittest.TestCase):
                 "background_registered": False,
             },
         )
+
+    def test_linux_desktop_status_uses_real_paths_without_opening_storage(self):
+        paths, selected = prepared(self, platform="linux")
+        paths.selection.unlink()
+        with (
+            patch("sys.platform", "linux"),
+            patch("pathlib.Path.home", return_value=paths.user_home),
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(application, "running_origin", return_value=None),
+            patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
+        ):
+            code, output = _desktop(paths, "status")
+        self._assert_prepared(code, output)
         storage.assert_not_called()
         self.assertFalse(paths.selection.exists())
 
     def test_desktop_disable_retains_update_participation_without_storage_admission(self):
         paths, selected = prepared(self)
         LaunchAgent(paths).publish(selected)
-        output = io.StringIO()
         with (
             patch.object(command, "paths_for", return_value=paths),
             patch.object(application, "app_spec", return_value=selected.spec),
@@ -186,29 +156,9 @@ class DesktopCliTests(unittest.TestCase):
             patch.object(application, "running_origin", return_value=None),
             patch.object(LaunchAgent, "registered", return_value=False),
             patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
-            contextlib.redirect_stdout(output),
         ):
-            code = main(
-                [
-                    "shell",
-                    "desktop",
-                    "disable",
-                    "--resources",
-                    str(paths.home.parent),
-                    "--home",
-                    str(paths.home),
-                ]
-            )
-        self.assertEqual(code, 0)
-        self.assertEqual(
-            json.loads(output.getvalue()),
-            {
-                "state": "prepared",
-                "reason": "",
-                "start_at_login": False,
-                "background_registered": False,
-            },
-        )
+            code, output = _desktop(paths, "disable")
+        self._assert_prepared(code, output)
         self.assertTrue(application.update_only(paths, application.load(paths)))
         self.assertFalse(paths.plist.exists())
         self.assertTrue(paths.home.is_dir())
@@ -219,29 +169,17 @@ class DesktopCliTests(unittest.TestCase):
     def test_linux_desktop_cannot_inspect_or_execute_macos_bundle_replacement(self):
         paths, _ = prepared(self, platform="linux")
         for action in ("replacement-plan", "replace-app"):
-            output = io.StringIO()
             with (
                 self.subTest(action=action),
                 patch("sys.platform", "linux"),
                 patch.object(application, "app_spec") as spec,
                 patch.object(command.replacement, "inspect") as inspect,
                 patch.object(command.replacement, "apply") as apply,
-                contextlib.redirect_stdout(output),
             ):
-                code = main(
-                    [
-                        "shell",
-                        "desktop",
-                        action,
-                        "--resources",
-                        str(paths.home.parent),
-                        "--home",
-                        str(paths.home),
-                    ]
-                )
+                code, output = _desktop(paths, action)
             self.assertEqual(code, 1)
             self.assertEqual(
-                json.loads(output.getvalue()),
+                json.loads(output),
                 {"state": "needs_attention", "reason": "macos_user_required"},
             )
             spec.assert_not_called()
@@ -331,26 +269,14 @@ class DesktopCliTests(unittest.TestCase):
         paths, selected = prepared(self)
         paths.selection.unlink()
         for active, expected in ((False, "pairing_pending"), (True, "paired")):
-            output = io.StringIO()
             with (
                 self.subTest(expected=expected),
                 patch.object(command, "paths_for", return_value=paths),
                 patch.object(application, "app_spec", return_value=selected.spec),
                 patch.object(application, "has_active_browser_binding", return_value=active),
-                contextlib.redirect_stdout(output),
             ):
-                code = main(
-                    [
-                        "shell",
-                        "desktop",
-                        "pairing-status",
-                        "--resources",
-                        str(paths.home.parent),
-                        "--home",
-                        str(paths.home),
-                    ]
-                )
-            self.assertEqual((code, json.loads(output.getvalue())), (0, {"state": expected}))
+                code, output = _desktop(paths, "pairing-status")
+            self.assertEqual((code, json.loads(output)), (0, {"state": expected}))
 
         events = []
 
@@ -359,7 +285,6 @@ class DesktopCliTests(unittest.TestCase):
             kwargs["on_ready"]()
             return 0
 
-        output = io.StringIO()
         with (
             patch.object(command, "paths_for", return_value=paths),
             patch.object(application, "app_spec", return_value=selected.spec),
@@ -374,19 +299,8 @@ class DesktopCliTests(unittest.TestCase):
                 "branespace.app.cli.commands.common.web_shell.run_web_shell_pair",
                 side_effect=lambda _args: (events.append("pair"), 0)[1],
             ),
-            contextlib.redirect_stdout(output),
         ):
-            code = main(
-                [
-                    "shell",
-                    "desktop",
-                    "pair",
-                    "--resources",
-                    str(paths.home.parent),
-                    "--home",
-                    str(paths.home),
-                ]
-            )
+            code, output = _desktop(paths, "pair")
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(output.getvalue()), {"state": "pairing_opened"})
+        self.assertEqual(json.loads(output), {"state": "pairing_opened"})
         self.assertEqual(events, ["launch", "remember", "pair"])
