@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,9 +26,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
-    SequentialAgentRunCompositionPresetDeleted,
     SequentialAgentRunCompositionPresetError,
-    SequentialAgentRunCompositionPresetNotFound,
     SequentialAgentRunCompositionPresetRevisionConflict,
 )
 
@@ -357,18 +356,16 @@ def replace_sequential_agent_run_composition_preset(
         memory_scope_id=memory_scope_id,
         computer_resource_reference=computer_resource_reference,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace(
+    with _write(home, storage_provider) as service:
+        result = service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def replace_sequential_agent_run_composition_preset_v3(
@@ -428,18 +425,16 @@ def replace_sequential_agent_run_composition_preset_v3(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace(
+    with _write(home, storage_provider) as service:
+        result = service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def replace_sequential_agent_run_composition_preset_v4(
@@ -499,18 +494,16 @@ def replace_sequential_agent_run_composition_preset_v4(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace(
+    with _write(home, storage_provider) as service:
+        result = service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def replace_sequential_agent_run_composition_preset_v5(
@@ -570,18 +563,16 @@ def replace_sequential_agent_run_composition_preset_v5(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace(
+    with _write(home, storage_provider) as service:
+        result = service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def replace_sequential_agent_run_composition_preset_family_v3(
@@ -646,18 +637,16 @@ def replace_sequential_agent_run_composition_preset_family_v3(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace_family(
+    with _write(home, storage_provider) as service:
+        result = service.replace_family(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def replace_sequential_agent_run_composition_preset_family_v4(
@@ -722,18 +711,16 @@ def replace_sequential_agent_run_composition_preset_family_v4(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace_family(
+    with _write(home, storage_provider) as service:
+        result = service.replace_family(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def replace_sequential_agent_run_composition_preset_family_v5(
@@ -793,18 +780,16 @@ def replace_sequential_agent_run_composition_preset_family_v5(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace_family(
+    with _write(home, storage_provider) as service:
+        result = service.replace_family(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def delete_sequential_agent_run_composition_preset(
@@ -822,17 +807,15 @@ def delete_sequential_agent_run_composition_preset(
         command_origin,
         actor_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.delete(
+    with _write(home, storage_provider) as service:
+        result = service.delete(
             preset_id=preset_id,
             expected_revision=expected_revision,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def set_default_sequential_agent_run_composition_preset(
@@ -850,17 +833,15 @@ def set_default_sequential_agent_run_composition_preset(
         command_origin,
         actor_id,
     )
-    return _default_mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.set_default(
+    with _write(home, storage_provider, changing_default=True) as service:
+        result = service.set_default(
             preset_id=preset_id,
             expected_revision=expected_revision,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _default_mutation_result(result)
 
 
 def clear_default_sequential_agent_run_composition_preset(
@@ -878,68 +859,15 @@ def clear_default_sequential_agent_run_composition_preset(
         command_origin,
         actor_id,
     )
-    return _default_mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.clear_default(
+    with _write(home, storage_provider, changing_default=True) as service:
+        result = service.clear_default(
             expected_preset_id=expected_preset_id,
             expected_preset_revision=expected_preset_revision,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
-
-
-def _default_mutation(
-    *, home: Path | None, storage_provider, operation
-) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
-    try:
-        with _composition(home, storage_provider, include_function_tools=True) as service:
-            result = operation(service)
-    except SequentialAgentRunCompositionPresetRevisionConflict as exc:
-        raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise SequentialAgentRunCompositionPresetCommandOutcomeUnknown(
-            "sequential preset default outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        SequentialAgentRunCompositionPresetError,
-        SequentialAgentRunCompositionPresetValidationError,
-    ) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
-        raise SequentialAgentRunCompositionPresetCommandUnavailable(
-            "sequential composition preset service is unavailable."
-        ) from exc
-    return SequentialAgentRunCompositionPresetDefaultMutationResult(
-        default=None if result.default is None else default_result(result.default),
-        changed=result.changed,
-    )
-
-
-def _mutation(*, home: Path | None, operation, storage_provider=None):
-    try:
-        with _composition(home, storage_provider) as service:
-            result = operation(service)
-    except SequentialAgentRunCompositionPresetRevisionConflict as exc:
-        raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise SequentialAgentRunCompositionPresetCommandOutcomeUnknown(
-            "sequential preset outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        SequentialAgentRunCompositionPresetDeleted,
-        SequentialAgentRunCompositionPresetError,
-        SequentialAgentRunCompositionPresetNotFound,
-        SequentialAgentRunCompositionPresetValidationError,
-    ) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
-        raise SequentialAgentRunCompositionPresetCommandUnavailable(
-            "sequential composition preset service is unavailable."
-        ) from exc
-    return _mutation_result(result)
+        )
+    return _default_mutation_result(result)
 
 
 def _create_document(
@@ -952,21 +880,51 @@ def _create_document(
     clock: Callable[[], datetime],
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.create(
+    with _write(home, storage_provider) as service:
+        result = service.create(
             preset_id=preset_id_factory(),
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
+
+
+@contextmanager
+def _write(home, storage_provider, *, changing_default=False):
+    try:
+        with _composition(
+            home, storage_provider, include_function_tools=changing_default
+        ) as service:
+            yield service
+    except SequentialAgentRunCompositionPresetRevisionConflict as exc:
+        raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
+    except TransactionOutcomeUnknownError as exc:
+        subject = "sequential preset default" if changing_default else "sequential preset"
+        raise SequentialAgentRunCompositionPresetCommandOutcomeUnknown(
+            f"{subject} outcome is unknown; refetch before another command."
+        ) from exc
+    except (
+        SequentialAgentRunCompositionPresetError,
+        SequentialAgentRunCompositionPresetValidationError,
+    ) as exc:
+        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
+    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
+        raise SequentialAgentRunCompositionPresetCommandUnavailable(
+            "sequential composition preset service is unavailable."
+        ) from exc
 
 
 def _mutation_result(result) -> SequentialAgentRunCompositionPresetMutationResult:
     return SequentialAgentRunCompositionPresetMutationResult(
         preset=preset_result(result.record),
+        changed=result.changed,
+    )
+
+
+def _default_mutation_result(result) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
+    return SequentialAgentRunCompositionPresetDefaultMutationResult(
+        default=None if result.default is None else default_result(result.default),
         changed=result.changed,
     )
