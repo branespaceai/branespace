@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, create_autospec, patch
 
-from branespace.app.cli.main import inspection, main, parse_args
+from branespace.app.cli.main import inspection, parse_args
 from branespace.app.cli.sequential.sequential_agent_runs import (
     run_agent_runs_inspect,
     sequential_agent_run_prepare_request_from_args,
@@ -51,12 +51,72 @@ from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,
     write_fixture_plugins,
 )
+from tests.support.substrate.cli import LocalCliTestCase
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PRIVATE_GOAL = "PRIVATE_GOAL_NEVER_DURABLE"
 PRIVATE_MODEL_OUTPUT = "PRIVATE_MODEL_OUTPUT_NEVER_DURABLE"
 SEQUENTIAL_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000501"
 PRIVATE_SEQUENTIAL_REQUEST = "PRIVATE_SEQUENTIAL_REQUEST_NEVER_ECHOED"
+
+
+def _agent_provider_args(app_home: Path, source_root: Path) -> list[str]:
+    return [
+        "--home",
+        str(app_home),
+        "--plugin-source-root",
+        str(source_root),
+        "--caller-plugin-id",
+        CALLER_PLUGIN_ID,
+        "--agent-provider-id",
+        AGENT_PROVIDER_ID,
+        "--model-provider-id",
+        MODEL_PROVIDER_ID,
+        "--model-id",
+        MODEL_ID,
+    ]
+
+
+def sequential_invoke_args(
+    *,
+    memory_mode: str = "disabled",
+    computer_allowance: str = "3",
+    delegation_lifetime: str = "600",
+    include_predicate: bool = True,
+) -> list[str]:
+    arguments = [
+        "agent-runs",
+        "sequential-invoke",
+        "--home",
+        "/tmp/sequential-agent-run-home",
+        "--plugin-source-root",
+        "/tmp/sequential-agent-run-plugins",
+        "--agent-provider-id",
+        "ai.example.agent.sequential",
+        "--model-provider-id",
+        "ai.example.model.local",
+        "--model-id",
+        "model.example",
+        "--memory-mode",
+        memory_mode,
+        "--computer-cwd",
+        "/tmp",
+        "--computer-allowance",
+        computer_allowance,
+        "--delegation-lifetime-seconds",
+        delegation_lifetime,
+    ]
+    if include_predicate:
+        arguments.extend(["--exact-executable", "/usr/bin/printf", "run_delegated"])
+    return arguments
+
+
+def prepare_sequential_request(args):
+    return sequential_agent_run_prepare_request_from_args(
+        args,
+        request_text=PRIVATE_SEQUENTIAL_REQUEST,
+        resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
+    )
 
 
 @contextmanager
@@ -66,7 +126,7 @@ def bound_run_inspector(**behavior):
         yield inspector
 
 
-class AgentRunCliTests(unittest.TestCase):
+class AgentRunCliTests(LocalCliTestCase):
     def test_help_exposes_only_dedicated_commands_and_read_only_inspect_inputs(self) -> None:
         code, stdout, stderr = self.run_cli(["agent-runs", "--help"])
 
@@ -125,7 +185,7 @@ class AgentRunCliTests(unittest.TestCase):
     def test_sequential_normalization_preserves_mixed_predicate_order(self) -> None:
         args = parse_args(
             [
-                *self.sequential_invoke_args(include_predicate=False),
+                *sequential_invoke_args(include_predicate=False),
                 "--exact-executable",
                 "/bin/printf",
                 "run_delegated",
@@ -141,11 +201,7 @@ class AgentRunCliTests(unittest.TestCase):
             ]
         )
 
-        prepared = sequential_agent_run_prepare_request_from_args(
-            args,
-            request_text=PRIVATE_SEQUENTIAL_REQUEST,
-            resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
-        )
+        prepared = prepare_sequential_request(args)
         payload = prepared.payload
 
         self.assertEqual(
@@ -193,7 +249,7 @@ class AgentRunCliTests(unittest.TestCase):
 
         request = f"{PRIVATE_SEQUENTIAL_REQUEST} café".encode()
         with patch("sys.stdin", _BinaryStdin(request)):
-            code, stdout, stderr = self.run_cli(self.sequential_invoke_args())
+            code, stdout, stderr = self.run_cli(sequential_invoke_args())
         self.assertEqual((code, stdout), (1, ""))
         self.assertEqual(stderr, "Sequential agent run invocation is unavailable.\n")
         self.assertNotIn(PRIVATE_SEQUENTIAL_REQUEST, stderr)
@@ -208,7 +264,7 @@ class AgentRunCliTests(unittest.TestCase):
         for invalid_request in invalid_requests:
             with self.subTest(size=len(invalid_request)):
                 with patch("sys.stdin", _BinaryStdin(invalid_request)):
-                    code, stdout, stderr = self.run_cli(self.sequential_invoke_args())
+                    code, stdout, stderr = self.run_cli(sequential_invoke_args())
                 self.assertEqual((code, stdout), (2, ""))
                 self.assertEqual(
                     stderr,
@@ -748,9 +804,7 @@ class AgentRunCliTests(unittest.TestCase):
         app_home = root / ".branespace"
         source_root = root / "plugins"
         write_fixture_plugins(source_root, behavior=behavior)
-        init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-        self.assertEqual(init_code, 0, init_stdout + init_stderr)
-        self.assertEqual(init_stderr, "")
+        self.init_cli_home(app_home)
         activate_fixture_plugins(app_home, source_root)
         return app_home, source_root
 
@@ -762,15 +816,11 @@ class AgentRunCliTests(unittest.TestCase):
     ) -> tuple[Path, Path]:
         app_home, source_root = self.prepare_fixture(root, behavior=behavior)
         self.grant_model_authority(app_home, source_root)
-        code, stdout, stderr = self.run_cli(
-            self.agent_authority_args("grant", app_home, source_root)
-        )
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
+        self.assert_cli_success(self.agent_authority_args("grant", app_home, source_root))
         return app_home, source_root
 
     def grant_model_authority(self, app_home: Path, source_root: Path) -> None:
-        code, stdout, stderr = self.run_cli(
+        self.assert_cli_success(
             [
                 "model-inference",
                 "authority",
@@ -787,8 +837,6 @@ class AgentRunCliTests(unittest.TestCase):
                 MODEL_ID,
             ]
         )
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
 
     def invoke_args(
         self,
@@ -800,55 +848,10 @@ class AgentRunCliTests(unittest.TestCase):
         return [
             "agent-runs",
             "invoke",
-            "--home",
-            str(app_home),
-            "--plugin-source-root",
-            str(source_root),
-            "--caller-plugin-id",
-            CALLER_PLUGIN_ID,
-            "--agent-provider-id",
-            AGENT_PROVIDER_ID,
-            "--model-provider-id",
-            MODEL_PROVIDER_ID,
-            "--model-id",
-            MODEL_ID,
+            *_agent_provider_args(app_home, source_root),
             "--goal-text",
             goal_text,
         ]
-
-    def sequential_invoke_args(
-        self,
-        *,
-        memory_mode: str = "disabled",
-        computer_allowance: str = "3",
-        delegation_lifetime: str = "600",
-        include_predicate: bool = True,
-    ) -> list[str]:
-        arguments = [
-            "agent-runs",
-            "sequential-invoke",
-            "--home",
-            "/tmp/sequential-agent-run-home",
-            "--plugin-source-root",
-            "/tmp/sequential-agent-run-plugins",
-            "--agent-provider-id",
-            "ai.example.agent.sequential",
-            "--model-provider-id",
-            "ai.example.model.local",
-            "--model-id",
-            "model.example",
-            "--memory-mode",
-            memory_mode,
-            "--computer-cwd",
-            "/tmp",
-            "--computer-allowance",
-            computer_allowance,
-            "--delegation-lifetime-seconds",
-            delegation_lifetime,
-        ]
-        if include_predicate:
-            arguments.extend(["--exact-executable", "/usr/bin/printf", "run_delegated"])
-        return arguments
 
     def agent_authority_args(
         self,
@@ -860,31 +863,10 @@ class AgentRunCliTests(unittest.TestCase):
             "agent-runs",
             "authority",
             operation,
-            "--home",
-            str(app_home),
-            "--plugin-source-root",
-            str(source_root),
-            "--caller-plugin-id",
-            CALLER_PLUGIN_ID,
-            "--agent-provider-id",
-            AGENT_PROVIDER_ID,
-            "--model-provider-id",
-            MODEL_PROVIDER_ID,
-            "--model-id",
-            MODEL_ID,
+            *_agent_provider_args(app_home, source_root),
             "--actor-id",
             "local-user",
         ]
-
-    def run_cli(self, argv: list[str]) -> tuple[int, str, str]:
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
-            try:
-                code = main(argv)
-            except SystemExit as exc:
-                code = int(exc.code)
-        return code, stdout.getvalue(), stderr.getvalue()
 
     def run_fresh_cli(self, argv: list[str]) -> tuple[int, str, str]:
         completed = subprocess.run(

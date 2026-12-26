@@ -3,21 +3,20 @@
 from unittest.mock import patch
 
 from branespace.app.cli.main import parse_args
-from branespace.app.cli.sequential.sequential_agent_runs import (
-    sequential_agent_run_prepare_request_from_args,
-)
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 from tests.support.substrate.cli import LocalCliTestCase
-
-SEQUENTIAL_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000501"
-PRIVATE_SEQUENTIAL_REQUEST = "PRIVATE_SEQUENTIAL_REQUEST_NEVER_ECHOED"
+from tests.system.agents.runs.local_access.test_cli import (
+    SEQUENTIAL_RESOURCE_REFERENCE,
+    prepare_sequential_request,
+    sequential_invoke_args,
+)
 
 
 class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
     def test_sequential_memory_cross_product_and_bounds_fail_closed(self) -> None:
         bound = parse_args(
             [
-                *self.sequential_invoke_args(
+                *sequential_invoke_args(
                     memory_mode="bound",
                     computer_allowance="17",
                     delegation_lifetime="3601",
@@ -30,11 +29,7 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
                 "memory.scope",
             ]
         )
-        bound_payload = sequential_agent_run_prepare_request_from_args(
-            bound,
-            request_text=PRIVATE_SEQUENTIAL_REQUEST,
-            resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
-        ).payload
+        bound_payload = prepare_sequential_request(bound).payload
         self.assertEqual(bound_payload["memory_mode"], "bound")
         self.assertEqual(bound_payload["memory_recall_provider_id"], "memory.recall")
         self.assertEqual(bound_payload["memory_observe_provider_id"], "memory.observe")
@@ -42,63 +37,49 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
         self.assertEqual(bound_payload["computer_allowance"], 17)
         self.assertEqual(bound_payload["delegation_lifetime_seconds"], 3601)
 
-        exact_limit = sequential_agent_run_prepare_request_from_args(
+        exact_limit = prepare_sequential_request(
             parse_args(
-                self.sequential_invoke_args(
+                sequential_invoke_args(
                     computer_allowance=str(MAX_EXACT_INTEGER),
                     delegation_lifetime=str(MAX_EXACT_INTEGER),
                 )
-            ),
-            request_text=PRIVATE_SEQUENTIAL_REQUEST,
-            resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
+            )
         ).payload
         self.assertEqual(exact_limit["computer_allowance"], MAX_EXACT_INTEGER)
         self.assertEqual(exact_limit["delegation_lifetime_seconds"], MAX_EXACT_INTEGER)
 
         invalid_cases = (
-            [*self.sequential_invoke_args(), "--memory-recall-provider-id", "memory.recall"],
+            [*sequential_invoke_args(), "--memory-recall-provider-id", "memory.recall"],
             [
-                *self.sequential_invoke_args(memory_mode="bound"),
+                *sequential_invoke_args(memory_mode="bound"),
                 "--memory-recall-provider-id",
                 "memory.recall",
                 "--memory-observe-provider-id",
                 "memory.observe",
             ],
-            [*self.sequential_invoke_args(computer_allowance="0")],
-            [*self.sequential_invoke_args(computer_allowance=str(MAX_EXACT_INTEGER + 1))],
-            [*self.sequential_invoke_args(delegation_lifetime="0")],
-            [*self.sequential_invoke_args(delegation_lifetime=str(MAX_EXACT_INTEGER + 1))],
-            [*self.sequential_invoke_args(), "--exact-executable", "/bin/id", "sometimes"],
+            [*sequential_invoke_args(computer_allowance="0")],
+            [*sequential_invoke_args(computer_allowance=str(MAX_EXACT_INTEGER + 1))],
+            [*sequential_invoke_args(delegation_lifetime="0")],
+            [*sequential_invoke_args(delegation_lifetime=str(MAX_EXACT_INTEGER + 1))],
+            [*sequential_invoke_args(), "--exact-executable", "/bin/id", "sometimes"],
         )
         for argv in invalid_cases:
             with self.subTest(argv=argv):
                 args = parse_args(argv)
                 with self.assertRaises(ValueError):
-                    sequential_agent_run_prepare_request_from_args(
-                        args,
-                        request_text=PRIVATE_SEQUENTIAL_REQUEST,
-                        resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
-                    )
+                    prepare_sequential_request(args)
 
-        no_predicate_args = parse_args(self.sequential_invoke_args(include_predicate=False))
+        no_predicate_args = parse_args(sequential_invoke_args(include_predicate=False))
         with self.assertRaises(ValueError):
-            sequential_agent_run_prepare_request_from_args(
-                no_predicate_args,
-                request_text=PRIVATE_SEQUENTIAL_REQUEST,
-                resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
-            )
+            prepare_sequential_request(no_predicate_args)
 
-        too_many_predicates = self.sequential_invoke_args(include_predicate=False)
+        too_many_predicates = sequential_invoke_args(include_predicate=False)
         for ordinal in range(17):
             too_many_predicates.extend(
                 ["--exact-executable", f"/bin/tool-{ordinal}", "run_delegated"]
             )
         with self.assertRaises(ValueError):
-            sequential_agent_run_prepare_request_from_args(
-                parse_args(too_many_predicates),
-                request_text=PRIVATE_SEQUENTIAL_REQUEST,
-                resource_reference=SEQUENTIAL_RESOURCE_REFERENCE,
-            )
+            prepare_sequential_request(parse_args(too_many_predicates))
 
     def test_function_tool_cli_validates_exact_limits_before_mounting_runtime(self):
         module = "branespace.app.cli.sequential.function_tool_run"
@@ -142,37 +123,3 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
                 self.assertEqual(code, 1)
                 read.assert_called_once_with()
                 self.assertEqual(mount.call_count, int(valid))
-
-    def sequential_invoke_args(
-        self,
-        *,
-        memory_mode: str = "disabled",
-        computer_allowance: str = "3",
-        delegation_lifetime: str = "600",
-        include_predicate: bool = True,
-    ) -> list[str]:
-        arguments = [
-            "agent-runs",
-            "sequential-invoke",
-            "--home",
-            "/tmp/sequential-agent-run-home",
-            "--plugin-source-root",
-            "/tmp/sequential-agent-run-plugins",
-            "--agent-provider-id",
-            "ai.example.agent.sequential",
-            "--model-provider-id",
-            "ai.example.model.local",
-            "--model-id",
-            "model.example",
-            "--memory-mode",
-            memory_mode,
-            "--computer-cwd",
-            "/tmp",
-            "--computer-allowance",
-            computer_allowance,
-            "--delegation-lifetime-seconds",
-            delegation_lifetime,
-        ]
-        if include_predicate:
-            arguments.extend(["--exact-executable", "/usr/bin/printf", "run_delegated"])
-        return arguments
