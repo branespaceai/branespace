@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
 import tempfile
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -10,8 +12,7 @@ from uuid import uuid4
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
+    load_and_mount_plugin_runtime,
 )
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
@@ -34,7 +35,6 @@ from tests.integration.memory.profile_data.operation_facets.memory_profile_opera
 )
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (
-    _build_database_fixture,
     _grant_exact_authority,
     _install_fixture_plugins,
     _observe_participant,
@@ -45,7 +45,8 @@ from tests.support.substrate.home import initialized_home
 from .memory_operation_database_facet_support import (
     _assert_bridge_unavailable,
     _caller_manifest_path,
-    _mount,
+    _database_fixture,
+    _observe_facet,
     _open_selected_facet,
     _prepare_observe_facet,
     _prepare_recall_facet,
@@ -53,13 +54,33 @@ from .memory_operation_database_facet_support import (
 )
 
 
+@contextmanager
+def _two_homes():
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        _database_fixture(Path(tmpdir) / "first") as (fixture, mount),
+    ):
+        root = Path(tmpdir)
+        first_mount = mount()
+        participant = _observe_participant(fixture)
+        other_home = initialized_home(root / "second")
+        _install_fixture_plugins(other_home, fixture.source_root)
+        other_mount = load_and_mount_plugin_runtime(
+            home=other_home,
+            plugin_source_roots=(fixture.source_root,),
+        )
+        try:
+            yield root, fixture, first_mount, participant, other_home, other_mount
+        finally:
+            asyncio.run(other_mount.stop())
+
+
 class _MemoryOperationDatabaseFacetCustodyCases:
     def test_bridge_rejects_a_supplied_handler_replacement(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            mounted = _mount(fixture)
+        with _database_fixture() as (fixture, mount):
+            mounted = mount()
             current = _observe_participant(fixture)
             replacement_called = False
 
@@ -87,9 +108,8 @@ class _MemoryOperationDatabaseFacetCustodyCases:
     def test_last_moment_open_seam_preserves_write_and_read_modes_and_revokes_context(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            mounted = _mount(fixture)
+        with _database_fixture() as (fixture, mount):
+            mounted = mount()
             observe = _prepare_observe_facet(
                 fixture,
                 mounted,
@@ -126,10 +146,9 @@ class _MemoryOperationDatabaseFacetCustodyCases:
     def test_authority_is_checked_before_task_7_open_after_enter_and_each_transaction(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, mount):
             participant = _observe_participant(fixture)
-            prepared = _prepare_observe_facet(fixture, _mount(fixture), participant)
+            prepared = _prepare_observe_facet(fixture, mount(), participant)
             envelope = _seal_memory_observe_envelope(
                 text_inputs=("Synthetic observation",), causal_exclusion_id=str(uuid4())
             )
@@ -229,10 +248,9 @@ class _MemoryOperationDatabaseFacetCustodyCases:
     def test_revoked_authority_fails_before_task_7_open_and_blocks_next_transaction(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
+        with _database_fixture() as (fixture, mount):
             participant = _observe_participant(fixture)
-            prepared = _prepare_observe_facet(fixture, _mount(fixture), participant)
+            prepared = _prepare_observe_facet(fixture, mount(), participant)
             _revoke_exact_observe_authority(fixture, participant)
 
             with patch.object(
@@ -267,9 +285,8 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_each_memory_participant_reads_only_its_own_selected_corpus(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            mounted = _mount(fixture)
+        with _database_fixture() as (fixture, mount):
+            mounted = mount()
             observed = tuple(
                 _prepare_observe_facet(
                     fixture,
@@ -332,9 +349,8 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_forged_task_7_operation_binding_digest_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            mounted = _mount(fixture)
+        with _database_fixture() as (fixture, mount):
+            mounted = mount()
             participant = _observe_participant(fixture)
             correct = _prepare_observe_facet(fixture, mounted, participant)
             binding = correct._provider_database.binding
@@ -376,23 +392,7 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_mounted_runtime_rejects_two_home_and_source_root_substitution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_database_fixture(root / "first")
-            first_mount = _mount(fixture)
-            participant = _observe_participant(fixture)
-            other_home = initialized_home(root / "second")
-            _install_fixture_plugins(other_home, fixture.source_root)
-            other_runtime = load_plugin_runtime_providers(
-                home=other_home,
-                plugin_source_roots=(fixture.source_root,),
-            )
-            other_mount = mount_plugin_runtime(
-                home=other_home,
-                loading_result=other_runtime,
-                source_roots=(fixture.source_root,),
-            )
-
+        with _two_homes() as (root, fixture, first_mount, participant, other_home, other_mount):
             _assert_bridge_unavailable(
                 self,
                 lambda: _prepare_memory_observe_database_facet(
@@ -426,22 +426,7 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_bridge_rejects_valid_task_7_custody_from_a_second_home_and_mount(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_database_fixture(root / "first")
-            first_mount = _mount(fixture)
-            participant = _observe_participant(fixture)
-            other_home = initialized_home(root / "second")
-            _install_fixture_plugins(other_home, fixture.source_root)
-            other_runtime = load_plugin_runtime_providers(
-                home=other_home,
-                plugin_source_roots=(fixture.source_root,),
-            )
-            other_mount = mount_plugin_runtime(
-                home=other_home,
-                loading_result=other_runtime,
-                source_roots=(fixture.source_root,),
-            )
+        with _two_homes() as (_, fixture, first_mount, participant, other_home, other_mount):
             foreign_task_7 = database_facets._prepare_memory_provider_database(
                 home=other_home,
                 plugin_source_roots=(fixture.source_root,),
@@ -473,13 +458,7 @@ class _MemoryOperationDatabaseFacetCustodyCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_caller_drift_before_enter_fails_before_task_7_database_open(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            prepared = _prepare_observe_facet(
-                fixture,
-                _mount(fixture),
-                _observe_participant(fixture),
-            )
+        with _observe_facet() as (fixture, prepared):
             operation = _open_selected_facet(prepared)
             _caller_manifest_path(fixture).write_text("{}\n", encoding="utf-8")
 

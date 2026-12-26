@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
@@ -20,14 +18,13 @@ from branespace.app.services.memory.provider_databases.dtos import (
 from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (
-    _build_database_fixture,
     _observe_participant,
     _recall_participant,
 )
 
 from .memory_operation_database_facet_support import (
     _assert_exact_link,
-    _mount,
+    _database_fixture,
     _prepare_observe_facet,
     _prepare_recall_facet,
 )
@@ -298,9 +295,8 @@ class _MemoryOperationDatabaseFacetClassificationCases:
     def test_current_memory_binding_is_revalidated_before_exact_task_7_derivation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            mounted = _mount(fixture)
+        with _database_fixture() as (fixture, mount):
+            mounted = mount()
             observe_participant = _observe_participant(fixture)
             recall_participant = _recall_participant(fixture)
             events: list[object] = []

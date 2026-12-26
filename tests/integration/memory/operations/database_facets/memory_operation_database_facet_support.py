@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import tempfile
 import unittest
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
@@ -34,8 +37,10 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (
+    _build_database_fixture,
     _grant_exact_authority,
     _migration_path_from_source_root,
+    _observe_participant,
 )
 
 
@@ -45,6 +50,34 @@ def _mount(fixture: plan_fixtures._Fixture):
         loading_result=fixture.runtime,
         source_roots=(fixture.source_root,),
     )
+
+
+@contextmanager
+def _database_fixture(root=None):
+    """Mount on demand so participant preparation can run on either side of mounting."""
+    with tempfile.TemporaryDirectory() if root is None else nullcontext(root) as tmpdir:
+        fixture = _build_database_fixture(Path(tmpdir))
+        mounted = None
+
+        def mount():
+            nonlocal mounted
+            if mounted is None:
+                mounted = _mount(fixture)
+            return mounted
+
+        try:
+            yield fixture, mount
+        finally:
+            if mounted is None:
+                fixture.runtime.close()
+            else:
+                asyncio.run(mounted.stop())
+
+
+@contextmanager
+def _observe_facet():
+    with _database_fixture() as (fixture, mount):
+        yield fixture, _prepare_observe_facet(fixture, mount(), _observe_participant(fixture))
 
 
 def _prepare_observe_facet(fixture, mounted, participant):

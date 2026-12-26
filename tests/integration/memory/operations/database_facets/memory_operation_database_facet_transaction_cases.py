@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import inspect
-import tempfile
-from contextlib import contextmanager
 from dataclasses import fields, replace
-from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
@@ -31,39 +27,17 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_database import (
     _MIGRATION_SQL,
-    _build_database_fixture,
-    _observe_participant,
 )
 
 from .memory_operation_database_facet_support import (
     _assert_bridge_unavailable,
     _caller_manifest_path,
+    _database_fixture,
     _migration_path,
-    _mount,
+    _observe_facet,
     _open_selected_facet,
     _prepare_observe_facet,
 )
-
-
-@contextmanager
-def _mounted_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture = _build_database_fixture(Path(tmpdir))
-        mounted = None
-        try:
-            mounted = _mount(fixture)
-            yield fixture, mounted
-        finally:
-            if mounted is None:
-                fixture.runtime.close()
-            else:
-                asyncio.run(mounted.stop())
-
-
-@contextmanager
-def _observe_facet():
-    with _mounted_fixture() as (fixture, mounted):
-        yield fixture, _prepare_observe_facet(fixture, mounted, _observe_participant(fixture))
 
 
 class _MemoryOperationDatabaseFacetTransactionCases:
@@ -382,7 +356,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_database_identity_is_a_one_way_child_of_the_memory_binding(self) -> None:
-        with _mounted_fixture() as (fixture, mounted):
+        with _database_fixture() as (fixture, mount):
+            mounted = mount()
             selection = plan_fixtures._observe_selection(
                 fixture,
                 provider_number=1,
