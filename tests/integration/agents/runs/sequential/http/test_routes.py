@@ -373,66 +373,55 @@ class SequentialHttpRouteTests(unittest.TestCase):
         self.client = self._client(self.endpoint, self.verifier)
         self.addCleanup(self.client.close)
 
-    def test_all_routes_forward_exact_transport_values_and_return_no_store(self) -> None:
-        prepare = self.client.post(
-            CHALLENGES,
-            headers=self._headers(origin=True),
-            json=_prepare_request_payload(),
-        )
-        initial = self.client.post(
-            f"{CHALLENGES}/{_id(1)}/approval-decisions",
-            headers=self._headers(origin=True),
-            json=_initial_decision_payload(),
-        )
-        start = self.client.post(
-            START,
-            headers=self._headers(idempotency_key="start-key"),
-            json=to_json_compatible(_prepare_result().challenge_packet.to_transport_payload()),
-        )
-        operation_query = self.client.get(
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-            headers=self._headers(presenter_session=True),
-        )
-        operation_decision = self.client.post(
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
-            headers=self._headers(origin=True),
-            json=_operation_decision_payload(),
-        )
-        cancel = self.client.post(
-            f"{START}/{_id(3)}/cancellations",
-            headers=self._headers(idempotency_key="cancel-key"),
-            json=_cancel_payload(),
-        )
-        inspect = self.client.get(
-            f"{BASE}/legacy.job-alpha?after_sequence=5&page_limit=7",
-            headers=self._headers(),
+    def _exercise_routes(
+        self, client: TestClient, *, operation_origin: bool, inspection: str
+    ) -> tuple[Response, ...]:
+        return (
+            client.post(
+                CHALLENGES,
+                headers=self._headers(origin=True),
+                json=_prepare_request_payload(),
+            ),
+            client.post(
+                f"{CHALLENGES}/{_id(1)}/approval-decisions",
+                headers=self._headers(origin=True),
+                json=_initial_decision_payload(),
+            ),
+            client.post(
+                START,
+                headers=self._headers(idempotency_key="start-key"),
+                json=to_json_compatible(_prepare_result().challenge_packet.to_transport_payload()),
+            ),
+            client.get(
+                f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
+                headers=self._headers(origin=operation_origin, presenter_session=True),
+            ),
+            client.post(
+                f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
+                headers=self._headers(origin=True),
+                json=_operation_decision_payload(),
+            ),
+            client.post(
+                f"{START}/{_id(3)}/cancellations",
+                headers=self._headers(idempotency_key="cancel-key"),
+                json=_cancel_payload(),
+            ),
+            client.get(f"{BASE}/{inspection}", headers=self._headers()),
         )
 
+    def test_all_routes_forward_exact_transport_values_and_return_no_store(self) -> None:
+        responses = self._exercise_routes(
+            self.client,
+            operation_origin=False,
+            inspection="legacy.job-alpha?after_sequence=5&page_limit=7",
+        )
         self.assertEqual(
-            tuple(
-                response.status_code
-                for response in (
-                    prepare,
-                    initial,
-                    start,
-                    operation_query,
-                    operation_decision,
-                    cancel,
-                    inspect,
-                )
-            ),
+            tuple(response.status_code for response in responses),
             (201, 200, 200, 200, 200, 200, 200),
         )
-        for response in (
-            prepare,
-            initial,
-            start,
-            operation_query,
-            operation_decision,
-            cancel,
-            inspect,
-        ):
+        for response in responses:
             self.assert_no_store(response)
+        prepare, initial, start, operation_query, operation_decision, cancel, inspect = responses
         self.assertEqual(prepare.json()["challenge_packet"]["challenge_id"], _id(1))
         self.assertEqual(
             initial.json(),
@@ -639,25 +628,16 @@ class SequentialHttpRouteTests(unittest.TestCase):
         )
 
     def test_closed_parsing_duplicate_keys_numeric_and_raw_caps_precede_endpoint(self) -> None:
+        def prepare(content: bytes) -> Response:
+            return self.client.post(CHALLENGES, headers=self._headers(), content=content)
+
         duplicate = (
             b'{"schema_id":"agent.run.prepare_request.sequential_trusted_host.v1",'
             b'"schema_id":"duplicate"}'
         )
-        duplicate_response = self.client.post(
-            CHALLENGES,
-            headers=self._headers(),
-            content=duplicate,
-        )
-        float_response = self.client.post(
-            CHALLENGES,
-            headers=self._headers(),
-            content=b'{"schema_version":1.0}',
-        )
-        non_object = self.client.post(
-            CHALLENGES,
-            headers=self._headers(),
-            content=b"[]",
-        )
+        duplicate_response = prepare(duplicate)
+        float_response = prepare(b'{"schema_version":1.0}')
+        non_object = prepare(b"[]")
         maximum_noncanonical_envelope = (b" " * (MAX_HTTP_PREPARE_START_BODY_BYTES - 2)) + b"{}"
         self.assertEqual(
             len(maximum_noncanonical_envelope),
@@ -667,16 +647,8 @@ class SequentialHttpRouteTests(unittest.TestCase):
             len(maximum_noncanonical_envelope),
             MAX_PREPARE_REQUEST_BYTES,
         )
-        prepare_noncanonical_envelope = self.client.post(
-            CHALLENGES,
-            headers=self._headers(),
-            content=maximum_noncanonical_envelope,
-        )
-        prepare_transport_oversized = self.client.post(
-            CHALLENGES,
-            headers=self._headers(),
-            content=b" " * (MAX_HTTP_PREPARE_START_BODY_BYTES + 1),
-        )
+        prepare_noncanonical_envelope = prepare(maximum_noncanonical_envelope)
+        prepare_transport_oversized = prepare(b" " * (MAX_HTTP_PREPARE_START_BODY_BYTES + 1))
         initial_oversized = self.client.post(
             f"{CHALLENGES}/{_id(1)}/approval-decisions",
             headers=self._headers(origin=True),
@@ -807,39 +779,8 @@ class SequentialHttpRouteTests(unittest.TestCase):
         failing_endpoint = _Endpoint(failure=RuntimeError("PRIVATE_PROVIDER_FAILURE"))
         client = self._client(failing_endpoint, _Verifier())
         self.addCleanup(client.close)
-        requests = (
-            client.post(
-                CHALLENGES,
-                headers=self._headers(origin=True),
-                json=_prepare_request_payload(),
-            ),
-            client.post(
-                f"{CHALLENGES}/{_id(1)}/approval-decisions",
-                headers=self._headers(origin=True),
-                json=_initial_decision_payload(),
-            ),
-            client.post(
-                START,
-                headers=self._headers(idempotency_key="start-key"),
-                json=to_json_compatible(_prepare_result().challenge_packet.to_transport_payload()),
-            ),
-            client.get(
-                f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-                headers=self._headers(origin=True, presenter_session=True),
-            ),
-            client.post(
-                f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
-                headers=self._headers(origin=True),
-                json=_operation_decision_payload(),
-            ),
-            client.post(
-                f"{START}/{_id(3)}/cancellations",
-                headers=self._headers(idempotency_key="cancel-key"),
-                json=_cancel_payload(),
-            ),
-            client.get(f"{BASE}/legacy-id", headers=self._headers()),
-        )
-        for response in requests:
+        responses = self._exercise_routes(client, operation_origin=True, inspection="legacy-id")
+        for response in responses:
             self.assertEqual(response.status_code, 503, response.text)
             self.assert_no_store(response)
             self.assertNotIn("PRIVATE", response.text)
