@@ -15,10 +15,8 @@ from branespace.app.services.governance.local_access.command_idempotency import 
 from branespace.app.services.governance.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
@@ -26,10 +24,11 @@ from tests.support.capabilities.admission import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_ID,
-    PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_PLUGIN_ID,
     grant_and_revoke_permission_gate,
+    grant_permission_gate,
+    initialized_permission_gate_home,
 )
 from tests.support.capabilities.invocation import (
     FAILING_CALLER_PLUGIN_ID,
@@ -58,6 +57,28 @@ EXPIRES_AT_TEXT = "2026-06-25T10:00:00Z"
 
 def fixed_clock() -> datetime:
     return NOW
+
+
+def probe_home(root: str) -> Path:
+    home = initialized_home(Path(root))
+    install_enable_activate_plugin(home, PROVIDER_PLUGIN_ID)
+    install_enable_activate_plugin(home, CALLER_PLUGIN_ID)
+    return home
+
+
+def invoke_gate(home: Path, payload: dict[str, str]):
+    return invoke_capability_from_local_http(
+        home=home,
+        authority_scope=f"app_home:{home}",
+        idempotency_key="request-1",
+        caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+        capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+        provider_id=PERMISSION_GATE_PROVIDER_ID,
+        payload=payload,
+        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        clock=fixed_clock,
+        storage_provider=pinned_sqlite_provider(home),
+    )
 
 
 class LocalHttpCapabilityInvocationTests(unittest.TestCase):
@@ -113,22 +134,25 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
             prepare.assert_not_called()
             self.assertFalse(app_home.exists())
 
+    def test_unpinned_initialized_storage_cannot_reserve_or_invoke(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = probe_home(tmpdir)
+            arguments = invocation_kwargs(home, payload={"client": "http"})
+            arguments["storage_provider"] = sqlite_storage_provider(home)
+            result = invoke_capability_from_local_http(**arguments)
+
+            self.assertEqual(result.result_state, "unavailable")
+            self.assertIsNone(result.idempotency_state)
+            self.assertIsNone(result.response_envelope)
+            self.assertEqual(command_idempotency_rows(home), ())
+            self.assertEqual(capability_invocation_trace_events(home), ())
+
     def test_ready_first_attempt_invokes_once_traces_and_completes_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = probe_home(tmpdir)
 
             result = invoke_capability_from_local_http(
-                home=app_home,
-                authority_scope=f"app_home:{app_home}",
-                idempotency_key="request-1",
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                payload={"client": "http"},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                clock=fixed_clock,
-                storage_provider=pinned_sqlite_provider(app_home),
+                **invocation_kwargs(app_home, payload={"client": "http"})
             )
 
             self.assertEqual(result.result_state, "completed")
@@ -150,9 +174,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_stale_completion_never_returns_the_provider_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = probe_home(tmpdir)
 
             with (
                 patch(
@@ -163,116 +185,48 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 self.assertRaisesRegex(CommandIdempotencyCommandError, "stale reservation"),
             ):
                 invoke_capability_from_local_http(
-                    home=app_home,
-                    authority_scope=f"app_home:{app_home}",
-                    idempotency_key="request-1",
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    payload={"client": "http"},
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    clock=fixed_clock,
-                    storage_provider=pinned_sqlite_provider(app_home),
+                    **invocation_kwargs(app_home, payload={"client": "http"})
                 )
 
             rows = command_idempotency_rows(app_home)
             self.assertEqual(rows[0]["state"], "in_progress")
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
 
+    def _assert_gate_denied(self, home: Path, marker: str) -> None:
+        before = event_types(home)
+        result = invoke_gate(home, {"client_secret": marker})
+
+        self.assertEqual(result.result_state, "admission_denied")
+        self.assertEqual(result.result_reason, "risk class high requires an explicit grant.")
+        self.assertIsNone(result.idempotency_state)
+        self.assertIsNone(result.trace_state)
+        self.assertIsNone(result.request_envelope)
+        self.assertEqual(result.requested_provider_id, PERMISSION_GATE_PROVIDER_ID)
+        self.assertNotIn(marker, repr(result))
+        self.assertEqual(command_idempotency_rows(home), ())
+        self.assertEqual(capability_invocation_trace_events(home), ())
+        after = event_types(home)
+        self.assertEqual(after, before)
+        assert_no_permission_prompt_events(self, after)
+
     def test_permission_gate_denies_before_grant_without_idempotency_or_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            before_event_types = event_types(app_home)
-
-            result = invoke_capability_from_local_http(
-                home=app_home,
-                authority_scope=f"app_home:{app_home}",
-                idempotency_key="request-1",
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                provider_id=PERMISSION_GATE_PROVIDER_ID,
-                payload={"client_secret": "deny-secret-123"},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                clock=fixed_clock,
-                storage_provider=pinned_sqlite_provider(app_home),
-            )
-
-            self.assertEqual(result.result_state, "admission_denied")
-            self.assertEqual(
-                result.result_reason,
-                "risk class high requires an explicit grant.",
-            )
-            self.assertIsNone(result.idempotency_state)
-            self.assertIsNone(result.trace_state)
-            self.assertNotIn("deny-secret-123", repr(result))
-            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
-            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
-            after_event_types = event_types(app_home)
-            self.assertEqual(after_event_types, before_event_types)
-            assert_no_permission_prompt_events(self, after_event_types)
+            self._assert_gate_denied(initialized_permission_gate_home(tmpdir), "deny-secret-123")
 
     def test_permission_gate_after_revoke_denies_without_idempotency_or_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            grant_and_revoke_permission_gate(app_home)
-            before_event_types = event_types(app_home)
-
-            result = invoke_capability_from_local_http(
-                home=app_home,
-                authority_scope=f"app_home:{app_home}",
-                idempotency_key="request-1",
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                provider_id=PERMISSION_GATE_PROVIDER_ID,
-                payload={"client_secret": "revoked-secret-123"},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                clock=fixed_clock,
-                storage_provider=pinned_sqlite_provider(app_home),
-            )
-
-            self.assertEqual(result.result_state, "admission_denied")
-            self.assertEqual(result.result_reason, "risk class high requires an explicit grant.")
-            self.assertIsNone(result.idempotency_state)
-            self.assertIsNone(result.trace_state)
-            self.assertIsNone(result.request_envelope)
-            self.assertEqual(result.requested_provider_id, PERMISSION_GATE_PROVIDER_ID)
-            self.assertNotIn("revoked-secret-123", repr(result))
-            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
-            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
-            after_event_types = event_types(app_home)
-            self.assertEqual(after_event_types, before_event_types)
-            assert_no_permission_prompt_events(self, after_event_types)
+            home = initialized_permission_gate_home(tmpdir)
+            grant_and_revoke_permission_gate(home)
+            self._assert_gate_denied(home, "revoked-secret-123")
 
     def test_permission_gate_after_cli_grant_completes_idempotency_and_traces(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            app_home = initialized_permission_gate_home(tmpdir)
+            grant_permission_gate(app_home)
 
-            result = invoke_capability_from_local_http(
-                home=app_home,
-                authority_scope=f"app_home:{app_home}",
-                idempotency_key="request-1",
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                provider_id=PERMISSION_GATE_PROVIDER_ID,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                clock=fixed_clock,
-                storage_provider=pinned_sqlite_provider(app_home),
-            )
+            result = invoke_gate(app_home, {})
 
             self.assertEqual(result.result_state, "completed")
             self.assertEqual(result.idempotency_state, "reserved")
@@ -298,9 +252,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_duplicate_completed_returns_metadata_without_response_replay(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = probe_home(tmpdir)
             kwargs = invocation_kwargs(app_home, payload={"client": "http"})
 
             first = invoke_capability_from_local_http(**kwargs)
@@ -313,9 +265,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_same_key_different_payload_conflicts_without_reinvoking(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = probe_home(tmpdir)
 
             first = invoke_capability_from_local_http(
                 **invocation_kwargs(app_home, payload={"value": 1})
@@ -332,9 +282,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_invalid_payload_and_unavailable_preflight_do_not_reserve_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = probe_home(tmpdir)
 
             invalid = invoke_capability_from_local_http(
                 **invocation_kwargs(app_home, payload=["not-object"])
