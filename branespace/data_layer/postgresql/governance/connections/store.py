@@ -1,6 +1,10 @@
 """Connection projections retain references only; credential custody stays local."""
 
-from branespace.data_layer.common.runtime.connections import _EVENT_FIELDS, joined_connection
+from branespace.data_layer.common.runtime.connections import (
+    _EVENT_FIELDS,
+    checked_revision,
+    joined_connection,
+)
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -28,17 +32,6 @@ from branespace.kernel.domain.substrate.connections import (
     validate_connection_type_id,
 )
 from branespace.kernel.domain.substrate.events import Event
-
-_SNAPSHOT_FIELDS = (
-    "connection_id",
-    "display_name",
-    "connection_type_id",
-    "declaring_plugin_id",
-    "connection_type_digest",
-    "settings",
-    "secret_refs",
-)
-
 
 _LATEST_EVENT = """SELECT * FROM events
                 WHERE source = %s AND event_type IN (%s, %s, %s, %s)
@@ -255,11 +248,7 @@ def _active_record(record, row):
         payload = parse_connection_updated_payload(event.payload)
     else:
         raise ConnectionValidationError("active connection event is unavailable.")
-    if event.sequence >= 2**63 or any(
-        getattr(record, name) != payload[name] for name in _SNAPSHOT_FIELDS
-    ):
-        raise ConnectionValidationError("connection projection does not match its current event.")
-    return record, event.sequence
+    return checked_revision(record, event, payload)
 
 
 _CONNECTION_READERS = graph_reader_implementations(PostgreSQLConnectionStore)

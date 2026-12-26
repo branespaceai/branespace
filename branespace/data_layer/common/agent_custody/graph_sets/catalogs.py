@@ -113,6 +113,7 @@ def catalog_projection_write(store, participant, writers):
 def saved_binding_implementations(catalog, selection, connection, events, branes, relations):
     """Pin this finite native composition beside each adapter's graph readers."""
     from branespace.data_layer.common.authorization_journal.catalog import operations
+    from branespace.data_layer.common.runtime import connections
 
     from . import catalog_bindings, selections
 
@@ -123,6 +124,11 @@ def saved_binding_implementations(catalog, selection, connection, events, branes
         for owner in (*owners, modules[__name__], selections, catalog_bindings, operations)
         for key, value in vars(owner).items()
         if type(value) is FunctionType or key == "_LATEST_EVENT"
+    )
+    # Adapters bind the helpers directly. Pin the globals those helpers read too.
+    shared = vars(connections)
+    dependencies += tuple(
+        (shared, key, shared[key]) for key in ("_SNAPSHOT_FIELDS", "ConnectionValidationError")
     )
     return graph_reader_implementations(*classes), dependencies
 

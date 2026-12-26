@@ -6,7 +6,11 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.common.runtime.connections import _EVENT_FIELDS, joined_connection
+from branespace.data_layer.common.runtime.connections import (
+    _EVENT_FIELDS,
+    checked_revision,
+    joined_connection,
+)
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -484,20 +488,7 @@ def _active_record(record, row):
         payload = parse_connection_updated_payload(event.payload)
     else:
         raise ConnectionValidationError("active connection event is unavailable.")
-    if event.sequence >= 2**63 or any(
-        getattr(record, name) != payload[name]
-        for name in (
-            "connection_id",
-            "display_name",
-            "connection_type_id",
-            "declaring_plugin_id",
-            "connection_type_digest",
-            "settings",
-            "secret_refs",
-        )
-    ):
-        raise ConnectionValidationError("connection projection does not match its current event.")
-    return record, event.sequence
+    return checked_revision(record, event, payload)
 
 
 _CONNECTION_READERS = graph_reader_implementations(SQLiteConnectionStore)

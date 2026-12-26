@@ -3,7 +3,12 @@
 import hashlib
 import json
 
-from branespace.data_layer.common.runtime.connections import _EVENT_FIELDS, joined_connection
+from branespace.data_layer.common.runtime.connections import (
+    _EVENT_FIELDS,
+    _SNAPSHOT_FIELDS,
+    checked_revision,
+    joined_connection,
+)
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -32,15 +37,6 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 
 _UTC_NOW = "CONVERT(nvarchar(23),CAST(SYSUTCDATETIME() AS datetime2(3)),126)+N'Z'"
-_SNAPSHOT_FIELDS = (
-    "connection_id",
-    "display_name",
-    "connection_type_id",
-    "declaring_plugin_id",
-    "connection_type_digest",
-    "settings",
-    "secret_refs",
-)
 
 
 _LATEST_EVENT = (
@@ -368,11 +364,7 @@ def _active_record(record, fact):
         payload = parse_connection_updated_payload(event.payload)
     else:
         raise ConnectionValidationError("active connection event is unavailable.")
-    if event.sequence >= 2**63 or any(
-        getattr(record, name) != payload[name] for name in _SNAPSHOT_FIELDS
-    ):
-        raise ConnectionValidationError("connection projection does not match its current event.")
-    return record, event.sequence
+    return checked_revision(record, event, payload)
 
 
 _CONNECTION_READERS = graph_reader_implementations(SQLServerConnectionStore)
