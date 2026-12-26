@@ -75,46 +75,32 @@ HISTORY_MESSAGE_ID = "history-message-1"
 
 class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
     def test_legacy_leaf_only_grant_denies_history_before_model_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            call_log = root / "model-calls.log"
-            _write_history_fixture_plugins(source_root, call_log=call_log)
-            app_home = initialized_home(root)
-            _activate_history_fixture(app_home, source_root)
-
+        with _history_fixture("model-calls.log") as (app_home, source_root, call_log):
             # This is the pre-ADR-138 exact leaf grant and intentionally does not
             # create the conversation-history authority record.
             grant_model_authority(app_home, source_root)
-            runtime = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(source_root,),
-            )
+            ) as runtime:
+                history_source = Mock(wraps=_history_source(app_home))
+                result = _invoke_history_run(
+                    app_home,
+                    source_root,
+                    conversation_history_source=history_source,
+                    runtime=runtime,
+                )
 
-            history_source = Mock(wraps=_history_source(app_home))
-            result = _invoke_history_run(
-                app_home,
-                source_root,
-                conversation_history_source=history_source,
-                runtime=runtime,
-            )
-
-            _assert_history_admission_denied(self, result)
-            history_source.assert_not_called()
-            _assert_model_provider_uncalled(self, app_home, call_log)
+                _assert_history_admission_denied(self, result)
+                history_source.assert_not_called()
+                _assert_model_provider_uncalled(self, app_home, call_log)
 
     def test_old_completed_only_grant_cannot_disclose_terminal_requests(self):
         from branespace.kernel.domain.agents.sessions import (
             conversation_history_authority as authority,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            sources, call_log = root / "plugins", root / "calls.log"
-            _write_history_fixture_plugins(sources, call_log=call_log)
-            home = initialized_home(root)
-            _activate_history_fixture(home, sources)
-            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+        with _history_runtime("calls.log") as (home, sources, call_log, runtime):
             # Reproduce the exact pre-amendment grant through the normal grant operation.
             with patch.multiple(
                 authority,
@@ -139,13 +125,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             self.assertEqual(call_log.read_text(), "called\n")
 
     def test_contextual_history_grant_does_not_authorize_model_only_history(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            sources, call_log = root / "plugins", root / "calls.log"
-            _write_history_fixture_plugins(sources, call_log=call_log)
-            home = initialized_home(root)
-            _activate_history_fixture(home, sources)
-            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+        with _history_runtime("calls.log") as (home, sources, call_log, runtime):
             granted = _grant_history_pair(
                 home,
                 runtime,
@@ -175,13 +155,11 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             self.assertEqual(call_log.read_text(), "called\n")
 
     def test_authority_grant_cleanup_failure_is_unknown_after_canonical_pair_commit(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            sources = root / "plugins"
-            _write_history_fixture_plugins(sources, call_log=root / "calls.log")
-            home = initialized_home(root)
-            _activate_history_fixture(home, sources)
-            delegate = select_core_storage(home).conversation_storage()
+        with (
+            _history_fixture("calls.log") as (home, sources, _),
+            select_core_storage(home) as selected,
+        ):
+            delegate = selected.conversation_storage()
 
             class CleanupFailure:
                 def runtime_catalog_facts(self, **options):
@@ -203,31 +181,20 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                         raise ConversationStorageError("controlled cleanup failure")
 
             provider = CleanupFailure()
-            runtime = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=home, plugin_source_roots=(sources,), storage_provider=provider
-            )
-            with self.assertRaises(AgentRunModelAuthorityOutcomeUnknown):
-                _grant_history_pair(home, runtime, storage_provider=provider)
-            current = load_plugin_runtime_providers(
-                home=home, plugin_source_roots=(sources,), storage_provider=delegate
-            )
-            inspected = _grant_history_pair(home, current, storage_provider=delegate)
-            self.assertTrue(inspected.conjunction_active)
-            self.assertTrue(inspected.already_granted)
+            ) as runtime:
+                with self.assertRaises(AgentRunModelAuthorityOutcomeUnknown):
+                    _grant_history_pair(home, runtime, storage_provider=provider)
+                with load_plugin_runtime_providers(
+                    home=home, plugin_source_roots=(sources,), storage_provider=delegate
+                ) as current:
+                    inspected = _grant_history_pair(home, current, storage_provider=delegate)
+                    self.assertTrue(inspected.conjunction_active)
+                    self.assertTrue(inspected.already_granted)
 
     def test_atomic_leaf_and_history_grant_pair_permits_history_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            call_log = root / "model-calls.log"
-            _write_history_fixture_plugins(source_root, call_log=call_log)
-            app_home = initialized_home(root)
-            _activate_history_fixture(app_home, source_root)
-            runtime = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(source_root,),
-            )
-
+        with _history_runtime("model-calls.log") as (app_home, source_root, call_log, runtime):
             granted = _grant_history_pair(app_home, runtime)
             self.assertTrue(granted.conjunction_active)
             self.assertEqual(granted.state, "active")
@@ -251,13 +218,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
     def test_history_authority_reader_failure_is_unavailable_before_run(self) -> None:
         from branespace.app.services.agents.runs.core import model_authority
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            sources, call_log = root / "plugins", root / "calls.log"
-            _write_history_fixture_plugins(sources, call_log=call_log)
-            home = initialized_home(root)
-            _activate_history_fixture(home, sources)
-            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+        with _history_runtime("calls.log") as (home, sources, call_log, runtime):
             _grant_history_pair(home, runtime)
             history_source = Mock(wraps=_history_source(home))
 
@@ -279,13 +240,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             _assert_model_provider_uncalled(self, home, call_log)
 
     def test_history_source_failure_after_admission_is_bound_model_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            sources, call_log = root / "plugins", root / "calls.log"
-            _write_history_fixture_plugins(sources, call_log=call_log)
-            home = initialized_home(root)
-            _activate_history_fixture(home, sources)
-            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+        with _history_runtime("calls.log") as (home, sources, call_log, runtime):
             _grant_history_pair(home, runtime)
             history_source = Mock(side_effect=RuntimeError("fixture source failure"))
 
@@ -303,17 +258,10 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
         self,
     ) -> None:
         for mutation in ("revoke", "scope_drift"):
-            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source_root = root / "plugins"
-                call_log = root / "model-calls.log"
-                _write_history_fixture_plugins(source_root, call_log=call_log)
-                app_home = initialized_home(root)
-                _activate_history_fixture(app_home, source_root)
-                runtime = load_plugin_runtime_providers(
-                    home=app_home,
-                    plugin_source_roots=(source_root,),
-                )
+            with (
+                self.subTest(mutation=mutation),
+                _history_runtime("model-calls.log") as (app_home, source_root, call_log, runtime),
+            ):
                 _grant_history_pair(app_home, runtime)
 
                 if mutation == "revoke":
@@ -322,19 +270,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                         current_home: Path = app_home,
                         current_runtime=runtime,
                     ) -> None:
-                        revoked = revoke_agent_run_model_authority(
-                            storage_provider=current_runtime._publication_metadata.storage_provider,
-                            home=current_home,
-                            runtime_snapshot=current_runtime,
-                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            actor_id="local.node.operator",
-                            agent_provider_id=AGENT_PROVIDER_ID,
-                            expected_agent_provider_plugin_id=AGENT_PLUGIN_ID,
-                            model_provider_id=MODEL_PROVIDER_ID,
-                            expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
-                            model_id=MODEL_ID,
-                            execution_profile=HISTORY_PROFILE,
-                        )
+                        revoked = _revoke_history_pair(current_home, current_runtime)
                         self.assertEqual(revoked.state, "revoked")
                         self.assertEqual(
                             tuple(item.state for item in revoked.required_grants),
@@ -382,17 +318,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
     def test_strict_child_fence_denies_revocation_after_outer_check_before_handler(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            call_log = root / "model-calls.log"
-            _write_history_fixture_plugins(source_root, call_log=call_log)
-            app_home = initialized_home(root)
-            _activate_history_fixture(app_home, source_root)
-            runtime = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(source_root,),
-            )
+        with _history_runtime("model-calls.log") as (app_home, source_root, call_log, runtime):
             _grant_history_pair(app_home, runtime)
             exact_provider_sink = invocation_queries.invoke_provider_handler
             fence_entered = False
@@ -400,19 +326,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             def revoke_after_outer_check(*args, **kwargs):
                 nonlocal fence_entered
                 fence_entered = True
-                revoke_agent_run_model_authority(
-                    storage_provider=runtime._publication_metadata.storage_provider,
-                    home=app_home,
-                    runtime_snapshot=runtime,
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    actor_id="local.node.operator",
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    expected_agent_provider_plugin_id=AGENT_PLUGIN_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
-                    model_id=MODEL_ID,
-                    execution_profile=HISTORY_PROFILE,
-                )
+                _revoke_history_pair(app_home, runtime)
                 return exact_provider_sink(*args, **kwargs)
 
             with patch.object(
@@ -440,19 +354,33 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             )
 
 
+@contextmanager
+def _history_fixture(log_name: str):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        sources, call_log = root / "plugins", root / log_name
+        _write_history_fixture_plugins(sources, call_log=call_log)
+        home = initialized_home(root)
+        _activate_history_fixture(home, sources)
+        yield home, sources, call_log
+
+
+@contextmanager
+def _history_runtime(log_name: str):
+    with (
+        _history_fixture(log_name) as (home, sources, call_log),
+        load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,)) as runtime,
+    ):
+        yield home, sources, call_log, runtime
+
+
 def _invoke_history_run(
     app_home: Path,
     source_root: Path,
     *,
     conversation_history_source,
-    runtime=None,
+    runtime,
 ):
-    if runtime is None:
-        runtime = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=(source_root,),
-            storage_provider=select_core_storage(app_home).conversation_storage(),
-        )
     return _invoke_agent_run_from_local_http_with_id(
         storage_provider=runtime._publication_metadata.storage_provider,
         home=app_home,
@@ -516,6 +444,22 @@ def _grant_history_pair(
         expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
         model_id=MODEL_ID,
         execution_profile=execution_profile,
+    )
+
+
+def _revoke_history_pair(app_home: Path, runtime):
+    return revoke_agent_run_model_authority(
+        storage_provider=runtime._publication_metadata.storage_provider,
+        home=app_home,
+        runtime_snapshot=runtime,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        actor_id="local.node.operator",
+        agent_provider_id=AGENT_PROVIDER_ID,
+        expected_agent_provider_plugin_id=AGENT_PLUGIN_ID,
+        model_provider_id=MODEL_PROVIDER_ID,
+        expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
+        model_id=MODEL_ID,
+        execution_profile=HISTORY_PROFILE,
     )
 
 
