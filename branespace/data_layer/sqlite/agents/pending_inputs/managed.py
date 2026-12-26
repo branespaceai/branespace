@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 
+from branespace.data_layer.common.agent_custody.managed import input_operations
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
     review_required,
     reviewed_turn_matches,
@@ -39,7 +40,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.ports.agents.pending_inputs import PendingInputHead, PendingInputInspection
+from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
 
 FIELDS = tuple(PendingInput.__dataclass_fields__)
 _ACTIVE = "('pending','dispatching','running','applied','held')"
@@ -186,12 +187,8 @@ class SQLiteManagedPendingInputStore:
         self._require_relation(input_id, "origin", capture.node_id, first.id)
         return capture
 
-    def get(self, session_id, input_id, *, scope):
-        return self._read_input(session_id, input_id, scope=scope)[0]
-
-    def inspect(self, session_id, input_id, *, scope):
-        fact, capture = self._read_input(session_id, input_id, scope=scope)
-        return None if fact is None else PendingInputInspection(fact, capture)
+    get = input_operations.get
+    inspect = input_operations.inspect
 
     def _read_input(self, session_id, input_id, *, scope):
         self._require(scope)
@@ -286,8 +283,7 @@ class SQLiteManagedPendingInputStore:
             self._require_relation(input_id, "turn", record.turn_id, linked["id"])
         return PendingInputFact(record, latest.id, latest.sequence), capture
 
-    def list_active(self, session_id, *, scope):
-        return tuple(item.input for item in self.list_active_inspections(session_id, scope=scope))
+    list_active = input_operations.list_active
 
     def list_active_inspections(self, session_id, *, scope):
         self._require(scope)

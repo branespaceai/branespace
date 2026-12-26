@@ -2,12 +2,11 @@
 
 from dataclasses import replace
 
+from branespace.data_layer.common.agent_custody.managed import input_operations
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
     control_matches,
-    head_matches,
     input_link_matches,
     input_matches,
-    review_required,
     reviewed_turn_matches,
 )
 from branespace.data_layer.sqlserver.database.event_queries import (
@@ -55,7 +54,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.ports.agents.pending_inputs import PendingInputHead, PendingInputInspection
+from branespace.kernel.ports.agents.pending_inputs import PendingInputInspection
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
 _ACTIVE = "('pending', 'dispatching', 'running', 'applied', 'held')"
@@ -110,12 +109,8 @@ class SQLServerPendingInputStore:
             raise PendingInputConflict("Historical queue intent cannot become current work.")
         return current
 
-    def get(self, session_id, input_id, *, scope):
-        return self._read_input(session_id, input_id, scope=scope)[0]
-
-    def inspect(self, session_id, input_id, *, scope):
-        fact, capture = self._read_input(session_id, input_id, scope=scope)
-        return None if fact is None else PendingInputInspection(fact, capture)
+    get = input_operations.get
+    inspect = input_operations.inspect
 
     def _read_input(self, session_id, input_id, *, scope, capture=None):
         self._active(scope)
@@ -163,8 +158,7 @@ class SQLServerPendingInputStore:
         self._input_graph(record, first, latest)
         return (PendingInputFact(record, latest.id, latest.sequence), capture)
 
-    def list_active(self, session_id, *, scope):
-        return tuple(item.input for item in self.list_active_inspections(session_id, scope=scope))
+    list_active = input_operations.list_active
 
     def list_active_inspections(self, session_id, *, scope):
         current = self._current(scope)
@@ -458,36 +452,7 @@ class SQLServerPendingInputStore:
             result = self.control(session_id, scope=scope)
         return result
 
-    def require_head(
-        self,
-        session_id,
-        input_id,
-        *,
-        expected_revision,
-        expected_control_revision,
-        node_id,
-        enrollment_event_id,
-        scope,
-    ):
-        self._active(scope)
-        require_uuid(input_id)
-        require_uuid(node_id)
-        require_uuid(enrollment_event_id)
-        control = self.control(session_id, scope=scope)
-        if self._turns is None:
-            raise PendingInputConflict("Managed queue current-turn reader is unavailable.")
-        latest_turn = self._turns.latest_for_conversation(session_id)
-        if review_required(latest_turn, control):
-            raise PendingInputConflict("Managed queue requires review of the latest failed turn.")
-        items = self.list_active(session_id, scope=scope)
-        if not head_matches(items, control, input_id, expected_revision, expected_control_revision):
-            raise PendingInputConflict("Managed queue head is unavailable or changed.")
-        capture = self.get_capture(session_id, input_id, scope=scope)
-        if capture is None or (
-            capture.node_id != node_id or capture.enrollment_event_id != enrollment_event_id
-        ):
-            raise PendingInputConflict("Managed queue head belongs to another enrolled node.")
-        return PendingInputHead(items[0], control, capture, scope)
+    require_head = input_operations.require_head
 
     def _owner(self, session_id):
         require_uuid(session_id)
