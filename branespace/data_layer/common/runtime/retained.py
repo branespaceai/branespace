@@ -1,5 +1,6 @@
 """Content-free restore review facts shared by the five native event snapshots."""
 
+from dataclasses import asdict
 from uuid import UUID
 
 from branespace.kernel.domain.agents.sessions.deletion import TURN_DELETION_EVENT_TYPES
@@ -8,6 +9,10 @@ from branespace.kernel.domain.relevance.query_history import (
     QUERY_OPERATION_SOURCE,
     query_record_from_event,
 )
+from branespace.kernel.domain.substrate.storage import (
+    RETAINED_QUERY_TERMINAL_STATES as _QUERY_TERMINAL,
+)
+from branespace.kernel.domain.substrate.storage import RETAINED_TERMINAL_STATES as _TERMINAL
 from branespace.kernel.domain.substrate.storage import RETAINED_WORK_REFERENCES as _RELATED
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
@@ -92,3 +97,20 @@ def _event_payload(event):
         "payload": to_json_compatible(event.payload),
         "created_at": event.created_at,
     }
+
+
+def _retain_work(review, event, event_digest, history, history_store, boundary):
+    # Resolve history only for retained work/deletion facts, never by a
+    # bare sequence compared across an absent backup branch.
+    value = _work(event, history.history_id, event_digest.hexdigest())
+    if value is not None:
+        key = (value.kind, value.record_id)
+        terminal = _QUERY_TERMINAL if value.kind == "relevance_query" else _TERMINAL
+        if event.sequence <= boundary and value.state in terminal:
+            review.pop(key, None)
+        else:
+            fact_history = history_store._inspect(
+                history.identity.store_id, at_sequence=event.sequence
+            )
+            value = RetainedWorkFact(**{**asdict(value), "history_id": fact_history.history_id})
+            review[key] = value

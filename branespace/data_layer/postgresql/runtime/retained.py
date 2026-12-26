@@ -1,10 +1,9 @@
 """Bounded content-free restore review from one complete native event snapshot."""
 
 import hashlib
-from dataclasses import asdict
 from uuid import uuid4
 
-from branespace.data_layer.common.runtime.retained import _event_payload, _uuid, _work
+from branespace.data_layer.common.runtime.retained import _event_payload, _retain_work, _uuid
 from branespace.data_layer.postgresql.database.snapshot import PostgreSQLSnapshot, _part, _value
 from branespace.data_layer.postgresql.relevance.queries import (
     PostgreSQLRelevanceQueryOperationStore,
@@ -34,14 +33,7 @@ from branespace.kernel.domain.substrate.storage import (
     MAX_RETAINED_RECORDS,
     CoreRestoreRetention,
     CoreStorageUnavailable,
-    RetainedWorkFact,
     storage_payload_digest,
-)
-from branespace.kernel.domain.substrate.storage import (
-    RETAINED_QUERY_TERMINAL_STATES as _QUERY_TERMINAL,
-)
-from branespace.kernel.domain.substrate.storage import (
-    RETAINED_TERMINAL_STATES as _TERMINAL,
 )
 
 
@@ -129,22 +121,7 @@ def capture_retained_tail(snapshot, *, backup_history_id, backup_event_id, backu
                 _part(event_digest, _value(row[name]))
             _part(digest, event_digest.digest())
             count, previous = count + 1, event.sequence
-            # Resolve history only for retained work/deletion facts, never by a
-            # bare sequence compared across an absent backup branch.
-            value = _work(event, history.history_id, event_digest.hexdigest())
-            if value is not None:
-                key = (value.kind, value.record_id)
-                terminal = _QUERY_TERMINAL if value.kind == "relevance_query" else _TERMINAL
-                if event.sequence <= boundary and value.state in terminal:
-                    review.pop(key, None)
-                else:
-                    fact_history = history_store._inspect(
-                        history.identity.store_id, at_sequence=event.sequence
-                    )
-                    value = RetainedWorkFact(
-                        **{**asdict(value), "history_id": fact_history.history_id}
-                    )
-                    review[key] = value
+            _retain_work(review, event, event_digest, history, history_store, boundary)
             if event.event_type == AGENT_SESSION_DELETED_EVENT_TYPE:
                 record = _deletion(connection, events, event)
                 resource = record.conversation_id
