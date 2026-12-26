@@ -58,9 +58,8 @@ from tests.support.capabilities.invocation import (
     INVALID_RETURN_PROVIDER_PLUGIN_ID,
     OPENAI_CONNECTION_TYPE_ID,
     InvocationRecordingVault,
+    activate_capturing_plugins,
     context_invocation_inputs,
-    write_capturing_caller_fixture,
-    write_capturing_provider_fixture,
     write_failing_caller_fixture,
     write_failing_provider_fixture,
     write_hostile_return_caller_fixture,
@@ -113,18 +112,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root)
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            activate_capturing_plugins(app_home, plugin_source_root)
             payload = {
                 "provider_id": "attacker.provider",
                 "nested": {"items": [1]},

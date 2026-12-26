@@ -89,6 +89,13 @@ def write_capturing_caller_fixture(source_root: Path) -> Path:
     )
 
 
+def activate_capturing_plugins(home: Path, source: Path, *, risk_class: str = "low") -> None:
+    write_capturing_provider_fixture(source, risk_class=risk_class)
+    write_capturing_caller_fixture(source)
+    install_enable_activate_plugin(home, CAPTURING_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_plugin(home, CAPTURING_CALLER_PLUGIN_ID, source)
+
+
 def write_context_aware_provider_fixture(
     source_root: Path,
     *,

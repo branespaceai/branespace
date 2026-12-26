@@ -40,12 +40,10 @@ from tests.support.capabilities.admission import (
 from tests.support.capabilities.invocation import (
     CAPTURING_CALLER_PLUGIN_ID,
     CAPTURING_CAPABILITY_NAME,
-    CAPTURING_PROVIDER_PLUGIN_ID,
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
     FAILING_PROVIDER_PLUGIN_ID,
-    write_capturing_caller_fixture,
-    write_capturing_provider_fixture,
+    activate_capturing_plugins,
     write_failing_caller_fixture,
     write_failing_provider_fixture,
 )
@@ -384,18 +382,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         root = self.new_root()
         app_home = initialized_home(root)
         plugin_source_root = root / "plugins"
-        write_capturing_provider_fixture(plugin_source_root)
-        write_capturing_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(
-            app_home,
-            CAPTURING_PROVIDER_PLUGIN_ID,
-            plugin_source_root,
-        )
-        install_enable_activate_plugin(
-            app_home,
-            CAPTURING_CALLER_PLUGIN_ID,
-            plugin_source_root,
-        )
+        activate_capturing_plugins(app_home, plugin_source_root)
 
         response = post_invocation(
             self._mounted_client(app_home, plugin_source_root, raise_server_exceptions=False),

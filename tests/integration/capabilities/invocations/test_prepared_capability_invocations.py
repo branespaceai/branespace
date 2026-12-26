@@ -21,16 +21,13 @@ from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
-    PROVIDER_PLUGIN_ID,
+    activate_probe,
 )
 from tests.support.capabilities.invocation import (
     CAPTURING_CALLER_PLUGIN_ID,
     CAPTURING_CAPABILITY_NAME,
-    CAPTURING_PROVIDER_PLUGIN_ID,
-    write_capturing_caller_fixture,
-    write_capturing_provider_fixture,
+    activate_capturing_plugins,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
@@ -44,18 +41,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root)
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            activate_capturing_plugins(app_home, plugin_source_root)
             call_log_path = root / "provider-calls.log"
 
             prepared = prepare_capability_provider_invocation(
@@ -88,18 +74,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root)
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            activate_capturing_plugins(app_home, plugin_source_root)
             runtime_generation = resources.enter_context(
                 load_plugin_runtime_providers(
                     home=app_home,
@@ -143,18 +118,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root, risk_class="high")
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            activate_capturing_plugins(app_home, plugin_source_root, risk_class="high")
             grant_permission(
                 home=app_home,
                 caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
@@ -214,9 +178,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             prepared = prepare_capability_provider_invocation(
                 storage_provider=pinned_sqlite_provider(app_home),
