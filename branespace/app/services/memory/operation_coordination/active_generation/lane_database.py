@@ -26,6 +26,13 @@ from .admission import (
 from .binding_resolution import _validate_memory_profile_provider_database_snapshot
 
 
+def _should_sanitize_database_failure(error: BaseException) -> bool:
+    # Match the raised type before cleanup, without consulting an overridden __class__.
+    return issubclass(type(error), Exception) and not issubclass(
+        type(error), _MemoryActiveGenerationPinUnavailable
+    )
+
+
 class _MemoryProfileLaneDatabaseMixin:
     __slots__ = ()
 
@@ -93,7 +100,8 @@ class _MemoryProfileLaneDatabaseMixin:
             ):
                 raise _pin_unavailable()
             return admission
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_database_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -103,28 +111,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 admission=admission,
                 allowed_states=("preparing", "prepared"),
             )
-            raise
-        except Exception:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("preparing", "prepared"),
-            )
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("preparing", "prepared"),
-            )
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revalidate_profile_provider_database_admission_for_claimed_effect(
@@ -177,7 +165,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 or current_identity[3] != ordinal
             ):
                 raise _pin_unavailable()
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_database_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -187,28 +176,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 admission=admission,
                 allowed_states=("prepared",),
             )
-            raise
-        except Exception:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("prepared",),
-            )
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("prepared",),
-            )
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _activate_profile_provider_database_for_claimed_effect(
@@ -276,7 +245,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 corpus_binding=corpus_binding,
             )
             return activation_attempt
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_database_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -287,30 +257,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 allowed_states=("consuming",),
                 activation_attempt=activation_attempt,
             )
-            raise
-        except Exception:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("consuming",),
-                activation_attempt=activation_attempt,
-            )
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("consuming",),
-                activation_attempt=activation_attempt,
-            )
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _revalidate_active_profile_provider_database_for_claimed_effect(
@@ -363,7 +311,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 or current_identity[3] != ordinal
             ):
                 raise _pin_unavailable()
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_database_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -373,28 +322,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 admission=admission,
                 allowed_states=("active",),
             )
-            raise
-        except Exception:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("active",),
-            )
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("active",),
-            )
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _reserve_profile_provider_database_transaction_for_claimed_effect(
@@ -535,7 +464,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 transaction_attempt=transaction_attempt,
                 work=work,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_database_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -552,42 +482,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 ),
                 transaction_attempt=transaction_attempt,
             )
-            raise
-        except Exception:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=(
-                    "active",
-                    "closing",
-                    "closed",
-                    "releasing",
-                    "spent_pending_transaction",
-                ),
-                transaction_attempt=transaction_attempt,
-            )
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=(
-                    "active",
-                    "closing",
-                    "closed",
-                    "releasing",
-                    "spent_pending_transaction",
-                ),
-                transaction_attempt=transaction_attempt,
-            )
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _profile_provider_database_failure_is_release_owned_for_claimed_effect(
@@ -682,7 +578,8 @@ class _MemoryProfileLaneDatabaseMixin:
             if snapshot is None:
                 return None
             return _validate_memory_profile_provider_database_snapshot(snapshot)
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_database_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -693,30 +590,8 @@ class _MemoryProfileLaneDatabaseMixin:
                 allowed_states=("active", "closing"),
                 terminal_claim=terminal_claim,
             )
-            raise
-        except Exception:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("active", "closing"),
-                terminal_claim=terminal_claim,
-            )
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._preserve_lane_local_database_failure_or_revoke(
-                capsule=capsule,
-                prepared_owner=bound_owner,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                allowed_states=("active", "closing"),
-                terminal_claim=terminal_claim,
-            )
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _require_current_profile_database_authority_for_claimed_effect(
