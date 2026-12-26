@@ -371,6 +371,7 @@ class SequentialHttpRouteTests(unittest.TestCase):
         self.endpoint = _Endpoint()
         self.verifier = _Verifier()
         self.client = self._client(self.endpoint, self.verifier)
+        self.addCleanup(self.client.close)
 
     def test_all_routes_forward_exact_transport_values_and_return_no_store(self) -> None:
         prepare = self.client.post(
@@ -805,6 +806,7 @@ class SequentialHttpRouteTests(unittest.TestCase):
     def test_malformed_or_failing_endpoint_outputs_are_sanitized_and_no_store(self) -> None:
         failing_endpoint = _Endpoint(failure=RuntimeError("PRIVATE_PROVIDER_FAILURE"))
         client = self._client(failing_endpoint, _Verifier())
+        self.addCleanup(client.close)
         requests = (
             client.post(
                 CHALLENGES,
@@ -847,7 +849,9 @@ class SequentialHttpRouteTests(unittest.TestCase):
             malformed_endpoint.operation_query,
             packet_payload=MappingProxyType({"PRIVATE": "PACKET"}),
         )
-        malformed = self._client(malformed_endpoint, _Verifier()).get(
+        malformed_client = self._client(malformed_endpoint, _Verifier())
+        self.addCleanup(malformed_client.close)
+        malformed = malformed_client.get(
             f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
             headers=self._headers(origin=True, presenter_session=True),
         )

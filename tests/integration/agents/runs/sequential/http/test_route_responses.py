@@ -257,7 +257,9 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
             sequential_payload=None,
             legacy_payload=MappingProxyType(oversized_payload),
         )
-        oversized = self._client(oversized_endpoint, _Verifier()).get(
+        oversized_client = self._client(oversized_endpoint, _Verifier())
+        self.addCleanup(oversized_client.close)
+        oversized = oversized_client.get(
             f"{BASE}/legacy-id",
             headers=self._headers(),
         )
