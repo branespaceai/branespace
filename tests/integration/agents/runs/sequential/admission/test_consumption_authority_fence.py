@@ -183,20 +183,21 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
         memory_code = SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE
         with tempfile.TemporaryDirectory() as temporary:
             fixture, _ = _build_dependency_fixture(Path(temporary))
-            observe_selection, recall_selection = _dependent_selections(fixture)
-            observe = memory_plan_fixtures._prepare_observe_plan(
-                fixture,
-                (_persistence_admitted(observe_selection),),
-            )
-            recall = memory_plan_fixtures._prepare_recall_plan(
-                fixture,
-                (_persistence_admitted(recall_selection),),
-            )
-            activations, grants = _memory_authority_expectations(
-                recall=recall,
-                observe=observe,
-                invalidation_code=memory_code,
-            )
+            with fixture.runtime:
+                observe_selection, recall_selection = _dependent_selections(fixture)
+                observe = memory_plan_fixtures._prepare_observe_plan(
+                    fixture,
+                    (_persistence_admitted(observe_selection),),
+                )
+                recall = memory_plan_fixtures._prepare_recall_plan(
+                    fixture,
+                    (_persistence_admitted(recall_selection),),
+                )
+                activations, grants = _memory_authority_expectations(
+                    recall=recall,
+                    observe=observe,
+                    invalidation_code=memory_code,
+                )
 
         self.assertEqual(
             {value.activation.plugin_id for value in activations},
