@@ -65,6 +65,9 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
+from tests.integration.agents.runs.response_construction.http.traceback_checks import (
+    assert_clean_failure,
+)
 from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as v1
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
@@ -704,7 +707,16 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
                     SequentialHttpIdempotencyCoordinator,
                     "fail_construction_start",
                 ) as failed,
-                self.assertRaises(SequentialHttpChallengeOwnerUnavailableError) as captured,
+                assert_clean_failure(
+                    self,
+                    SequentialHttpChallengeOwnerUnavailableError,
+                    type(custody),
+                    _TOKEN,
+                    key,
+                    _DISPLAY_DIGEST,
+                    "PRIVATE_PROVIDER_CANARY",
+                    message=HTTP_OWNER_UNAVAILABLE,
+                ),
             ):
                 custody.claim_release(now=_LATER)
             with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
@@ -718,25 +730,9 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
         claimed.assert_called_once()
         failed.assert_not_called()
         self.assertTrue(lane._response_construction_release_state.terminal_attempted)
-        self.assertEqual(str(captured.exception), HTTP_OWNER_UNAVAILABLE)
-        self.assertIsNone(captured.exception.__cause__)
-        self.assertIsNone(captured.exception.__context__)
         self.assertIsNone(terminalizer_error.__traceback__)
         self.assertIsNone(terminalizer_error.__cause__)
         self.assertIsNone(terminalizer_error.__context__)
-        traceback = captured.exception.__traceback__
-        while traceback is not None:
-            module_name = traceback.tb_frame.f_globals.get("__name__", "")
-            if module_name.startswith("branespace."):
-                owned_locals = repr(traceback.tb_frame.f_locals)
-                for canary in (
-                    _TOKEN,
-                    key,
-                    _DISPLAY_DIGEST,
-                    "PRIVATE_PROVIDER_CANARY",
-                ):
-                    self.assertNotIn(canary, owned_locals)
-            traceback = traceback.tb_next
 
     def test_claimed_state_and_shutdown_winners_prevent_terminal_attempts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

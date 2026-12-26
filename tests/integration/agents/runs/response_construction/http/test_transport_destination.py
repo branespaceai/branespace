@@ -25,6 +25,9 @@ from tests.integration.agents.runs.response_construction.http.test_release_custo
     _construction_input,
     _v2_packet,
 )
+from tests.integration.agents.runs.response_construction.http.traceback_checks import (
+    assert_clean_failure,
+)
 
 _CANARY = "PRIVATE_AUTHORITY_PATH_CANARY"
 
@@ -189,24 +192,17 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
         )
         producer = _claim_sequential_http_response_construction_lane_producer(destination)
         wrong = _construction_input(_v2_packet(challenge_ordinal=242))
-        try:
+        with assert_clean_failure(
+            self,
+            RuntimeError,
+            _publish_sequential_http_response_construction_metadata_result,
+            _CANARY,
+        ):
             _publish_sequential_http_response_construction_metadata_result(
                 producer=producer,
                 command_input=command_input,
                 result=_duplicate_in_progress(wrong),
             )
-        except RuntimeError as error:
-            self.assertIsNone(error.__cause__)
-            self.assertIsNone(error.__context__)
-            traceback = error.__traceback__
-            while traceback is not None:
-                if traceback.tb_frame.f_globals.get("__name__", "").endswith(
-                    "http_response_construction_transport_destination"
-                ):
-                    self.assertNotIn(_CANARY, repr(traceback.tb_frame.f_locals))
-                traceback = traceback.tb_next
-        else:
-            self.fail("mismatched metadata unexpectedly published")
 
 
 if __name__ == "__main__":

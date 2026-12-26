@@ -34,6 +34,9 @@ from tests.integration.agents.runs.response_construction.http.test_local_product
     _start_inputs,
     _take_result,
 )
+from tests.integration.agents.runs.response_construction.http.traceback_checks import (
+    assert_clean_failure,
+)
 from tests.support.agents.storage_inspection.commands import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
@@ -81,26 +84,19 @@ class SequentialResponseConstructionLocalHttpProductionRecoveryTests(unittest.Te
         home = Path("/tmp") / canary
         gates = ComputerExecutionProcessGates()
         classifier = SQLiteSequentialHttpDurableMetadataAdapter(app_home=home)
-        with self.assertRaises(TypeError) as captured:
+        with assert_clean_failure(
+            self,
+            TypeError,
+            _open_production_sequential_http_response_construction_executor,
+            canary,
+            excluded=(home, gates, classifier),
+        ):
             _open_production_sequential_http_response_construction_executor(
                 app_home=home,
                 verified_authority_scope=f"app_home:/different/{canary}",
                 computer_process_gates=gates,
                 metadata_classifier=classifier,
             )
-        self.assertIsNone(captured.exception.__cause__)
-        self.assertIsNone(captured.exception.__context__)
-        traceback = captured.exception.__traceback__
-        while traceback is not None:
-            if traceback.tb_frame.f_globals.get("__name__", "").endswith(
-                "response_construction_local_http_production"
-            ):
-                values = tuple(traceback.tb_frame.f_locals.values())
-                self.assertNotIn(canary, repr(values))
-                self.assertNotIn(home, values)
-                self.assertNotIn(gates, values)
-                self.assertNotIn(classifier, values)
-            traceback = traceback.tb_next
 
     def test_initialized_ack_return_loss_replays_exact_live_adoption(self) -> None:
         with _arranged_http_source() as arranged:

@@ -38,6 +38,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
     AgentRunSequentialCommandResultState,
     AgentRunSequentialObservationLaneState,
 )
+from tests.integration.agents.runs.response_construction.http.traceback_checks import (
+    assert_clean_failure,
+)
 from tests.integration.agents.runs.sequential.http.test_live_execution import (
     _Classifier,
     _composite,
@@ -88,18 +91,8 @@ class SequentialResponseConstructionHttpTerminalSettlementTests(unittest.TestCas
             delegation_id=identity.delegation_id,
             memory_mode=identity.memory_mode,
         )
-        try:
+        with assert_clean_failure(self, ValueError, _TerminalSettlement, _CANARY):
             settlement._publish_response_construction(_success(identity), identity=other)
-        except ValueError as error:
-            self.assertIsNone(error.__cause__)
-            self.assertIsNone(error.__context__)
-            traceback = error.__traceback__
-            while traceback is not None:
-                if traceback.tb_frame.f_globals.get("__name__", "").endswith("http_live_execution"):
-                    self.assertNotIn(_CANARY, repr(traceback.tb_frame.f_locals))
-                traceback = traceback.tb_next
-        else:
-            self.fail("mismatched v2 settlement unexpectedly published")
         self.assertIsNone(settlement._outcome)
         self.assertFalse(settlement._settled)
 

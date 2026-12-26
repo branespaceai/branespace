@@ -56,6 +56,9 @@ from tests.integration.agents.runs.response_construction.http.test_release_custo
     _minted,
     _v2_packet,
 )
+from tests.integration.agents.runs.response_construction.http.traceback_checks import (
+    assert_clean_failure,
+)
 from tests.support.substrate.home import initialized_home
 
 _PATH_CANARY = "PRIVATE_PATH_CANARY"
@@ -165,12 +168,7 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
     def test_metadata_factory_rejects_wrong_challenge_and_disclosure_failed_cleanly(self) -> None:
         command_input = _construction_input(_v2_packet(challenge_ordinal=42))
         other = _construction_input(_v2_packet(challenge_ordinal=43))
-        with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable) as raised:
-            _mint_sequential_http_response_construction_metadata_handoff(
-                command_input=command_input,
-                result=_duplicate_in_progress(other),
-            )
-        self._assert_sanitized(raised.exception)
+        self._assert_mismatched_handoff(command_input, other)
 
         with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable):
             _build_sequential_http_response_construction_result_bytes(
@@ -454,27 +452,20 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
         raw["authority_scope"] = f"app_home:/tmp/{_PATH_CANARY}"
         command_input = SequentialHttpConstructionStartIdempotencyInput(raw)
         other = _construction_input(_v2_packet(challenge_ordinal=72))
-        try:
+        self._assert_mismatched_handoff(command_input, other)
+
+    def _assert_mismatched_handoff(self, command_input, other):
+        with assert_clean_failure(
+            self,
+            SequentialHttpResponseConstructionHandoffUnavailable,
+            _mint_sequential_http_response_construction_metadata_handoff,
+            _PATH_CANARY,
+            message="sequential_http_response_construction_handoff_unavailable",
+        ):
             _mint_sequential_http_response_construction_metadata_handoff(
                 command_input=command_input,
                 result=_duplicate_in_progress(other),
             )
-        except SequentialHttpResponseConstructionHandoffUnavailable as error:
-            self._assert_sanitized(error)
-        else:
-            self.fail("mismatched handoff unexpectedly minted")
-
-    def _assert_sanitized(self, error: BaseException) -> None:
-        self.assertEqual(str(error), "sequential_http_response_construction_handoff_unavailable")
-        self.assertIsNone(error.__cause__)
-        self.assertIsNone(error.__context__)
-        traceback = error.__traceback__
-        while traceback is not None:
-            if traceback.tb_frame.f_globals.get("__name__", "").endswith(
-                "http_response_construction_handoff"
-            ):
-                self.assertNotIn(_PATH_CANARY, repr(traceback.tb_frame.f_locals))
-            traceback = traceback.tb_next
 
 
 def _duplicate_in_progress(
