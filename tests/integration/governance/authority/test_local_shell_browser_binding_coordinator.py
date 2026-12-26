@@ -227,6 +227,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             new_uuid=lambda: next(presenter_ids),
             binding_authority_validator=self.gate.allows,
         )
+        self.addCleanup(self.registry.close)
         self.launch_presenter = self._redeem_presenter(HANDOFF_CODE)
         coordinator_ids = iter(f"20000000-0000-4000-8000-{index:012d}" for index in range(1, 33))
         self.command_handoffs = InMemoryShellAuthorityHandoffCommand(
@@ -234,18 +235,23 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             handoff_code="a" * 43,
             now=lambda: self.monotonic,
         )
-        issuer_ids = iter(f"30000000-0000-4000-8000-{index:012d}" for index in range(1, 17))
-        self.launch_issuer = TrustedShellLaunchIssuer(
-            command_handoffs=self.command_handoffs,
-            presenter_handoffs=self.registry,
-            launch_url_builder=lambda command, presenter: (
-                f"{SHELL_ORIGIN}/#branespace_handoff={command}"
-                f"&branespace_presenter_handoff={presenter}"
-            ),
-            monotonic_now=lambda: self.monotonic,
-            utc_now=lambda: datetime(2026, 9, 5, 12, 0, 0, tzinfo=UTC),
-            new_uuid=lambda: next(issuer_ids),
-        )
+        try:
+            issuer_ids = iter(f"30000000-0000-4000-8000-{index:012d}" for index in range(1, 17))
+            self.launch_issuer = TrustedShellLaunchIssuer(
+                command_handoffs=self.command_handoffs,
+                presenter_handoffs=self.registry,
+                launch_url_builder=lambda command, presenter: (
+                    f"{SHELL_ORIGIN}/#branespace_handoff={command}"
+                    f"&branespace_presenter_handoff={presenter}"
+                ),
+                monotonic_now=lambda: self.monotonic,
+                utc_now=lambda: datetime(2026, 9, 5, 12, 0, 0, tzinfo=UTC),
+                new_uuid=lambda: next(issuer_ids),
+            )
+        except BaseException:
+            self.command_handoffs.close()
+            raise
+        self.addCleanup(self.launch_issuer.close)
         self.coordinator = BrowserBindingAuthorityCoordinator(
             installation_id=INSTALLATION_ID,
             shell_origin=SHELL_ORIGIN,
@@ -262,6 +268,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             random_bytes=lambda count: bytes(range(count)),
             new_uuid=lambda: next(coordinator_ids),
         )
+        self.addCleanup(self.coordinator.close)
         self.private_key = ec.generate_private_key(ec.SECP256R1())
         self.public_spki = encode_canonical_base64url(
             self.private_key.public_key().public_bytes(
@@ -269,11 +276,6 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
                 serialization.PublicFormat.SubjectPublicKeyInfo,
             )
         )
-
-    def tearDown(self) -> None:
-        self.coordinator.close()
-        self.launch_issuer.close()
-        self.registry.close()
 
     def test_dual_proof_registration_then_bearer_free_renewal_returns_one_generation(self) -> None:
         registration = self._registration_request(self.launch_presenter)
