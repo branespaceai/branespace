@@ -57,6 +57,7 @@ def _parts(
     memory_scope_digest: str = _digest("3"),
     source_space=None,
     target_space=None,
+    default_source_vector_space_digest: str = _digest("4"),
 ) -> _AuthorizationParts:
     target_provider_id = "fixture.ollama.embedding"
     target_provider_plugin_id = "ai.branespace.provider.ollama"
@@ -119,7 +120,9 @@ def _parts(
         source_embedding_model_id="nomic-embed-text-v2-moe:latest"
         if source_space is None
         else source_space.model_id,
-        source_vector_space_digest=_digest("4") if source_space is None else source_space.digest,
+        source_vector_space_digest=(
+            default_source_vector_space_digest if source_space is None else source_space.digest
+        ),
         target_embedding_binding_payload=target_binding,
         target_embedding_authority_scope=target_scope,
         target_connection_type_digest=_digest("9"),
