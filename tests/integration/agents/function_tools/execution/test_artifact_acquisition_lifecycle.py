@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,6 +70,15 @@ def _metadata(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
     }
 
 
+@contextmanager
+def _acquisition_harness(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        _lifecycle_harness(Path(directory), execution_profile=profile) as harness,
+    ):
+        yield harness
+
+
 class _Facts:
     def __init__(self, harness):
         self.harness = harness
@@ -76,6 +86,11 @@ class _Facts:
         self.relations = SQLiteRelationStore(harness.connection)
         self.intent = self.terminal = self.relation = None
         self.fail_readback = False
+
+    def invoke(self, execute_effect, *, profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE):
+        return self.harness.owner.invoke_computer_artifact_acquisition(
+            move_metadata=_metadata(profile), facts=self, execute_effect=execute_effect
+        )
 
     def append_computer_artifact_acquisition_intent_in_current_transaction(
         self, *, scope, move, callback_ordinal, storage_phase
@@ -213,17 +228,11 @@ class _Facts:
 
 class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
     def test_instruction_profile_acquisition_remains_inspectable_with_exact_facts(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            _lifecycle_harness(
-                Path(directory), execution_profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ) as harness,
-        ):
+        with _acquisition_harness(INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE) as harness:
             facts = _Facts(harness)
-            result = harness.owner.invoke_computer_artifact_acquisition(
-                move_metadata=_metadata(INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE),
-                facts=facts,
-                execute_effect=lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"),
+            result = facts.invoke(
+                lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"),
+                profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
             )
             facts.validate(result.move)
             value = result.move.payload
@@ -257,20 +266,11 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
             _require_known_terminal_snapshot(harness.owner.freeze(), cancellation=False)
 
     def test_acquired_and_known_unavailable_settle_without_execution_allowance(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            _lifecycle_harness(
-                Path(directory), execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ) as harness,
-        ):
+        with _acquisition_harness() as harness:
             for state in ("acquired", "unavailable"):
                 facts = _Facts(harness)
-                result = harness.owner.invoke_computer_artifact_acquisition(
-                    move_metadata=_metadata(),
-                    facts=facts,
-                    execute_effect=lambda state=state, **_: SequentialMoveEffect(
-                        MoveState.COMPLETED, state
-                    ),
+                result = facts.invoke(
+                    lambda state=state, **_: SequentialMoveEffect(MoveState.COMPLETED, state)
                 )
                 self.assertEqual(result.value, state)
                 self.assertEqual(result.move.payload["delegation_revision_at_admission"], 1)
@@ -298,12 +298,7 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
             self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
 
     def test_uncertain_read_remains_running_and_cannot_be_repeated(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            _lifecycle_harness(
-                Path(directory), execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ) as harness,
-        ):
+        with _acquisition_harness() as harness:
             calls = []
             facts = _Facts(harness)
 
@@ -312,36 +307,19 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
                 raise RuntimeError("reply lost")
 
             with self.assertRaises(SequentialMoveOutcomeUnknown):
-                harness.owner.invoke_computer_artifact_acquisition(
-                    move_metadata=_metadata(),
-                    facts=facts,
-                    execute_effect=read,
-                )
+                facts.invoke(read)
             (move,) = harness.runtime_store.list_moves_for_run(harness.run_id)
             self.assertEqual(move.state, MoveState.RUNNING)
             facts.validate(move)
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_computer_artifact_acquisition(
-                    move_metadata=_metadata(),
-                    facts=facts,
-                    execute_effect=read,
-                )
+                facts.invoke(read)
             self.assertEqual(calls, ["read"])
             self.assertTrue(harness.owner.freeze().outcome_unknown)
 
     def test_mismatched_receipt_relation_and_orphan_fact_are_rejected(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            _lifecycle_harness(
-                Path(directory), execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ) as harness,
-        ):
+        with _acquisition_harness() as harness:
             facts = _Facts(harness)
-            result = harness.owner.invoke_computer_artifact_acquisition(
-                move_metadata=_metadata(),
-                facts=facts,
-                execute_effect=lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"),
-            )
+            result = facts.invoke(lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"))
             for field, value in (
                 ("read_approval_id", str(uuid4())),
                 ("request_commitment", "sha256:" + "e" * 64),
@@ -371,22 +349,11 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
                 )
 
     def test_invalid_terminal_receipt_rolls_back_without_replaying_external_read(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            _lifecycle_harness(
-                Path(directory), execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
-            ) as harness,
-        ):
+        with _acquisition_harness() as harness:
             facts = _Facts(harness)
             facts.fail_readback = True
             with self.assertRaises(SequentialMoveOutcomeUnknown):
-                harness.owner.invoke_computer_artifact_acquisition(
-                    move_metadata=_metadata(),
-                    facts=facts,
-                    execute_effect=lambda **_: SequentialMoveEffect(
-                        MoveState.COMPLETED, "acquired"
-                    ),
-                )
+                facts.invoke(lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"))
             (move,) = harness.runtime_store.list_moves_for_run(harness.run_id)
             self.assertEqual(move.state, MoveState.RUNNING)
             self.assertIsNone(facts.events.get_event(facts.terminal.id))
