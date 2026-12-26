@@ -32,7 +32,6 @@ from branespace.kernel.domain.agents.scheduling.records import (
     require_schedule_transition,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
 from .definitions import ScheduleDefinitions
 from .references import ScheduledReferences
@@ -101,14 +100,7 @@ class SQLServerScheduleStore:
                 (definition_id,),
             )
             event = self._event(definition_id, "definition")
-            if row is None:
-                raise ScheduleConflict("Schedule definition is unavailable.")
-            value = dict(schedule_id=row["schedule_id"], content_object_id=row["content_object_id"])
-            identity(value["schedule_id"])
-            ObjectId(value["content_object_id"])
-            if event.payload != value:
-                raise ScheduleConflict("Schedule definition does not match canonical state.")
-            return value
+            return record_reads.validated_definition(row, event)
 
     definition_content = record_reads.definition_content
 
@@ -172,43 +164,7 @@ class SQLServerScheduleStore:
                 {"kind": kind, "identity": value_id},
             )
             brane = self._branes.get_brane(value_id)
-            if row is None and latest is None and (brane is None):
-                return None
-            if (
-                row is None
-                or latest is None
-                or brane is None
-                or (latest["id"] != row["latest_event_id"])
-            ):
-                raise ScheduleConflict("Schedule projection does not match canonical state.")
-            value = cls(**{field: row[field] for field in cls.__dataclass_fields__})
-            if self._event(row["latest_event_id"], kind).payload != value.payload():
-                raise ScheduleConflict("Schedule projection does not match canonical state.")
-            require_brane_fact(
-                brane,
-                self.events.get_event(brane.source_event_id),
-                brane_type="core.scheduled." + kind + ".v1",
-            )
-            definition = self.definition(value.definition_id)
-            deleted = self._references.require(value)
-            if cls is Schedule:
-                if definition["schedule_id"] != value.schedule_id:
-                    raise ScheduleConflict("Schedule definition belongs to another task.")
-                self._require_relation(
-                    value,
-                    "definition:" + value.definition_id,
-                    "content",
-                    definition["content_object_id"],
-                    object_target=True,
-                )
-            else:
-                self._require_occurrence_history(value.definition_id, row["latest_event_id"])
-                self._require_relation(value, "schedule", "schedule", definition["schedule_id"])
-                for role in ("session_id", "turn_id"):
-                    target = getattr(value, role)
-                    if target is not None and not deleted:
-                        self._require_relation(value, role, role.removesuffix("_id"), target)
-            return value
+            return record_reads.validated_record(self, cls, kind, row, latest, brane)
 
     get = record_reads.get
     occurrence = record_reads.occurrence

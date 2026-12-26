@@ -10,10 +10,12 @@ from branespace.kernel.domain.agents.scheduling.records import (
     Occurrence,
     Schedule,
     ScheduleConflict,
+    identity,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
 
 def parse(raw):
@@ -139,6 +141,52 @@ def _require_relation(self, value, name, role, target, *, object_target=False):
         or (name in {"session_id", "turn_id"} and event.payload.get(name) != target)
     ):
         raise ScheduleConflict("Schedule relation provenance is invalid.")
+
+
+def validated_definition(row, event):
+    if row is None:
+        raise ScheduleConflict("Schedule definition is unavailable.")
+    value = dict(schedule_id=row["schedule_id"], content_object_id=row["content_object_id"])
+    identity(value["schedule_id"])
+    ObjectId(value["content_object_id"])
+    if event.payload != value:
+        raise ScheduleConflict("Schedule definition does not match canonical state.")
+    return value
+
+
+def validated_record(store, cls, kind, row, latest, brane):
+    if row is None and latest is None and brane is None:
+        return None
+    if row is None or latest is None or brane is None or latest["id"] != row["latest_event_id"]:
+        raise ScheduleConflict("Schedule projection does not match canonical state.")
+    value = cls(**{field: row[field] for field in cls.__dataclass_fields__})
+    if store._event(row["latest_event_id"], kind).payload != value.payload():
+        raise ScheduleConflict("Schedule projection does not match canonical state.")
+    require_brane_fact(
+        brane,
+        store.events.get_event(brane.source_event_id),
+        brane_type="core.scheduled." + kind + ".v1",
+    )
+    definition = store.definition(value.definition_id)
+    deleted = store._references.require(value)
+    if cls is Schedule:
+        if definition["schedule_id"] != value.schedule_id:
+            raise ScheduleConflict("Schedule definition belongs to another task.")
+        store._require_relation(
+            value,
+            "definition:" + value.definition_id,
+            "content",
+            definition["content_object_id"],
+            object_target=True,
+        )
+    else:
+        store._require_occurrence_history(value.definition_id, row["latest_event_id"])
+        store._require_relation(value, "schedule", "schedule", definition["schedule_id"])
+        for role in ("session_id", "turn_id"):
+            target = getattr(value, role)
+            if target is not None and not deleted:
+                store._require_relation(value, role, role.removesuffix("_id"), target)
+    return value
 
 
 def definition_content(self, definition_id):
