@@ -96,24 +96,7 @@ def _run_local_http_response_construction_foreground(
         destination=destination,
     )
     _publish_foreground(destination, foreground=owner, execution=execution)
-    owner._response_construction_thread_guard.require_current()
-    with owner._lock:
-        owner._response_construction_thread_guard.require_current()
-        journal = owner._response_construction_run_journal
-        if (
-            type(journal) is not _SequentialResponseConstructionForegroundRunJournal
-            or journal.phase not in {"executed", "published"}
-            or journal.destination is not destination
-            or journal.execution is not execution
-        ):
-            raise RuntimeError(_FOREGROUND_EXECUTION_UNAVAILABLE) from None
-        if journal.phase == "executed":
-            owner._response_construction_run_journal = journal._advance(
-                "published",
-                execution=execution,
-                coordinator_claim=journal.coordinator_claim,
-            )
-        owner._response_construction_published = True
+    _mark_foreground_published(owner, destination=destination, execution=execution)
 
 
 def _claim_and_ack_local_http_foreground_outcome(
