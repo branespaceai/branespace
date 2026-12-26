@@ -37,7 +37,23 @@ from tests.integration.extensions.authorization.discovery import test_discovery_
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+def revoke_refresh_grant(session, authority):
+    ScopedPermissionGrantService(
+        grants=session.scoped_permissions,
+        events=session.events,
+        transactions=session,
+    ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+
+
 class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
+    def _revoke_stored_refresh_grant(self, authority):
+        with closing(connect_existing_database(database_path(self.home))) as db:
+            ScopedPermissionGrantService(
+                grants=SQLiteScopedPermissionGrantStore(db),
+                events=SQLiteEventStore(db),
+                transactions=SQLiteUnitOfWork(db),
+            ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+
     def test_recovery_proves_an_interrupted_refresh_was_not_dispatched_and_restores_its_pointer(
         self,
     ):
@@ -184,12 +200,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
 
         def revoke_after_response(transport, **kwargs):
             response = post(transport, **kwargs)
-            with closing(connect_existing_database(database_path(self.home))) as db:
-                ScopedPermissionGrantService(
-                    grants=SQLiteScopedPermissionGrantStore(db),
-                    events=SQLiteEventStore(db),
-                    transactions=SQLiteUnitOfWork(db),
-                ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+            self._revoke_stored_refresh_grant(authority)
             return response
 
         with (
@@ -431,12 +442,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         )
         self.assertTrue(inspect_oauth_authorization(**query)["refresh_available"])
         authority = maintenance_scope(binding=previous.binding, approval=previous.approvals[-1])
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            ScopedPermissionGrantService(
-                grants=SQLiteScopedPermissionGrantStore(db),
-                events=SQLiteEventStore(db),
-                transactions=SQLiteUnitOfWork(db),
-            ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+        self._revoke_stored_refresh_grant(authority)
         self.assertFalse(inspect_oauth_authorization(**query)["refresh_available"])
         with (
             patch.object(

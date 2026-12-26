@@ -19,13 +19,11 @@ from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
-    refresh_grant_key,
 )
 from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
     DispatchRefresh,
     PublishRefreshCandidate,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -120,11 +118,7 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
             original(attempt)
             if not revoked:
                 with sqlite_storage_provider(self.home).session() as session:
-                    ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
-                    ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                    fixture.revoke_refresh_grant(session, authority)
                 revoked.append(True)
 
         with (
@@ -182,11 +176,7 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         def revoke_after_parameters(custody):
             material = parameters(custody)
             with sqlite_storage_provider(self.home).session() as session:
-                ScopedPermissionGrantService(
-                    grants=session.scoped_permissions,
-                    events=session.events,
-                    transactions=session,
-                ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                fixture.revoke_refresh_grant(session, authority)
             return material
 
         with (
@@ -606,11 +596,7 @@ class OAuthRefreshAcquisitionTests(scenario.OAuthDiscoveryScenario, unittest.Tes
 
         def revoke():
             with self._refresh_provider.session() as writer:
-                ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions,
-                    events=writer.events,
-                    transactions=writer,
-                ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                fixture.revoke_refresh_grant(writer, authority)
 
         with (
             self.assertRaises(ProfilePreparationChangesUnavailable),

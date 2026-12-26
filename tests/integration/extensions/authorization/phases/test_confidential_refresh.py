@@ -21,12 +21,10 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
-    refresh_grant_key,
 )
 from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     connection_type_digest,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario
 from tests.integration.extensions.authorization.lifecycle import test_refresh as fixture
 from tests.integration.extensions.authorization.phases import test_refresh_budget as budget
@@ -223,11 +221,7 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
             def revoked(ref):
                 self.assertEqual(ref, self.client_ref)
                 with self._refresh_provider.session() as session:
-                    ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
-                    ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                    fixture.revoke_refresh_grant(session, authority)
                 return SecretValue(self.client_value)
 
             vault.read_secret.side_effect = revoked

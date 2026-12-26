@@ -10,9 +10,7 @@ from branespace.app.services.governance.authorizations.lifecycle import refresh_
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
-    refresh_grant_key,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.extensions.authorization.lifecycle import test_selected_refresh as selected
 from tests.integration.extensions.authorization.registration_storage import selection_fixture
 from tests.integration.extensions.authorization.registration_storage.test_callback_recovery import (
@@ -27,6 +25,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
     client_auth_method = "client_secret_basic"
     initial = selected.SelectedRefreshContract.initial
     refresh = selected.SelectedRefreshContract.refresh
+    _revoke_refresh_grant = selected.SelectedRefreshContract._revoke_refresh_grant
     latest_operation = selected.SelectedRefreshContract.latest_operation
     latest_effect = selected.SelectedRefreshContract.latest_effect
     binding_approval = selected.SelectedRefreshContract.binding_approval
@@ -147,12 +146,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
 
             def revoke(ref):
                 self.assertEqual(ref, SecretRef.parse(self.client_secret_ref))
-                with self.reopen().session() as session:
-                    ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
-                    ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                self._revoke_refresh_grant(authority)
                 return SecretValue("disposable-selected-client-secret")
 
             client.read_secret.side_effect = revoke
@@ -185,12 +179,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 original(attempt, command, result)
                 if type(command) is ReserveRefresh and result.reservation is not None:
                     adopted.append(attempt._effect)
-                    with self.reopen().session() as session:
-                        ScopedPermissionGrantService(
-                            grants=session.scoped_permissions,
-                            events=session.events,
-                            transactions=session,
-                        ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                    self._revoke_refresh_grant(authority)
 
             with (
                 patch.object(
@@ -402,12 +391,7 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
                 original(attempt, command, result)
                 if type(command) is PublishRefreshCandidate:
                     published.append(result.value)
-                    with self.reopen().session() as session:
-                        ScopedPermissionGrantService(
-                            grants=session.scoped_permissions,
-                            events=session.events,
-                            transactions=session,
-                        ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                    self._revoke_refresh_grant(authority)
                     raise refresh.OAuthRefreshUnavailable
 
             with (

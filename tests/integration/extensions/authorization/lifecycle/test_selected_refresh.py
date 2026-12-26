@@ -282,6 +282,14 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
             self.assertFalse(self.latest_effect(after).state.dispatched)
             self.assertEqual(self.sockets, [])
 
+    def _revoke_refresh_grant(self, authority):
+        with self.reopen().session() as session:
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
+            ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+
     def test_revocation_after_response_preserves_unknown_rotation_without_retry(self):
         with self.initial() as (before, vault):
             authority = maintenance_scope(
@@ -291,12 +299,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
 
             def revoke(transport, **kwargs):
                 response = post(transport, **kwargs)
-                with self.reopen().session() as session:
-                    ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
-                    ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+                self._revoke_refresh_grant(authority)
                 return response
 
             with (
