@@ -3,7 +3,7 @@
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, get_ident
@@ -128,19 +128,16 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
 
         self.arrange_runtime()
         with self.run_storage.write("fixture_source_inputs") as phase:
-            transfer = self.make_transfer(phase)
-            tool = transfer.tools[0]
-            catalog, generation = tool._catalog, tool._route._runtime_snapshot
-            inputs = (object(),)
-            transfer.source_inputs[(id(catalog._mounted), id(generation))] = inputs
-            retained = transfer.acquired
-            try:
+            with closing(self.make_transfer(phase)) as transfer:
+                tool = transfer.tools[0]
+                catalog, generation = tool._catalog, tool._route._runtime_snapshot
+                inputs = (object(),)
+                transfer.source_inputs[(id(catalog._mounted), id(generation))] = inputs
+                retained = transfer.acquired
                 self.assertIs(borrowed_source_inputs(retained, catalog), inputs)
                 self.assertIsNone(borrowed_source_inputs({}, catalog))
                 with self.assertRaises(TransactionScopeError):
                     borrowed_source_inputs(retained, object())
-            finally:
-                transfer.close()
             with self.assertRaises(TransactionScopeError):
                 borrowed_source_inputs(retained, catalog)
 
@@ -212,11 +209,10 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             lambda _: self.run_storage._tool_revalidation_readback(),
         ):
             with boundary("fixture.transfer") as phase:
-                transfer = self.make_transfer(phase)
-                value = object()
-                transfer.acquired["exact-mode-and-selector"] = value
-                self.assertIs(transfer.for_leaf()["exact-mode-and-selector"], value)
-                transfer.close()
+                with closing(self.make_transfer(phase)) as transfer:
+                    value = object()
+                    transfer.acquired["exact-mode-and-selector"] = value
+                    self.assertIs(transfer.for_leaf()["exact-mode-and-selector"], value)
                 with self.assertRaises(TransactionScopeError):
                     transfer.for_leaf()
             self.assertEqual(self.provider.connection_owner.state().active, 0)
@@ -233,19 +229,19 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 with (
                     meter.measure(f"entry-{ordinal}"),
                     self.run_storage.write("fixture_binding_proof_counts") as phase,
+                    ExitStack() as lifetime,
                 ):
                     observed = phase.session.transactions._storage_phase
                     self.assertIsNotNone(observed.observation.visit_clock)
                     clock = observed.observation.visit_clock[1]
                     clocks.append(clock)
                     with meter.measure(f"acquire-{ordinal}"):
-                        transfer = self.make_transfer(phase)
+                        transfer = lifetime.enter_context(closing(self.make_transfer(phase)))
                     self.assertEqual(observed._serialized_clock[1], clock)
                     proofs.append(transfer.before)
                     with meter.measure(f"reuse-{ordinal}"):
                         for _ in range(12):
                             self.assertIs(transfer.for_leaf(), transfer.acquired)
-                    transfer.close()
         report = meter.report()
         self.assertTrue(report["valid"])
         for ordinal in range(2):
@@ -258,8 +254,10 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
 
     def test_valid_changed_clock_retires_only_transfer_not_fresh_check(self):
         self.arrange_runtime()
-        with self.run_storage.write("fixture.transfer") as phase:
-            transfer = self.make_transfer(phase)
+        with (
+            self.run_storage.write("fixture.transfer") as phase,
+            closing(self.make_transfer(phase)) as transfer,
+        ):
             transfer.acquired["original"] = object()
             changed = replace(transfer.before, committed_facts_digest="0" * 64)
             self.assertNotEqual(changed, transfer.before)
@@ -274,19 +272,19 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 fresh["fresh-original-query"] = object()
                 self.assertIs(transfer.for_leaf(), fresh)
                 self.assertEqual(observe.call_count, 1)
-            transfer.close()
 
     def test_missing_and_contradictory_proof_deny(self):
         self.arrange_runtime()
-        with self.run_storage.write("fixture.transfer") as phase:
-            transfer = self.make_transfer(phase)
+        with (
+            self.run_storage.write("fixture.transfer") as phase,
+            closing(self.make_transfer(phase)) as transfer,
+        ):
             with (
                 patch.object(phase.session, "observe_core_writer_reads", return_value=object()),
                 self.assertRaises(TransactionScopeError),
             ):
                 transfer.for_leaf()
             self.assertFalse(transfer.retired)
-            transfer.close()
 
     def test_local_mutation_and_savepoint_rollback_never_select_fallback(self):
         self.arrange_runtime()
@@ -298,17 +296,16 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             with self.subTest(mode=mode):
                 before = self.event_rows()
                 with self.assertRaises(Abort), self.run_storage.write("fixture.transfer") as phase:
-                    transfer = self.make_transfer(phase)
-                    if mode == "savepoint":
-                        phase.session._connection.execute("SAVEPOINT test_transfer")
-                    _append_event(phase.session, "fixture.mcp.transfer")
-                    if mode == "savepoint":
-                        phase.session._connection.execute("ROLLBACK TO test_transfer")
-                        phase.session._connection.execute("RELEASE test_transfer")
-                    with self.assertRaises(TransactionScopeError):
-                        transfer.for_leaf()
-                    self.assertFalse(transfer.retired)
-                    transfer.close()
+                    with closing(self.make_transfer(phase)) as transfer:
+                        if mode == "savepoint":
+                            phase.session._connection.execute("SAVEPOINT test_transfer")
+                        _append_event(phase.session, "fixture.mcp.transfer")
+                        if mode == "savepoint":
+                            phase.session._connection.execute("ROLLBACK TO test_transfer")
+                            phase.session._connection.execute("RELEASE test_transfer")
+                        with self.assertRaises(TransactionScopeError):
+                            transfer.for_leaf()
+                        self.assertFalse(transfer.retired)
                     raise Abort
                 self.assertEqual(self.event_rows(), before)
 
@@ -326,30 +323,29 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 "thread",
                 "owner",
             ):
-                transfer = self.make_transfer(phase)
-                tool = transfer.tools[0]
-                if name == "generation":
-                    tool._route._runtime_snapshot = object()
-                elif name == "publication":
-                    tool._route._runtime_snapshot._publication_metadata = object()
-                elif name == "readiness":
-                    tool._readiness_revision += 1
-                elif name == "authority":
-                    tool._catalog._authority = object()
-                elif name == "options":
-                    tool._catalog._authority._options = object()
-                elif name == "catalog_provider":
-                    tool._catalog._provider = object()
-                elif name == "closed":
-                    transfer.owner._closed = True
-                elif name == "thread":
-                    transfer.owner._owner_thread = -1
-                else:
-                    transfer.owner._storage = object()
-                with self.subTest(name=name), self.assertRaises(TransactionScopeError):
-                    transfer.for_leaf()
-                self.assertFalse(transfer.retired)
-                transfer.close()
+                with closing(self.make_transfer(phase)) as transfer:
+                    tool = transfer.tools[0]
+                    if name == "generation":
+                        tool._route._runtime_snapshot = object()
+                    elif name == "publication":
+                        tool._route._runtime_snapshot._publication_metadata = object()
+                    elif name == "readiness":
+                        tool._readiness_revision += 1
+                    elif name == "authority":
+                        tool._catalog._authority = object()
+                    elif name == "options":
+                        tool._catalog._authority._options = object()
+                    elif name == "catalog_provider":
+                        tool._catalog._provider = object()
+                    elif name == "closed":
+                        transfer.owner._closed = True
+                    elif name == "thread":
+                        transfer.owner._owner_thread = -1
+                    else:
+                        transfer.owner._storage = object()
+                    with self.subTest(name=name), self.assertRaises(TransactionScopeError):
+                        transfer.for_leaf()
+                    self.assertFalse(transfer.retired)
 
     def test_publication_fence_uses_the_admitted_owner_and_keeps_its_lifetime(self):
         self.arrange_runtime()
