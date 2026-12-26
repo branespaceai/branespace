@@ -25,7 +25,6 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
-    CapabilityInvocationValidationError,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -96,15 +95,7 @@ def result_from_provider_return(
     revealed_secret_values: frozenset[str] = frozenset(),
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
 ) -> CapabilityProviderInvocationResult:
-    try:
-        provider_snapshot = to_json_compatible(provider_return)
-        if type(provider_snapshot) is not dict:
-            raise TypeError
-        contains_revealed_secret = provider_payload_contains_revealed_secret(
-            provider_snapshot,
-            revealed_secret_values=revealed_secret_values,
-        )
-    except BaseException:
+    def invalid_response() -> CapabilityProviderInvocationResult:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,
             command_name=preparation.command_name,
@@ -124,25 +115,19 @@ def result_from_provider_return(
             response_error=RESPONSE_INVALID_REASON,
         )
 
-    if contains_revealed_secret:
-        return CapabilityProviderInvocationResult(
-            app_home=preparation.app_home,
-            command_name=preparation.command_name,
-            command_origin=preparation.command_origin,
-            command_allowed=preparation.command_allowed,
-            command_reason=preparation.command_reason,
-            caller_plugin_id=preparation.caller_plugin_id,
-            capability_name=preparation.capability_name,
-            requested_provider_id=preparation.requested_provider_id,
-            invocation_state="response_invalid",
-            invocation_reason=RESPONSE_INVALID_REASON,
-            preparation=preparation,
-            request_envelope=request_envelope,
-            response_envelope=None,
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=RESPONSE_INVALID_REASON,
+    try:
+        provider_snapshot = to_json_compatible(provider_return)
+        if type(provider_snapshot) is not dict:
+            raise TypeError
+        contains_revealed_secret = provider_payload_contains_revealed_secret(
+            provider_snapshot,
+            revealed_secret_values=revealed_secret_values,
         )
+    except BaseException:
+        return invalid_response()
+
+    if contains_revealed_secret:
+        return invalid_response()
 
     try:
         response_envelope = CapabilityInvocationResponseEnvelope(
@@ -154,44 +139,8 @@ def result_from_provider_return(
         )
         if response_validator is not None:
             response_validator(response_envelope.data)
-    except CapabilityInvocationValidationError:
-        return CapabilityProviderInvocationResult(
-            app_home=preparation.app_home,
-            command_name=preparation.command_name,
-            command_origin=preparation.command_origin,
-            command_allowed=preparation.command_allowed,
-            command_reason=preparation.command_reason,
-            caller_plugin_id=preparation.caller_plugin_id,
-            capability_name=preparation.capability_name,
-            requested_provider_id=preparation.requested_provider_id,
-            invocation_state="response_invalid",
-            invocation_reason=RESPONSE_INVALID_REASON,
-            preparation=preparation,
-            request_envelope=request_envelope,
-            response_envelope=None,
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=RESPONSE_INVALID_REASON,
-        )
     except BaseException:
-        return CapabilityProviderInvocationResult(
-            app_home=preparation.app_home,
-            command_name=preparation.command_name,
-            command_origin=preparation.command_origin,
-            command_allowed=preparation.command_allowed,
-            command_reason=preparation.command_reason,
-            caller_plugin_id=preparation.caller_plugin_id,
-            capability_name=preparation.capability_name,
-            requested_provider_id=preparation.requested_provider_id,
-            invocation_state="response_invalid",
-            invocation_reason=RESPONSE_INVALID_REASON,
-            preparation=preparation,
-            request_envelope=request_envelope,
-            response_envelope=None,
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=RESPONSE_INVALID_REASON,
-        )
+        return invalid_response()
 
     return CapabilityProviderInvocationResult(
         app_home=preparation.app_home,
