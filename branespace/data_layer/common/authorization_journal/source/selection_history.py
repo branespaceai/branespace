@@ -43,8 +43,10 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
 from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_PUBLISHED_EVENT,
+    replay_selection_event,
     selection_source_at_event,
 )
+from branespace.kernel.services.connections.oauth._protocol.values import parse_protocol_json
 
 from .input_query import _bounded, _constant, _registration_identity
 
@@ -465,3 +467,43 @@ def require_selection_parents(
             audit=registrations is not None,
         )
     require_parent_facts(selection, event, registration, parents[selection.payload["selection_id"]])
+
+
+def replay_selection_row(current, records, row, event):
+    if (event.source, event.actor_id) != (
+        SELECTION_EVENT_SOURCE,
+        "local.node.operator",
+    ):
+        raise RegistrationSelectionUnavailable
+    payload = parse_protocol_json(row["payload_json"].encode("utf-8"), maximum_bytes=65536)
+    current, selection = replay_selection_event(current, event.event_type, payload)
+    if selection is not None:
+        selected_id = selection.payload["selection_id"]
+        if selected_id in records:
+            raise RegistrationSelectionUnavailable
+        records[selected_id] = (selection, event)
+    return current
+
+
+def require_selection_lineage(store, records, *, dialect, decode):
+    """Check all publications before validating their shared registration history."""
+    published = store._publications(records)
+    if any(published[identity] != fact for identity, (_, fact) in records.items()):
+        raise RegistrationSelectionUnavailable
+    registrations = store._registrations._historical_records(
+        {record.payload["registration_id"] for record, _ in records.values()}
+    )
+    for record, _ in records.values():
+        store._registration(record, registrations=registrations)
+    parents = parent_facts(
+        store,
+        records,
+        registrations,
+        dialect=dialect,
+        event=decode,
+        audit=True,
+    )
+    for record, fact in records.values():
+        store._require_historical_parents(
+            record, fact, registrations=registrations, parents=parents
+        )

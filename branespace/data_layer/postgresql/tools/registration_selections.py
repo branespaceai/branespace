@@ -21,9 +21,10 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     validated_selection,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
-    parent_facts,
     publication_relation_mismatch,
     publications,
+    replay_selection_row,
+    require_selection_lineage,
     require_selection_parents,
     selected_registration,
     selection_relation,
@@ -75,7 +76,6 @@ from branespace.kernel.services.connections.oauth._journals.selection_events imp
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
-    parse_protocol_json,
 )
 
 
@@ -341,36 +341,8 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
             (*SELECTION_EVENTS, slot_digest),
         )
         for row in rows:
-            event = _event(row)
-            if (event.source, event.actor_id) != (SELECTION_EVENT_SOURCE, "local.node.operator"):
-                raise RegistrationSelectionUnavailable
-            payload = parse_protocol_json(row["payload_json"].encode("utf-8"), maximum_bytes=65536)
-            current, selection = replay_selection_event(current, event.event_type, payload)
-            if selection is not None:
-                selected_id = selection.payload["selection_id"]
-                if selected_id in records:
-                    raise RegistrationSelectionUnavailable
-                records[selected_id] = (selection, event)
-        published = self._publications(records)
-        if any(published[identity] != fact for identity, (_, fact) in records.items()):
-            raise RegistrationSelectionUnavailable
-        registrations = self._registrations._historical_records(
-            {record.payload["registration_id"] for record, _ in records.values()}
-        )
-        for record, _ in records.values():
-            self._registration(record, registrations=registrations)
-        parents = parent_facts(
-            self,
-            records,
-            registrations,
-            dialect="postgresql",
-            event=_event,
-            audit=True,
-        )
-        for record, fact in records.values():
-            self._require_historical_parents(
-                record, fact, registrations=registrations, parents=parents
-            )
+            current = replay_selection_row(current, records, row, _event(row))
+        require_selection_lineage(self, records, dialect="postgresql", decode=_event)
         return current, records
 
     def _publications(self, identities):
