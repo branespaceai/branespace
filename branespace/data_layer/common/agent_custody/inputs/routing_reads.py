@@ -13,6 +13,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.rowsets import (
 )
 from branespace.data_layer.common.agent_custody.turns.graph import _Native
 from branespace.kernel.domain.agents.routing.attempts import (
+    ROUTING_ACTIVE_STATES,
     ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
     RoutingAttemptConflict,
@@ -105,6 +106,19 @@ class RoutingReadAdapter:
             )
             for name, method in (("_branes", "get_brane"), ("_relations", "get_relation"))
         )
+
+    def active_for_conversation(self, store, session_id):
+        if self.eligible(store):
+            record = observed_active_route(
+                store, session_id, lambda: store._active_for_conversation(session_id)
+            )
+        else:
+            record = store._active_for_conversation(session_id)
+        if record is not None and (
+            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
+        ):
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
 
     def by_requests(self, store, digests, *, queue=False):
         """Seek both projection and canonical request keys, then replay the selected attempts."""

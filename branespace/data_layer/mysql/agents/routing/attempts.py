@@ -177,21 +177,7 @@ class MySQLRoutingAttemptStore:
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
-        from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
-            observed_active_route,
-        )
-
-        if _ROUTING_READS.eligible(self):
-            record = observed_active_route(
-                self, session_id, lambda: self._active_for_conversation(session_id)
-            )
-        else:
-            record = self._active_for_conversation(session_id)
-        if record is not None and (
-            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
-        ):
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return record
+        return _ROUTING_READS.active_for_conversation(self, session_id)
 
     def _active_for_conversation(self, session_id):
         active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
