@@ -177,6 +177,40 @@ def opening_values(
     )
 
 
+def checkpoint_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    operation: RelevanceHostProjectionOperation,
+    prospective: RelevanceHostProjectionCheckpoint,
+    readiness: RelevanceHostProjectionReadinessState,
+    now: str,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> tuple[str | int | None, ...]:
+    return (
+        prospective.revision,
+        prospective.indexed_through_revision,
+        prospective.coverage.value,
+        prospective.settled_operation_id,
+        prospective.settled_operation_kind.value,
+        prospective.settled_batch_digest,
+        prospective.provider_receipt_digest,
+        readiness.value,
+        now,
+        current.job_id,
+        current.authorization_digest,
+        acquisition,
+        checkpoint,
+        target,
+        operation.operation_id,
+        operation.operation_kind.value,
+        current.target_generation_digest,
+        operation.base_generation_digest,
+        operation.batch_digest,
+        RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    )
+
+
 def promotion_values(
     current: RelevanceHostProjectionCoordinationRecord,
     now: str,

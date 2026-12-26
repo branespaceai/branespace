@@ -11,6 +11,7 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     operation_to_open,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
+    checkpoint_values,
     opening_values,
 )
 from branespace.data_layer.oracle.database.mutations import mutate_returning
@@ -383,27 +384,15 @@ def advance_checkpoint(
             "relevance_host_projection_coordination.job_id AND "
             "DBMS_LOB.COMPARE(jobs.job_type,:20)=0 AND jobs.state IN ('queued', 'running') )"
         ),
-        (
-            prospective.revision,
-            prospective.indexed_through_revision,
-            prospective.coverage.value,
-            prospective.settled_operation_id,
-            prospective.settled_operation_kind.value,
-            prospective.settled_batch_digest,
-            prospective.provider_receipt_digest,
-            readiness.value,
+        checkpoint_values(
+            current,
+            operation,
+            prospective,
+            readiness,
             exact_now,
-            current.job_id,
-            current.authorization_digest,
             exact_acquisition,
             exact_checkpoint,
             exact_target,
-            operation.operation_id,
-            operation.operation_kind.value,
-            current.target_generation_digest,
-            operation.base_generation_digest,
-            operation.batch_digest,
-            RELEVANCE_HOST_PROJECTION_JOB_TYPE,
         ),
         select="SELECT "
         + COLUMNS

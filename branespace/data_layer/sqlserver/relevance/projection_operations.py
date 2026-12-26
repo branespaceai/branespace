@@ -11,6 +11,7 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     operation_to_open,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
+    checkpoint_values,
     opening_values,
 )
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
@@ -376,27 +377,15 @@ def advance_checkpoint(
             ") THEN 0 WHEN jobs.job_type IS NULL OR %(20)s IS NULL THEN NULL ELSE 1 END)=0 "
             "AND jobs.state IN ('queued', 'running') )"
         ),
-        (
-            prospective.revision,
-            prospective.indexed_through_revision,
-            prospective.coverage.value,
-            prospective.settled_operation_id,
-            prospective.settled_operation_kind.value,
-            prospective.settled_batch_digest,
-            prospective.provider_receipt_digest,
-            readiness.value,
+        checkpoint_values(
+            current,
+            operation,
+            prospective,
+            readiness,
             exact_now,
-            current.job_id,
-            current.authorization_digest,
             exact_acquisition,
             exact_checkpoint,
             exact_target,
-            operation.operation_id,
-            operation.operation_kind.value,
-            current.target_generation_digest,
-            operation.base_generation_digest,
-            operation.batch_digest,
-            RELEVANCE_HOST_PROJECTION_JOB_TYPE,
         ),
         select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(10)s",
         select_bindings=("10",),
