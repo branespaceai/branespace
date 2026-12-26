@@ -9,6 +9,7 @@ from threading import RLock
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
@@ -129,9 +130,9 @@ _HANDLER_SOURCE = (
 
 class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary = tempfile.TemporaryDirectory()
-        root = Path(self._temporary.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         base, _ = _build_dependency_fixture(root)
+        base.runtime.close()
         _copy_contract_stewards(base.source_root)
         _write_agent_plugin(
             base.source_root,
@@ -149,18 +150,20 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             runtime_support.COMPUTER_PLUGIN_ID,
         ):
             install_enable_activate_plugin(base.app_home, plugin_id, base.source_root)
+        # The alternate mounts borrow the same provider and stop independently.
+        selected = self.enterContext(select_core_storage(base.app_home))
         runtime = load_plugin_runtime_providers(
             home=base.app_home,
+            storage_provider=selected.conversation_storage(),
+            memory_native_vector_layouts=selected.memory_native_vector_layouts(),
+            native_stats_repository=selected.native_statistics_repository(),
             plugin_source_roots=(base.source_root,),
         )
         _require_runtime_ready(runtime)
         self.fixture = replace(base, runtime=runtime)
         self.child = _model_child(self.fixture)
-        self.mounted = mount_plugin_runtime(
-            home=self.fixture.app_home,
-            loading_result=runtime,
-            source_roots=(self.fixture.source_root,),
-        )
+        self.mounted = self._mount(runtime)
+        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         records = self.mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=(),
         )
@@ -190,10 +193,6 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
             for item in runtime.agent_run_sequential_worker_facets
             if item.provider_id == AGENT_PROVIDER_ID
         )
-
-    def tearDown(self) -> None:
-        asyncio.run(self.mounted.stop())
-        self._temporary.cleanup()
 
     def test_outer_sources_share_mount_reader_with_independent_fresh_checks(self) -> None:
         from branespace.data_layer.common.transactions import admission_rows
@@ -568,6 +567,9 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                         self._outer(mounted_runtime=mounted)
                 finally:
                     asyncio.run(mounted.stop())
+        outer = self._outer()
+        self.addCleanup(outer._revoke)
+        outer._revalidate_currentness()
 
     def test_final_join_requires_the_exact_outer_object_held_by_both_callers(self) -> None:
         admission = self._admission()
