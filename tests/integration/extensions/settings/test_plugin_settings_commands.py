@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import urllib.request
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -47,6 +48,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
+from branespace.kernel.services.extensions.plugin_settings import PluginSettingsSchemaDriftError
 from tests.support.memory.providers.plugin import (
     MEMORY_SETTINGS_PLUGIN_ID,
     install_enable_activate,
@@ -249,41 +251,38 @@ class PluginSettingsCommandTests(unittest.TestCase):
         self.assertEqual(dict(result.settings), OPENAI_SETTINGS)
 
     def test_schema_drift_after_options_inspection_aborts_before_write(self) -> None:
-        original = PluginSettingsSchemaArtifact(
-            plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
-            plugin_version="0.1.0",
-            manifest_digest="sha256:" + ("1" * 64),
-            schema=memory_settings_schema(),
-        )
-        drifted = PluginSettingsSchemaArtifact(
-            plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
-            plugin_version="0.1.0",
-            manifest_digest="sha256:" + ("2" * 64),
-            schema=memory_settings_schema(),
-        )
+        resolve = settings_commands._resolve_activated_plugin_settings_schema_from_facts
+        inspections_at_resolution = []
+
+        def resolve_with_drift(**facts) -> PluginSettingsSchemaArtifact | None:
+            current = resolve(**facts)
+            if current is None:
+                return None
+            inspections_at_resolution.append(inspect.call_count)
+            if inspect.call_count == 2:
+                return replace(current, manifest_digest="sha256:" + ("2" * 64))
+            return current
+
         with (
             patch.object(
                 settings_commands,
-                "resolve_activated_plugin_settings_schema",
-                return_value=original,
-            ),
-            patch.object(
-                settings_commands,
                 "_resolve_activated_plugin_settings_schema_from_facts",
-                return_value=drifted,
+                side_effect=resolve_with_drift,
             ),
             patch.object(
                 settings_commands,
                 "inspect_model_provider_option",
                 return_value=ModelProviderOptionInspection(state="unavailable", option=None),
-            ),
-            self.assertRaises(PluginSettingsUnavailableError),
+            ) as inspect,
+            self.assertRaises(PluginSettingsUnavailableError) as raised,
         ):
             self._replace(
                 settings=MANUAL_SETTINGS,
                 runtime_snapshot=PluginRuntimeLoadingResult.empty(),
             )
 
+        self.assertEqual(inspections_at_resolution, [0, 2])
+        self.assertIsInstance(raised.exception.__cause__, PluginSettingsSchemaDriftError)
         self.assertEqual(self._list_settings().snapshots, ())
 
     def test_disable_during_metadata_is_rechecked_inside_settings_transaction(self) -> None:
