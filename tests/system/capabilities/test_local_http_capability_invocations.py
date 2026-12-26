@@ -45,7 +45,11 @@ from tests.support.capabilities.local_http import (
     event_types,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 NOW = datetime(2026, 6, 24, 10, 0, 0, tzinfo=UTC)
 NOW_TEXT = "2026-06-24T10:00:00Z"
@@ -124,7 +128,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={"client": "http"},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "completed")
@@ -167,7 +171,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                     payload={"client": "http"},
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     clock=fixed_clock,
-                    storage_provider=sqlite_storage_provider(app_home),
+                    storage_provider=pinned_sqlite_provider(app_home),
                 )
 
             rows = command_idempotency_rows(app_home)
@@ -191,7 +195,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={"client_secret": "deny-secret-123"},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "admission_denied")
@@ -226,7 +230,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={"client_secret": "revoked-secret-123"},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "admission_denied")
@@ -267,7 +271,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "completed")
@@ -379,7 +383,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={},
                 plugin_source_roots=(plugin_source_root,),
                 clock=fixed_clock,
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "failed")
@@ -393,7 +397,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 def invocation_kwargs(app_home: Path, *, payload: object) -> dict[str, object]:
     return {
         "home": app_home,
-        "storage_provider": sqlite_storage_provider(app_home),
+        "storage_provider": pinned_sqlite_provider(app_home),
         "authority_scope": f"app_home:{app_home}",
         "idempotency_key": "request-1",
         "caller_plugin_id": CALLER_PLUGIN_ID,
