@@ -4,6 +4,7 @@ from contextlib import closing
 
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.relevance.query.spatial import _record
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
@@ -227,23 +228,6 @@ SELECT
 FROM conversation_agent_turns AS t
 JOIN conversation_agent_sessions AS s ON s.conversation_id = t.conversation_id
 """
-
-
-def _record(row) -> SpatialSemanticCandidateRecord:
-    return SpatialSemanticCandidateRecord(
-        session_id=row["session_id"],
-        session_title=row["session_title"],
-        session_updated_at=row["session_updated_at"],
-        turn_id=row["turn_id"],
-        submitted_message_id=row["submitted_message_id"],
-        submitted_content_object_id=row["submitted_content_object_id"],
-        output_message_id=row["output_message_id"],
-        output_content_object_id=row["output_content_object_id"],
-        submitted_at=row["submitted_at"],
-        output_at=row["output_at"],
-        accepted_event_sequence=row["accepted_event_sequence"],
-        completed_event_sequence=row["completed_event_sequence"],
-    )
 
 
 _FOCUS_PAGE_LOOKAHEAD_TURNS = MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS + 1

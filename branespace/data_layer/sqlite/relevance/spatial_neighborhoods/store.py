@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from branespace.data_layer.common.relevance.query.spatial import _record
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
@@ -293,20 +294,3 @@ SELECT
 FROM conversation_agent_turns AS t
 JOIN conversation_agent_sessions AS s ON s.conversation_id = t.conversation_id
 """
-
-
-def _record(row: sqlite3.Row) -> SpatialSemanticCandidateRecord:
-    return SpatialSemanticCandidateRecord(
-        session_id=row["session_id"],
-        session_title=row["session_title"],
-        session_updated_at=row["session_updated_at"],
-        turn_id=row["turn_id"],
-        submitted_message_id=row["submitted_message_id"],
-        submitted_content_object_id=row["submitted_content_object_id"],
-        output_message_id=row["output_message_id"],
-        output_content_object_id=row["output_content_object_id"],
-        submitted_at=row["submitted_at"],
-        output_at=row["output_at"],
-        accepted_event_sequence=row["accepted_event_sequence"],
-        completed_event_sequence=row["completed_event_sequence"],
-    )

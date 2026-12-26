@@ -4,6 +4,7 @@ import json
 from contextlib import closing
 from itertools import islice
 
+from branespace.data_layer.common.relevance.query.spatial import _record
 from branespace.data_layer.mysql.database.statements import iter_rows
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -186,23 +187,6 @@ _COMPLETED_TURN_SELECT = (
     "  t.latest_event_sequence AS completed_event_sequence\nFROM conversation_agent_turns "
     "t\nJOIN conversation_agent_sessions s ON s.conversation_id = t.conversation_id\n"
 )
-
-
-def _record(row) -> SpatialSemanticCandidateRecord:
-    return SpatialSemanticCandidateRecord(
-        session_id=row["session_id"],
-        session_title=row["session_title"],
-        session_updated_at=row["session_updated_at"],
-        turn_id=row["turn_id"],
-        submitted_message_id=row["submitted_message_id"],
-        submitted_content_object_id=row["submitted_content_object_id"],
-        output_message_id=row["output_message_id"],
-        output_content_object_id=row["output_content_object_id"],
-        submitted_at=row["submitted_at"],
-        output_at=row["output_at"],
-        accepted_event_sequence=row["accepted_event_sequence"],
-        completed_event_sequence=row["completed_event_sequence"],
-    )
 
 
 _FOCUS_PAGE_LOOKAHEAD_TURNS = MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS + 1
