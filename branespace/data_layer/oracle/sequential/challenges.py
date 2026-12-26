@@ -13,6 +13,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
 from branespace.data_layer.common.sequential import challenge_records as _preparation_records
 from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_records import (
+    CHALLENGE_COLUMNS_INLINE,
     _challenge_from_row_or_none,
     payload_values,
     require_timestamp,
@@ -116,19 +117,8 @@ class OracleSequentialRunChallengeStore:
         exact_id = require_uuid("challenge_id", challenge_id)
         row = native_row(
             self._connection,
-            "SELECT schema_id, schema_version, challenge_id, invocation_id, execution_profile, state, "
-            "actor_id, command_name, command_origin, authority_scope, presenter_id, approval_method, "
-            "warning_id, presenter_nonce, presenter_session_id, host_generation_id, agent_provider_id, "
-            "agent_provider_plugin_id, agent_runtime_artifact_revision, model_provider_id, "
-            "model_provider_plugin_id, model_id, model_provider_class, model_data_egress_class, "
-            "memory_mode, memory_plugin_id, memory_recall_provider_id, memory_observe_provider_id, "
-            "memory_scope_id, resource_reference, resource_descriptor_digest, principal_class, "
-            "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, policy_digest, "
-            "limits_digest, predicate_count, computer_output_flow_id, concurrency, plan_commitment, "
-            "fingerprint, request_schema_id, computer_allowance, delegation_lifetime_seconds, issued_at, "
-            "expires_at, state_changed_at, approved_at, consumed_at, job_id, run_id, delegation_id, "
-            "invalidation_code, response_construction_json, response_construction_display_digest, "
-            "remote_channel_json FROM agent_run_sequential_supervised_challenges WHERE challenge_id = :1",
+            f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+            "FROM agent_run_sequential_supervised_challenges WHERE challenge_id = :1",
             (exact_id,),
         )
         if row is None:
@@ -195,21 +185,10 @@ class OracleSequentialRunChallengeStore:
     ) -> SequentialRunDurableSupervisedChallenge | None:
         rows = native_rows(
             self._connection,
-            "SELECT schema_id, schema_version, challenge_id, invocation_id, execution_profile, state, "
-            "actor_id, command_name, command_origin, authority_scope, presenter_id, approval_method, "
-            "warning_id, presenter_nonce, presenter_session_id, host_generation_id, agent_provider_id, "
-            "agent_provider_plugin_id, agent_runtime_artifact_revision, model_provider_id, "
-            "model_provider_plugin_id, model_id, model_provider_class, model_data_egress_class, "
-            "memory_mode, memory_plugin_id, memory_recall_provider_id, memory_observe_provider_id, "
-            "memory_scope_id, resource_reference, resource_descriptor_digest, principal_class, "
-            "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, policy_digest, "
-            "limits_digest, predicate_count, computer_output_flow_id, concurrency, plan_commitment, "
-            "fingerprint, request_schema_id, computer_allowance, delegation_lifetime_seconds, issued_at, "
-            "expires_at, state_changed_at, approved_at, consumed_at, job_id, run_id, delegation_id, "
-            "invalidation_code, response_construction_json, response_construction_display_digest, "
-            "remote_channel_json FROM agent_run_sequential_supervised_challenges WHERE "
-            "DBMS_LOB.COMPARE(authority_scope, :1)=0 AND physical_resource_lock_id = :2 AND state IN "
-            "('prepared', 'approved') FETCH FIRST 2 ROWS ONLY",
+            f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+            "FROM agent_run_sequential_supervised_challenges WHERE "
+            "DBMS_LOB.COMPARE(authority_scope, :1)=0 AND physical_resource_lock_id = :2 AND "
+            "state IN ('prepared', 'approved') FETCH FIRST 2 ROWS ONLY",
             (authority_scope, physical_resource_lock_id),
             clob_parameters=("1",),
         )
@@ -275,40 +254,16 @@ class OracleSequentialRunChallengeStore:
             row = mutate_returning(
                 self._connection,
                 self._transactions,
-                "INSERT INTO agent_run_sequential_supervised_challenges ( schema_id, schema_version, "
-                "challenge_id, invocation_id, execution_profile, state, actor_id, command_name, command_origin,"
-                " authority_scope, presenter_id, approval_method, warning_id, presenter_nonce, "
-                "presenter_session_id, host_generation_id, agent_provider_id, agent_provider_plugin_id, "
-                "agent_runtime_artifact_revision, model_provider_id, model_provider_plugin_id, model_id, "
-                "model_provider_class, model_data_egress_class, memory_mode, memory_plugin_id, "
-                "memory_recall_provider_id, memory_observe_provider_id, memory_scope_id, resource_reference, "
-                "resource_descriptor_digest, principal_class, agent_binding_digest, computer_binding_digest, "
-                "physical_resource_lock_id, policy_digest, limits_digest, predicate_count, "
-                "computer_output_flow_id, concurrency, plan_commitment, fingerprint, request_schema_id, "
-                "computer_allowance, delegation_lifetime_seconds, issued_at, expires_at, state_changed_at, "
-                "approved_at, consumed_at, job_id, run_id, delegation_id, invalidation_code, "
-                "response_construction_json, response_construction_display_digest, remote_channel_json ) VALUES"
-                " (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, "
-                ":21, :22, :23, :24, :25, :26, :27, :28, :29, :30, :31, :32, :33, :34, :35, :36, :37, :38, :39,"
-                " :40, :41, :42, :43, :44, :45, :46, :47, :48, :49, :50, :51, :52, :53, :54, :55, :56, :57)",
+                "INSERT INTO agent_run_sequential_supervised_challenges ( "
+                f"{CHALLENGE_COLUMNS_INLINE} ) VALUES "
+                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, "
+                ":18, :19, :20, :21, :22, :23, :24, :25, :26, :27, :28, :29, :30, :31, :32, "
+                ":33, :34, :35, :36, :37, :38, :39, :40, :41, :42, :43, :44, :45, :46, :47, "
+                ":48, :49, :50, :51, :52, :53, :54, :55, :56, :57)",
                 payload_values(challenge.payload),
                 select=(
-                    "SELECT schema_id, schema_version, challenge_id, invocation_id, execution_profile, "
-                    "state, actor_id, command_name, command_origin, authority_scope, presenter_id, "
-                    "approval_method, warning_id, presenter_nonce, presenter_session_id, "
-                    "host_generation_id, agent_provider_id, agent_provider_plugin_id, "
-                    "agent_runtime_artifact_revision, model_provider_id, model_provider_plugin_id, "
-                    "model_id, model_provider_class, model_data_egress_class, memory_mode, "
-                    "memory_plugin_id, memory_recall_provider_id, memory_observe_provider_id, "
-                    "memory_scope_id, resource_reference, resource_descriptor_digest, principal_class, "
-                    "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, "
-                    "policy_digest, limits_digest, predicate_count, computer_output_flow_id, concurrency,"
-                    " plan_commitment, fingerprint, request_schema_id, computer_allowance, "
-                    "delegation_lifetime_seconds, issued_at, expires_at, state_changed_at, approved_at, "
-                    "consumed_at, job_id, run_id, delegation_id, invalidation_code, "
-                    "response_construction_json, response_construction_display_digest, "
-                    "remote_channel_json FROM agent_run_sequential_supervised_challenges WHERE "
-                    "challenge_id=:3"
+                    f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+                    "FROM agent_run_sequential_supervised_challenges WHERE challenge_id=:3"
                 ),
                 select_bindings=("3",),
             )
@@ -358,22 +313,8 @@ class OracleSequentialRunChallengeStore:
                     expected.payload["state_changed_at"],
                 ),
                 select=(
-                    "SELECT schema_id, schema_version, challenge_id, invocation_id, execution_profile, "
-                    "state, actor_id, command_name, command_origin, authority_scope, presenter_id, "
-                    "approval_method, warning_id, presenter_nonce, presenter_session_id, "
-                    "host_generation_id, agent_provider_id, agent_provider_plugin_id, "
-                    "agent_runtime_artifact_revision, model_provider_id, model_provider_plugin_id, "
-                    "model_id, model_provider_class, model_data_egress_class, memory_mode, "
-                    "memory_plugin_id, memory_recall_provider_id, memory_observe_provider_id, "
-                    "memory_scope_id, resource_reference, resource_descriptor_digest, principal_class, "
-                    "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, "
-                    "policy_digest, limits_digest, predicate_count, computer_output_flow_id, concurrency,"
-                    " plan_commitment, fingerprint, request_schema_id, computer_allowance, "
-                    "delegation_lifetime_seconds, issued_at, expires_at, state_changed_at, approved_at, "
-                    "consumed_at, job_id, run_id, delegation_id, invalidation_code, "
-                    "response_construction_json, response_construction_display_digest, "
-                    "remote_channel_json FROM agent_run_sequential_supervised_challenges WHERE "
-                    "challenge_id=:9"
+                    f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+                    "FROM agent_run_sequential_supervised_challenges WHERE challenge_id=:9"
                 ),
                 select_bindings=("9",),
             )

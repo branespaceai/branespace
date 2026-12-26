@@ -13,6 +13,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
 from branespace.data_layer.common.sequential import challenge_records as _preparation_records
 from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_records import (
+    CHALLENGE_COLUMNS_INLINE,
     _challenge_from_row_or_none,
     payload_values,
     require_timestamp,
@@ -126,23 +127,8 @@ class SQLServerSequentialRunChallengeStore:
         row = native_row(
             self._connection,
             (
-                "SELECT schema_id, schema_version, challenge_id, invocation_id, "
-                "execution_profile, state, actor_id, command_name, command_origin, "
-                "authority_scope, presenter_id, approval_method, warning_id, presenter_nonce, "
-                "presenter_session_id, host_generation_id, agent_provider_id, "
-                "agent_provider_plugin_id, agent_runtime_artifact_revision, model_provider_id, "
-                "model_provider_plugin_id, model_id, model_provider_class, "
-                "model_data_egress_class, memory_mode, memory_plugin_id, "
-                "memory_recall_provider_id, memory_observe_provider_id, memory_scope_id, "
-                "resource_reference, resource_descriptor_digest, principal_class, "
-                "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, "
-                "policy_digest, limits_digest, predicate_count, computer_output_flow_id, "
-                "concurrency, plan_commitment, fingerprint, request_schema_id, "
-                "computer_allowance, delegation_lifetime_seconds, issued_at, expires_at, "
-                "state_changed_at, approved_at, consumed_at, job_id, run_id, delegation_id, "
-                "invalidation_code, response_construction_json, "
-                "response_construction_display_digest, remote_channel_json FROM "
-                "agent_run_sequential_supervised_challenges WHERE challenge_id = %(1)s"
+                f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+                "FROM agent_run_sequential_supervised_challenges WHERE challenge_id = %(1)s"
             ),
             (exact_id,),
         )
@@ -218,23 +204,8 @@ class SQLServerSequentialRunChallengeStore:
         rows = native_rows(
             self._connection,
             (
-                "SELECT TOP (2) schema_id, schema_version, challenge_id, invocation_id, "
-                "execution_profile, state, actor_id, command_name, command_origin, "
-                "authority_scope, presenter_id, approval_method, warning_id, presenter_nonce, "
-                "presenter_session_id, host_generation_id, agent_provider_id, "
-                "agent_provider_plugin_id, agent_runtime_artifact_revision, model_provider_id, "
-                "model_provider_plugin_id, model_id, model_provider_class, "
-                "model_data_egress_class, memory_mode, memory_plugin_id, "
-                "memory_recall_provider_id, memory_observe_provider_id, memory_scope_id, "
-                "resource_reference, resource_descriptor_digest, principal_class, "
-                "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, "
-                "policy_digest, limits_digest, predicate_count, computer_output_flow_id, "
-                "concurrency, plan_commitment, fingerprint, request_schema_id, "
-                "computer_allowance, delegation_lifetime_seconds, issued_at, expires_at, "
-                "state_changed_at, approved_at, consumed_at, job_id, run_id, delegation_id, "
-                "invalidation_code, response_construction_json, "
-                "response_construction_display_digest, remote_channel_json FROM "
-                "agent_run_sequential_supervised_challenges WHERE (CASE WHEN "
+                f"SELECT TOP (2) {CHALLENGE_COLUMNS_INLINE} "
+                "FROM agent_run_sequential_supervised_challenges WHERE (CASE WHEN "
                 "CONVERT(varbinary(max),authority_scope)=CONVERT(varbinary(max),%(1)s) THEN 0 "
                 "WHEN authority_scope IS NULL OR %(1)s IS NULL THEN NULL ELSE 1 END)=0 AND "
                 "physical_resource_lock_id = %(2)s AND state IN ('prepared', 'approved') "
@@ -309,23 +280,8 @@ class SQLServerSequentialRunChallengeStore:
                 self._connection,
                 self._transactions,
                 (
-                    "INSERT INTO agent_run_sequential_supervised_challenges ( schema_id, "
-                    "schema_version, challenge_id, invocation_id, execution_profile, state, "
-                    "actor_id, command_name, command_origin, authority_scope, presenter_id, "
-                    "approval_method, warning_id, presenter_nonce, presenter_session_id, "
-                    "host_generation_id, agent_provider_id, agent_provider_plugin_id, "
-                    "agent_runtime_artifact_revision, model_provider_id, "
-                    "model_provider_plugin_id, model_id, model_provider_class, "
-                    "model_data_egress_class, memory_mode, memory_plugin_id, "
-                    "memory_recall_provider_id, memory_observe_provider_id, memory_scope_id, "
-                    "resource_reference, resource_descriptor_digest, principal_class, "
-                    "agent_binding_digest, computer_binding_digest, physical_resource_lock_id, "
-                    "policy_digest, limits_digest, predicate_count, computer_output_flow_id, "
-                    "concurrency, plan_commitment, fingerprint, request_schema_id, "
-                    "computer_allowance, delegation_lifetime_seconds, issued_at, expires_at, "
-                    "state_changed_at, approved_at, consumed_at, job_id, run_id, "
-                    "delegation_id, invalidation_code, response_construction_json, "
-                    "response_construction_display_digest, remote_channel_json ) VALUES "
+                    "INSERT INTO agent_run_sequential_supervised_challenges ( "
+                    f"{CHALLENGE_COLUMNS_INLINE} ) VALUES "
                     "(%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, "
                     "%(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, %(19)s, "
                     "%(20)s, %(21)s, %(22)s, %(23)s, %(24)s, %(25)s, %(26)s, %(27)s, %(28)s, "
@@ -336,25 +292,8 @@ class SQLServerSequentialRunChallengeStore:
                 ),
                 payload_values(challenge.payload),
                 select=(
-                    "SELECT schema_id, schema_version, challenge_id, invocation_id, "
-                    "execution_profile, state, actor_id, command_name, command_origin, "
-                    "authority_scope, presenter_id, approval_method, warning_id, "
-                    "presenter_nonce, presenter_session_id, host_generation_id, "
-                    "agent_provider_id, agent_provider_plugin_id, "
-                    "agent_runtime_artifact_revision, model_provider_id, "
-                    "model_provider_plugin_id, model_id, model_provider_class, "
-                    "model_data_egress_class, memory_mode, memory_plugin_id, "
-                    "memory_recall_provider_id, memory_observe_provider_id, "
-                    "memory_scope_id, resource_reference, resource_descriptor_digest, "
-                    "principal_class, agent_binding_digest, computer_binding_digest, "
-                    "physical_resource_lock_id, policy_digest, limits_digest, "
-                    "predicate_count, computer_output_flow_id, concurrency, "
-                    "plan_commitment, fingerprint, request_schema_id, computer_allowance, "
-                    "delegation_lifetime_seconds, issued_at, expires_at, state_changed_at, "
-                    "approved_at, consumed_at, job_id, run_id, delegation_id, "
-                    "invalidation_code, response_construction_json, "
-                    "response_construction_display_digest, remote_channel_json FROM "
-                    "agent_run_sequential_supervised_challenges WHERE challenge_id=%(3)s"
+                    f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+                    "FROM agent_run_sequential_supervised_challenges WHERE challenge_id=%(3)s"
                 ),
                 select_bindings=("3",),
             )
@@ -408,25 +347,8 @@ class SQLServerSequentialRunChallengeStore:
                     expected.payload["state_changed_at"],
                 ),
                 select=(
-                    "SELECT schema_id, schema_version, challenge_id, invocation_id, "
-                    "execution_profile, state, actor_id, command_name, command_origin, "
-                    "authority_scope, presenter_id, approval_method, warning_id, "
-                    "presenter_nonce, presenter_session_id, host_generation_id, "
-                    "agent_provider_id, agent_provider_plugin_id, "
-                    "agent_runtime_artifact_revision, model_provider_id, "
-                    "model_provider_plugin_id, model_id, model_provider_class, "
-                    "model_data_egress_class, memory_mode, memory_plugin_id, "
-                    "memory_recall_provider_id, memory_observe_provider_id, "
-                    "memory_scope_id, resource_reference, resource_descriptor_digest, "
-                    "principal_class, agent_binding_digest, computer_binding_digest, "
-                    "physical_resource_lock_id, policy_digest, limits_digest, "
-                    "predicate_count, computer_output_flow_id, concurrency, "
-                    "plan_commitment, fingerprint, request_schema_id, computer_allowance, "
-                    "delegation_lifetime_seconds, issued_at, expires_at, state_changed_at, "
-                    "approved_at, consumed_at, job_id, run_id, delegation_id, "
-                    "invalidation_code, response_construction_json, "
-                    "response_construction_display_digest, remote_channel_json FROM "
-                    "agent_run_sequential_supervised_challenges WHERE challenge_id=%(9)s"
+                    f"SELECT {CHALLENGE_COLUMNS_INLINE} "
+                    "FROM agent_run_sequential_supervised_challenges WHERE challenge_id=%(9)s"
                 ),
                 select_bindings=("9",),
             )

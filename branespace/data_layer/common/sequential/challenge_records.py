@@ -93,6 +93,7 @@ CHALLENGE_COLUMNS = (
     "response_construction_display_digest",
     "remote_channel_json",
 )
+CHALLENGE_COLUMNS_INLINE = ", ".join(CHALLENGE_COLUMNS)
 CHALLENGE_COLUMNS_SQL = ",\n                ".join(CHALLENGE_COLUMNS)
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
