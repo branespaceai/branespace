@@ -162,7 +162,7 @@ def _prepare(
     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
     **options,
 ):
-    return prepare_capability_invocation_envelope(
+    result = prepare_capability_invocation_envelope(
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
@@ -171,6 +171,11 @@ def _prepare(
         plugin_source_roots=plugin_source_roots,
         **options,
     )
+    if result.preflight is not None:
+        runtime = result.preflight.runtime_loading_result
+        if runtime is not None and runtime is not options.get("runtime_loading_result"):
+            runtime.close()
+    return result
 
 
 class CapabilityInvocationEnvelopePreparationTests(unittest.TestCase):
