@@ -40,10 +40,111 @@ from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
+def _bind_incoming_channel(
+    case, *, home, mounted, provider_factory, chat_id, text, conversation_id=None
+):
+    created = case.sessions.create_session(
+        command_origin="local.cli",
+        authority_scope=f"app_home:{home}",
+        idempotency_key=str(uuid4()),
+    )
+    config = ChannelRouteConfiguration(
+        str(uuid4()),
+        "channel.fixture.receive",
+        "channel.fixture",
+        "release-a",
+        "account-a",
+        chat_id,
+        "participant-a",
+        created.session.session_id if conversation_id is None else conversation_id,
+        case.profile.record.preset_id,
+        case.profile.record.revision,
+        {},
+        True,
+        True,
+        True,
+        direction="incoming",
+    )
+    with (
+        _channel_records(provider_factory(), readonly=False) as (authority, storage),
+        storage.transaction() as scope,
+    ):
+        route = authority.create_route(config, actor_id="local.node.operator", scope=scope)
+        route = authority.transition_route(
+            config.route_id,
+            expected_revision=route.revision,
+            state="enabled",
+            actor_id="local.node.operator",
+            scope=scope,
+        )
+    case.transport = transport = object.__new__(_ChannelRouteTransport)
+    transport.calls = SimpleNamespace(home=home, _storage_provider=provider_factory())
+    transport.route, transport._closed = route, False
+    transport.binding = config.binding(
+        revision=route.revision,
+        host_generation=mounted.computer_resources.host_generation_id,
+    )
+    transport.receiver = _create_channel_receiver(
+        route=transport.binding, direction="incoming", require_current=lambda _: True
+    )
+    case.addCleanup(transport.close)
+    case.enterContext(patch.object(transport, "require_current", return_value=True))
+    case.message = ChannelIncomingText(
+        str(uuid4()),
+        "account-a",
+        chat_id,
+        "participant-a",
+        "incoming",
+        datetime.now(UTC).isoformat(),
+        text,
+    )
+
+
+def _arrange_selected_channel(case, *, text, chat_id=None, conversation_id=None):
+    from branespace.app.services.governance.identity.local import (
+        initialize_local_identity_in_session,
+    )
+
+    with case.provider.session() as storage, storage.transaction() as scope:
+        initialize_local_identity_in_session(storage, scope=scope)
+    case.profile = case.prepare()
+    if chat_id is None:
+        chat_id = str(uuid4())
+    case.sessions = AgentSessionService(
+        app_home=case.home,
+        plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+        storage_provider=case.provider,
+    )
+    case.addCleanup(case.sessions.close)
+    _bind_incoming_channel(
+        case,
+        home=case.home,
+        mounted=case.mounted,
+        provider_factory=lambda: case.provider,
+        chat_id=chat_id,
+        text=text,
+        conversation_id=conversation_id,
+    )
+
+
+def _revoke_route(provider, admission):
+    with (
+        _channel_records(provider, readonly=False) as (authority, tx),
+        tx.transaction() as scope,
+    ):
+        authority.transition_route(
+            admission.binding.route_id,
+            expected_revision=admission.binding.revision,
+            state="revoked",
+            actor_id="local.node.operator",
+            scope=scope,
+        )
+
+
 class RemoteSubmissionTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolProfilePreparationTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.h = self.f.harness()
         self.profile = prepare_function_tool_profile(**self.f.arguments(self.h))
         self.sessions = AgentSessionService(
@@ -51,69 +152,13 @@ class RemoteSubmissionTests(unittest.TestCase):
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
         self.addCleanup(self.sessions.close)
-        created = self.sessions.create_session(
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.h.home}",
-            idempotency_key=str(uuid4()),
-        )
-        config = ChannelRouteConfiguration(
-            str(uuid4()),
-            "channel.fixture.receive",
-            "channel.fixture",
-            "release-a",
-            "account-a",
-            "chat-a",
-            "participant-a",
-            created.session.session_id,
-            self.profile.record.preset_id,
-            self.profile.record.revision,
-            {},
-            True,
-            True,
-            True,
-            direction="incoming",
-        )
-        with (
-            _channel_records(sqlite_storage_provider(self.h.home), readonly=False) as (
-                authority,
-                tx,
-            ),
-            tx.transaction() as s,
-        ):
-            route = authority.create_route(config, actor_id="local.node.operator", scope=s)
-            route = authority.transition_route(
-                config.route_id,
-                expected_revision=route.revision,
-                state="enabled",
-                actor_id="local.node.operator",
-                scope=s,
-            )
-        self.transport = object.__new__(_ChannelRouteTransport)
-        self.transport.calls = SimpleNamespace(
-            home=self.h.home, _storage_provider=sqlite_storage_provider(self.h.home)
-        )
-        self.transport.route, self.transport._closed = route, False
-        self.transport.binding = config.binding(
-            revision=route.revision,
-            host_generation=self.h.mounted.computer_resources.host_generation_id,
-        )
-        self.transport.receiver = _create_channel_receiver(
-            route=self.transport.binding,
-            direction="incoming",
-            require_current=lambda _: True,
-        )
-        self.addCleanup(self.transport.close)
-        patcher = patch.object(self.transport, "require_current", return_value=True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.message = ChannelIncomingText(
-            str(uuid4()),
-            "account-a",
-            "chat-a",
-            "participant-a",
-            "incoming",
-            datetime.now(UTC).isoformat(),
-            "Help with this task from my phone.",
+        _bind_incoming_channel(
+            self,
+            home=self.h.home,
+            mounted=self.h.mounted,
+            provider_factory=lambda: sqlite_storage_provider(self.h.home),
+            chat_id="chat-a",
+            text="Help with this task from my phone.",
         )
         self.admission = self.transport.turn_admission(self.message)
         self.generation = str(uuid4())
@@ -171,20 +216,7 @@ class RemoteSubmissionTests(unittest.TestCase):
                 self.transport.turn_admission(replace(self.message, **fields))
 
     def test_route_revocation_before_acceptance_creates_no_turn(self):
-        with (
-            _channel_records(sqlite_storage_provider(self.h.home), readonly=False) as (
-                authority,
-                tx,
-            ),
-            tx.transaction() as s,
-        ):
-            authority.transition_route(
-                self.admission.binding.route_id,
-                expected_revision=self.admission.binding.revision,
-                state="revoked",
-                actor_id="local.node.operator",
-                scope=s,
-            )
+        _revoke_route(sqlite_storage_provider(self.h.home), self.admission)
         before = tuple(e.id for e in self.h.events.list_events())
         with self.assertRaises((RemoteChannelUnavailable, AgentSessionUnavailable)):
             self.submit()
@@ -233,24 +265,12 @@ class RemoteSubmissionTests(unittest.TestCase):
 
     def test_restart_retains_remote_unknown_custody_after_route_revocation(self):
         _, claim = self.submit()
-        with (
-            _channel_records(sqlite_storage_provider(self.h.home), readonly=False) as (
-                authority,
-                tx,
-            ),
-            tx.transaction() as scope,
-        ):
-            authority.transition_route(
-                self.admission.binding.route_id,
-                expected_revision=self.admission.binding.revision,
-                state="revoked",
-                actor_id="local.node.operator",
-                scope=scope,
-            )
+        _revoke_route(sqlite_storage_provider(self.h.home), self.admission)
         restarted = AgentSessionService(
             app_home=self.h.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
         )
+        self.addCleanup(restarted.close)
         recovered = restarted.reconcile_interrupted_turns()
         self.assertEqual(recovered.outcome_unknown_turn_ids, (claim.turn_id,))
         self.assertEqual(restarted.reconcile_interrupted_turns().outcome_unknown_turn_ids, ())
@@ -284,73 +304,8 @@ class SelectedChannelControlsContract(selected_profiles.ProfileFixture):
     """Original command owners and native stores; phone transport admission is a fixture."""
 
     def arrange_channel(self, *, conversation_id=None):
-        from branespace.app.services.governance.identity.local import (
-            initialize_local_identity_in_session,
-        )
-
-        with self.provider.session() as storage, storage.transaction() as scope:
-            initialize_local_identity_in_session(storage, scope=scope)
-        self.profile = self.prepare()
-        chat_id = str(uuid4())
-        self.sessions = AgentSessionService(
-            app_home=self.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-            storage_provider=self.provider,
-        )
-        created = self.sessions.create_session(
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
-        config = ChannelRouteConfiguration(
-            str(uuid4()),
-            "channel.fixture.receive",
-            "channel.fixture",
-            "release-a",
-            "account-a",
-            chat_id,
-            "participant-a",
-            created.session.session_id if conversation_id is None else conversation_id,
-            self.profile.record.preset_id,
-            self.profile.record.revision,
-            {},
-            True,
-            True,
-            True,
-            direction="incoming",
-        )
-        with (
-            _channel_records(self.provider, readonly=False) as (authority, storage),
-            storage.transaction() as scope,
-        ):
-            route = authority.create_route(config, actor_id="local.node.operator", scope=scope)
-            route = authority.transition_route(
-                config.route_id,
-                expected_revision=route.revision,
-                state="enabled",
-                actor_id="local.node.operator",
-                scope=scope,
-            )
-        transport = self.transport = object.__new__(_ChannelRouteTransport)
-        transport.calls = SimpleNamespace(home=self.home, _storage_provider=self.provider)
-        transport.route, transport._closed = route, False
-        transport.binding = config.binding(
-            revision=route.revision,
-            host_generation=self.mounted.computer_resources.host_generation_id,
-        )
-        transport.receiver = _create_channel_receiver(
-            route=transport.binding, direction="incoming", require_current=lambda _: True
-        )
-        self.addCleanup(transport.close)
-        self.enterContext(patch.object(transport, "require_current", return_value=True))
-        self.message = ChannelIncomingText(
-            str(uuid4()),
-            "account-a",
-            chat_id,
-            "participant-a",
-            "incoming",
-            datetime.now(UTC).isoformat(),
-            "A private phone task.",
+        _arrange_selected_channel(
+            self, text="A private phone task.", conversation_id=conversation_id
         )
 
     def claim(self):
@@ -522,6 +477,21 @@ class SelectedChannelControlsContract(selected_profiles.ProfileFixture):
                         command()
                 self.assertEqual(self.head(), before)
 
+    def _assert_committed_control(self, kind, message, turn):
+        with _channel_records(self.reopen()) as (authority, storage):
+            self.assertIsNotNone(
+                authority.admission(self.transport.binding.route_id, message.external_id)
+            )
+            if kind == "new":
+                self.assertEqual(
+                    authority.route(self.transport.binding.route_id).revision,
+                    self.transport.binding.revision + 1,
+                )
+            else:
+                self.assertEqual(
+                    storage.turns.get(turn.turn_id).state.value, "cancellation_requested"
+                )
+
     def test_lost_commit_acknowledgement_keeps_one_committed_result_without_retry(self):
         from contextlib import contextmanager
 
@@ -555,19 +525,7 @@ class SelectedChannelControlsContract(selected_profiles.ProfileFixture):
                 with self.assertRaises(AgentSessionOutcomeUnknown):
                     command()
                 self.assertEqual(commits, [1])
-                with _channel_records(self.reopen()) as (authority, storage):
-                    self.assertIsNotNone(
-                        authority.admission(self.transport.binding.route_id, message.external_id)
-                    )
-                    if kind == "new":
-                        self.assertEqual(
-                            authority.route(self.transport.binding.route_id).revision,
-                            self.transport.binding.revision + 1,
-                        )
-                    else:
-                        self.assertEqual(
-                            storage.turns.get(turn.turn_id).state.value, "cancellation_requested"
-                        )
+                self._assert_committed_control(kind, message, turn)
 
     def test_cancellation_response_failure_preserves_committed_state_and_uncertainty(self):
         _, command, turn = self.control_command("cancel")
@@ -604,19 +562,7 @@ class SelectedChannelControlsContract(selected_profiles.ProfileFixture):
                 with self.assertRaises(AgentSessionOutcomeUnknown):
                     command()
                 self.assertEqual(closed, [1])
-                with _channel_records(self.reopen()) as (authority, storage):
-                    self.assertIsNotNone(
-                        authority.admission(self.transport.binding.route_id, message.external_id)
-                    )
-                    if kind == "new":
-                        self.assertEqual(
-                            authority.route(self.transport.binding.route_id).revision,
-                            self.transport.binding.revision + 1,
-                        )
-                    else:
-                        self.assertEqual(
-                            storage.turns.get(turn.turn_id).state.value, "cancellation_requested"
-                        )
+                self._assert_committed_control(kind, message, turn)
 
     def test_foreign_principal_route_cannot_replace_a_private_conversation(self):
         from branespace.app.services.governance.remote_channels.control import new_channel_session
@@ -636,7 +582,9 @@ class SelectedChannelControlsContract(selected_profiles.ProfileFixture):
     def reopen(self):
         from branespace.app.runtime.storage.selection import select_core_storage
 
-        return select_core_storage(self.home).conversation_storage()
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        return selected.conversation_storage()
 
 
 class SQLiteSelectedChannelControlTests(SelectedChannelControlsContract, unittest.TestCase):

@@ -2,8 +2,6 @@
 
 import os
 import unittest
-from datetime import UTC, datetime
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -43,51 +41,85 @@ from tests.unit.agents.run_contracts import test_function_tool_initial_challenge
 model_fixture = test_model_moves
 
 
+def _remote_submission(case):
+    channel = fixture.RemoteSubmissionTests()
+    channel.addCleanup = case.addCleanup
+    setup_context_worker(channel, type(channel).setUp, expand_tool_result=False)
+    return channel
+
+
+def _prepare_channel_run(case, channel, arguments):
+    _, turn = channel.submit()
+    controls = _ChannelRouteControls(channel.transport)
+    case.addCleanup(controls.close)
+    remote = _RemoteTurnAuthority(channel.admission, turn, controls, lifetime_seconds=900)
+    case.addCleanup(remote.close)
+    roles = case.enterContext(
+        prepare_function_tool_remote_roles(
+            **arguments(),
+            remote=remote,
+            predicate_count=1,
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        )
+    )
+    grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
+    case.addCleanup(grants.close)
+    review = grants.inspect()
+    grants.authorize_all(
+        grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+        expected_preset_revision=review.preset_revision,
+        idempotency_key=str(uuid4()),
+        command_origin="local.cli",
+    )
+    _, request, _ = values.payloads(turn.execution_profile)
+    for predicate in request["computer_predicates"]:
+        predicate["approval_requirement"] = "per_operation"
+    prepared = prepare_function_tool_remote_turn(
+        roles=roles,
+        claimed=turn,
+        computer_predicates=request["computer_predicates"],
+    )
+    owner = prepare_function_tool_remote_initial_run(prepared)
+    case.addCleanup(owner.close)
+    return remote, prepared, owner
+
+
+def _consume_initial(case, owner):
+    result = owner.consume_remote_without_effect_delegation()
+    case.assertEqual(result.state.value, "initialized")
+    case.addCleanup(result.custody.close)
+    return result
+
+
+def _execute_without_local_steering(custody):
+    with (
+        patch.object(
+            PendingInputs,
+            "model_updates",
+            side_effect=AssertionError("local steering authority"),
+        ) as local_updates,
+        patch.object(
+            PendingInputs,
+            "model_updates_in_current_transaction",
+            side_effect=AssertionError("local steering authority"),
+        ) as selected_updates,
+    ):
+        terminal = execute_function_tool_remote_turn(custody)
+        local_updates.assert_not_called()
+        selected_updates.assert_not_called()
+    return terminal
+
+
 class RemoteRunStartTests(unittest.TestCase):
     def fixture(self):
-        f = fixture.RemoteSubmissionTests()
-        self.addCleanup(f.doCleanups)
-        setup_context_worker(f, type(f).setUp, expand_tool_result=False)
-        _, turn = f.submit()
-        controls = _ChannelRouteControls(f.transport)
-        self.addCleanup(controls.close)
-        remote = _RemoteTurnAuthority(f.admission, turn, controls, lifetime_seconds=900)
-        self.addCleanup(remote.close)
-        roles = self.enterContext(
-            prepare_function_tool_remote_roles(
-                **f.f.arguments(f.h),
-                remote=remote,
-                predicate_count=1,
-                computer_allowance=1,
-                delegation_lifetime_seconds=600,
-            )
-        )
-        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
-        self.addCleanup(grants.close)
-        review = grants.inspect()
-        grants.authorize_all(
-            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
-            expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
-        _, request, _ = values.payloads(turn.execution_profile)
-        for predicate in request["computer_predicates"]:
-            predicate["approval_requirement"] = "per_operation"
-        prepared = prepare_function_tool_remote_turn(
-            roles=roles,
-            claimed=turn,
-            computer_predicates=request["computer_predicates"],
-        )
-        owner = prepare_function_tool_remote_initial_run(prepared)
-        self.addCleanup(owner.close)
+        f = _remote_submission(self)
+        remote, prepared, owner = _prepare_channel_run(self, f, lambda: f.f.arguments(f.h))
         return f, remote, prepared, owner
 
     def test_original_initial_owner_starts_remote_run_without_local_presenter(self):
         f, remote, prepared, owner = self.fixture()
-        result = owner.consume_remote_without_effect_delegation()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        result = _consume_initial(self, owner)
         self.assertEqual(result.custody._turn.command_origin, "remote.channel")
         self.assertEqual(prepared.authority.payload["initiator"], remote.initiator.payload)
         self.assertEqual(result.custody._token.challenge.payload["remote_channel"], remote.context)
@@ -99,25 +131,9 @@ class RemoteRunStartTests(unittest.TestCase):
 
     def test_real_remote_worker_publishes_canonical_reply(self):
         f, remote, prepared, owner = self.fixture()
-        result = owner.consume_remote_without_effect_delegation()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        result = _consume_initial(self, owner)
         f.h.set_response(worker_fixture.FINAL)
-        with (
-            patch.object(
-                PendingInputs,
-                "model_updates",
-                side_effect=AssertionError("local steering authority"),
-            ) as local_updates,
-            patch.object(
-                PendingInputs,
-                "model_updates_in_current_transaction",
-                side_effect=AssertionError("local steering authority"),
-            ) as selected_updates,
-        ):
-            terminal = execute_function_tool_remote_turn(result.custody)
-            local_updates.assert_not_called()
-            selected_updates.assert_not_called()
+        terminal = _execute_without_local_steering(result.custody)
         self.assertEqual(terminal.state.value, "completed")
         self.assertEqual(
             f.sessions._turn_view(terminal).output_text_blocks,
@@ -128,82 +144,7 @@ class RemoteRunStartTests(unittest.TestCase):
 
 class SelectedRemoteTurnContract(profiles.ProfileFixture):
     def arrange_channel(self):
-        from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
-        from branespace.app.services.governance.identity.local import (
-            initialize_local_identity_in_session,
-        )
-        from branespace.app.services.governance.remote_channels.commands import (
-            _ChannelRouteTransport,
-            _create_channel_receiver,
-        )
-        from branespace.app.services.governance.remote_channels.queries import _channel_records
-        from branespace.kernel.domain.governance.channel_transport import ChannelIncomingText
-        from branespace.kernel.domain.governance.remote_channels import ChannelRouteConfiguration
-        from tools.repository.repository_paths import REPOSITORY_ROOT
-
-        with self.provider.session() as session, session.transaction() as scope:
-            initialize_local_identity_in_session(session, scope=scope)
-        self.profile = self.prepare()
-        self.sessions = AgentSessionService(
-            app_home=self.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-            storage_provider=self.provider,
-        )
-        created = self.sessions.create_session(
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
-        config = ChannelRouteConfiguration(
-            str(uuid4()),
-            "channel.fixture.receive",
-            "channel.fixture",
-            "release-a",
-            "account-a",
-            "chat-a",
-            "participant-a",
-            created.session.session_id,
-            self.profile.record.preset_id,
-            self.profile.record.revision,
-            {},
-            True,
-            True,
-            True,
-            direction="incoming",
-        )
-        with (
-            _channel_records(self.provider, readonly=False) as (authority, tx),
-            tx.transaction() as scope,
-        ):
-            route = authority.create_route(config, actor_id="local.node.operator", scope=scope)
-            route = authority.transition_route(
-                config.route_id,
-                expected_revision=route.revision,
-                state="enabled",
-                actor_id="local.node.operator",
-                scope=scope,
-            )
-        self.transport = object.__new__(_ChannelRouteTransport)
-        self.transport.calls = SimpleNamespace(home=self.home, _storage_provider=self.provider)
-        self.transport.route, self.transport._closed = route, False
-        self.transport.binding = config.binding(
-            revision=route.revision,
-            host_generation=self.mounted.computer_resources.host_generation_id,
-        )
-        self.transport.receiver = _create_channel_receiver(
-            route=self.transport.binding, direction="incoming", require_current=lambda _: True
-        )
-        self.addCleanup(self.transport.close)
-        self.enterContext(patch.object(self.transport, "require_current", return_value=True))
-        self.message = ChannelIncomingText(
-            str(uuid4()),
-            "account-a",
-            "chat-a",
-            "participant-a",
-            "incoming",
-            datetime.now(UTC).isoformat(),
-            "Selected remote task.",
-        )
+        fixture._arrange_selected_channel(self, text="Selected remote task.", chat_id="chat-a")
         self.admission = self.transport.turn_admission(self.message)
         self.generation_id = str(uuid4())
 
@@ -244,46 +185,11 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
 
     def prepare_channel_run(self):
         self.arrange_channel()
-        _, turn = self.submit()
-        controls = _ChannelRouteControls(self.transport)
-        self.addCleanup(controls.close)
-        remote = _RemoteTurnAuthority(self.admission, turn, controls, lifetime_seconds=900)
-        self.addCleanup(remote.close)
-        roles = self.enterContext(
-            prepare_function_tool_remote_roles(
-                **self.arguments(),
-                remote=remote,
-                predicate_count=1,
-                computer_allowance=1,
-                delegation_lifetime_seconds=600,
-            )
-        )
-        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
-        self.addCleanup(grants.close)
-        review = grants.inspect()
-        grants.authorize_all(
-            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
-            expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
-        _, request, _ = values.payloads(turn.execution_profile)
-        for predicate in request["computer_predicates"]:
-            predicate["approval_requirement"] = "per_operation"
-        prepared = prepare_function_tool_remote_turn(
-            roles=roles,
-            claimed=turn,
-            computer_predicates=request["computer_predicates"],
-        )
-        owner = prepare_function_tool_remote_initial_run(prepared)
-        self.addCleanup(owner.close)
-        return remote, prepared, owner
+        return _prepare_channel_run(self, self, self.arguments)
 
     def test_selected_remote_initial_consent_and_turn_binding(self):
         remote, prepared, owner = self.prepare_channel_run()
-        result = owner.consume_remote_without_effect_delegation()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        result = _consume_initial(self, owner)
         turn = result.custody._turn
         self.assertEqual(turn.command_origin, "remote.channel")
         self.assertEqual(prepared.authority.payload["initiator"], remote.initiator.payload)
@@ -298,28 +204,15 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
         from branespace.app.server.features.substrate_inspection.notifications import (
             AppNotificationCenterEndpoint,
         )
-        from branespace.app.services.governance.remote_channels.queries import _channel_records
         from tests.integration.substrate.operational import test_notifications_http as http
 
         _, _, owner = self.prepare_channel_run()
-        result = owner.consume_remote_without_effect_delegation()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        result = _consume_initial(self, owner)
         turn = result.custody._turn
         for revoked in (False, True):
             with self.subTest(revoked=revoked):
                 if revoked:
-                    with (
-                        _channel_records(self.provider, readonly=False) as (authority, tx),
-                        tx.transaction() as scope,
-                    ):
-                        authority.transition_route(
-                            self.admission.binding.route_id,
-                            expected_revision=self.admission.binding.revision,
-                            state="revoked",
-                            actor_id="local.node.operator",
-                            scope=scope,
-                        )
+                    fixture._revoke_route(self.provider, self.admission)
                 with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
                     before = storage.events.list_events()
                 endpoint = AppNotificationCenterEndpoint(
@@ -344,25 +237,9 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
 
     def test_selected_remote_worker_commits_canonical_reply(self):
         _, _, owner = self.prepare_channel_run()
-        result = owner.consume_remote_without_effect_delegation()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        result = _consume_initial(self, owner)
         self.source.set_response(worker_fixture.FINAL)
-        with (
-            patch.object(
-                PendingInputs,
-                "model_updates",
-                side_effect=AssertionError("local steering authority"),
-            ) as local_updates,
-            patch.object(
-                PendingInputs,
-                "model_updates_in_current_transaction",
-                side_effect=AssertionError("local steering authority"),
-            ) as selected_updates,
-        ):
-            terminal = execute_function_tool_remote_turn(result.custody)
-            local_updates.assert_not_called()
-            selected_updates.assert_not_called()
+        terminal = _execute_without_local_steering(result.custody)
         self.assertEqual(terminal.state.value, "completed")
         self.assertEqual(
             self.sessions.get_turn(
@@ -423,7 +300,7 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
         )
 
         setup = ChannelConversationHostTests()
-        self.addCleanup(setup.doCleanups)
+        setup.addCleanup = self.addCleanup
         _, host, texts = setup.fixture(selected=self)
         self.source.set_response(worker_fixture.FINAL)
         host.handle(self.message)
@@ -439,29 +316,23 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
         self.assertEqual(len(texts), 1)
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_restart_retains_remote_unknown_custody_after_route_revocation(self):
+    def _restarted_sessions(self):
         from branespace.app.services.agents.sessions import AgentSessionService
-        from branespace.app.services.governance.remote_channels.queries import _channel_records
         from tools.repository.repository_paths import REPOSITORY_ROOT
 
-        self.arrange_channel()
-        _, claim = self.submit()
-        with (
-            _channel_records(self.provider, readonly=False) as (authority, tx),
-            tx.transaction() as scope,
-        ):
-            authority.transition_route(
-                self.admission.binding.route_id,
-                expected_revision=self.admission.binding.revision,
-                state="revoked",
-                actor_id="local.node.operator",
-                scope=scope,
-            )
         restarted = AgentSessionService(
             app_home=self.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
             storage_provider=self.reopen(),
         )
+        self.addCleanup(restarted.close)
+        return restarted
+
+    def test_restart_retains_remote_unknown_custody_after_route_revocation(self):
+        self.arrange_channel()
+        _, claim = self.submit()
+        fixture._revoke_route(self.provider, self.admission)
+        restarted = self._restarted_sessions()
         recovered = restarted.reconcile_interrupted_turns()
         self.assertEqual(recovered.outcome_unknown_turn_ids, (claim.turn_id,))
         self.assertEqual(restarted.reconcile_interrupted_turns().outcome_unknown_turn_ids, ())
@@ -518,11 +389,9 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
         self.assertEqual(self.source.requests(), [])
 
     def test_restart_recovers_local_function_tool_claim_without_dispatching_it(self):
-        from branespace.app.services.agents.sessions import AgentSessionService
         from branespace.app.services.agents.sessions.lifecycle.submission import (
             submit_function_tool_cli_turn,
         )
-        from tools.repository.repository_paths import REPOSITORY_ROOT
 
         self.arrange_channel()
         arguments = dict(
@@ -535,11 +404,7 @@ class SelectedRemoteTurnContract(profiles.ProfileFixture):
         )
         _, claim = submit_function_tool_cli_turn(**arguments)
         self.assertEqual(claim.command_origin, "local.cli")
-        restarted = AgentSessionService(
-            app_home=self.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-            storage_provider=self.reopen(),
-        )
+        restarted = self._restarted_sessions()
         recovered = restarted.reconcile_interrupted_turns()
         self.assertEqual(recovered.outcome_unknown_turn_ids, (claim.turn_id,))
         inspected = restarted.get_turn(session_id=claim.conversation_id, turn_id=claim.turn_id)

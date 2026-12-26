@@ -40,10 +40,6 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from tests.integration.governance.channels import test_run_start as startup
 from tests.integration.governance.channels import test_submission as submission
-from tests.integration.models.context.agent_fixture import (
-    with_context_install,
-    with_context_profile,
-)
 from tests.support.memory.operations import operation_plans as memory
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -51,25 +47,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 class ChannelConversationHostTests(unittest.TestCase):
     def fixture(self, *, selected=None):
         if selected is None:
-            f = submission.RemoteSubmissionTests()
-            self.addCleanup(f.doCleanups)
-            profile = submission.fixture.FunctionToolProfilePreparationTests
-            options = submission.fixture.options_fixture
-            with (
-                patch.object(
-                    startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE
-                ),
-                patch.object(
-                    options,
-                    "_install",
-                    with_context_install(
-                        options._install,
-                        expand_tool_result=False,
-                    ),
-                ),
-                patch.object(profile, "harness", with_context_profile(profile.harness)),
-            ):
-                f.setUp()
+            f = startup._remote_submission(self)
             selectors = f.f.arguments(f.h)
             home, mounted, provider = f.h.home, f.h.mounted, sqlite_storage_provider(f.h.home)
         else:
@@ -320,16 +298,19 @@ class ChannelConversationHostTests(unittest.TestCase):
             and e.payload["capability_name"] in ("memory.recall", "memory.observe")
         )
 
-    def test_remote_worker_retains_bound_memory_recall_and_observation(self):
-        f, host, texts, log = self.memory_fixture()
-        grants = self.memory_grants(f)
-        self.assertEqual(len(grants), 2)
+    def _complete_worker(self, f, host, texts):
         f.h.set_response(startup.worker_fixture.FINAL)
         host.handle(f.message)
         host._worker.join(timeout=40)
         self.assertFalse(host._worker.is_alive())
         self.assertIsNotNone(host.last_terminal, texts)
         self.assertEqual(host.last_terminal.state.value, "completed", texts)
+
+    def test_remote_worker_retains_bound_memory_recall_and_observation(self):
+        f, host, texts, log = self.memory_fixture()
+        grants = self.memory_grants(f)
+        self.assertEqual(len(grants), 2)
+        self._complete_worker(f, host, texts)
         self.assertIn("Synthetic remembered preference.", json.dumps(f.h.requests()[0]))
         self.assertEqual(
             log.read_text().splitlines(),
@@ -344,12 +325,7 @@ class ChannelConversationHostTests(unittest.TestCase):
     def test_remote_memory_runs_query_retention_and_document_children(self):
         f, host, texts, _ = self.memory_fixture(model_children=True)
         grants = self.memory_grants(f)
-        f.h.set_response(startup.worker_fixture.FINAL)
-        host.handle(f.message)
-        host._worker.join(timeout=40)
-        self.assertFalse(host._worker.is_alive())
-        self.assertIsNotNone(host.last_terminal, texts)
-        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self._complete_worker(f, host, texts)
         self.assertEqual(
             (f.h.home / "embedding-calls").read_text().splitlines(), ["called", "called"]
         )
@@ -444,16 +420,17 @@ class ChannelConversationHostTests(unittest.TestCase):
 
         def revoke_before_dispatch(**kwargs):
             child = kwargs["child"]
-            revoke_model_embedding_authority(
-                storage_provider=select_core_storage(f.h.home).conversation_storage(),
-                home=f.h.home,
-                plugin_source_roots=(f.h.root,),
-                caller_plugin_id=child.binding.caller_plugin_id,
-                provider_id=child.binding.provider_id,
-                model_id=child.binding.model_id,
-                command_origin="local.cli",
-                actor_id="local.node.operator",
-            )
+            with select_core_storage(f.h.home) as selected:
+                revoke_model_embedding_authority(
+                    storage_provider=selected.conversation_storage(),
+                    home=f.h.home,
+                    plugin_source_roots=(f.h.root,),
+                    caller_plugin_id=child.binding.caller_plugin_id,
+                    provider_id=child.binding.provider_id,
+                    model_id=child.binding.model_id,
+                    command_origin="local.cli",
+                    actor_id="local.node.operator",
+                )
             intercepted.append(kwargs["command_origin"])
             return invoke(**kwargs)
 
@@ -572,12 +549,7 @@ class ChannelConversationHostTests(unittest.TestCase):
             patch.object(startup.worker_fixture, "WORKER_SOURCE", source),
         ):
             f, host, texts = self.fixture()
-        f.h.set_response(startup.worker_fixture.FINAL)
-        host.handle(f.message)
-        host._worker.join(timeout=40)
-        self.assertFalse(host._worker.is_alive())
-        self.assertIsNotNone(host.last_terminal, texts)
-        self.assertEqual(host.last_terminal.state.value, "completed", texts)
+        self._complete_worker(f, host, texts)
         self.assertIn("Synthetic native answer", json.dumps(f.h.requests()[0]))
         view = host.sessions.get_turn(
             session_id=host.last_terminal.conversation_id, turn_id=host.last_terminal.turn_id
