@@ -36,21 +36,7 @@ SECOND_DOWNSTREAM_PROVIDER_ID = "ai.branespace.fixture.second_model.default"
 
 class ModelInferenceDownstreamBindingTests(unittest.TestCase):
     def test_ready_declared_provider_binding_plan_yields_immutable_context(self) -> None:
-        plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
-            primary_provider_id=COMPOSITE_PROVIDER_ID,
-            downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
-            downstream_requirements=(
-                runtime_downstream_requirement(
-                    primary_provider_id=COMPOSITE_PROVIDER_ID,
-                ),
-            ),
-        )
+        plan = ready_declared_provider_binding_plan()
 
         context = model_inference_provider_binding_context_from_plan(plan)
 
@@ -100,19 +86,10 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
 
     def test_ready_primary_only_plan_yields_context_without_downstream_binding(self) -> None:
         plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
+            active_capabilities=_model_registry(),
             primary_provider_id=DOWNSTREAM_PROVIDER_ID,
             downstream_provider_id=None,
-            downstream_requirements=(
-                runtime_downstream_requirement(
-                    primary_provider_id=COMPOSITE_PROVIDER_ID,
-                ),
-            ),
+            downstream_requirements=(runtime_downstream_requirement(),),
         )
 
         context = model_inference_provider_binding_context_from_plan(plan)
@@ -130,22 +107,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
         )
 
     def test_blocked_provider_binding_plan_yields_no_context(self) -> None:
-        plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                    (SECOND_DOWNSTREAM_PLUGIN_ID, SECOND_DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
-            primary_provider_id=COMPOSITE_PROVIDER_ID,
-            downstream_provider_id=None,
-            downstream_requirements=(
-                runtime_downstream_requirement(
-                    primary_provider_id=COMPOSITE_PROVIDER_ID,
-                ),
-            ),
-        )
+        plan = _implicit_downstream_plan()
 
         self.assertIsNone(model_inference_provider_binding_context_from_plan(plan))
 
@@ -228,12 +190,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
 
     def test_primary_without_downstream_requirement_omits_downstream_role(self) -> None:
         plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
+            active_capabilities=_model_registry(),
             primary_provider_id=DOWNSTREAM_PROVIDER_ID,
             downstream_provider_id=None,
             downstream_requirements=(),
@@ -262,21 +219,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
         )
 
     def test_declared_downstream_requirement_binds_explicit_downstream_provider(self) -> None:
-        plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
-            primary_provider_id=COMPOSITE_PROVIDER_ID,
-            downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
-            downstream_requirements=(
-                runtime_downstream_requirement(
-                    primary_provider_id=COMPOSITE_PROVIDER_ID,
-                ),
-            ),
-        )
+        plan = ready_declared_provider_binding_plan()
 
         self.assertEqual(plan.state, "ready")
         self.assertEqual(plan.reason, "model inference downstream binding plan is ready.")
@@ -290,22 +233,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
     def test_declared_downstream_requirement_keeps_implicit_downstream_ambiguous(
         self,
     ) -> None:
-        plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                    (SECOND_DOWNSTREAM_PLUGIN_ID, SECOND_DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
-            primary_provider_id=COMPOSITE_PROVIDER_ID,
-            downstream_provider_id=None,
-            downstream_requirements=(
-                runtime_downstream_requirement(
-                    primary_provider_id=COMPOSITE_PROVIDER_ID,
-                ),
-            ),
-        )
+        plan = _implicit_downstream_plan()
 
         self.assertEqual(plan.state, "blocked")
         self.assertTrue(plan.downstream_required)
@@ -325,12 +253,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
         self,
     ) -> None:
         plan = plan_model_inference_provider_bindings(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
+            active_capabilities=_model_registry(),
             primary_provider_id=DOWNSTREAM_PROVIDER_ID,
             downstream_provider_id=COMPOSITE_PROVIDER_ID,
             downstream_requirements=(),
@@ -354,9 +277,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
     def test_runtime_downstream_requirement_validates_primary_provider_id(
         self,
     ) -> None:
-        valid = runtime_downstream_requirement(
-            primary_provider_id=COMPOSITE_PROVIDER_ID,
-        )
+        valid = runtime_downstream_requirement()
 
         self.assertEqual(valid.provider_id, COMPOSITE_PROVIDER_ID)
         self.assertEqual(valid.role, MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE)
@@ -375,12 +296,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
     def test_caller_owned_requirement_is_rejected_by_runtime_planner(self) -> None:
         with self.assertRaises(ValueError):
             plan_model_inference_provider_bindings(
-                active_capabilities=registry_with_model_providers(
-                    (
-                        (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                        (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                    )
-                ),
+                active_capabilities=_model_registry(),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_requirements=(
@@ -393,32 +309,18 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
     def test_duplicate_runtime_downstream_requirements_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
             plan_model_inference_provider_bindings(
-                active_capabilities=registry_with_model_providers(
-                    (
-                        (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                        (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                    )
-                ),
+                active_capabilities=_model_registry(),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_requirements=(
-                    runtime_downstream_requirement(
-                        primary_provider_id=COMPOSITE_PROVIDER_ID,
-                    ),
-                    runtime_downstream_requirement(
-                        primary_provider_id=COMPOSITE_PROVIDER_ID,
-                    ),
+                    runtime_downstream_requirement(),
+                    runtime_downstream_requirement(),
                 ),
             )
 
     def test_explicit_distinct_primary_and_downstream_bindings_are_ready(self) -> None:
         plan = plan_model_inference_downstream_binding(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
+            active_capabilities=_model_registry(),
             primary_provider_id=COMPOSITE_PROVIDER_ID,
             downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
         )
@@ -468,13 +370,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
 
     def test_ambiguous_downstream_binding_blocks_without_selecting_provider(self) -> None:
         plan = plan_model_inference_downstream_binding(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                    (SECOND_DOWNSTREAM_PLUGIN_ID, SECOND_DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
+            active_capabilities=_model_registry(second_downstream=True),
             primary_provider_id=COMPOSITE_PROVIDER_ID,
             downstream_provider_id=None,
         )
@@ -498,12 +394,7 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
 
     def test_self_recursive_downstream_binding_is_rejected_after_selection(self) -> None:
         plan = plan_model_inference_downstream_binding(
-            active_capabilities=registry_with_model_providers(
-                (
-                    (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                    (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-                )
-            ),
+            active_capabilities=_model_registry(),
             primary_provider_id=COMPOSITE_PROVIDER_ID,
             downstream_provider_id=COMPOSITE_PROVIDER_ID,
         )
@@ -518,27 +409,37 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
         self.assertEqual(plan.downstream.selected_provider_id, COMPOSITE_PROVIDER_ID)
 
 
+def _model_registry(*, second_downstream: bool = False) -> ActiveCapabilityRegistry:
+    providers: tuple[tuple[str, str], ...] = (
+        (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
+        (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
+    )
+    if second_downstream:
+        providers += ((SECOND_DOWNSTREAM_PLUGIN_ID, SECOND_DOWNSTREAM_PROVIDER_ID),)
+    return registry_with_model_providers(providers)
+
+
+def _implicit_downstream_plan():
+    return plan_model_inference_provider_bindings(
+        active_capabilities=_model_registry(second_downstream=True),
+        primary_provider_id=COMPOSITE_PROVIDER_ID,
+        downstream_provider_id=None,
+        downstream_requirements=(runtime_downstream_requirement(),),
+    )
+
+
 def ready_declared_provider_binding_plan():
     return plan_model_inference_provider_bindings(
-        active_capabilities=registry_with_model_providers(
-            (
-                (COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID),
-                (DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID),
-            )
-        ),
+        active_capabilities=_model_registry(),
         primary_provider_id=COMPOSITE_PROVIDER_ID,
         downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
-        downstream_requirements=(
-            runtime_downstream_requirement(
-                primary_provider_id=COMPOSITE_PROVIDER_ID,
-            ),
-        ),
+        downstream_requirements=(runtime_downstream_requirement(),),
     )
 
 
 def runtime_downstream_requirement(
     *,
-    primary_provider_id: str,
+    primary_provider_id: str = COMPOSITE_PROVIDER_ID,
 ) -> ModelInferenceDownstreamProviderRequirementDescriptor:
     return ModelInferenceDownstreamProviderRequirementDescriptor(
         provider_id=primary_provider_id,
