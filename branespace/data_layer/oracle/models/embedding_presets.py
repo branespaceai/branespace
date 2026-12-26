@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from branespace.data_layer.common.sequential.preset_fields import preset_metadata
+from branespace.data_layer.common.sequential.preset_fields import preset_metadata, preset_parameters
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.substrate.events import _event
 from branespace.kernel.domain.models.embedding_presets import (
@@ -115,11 +115,7 @@ class OracleModelEmbeddingTargetPresetStore:
             + ",".join(":" + name for name in _COLUMNS)
             + ",:revision,'active',:timestamp,:timestamp,NULL)",
             asdict(record.document)
-            | {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.created_at,
-            },
+            | preset_parameters(record.preset_id, record.revision, record.created_at),
         )
         return self._required(record.preset_id)
 
@@ -133,11 +129,7 @@ class OracleModelEmbeddingTargetPresetStore:
             + ",".join(f"{name}=:{name}" for name in _COLUMNS)
             + ",revision=:revision,updated_at=:timestamp WHERE preset_id=:preset_id AND status='active'",
             asdict(record.document)
-            | {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.updated_at,
-            },
+            | preset_parameters(record.preset_id, record.revision, record.updated_at),
         )
         if changed != 1:
             raise ModelEmbeddingTargetPresetValidationError(
@@ -161,11 +153,7 @@ class OracleModelEmbeddingTargetPresetStore:
             self._connection,
             f"UPDATE {_TABLE} SET revision=:revision,status='deleted',updated_at=:timestamp,deleted_at=:timestamp "
             "WHERE preset_id=:preset_id AND status='active'",
-            {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.updated_at,
-            },
+            preset_parameters(record.preset_id, record.revision, record.updated_at),
         )
         if changed != 1:
             raise ModelEmbeddingTargetPresetValidationError(

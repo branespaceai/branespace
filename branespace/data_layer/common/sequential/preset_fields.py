@@ -73,6 +73,10 @@ def binding_mismatch(row, child, binding):
     )
 
 
+def preset_parameters(preset_id, revision, timestamp):
+    return {"preset_id": preset_id, "revision": revision, "timestamp": timestamp}
+
+
 def creation_parameters(document_values, record):
     return document_values | {
         "preset_id": record.preset_id,

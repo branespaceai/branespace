@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from branespace.data_layer.common.sequential.preset_fields import preset_metadata
+from branespace.data_layer.common.sequential.preset_fields import preset_metadata, preset_parameters
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.kernel.domain.models.embedding_presets import (
@@ -147,11 +147,7 @@ class MySQLModelEmbeddingTargetPresetStore:
                 f",%(revision)s,'active',%(timestamp)s,%(timestamp)s,NULL)"
             ),
             asdict(record.document)
-            | {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.created_at,
-            },
+            | preset_parameters(record.preset_id, record.revision, record.created_at),
         )
         return self._required(record.preset_id)
 
@@ -170,11 +166,7 @@ class MySQLModelEmbeddingTargetPresetStore:
                 f"AND status='active'"
             ),
             asdict(record.document)
-            | {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.updated_at,
-            },
+            | preset_parameters(record.preset_id, record.revision, record.updated_at),
         )
         if changed != 1:
             raise ModelEmbeddingTargetPresetValidationError(
@@ -202,11 +194,7 @@ class MySQLModelEmbeddingTargetPresetStore:
                 f" SET revision=%(revision)s,status='deleted',updated_at=%(timestamp)s,deleted_a"
                 f"t=%(timestamp)s WHERE preset_id=%(preset_id)s AND status='active'"
             ),
-            {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.updated_at,
-            },
+            preset_parameters(record.preset_id, record.revision, record.updated_at),
         )
         if changed != 1:
             raise ModelEmbeddingTargetPresetValidationError(

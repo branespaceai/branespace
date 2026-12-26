@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import asdict
 
-from branespace.data_layer.common.sequential.preset_fields import preset_metadata
+from branespace.data_layer.common.sequential.preset_fields import preset_metadata, preset_parameters
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.data_layer.sqlserver.substrate.events import _event
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -58,11 +58,9 @@ class SQLServerAgentRunCompositionPresetStore:
     def create(self, *, preset_id, document, revision, timestamp):
         self._transactions.require_writable(self._connection)
         record = _active(preset_id, document, revision, timestamp, timestamp)
-        values = asdict(record.document) | {
-            "preset_id": record.preset_id,
-            "revision": record.revision,
-            "timestamp": timestamp,
-        }
+        values = asdict(record.document) | preset_parameters(
+            record.preset_id, record.revision, timestamp
+        )
         execute(
             self._connection,
             (
@@ -93,11 +91,7 @@ class SQLServerAgentRunCompositionPresetStore:
                 f"AND status='active'"
             ),
             asdict(record.document)
-            | {
-                "preset_id": record.preset_id,
-                "revision": record.revision,
-                "timestamp": record.updated_at,
-            },
+            | preset_parameters(record.preset_id, record.revision, record.updated_at),
         )
         if changed != 1:
             raise AgentRunCompositionPresetValidationError(
