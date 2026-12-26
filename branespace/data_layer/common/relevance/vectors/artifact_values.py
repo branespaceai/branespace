@@ -195,3 +195,23 @@ def require_artifact_values(artifacts, old_metadata, old_payload, term_rows):
             or tuple(old_terms.get(item.artifact_digest, ())) != item.lexical_terms
         ):
             raise ProjectionGenerationError("Vector artifact payload conflicts.")
+
+
+def require_apply_operation(parent, generation):
+    if generation["published_epoch"] is not None or (
+        generation["base_job_id"] is not None and generation["base_epoch"] is None
+    ):
+        raise ProjectionGenerationError("Vector generation is not writable.")
+    operation = parent.inflight_operation
+    if operation is None or operation.operation_kind.value != "apply":
+        raise ProjectionGenerationError("Exact vector apply operation is unavailable.")
+    return operation
+
+
+def replaced_payloads(previous, changes):
+    return tuple(
+        sorted(
+            {row["artifact_digest"] for row in previous if row["artifact_digest"] is not None}
+            - {artifact for _, _, artifact in changes if artifact is not None}
+        )
+    )

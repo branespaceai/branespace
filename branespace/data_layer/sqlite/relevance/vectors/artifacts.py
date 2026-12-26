@@ -3,6 +3,8 @@
 from branespace.data_layer.common.relevance.vectors.artifact_values import (
     artifact_value,
     inherited_scope_coordinates,
+    replaced_payloads,
+    require_apply_operation,
     require_artifact_values,
     require_base_membership,
     require_facet_identities,
@@ -165,13 +167,7 @@ class SQLiteVectorArtifacts:
         if not changes or len(changes) > 256 or len({item[:2] for item in changes}) != len(changes):
             raise ProjectionGenerationError("Vector change batch is invalid.")
         generation = self.ensure(parent)
-        if generation["published_epoch"] is not None or (
-            generation["base_job_id"] is not None and generation["base_epoch"] is None
-        ):
-            raise ProjectionGenerationError("Vector generation is not writable.")
-        operation = parent.inflight_operation
-        if operation is None or operation.operation_kind.value != "apply":
-            raise ProjectionGenerationError("Exact vector apply operation is unavailable.")
+        operation = require_apply_operation(parent, generation)
         keys = tuple(value for source, facet, _ in changes for value in (source, facet))
         markers = ",".join("(?,?)" for _ in changes)
         previous = self.rows(
@@ -195,18 +191,7 @@ class SQLiteVectorArtifacts:
             (difference, parent.job_id),
         )
 
-        self._release_payloads(
-            tuple(
-                sorted(
-                    {
-                        row["artifact_digest"]
-                        for row in previous
-                        if row["artifact_digest"] is not None
-                    }
-                    - {artifact for _, _, artifact in changes if artifact is not None}
-                )
-            )
-        )
+        self._release_payloads(replaced_payloads(previous, changes))
 
     def _release_payloads(self, artifacts):
         """Collect only replaced page outputs whose durable custody has ended."""
