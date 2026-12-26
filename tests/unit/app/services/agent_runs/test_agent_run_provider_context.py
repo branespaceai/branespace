@@ -108,10 +108,14 @@ def protected_history_payload(history) -> dict[str, object]:
     }
 
 
-def protected_contextual_history_payload(history) -> dict[str, object]:
-    payload = protected_history_payload(history)
-    payload["input"].append(CURRENT_ATTACHMENT_BLOCK)  # type: ignore[union-attr]
-    return payload
+class CountingHistorySource:
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def __call__(self, authority_revalidator) -> AgentRunConversationHistorySource:
+        authority_revalidator(object())
+        self.reads += 1
+        return bounded_history_source()
 
 
 class CountingHost:
@@ -316,13 +320,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
 
     def test_history_profile_reads_one_immutable_snapshot_and_uses_every_handle(self) -> None:
         host_payloads: list[object] = []
-        source_reads = 0
-
-        def read_source(authority_revalidator) -> AgentRunConversationHistorySource:
-            nonlocal source_reads
-            authority_revalidator(object())
-            source_reads += 1
-            return bounded_history_source()
+        read_source = CountingHistorySource()
 
         context = history_context(
             lambda payload: host_payloads.append(payload) or successful_attempt(),
@@ -330,7 +328,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         )
 
         history = context.read_bounded_conversation_history()
-        self.assertEqual(source_reads, 1)
+        self.assertEqual(read_source.reads, 1)
         self.assertFalse(history.truncated)
         self.assertEqual(
             [(message.role, message.content[0]["text"]) for message in history.messages],
@@ -557,54 +555,30 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         ):
             with self.subTest(variant=variant):
                 host = CountingHost()
+                current_blocks = (CURRENT_GOAL_BLOCK, CURRENT_ATTACHMENT_BLOCK)
                 context = history_context(
                     host,
                     execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-                    current_request_blocks=(CURRENT_GOAL_BLOCK, CURRENT_ATTACHMENT_BLOCK),
+                    current_request_blocks=current_blocks,
                 )
                 history = context.read_bounded_conversation_history()
                 exact_handles = tuple(message.handle for message in history.messages)
                 history_blocks = [
                     block for message in history.messages for block in message.content
                 ]
-                exact_input = [
-                    *history_blocks,
-                    CURRENT_GOAL_BLOCK,
-                    CURRENT_ATTACHMENT_BLOCK,
-                ]
+                exact_input = [*history_blocks, *current_blocks]
                 adversarial_input = {
-                    "history_omitted": [
-                        *history_blocks[1:],
-                        CURRENT_GOAL_BLOCK,
-                        CURRENT_ATTACHMENT_BLOCK,
-                    ],
+                    "history_omitted": [*history_blocks[1:], *current_blocks],
                     "history_substituted": [
                         dict(history_blocks[0]),
                         *history_blocks[1:],
-                        CURRENT_GOAL_BLOCK,
-                        CURRENT_ATTACHMENT_BLOCK,
+                        *current_blocks,
                     ],
-                    "history_reordered": [
-                        *reversed(history_blocks),
-                        CURRENT_GOAL_BLOCK,
-                        CURRENT_ATTACHMENT_BLOCK,
-                    ],
-                    "goal_omitted": [
-                        *history_blocks,
-                        CURRENT_ATTACHMENT_BLOCK,
-                    ],
-                    "goal_duplicated": [
-                        *exact_input,
-                        dict(CURRENT_GOAL_BLOCK),
-                    ],
-                    "attachment_omitted": [
-                        *history_blocks,
-                        CURRENT_GOAL_BLOCK,
-                    ],
-                    "attachment_duplicated": [
-                        *exact_input,
-                        dict(CURRENT_ATTACHMENT_BLOCK),
-                    ],
+                    "history_reordered": [*reversed(history_blocks), *current_blocks],
+                    "goal_omitted": [*history_blocks, CURRENT_ATTACHMENT_BLOCK],
+                    "goal_duplicated": [*exact_input, dict(CURRENT_GOAL_BLOCK)],
+                    "attachment_omitted": [*history_blocks, CURRENT_GOAL_BLOCK],
+                    "attachment_duplicated": [*exact_input, dict(CURRENT_ATTACHMENT_BLOCK)],
                 }[variant]
 
                 with self.assertRaises(AgentRunContextUnavailable):
@@ -619,13 +593,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
                 self.assertIsNone(frozen.attempt)
 
     def test_history_source_is_single_read_and_thread_affine(self) -> None:
-        source_reads = 0
-
-        def read_source(authority_revalidator) -> AgentRunConversationHistorySource:
-            nonlocal source_reads
-            authority_revalidator(object())
-            source_reads += 1
-            return bounded_history_source()
+        read_source = CountingHistorySource()
 
         context = history_context(lambda _payload: successful_attempt(), source=read_source)
         context.read_bounded_conversation_history()
@@ -633,17 +601,11 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         with self.assertRaises(AgentRunContextUnavailable):
             context.read_bounded_conversation_history()
 
-        self.assertEqual(source_reads, 1)
+        self.assertEqual(read_source.reads, 1)
         self.assertTrue(context._freeze_and_revoke().cardinality_violated)
 
     def test_legacy_profile_cannot_read_or_claim_conversation_history(self) -> None:
-        source_reads = 0
-
-        def read_source(authority_revalidator) -> AgentRunConversationHistorySource:
-            nonlocal source_reads
-            authority_revalidator(object())
-            source_reads += 1
-            return bounded_history_source()
+        read_source = CountingHistorySource()
 
         context = AgentRunProviderInvocationContext(
             operation_binding_context=binding_context(),
@@ -656,7 +618,7 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         with self.assertRaises(AgentRunContextUnavailable):
             context.read_bounded_conversation_history()
 
-        self.assertEqual(source_reads, 0)
+        self.assertEqual(read_source.reads, 0)
         self.assertTrue(context._freeze_and_revoke().cardinality_violated)
 
 

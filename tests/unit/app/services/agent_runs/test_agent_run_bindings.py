@@ -160,13 +160,7 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
         self,
     ) -> None:
         snapshot = runtime_snapshot(additional_routes=True)
-        prepared = prepare_agent_run_binding(
-            runtime_snapshot=snapshot,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            agent_provider_id=AGENT_PROVIDER_ID,
-            model_provider_id=MODEL_PROVIDER_ID,
-            model_id=MODEL_ID,
-        )
+        prepared = prepare_from_snapshot(snapshot)
 
         self.assertEqual(prepared.agent_provider_id, AGENT_PROVIDER_ID)
         self.assertEqual(prepared.model_provider_id, MODEL_PROVIDER_ID)
@@ -199,13 +193,7 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
         )
         for snapshot, reason in cases:
             with self.subTest(reason=reason), self.assertRaisesRegex(AgentRunBindingError, reason):
-                prepare_agent_run_binding(
-                    runtime_snapshot=snapshot,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                )
+                prepare_from_snapshot(snapshot)
 
     def test_runtime_uncertainty_and_caller_failure_block_binding(self) -> None:
         base = runtime_snapshot()
@@ -237,13 +225,7 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
                     reason,
                 ),
             ):
-                prepare_agent_run_binding(
-                    runtime_snapshot=snapshot,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                )
+                prepare_from_snapshot(snapshot)
 
     def test_unrelated_runtime_failure_does_not_block_exact_binding(self) -> None:
         snapshot = replace(
@@ -257,13 +239,7 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
             ),
         )
 
-        prepared = prepare_agent_run_binding(
-            runtime_snapshot=snapshot,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            agent_provider_id=AGENT_PROVIDER_ID,
-            model_provider_id=MODEL_PROVIDER_ID,
-            model_id=MODEL_ID,
-        )
+        prepared = prepare_from_snapshot(snapshot)
 
         self.assertEqual(prepared.agent_provider_id, AGENT_PROVIDER_ID)
         self.assertEqual(prepared.model_provider_id, MODEL_PROVIDER_ID)
