@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from dataclasses import fields, replace
-from pathlib import Path
 
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryLimitsProfile,
@@ -26,8 +24,8 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_MAX_OUTPUT_UTF8_BYTES,
 )
 from tests.support.memory.operations.operation_plans import (
-    _build_fixture,
     _observe_selection,
+    _plan_fixture,
     _prepare_observe_participant,
     _prepare_recall_participant,
     _recall_selection,
@@ -38,23 +36,44 @@ _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"
 
 
+def _bounded_selection(selection, policy_id):
+    return replace(
+        selection,
+        policy=MemoryPolicyProfile(policy_id),
+        limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+    )
+
+
+def _unrecognized_profiles():
+    return (
+        (
+            MemoryPolicyProfile("agent.memory_policy.unrecognized.v1"),
+            MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+        ),
+        (
+            MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
+            MemoryLimitsProfile("agent.memory_limits.unrecognized.v1"),
+        ),
+    )
+
+
 class MemoryOperationExecutionProfileTests(unittest.TestCase):
+    def _assert_profile_unavailable(self):
+        return self.assertRaisesRegex(
+            _MemoryExecutionProfileUnavailable,
+            f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
+        )
+
     def test_recall_recognizes_only_closed_poc_policy_and_limits_semantics(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             for policy_id in (
                 _PERSISTENCE_ADMITTED_POLICY_ID,
                 _NO_PERSISTENCE_POLICY_ID,
             ):
                 with self.subTest(policy_id=policy_id):
-                    selection = replace(
-                        _recall_selection(
-                            fixture,
-                            provider_number=1,
-                            ordinal=0,
-                        ),
-                        policy=MemoryPolicyProfile(policy_id),
-                        limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+                    selection = _bounded_selection(
+                        _recall_selection(fixture, provider_number=1, ordinal=0),
+                        policy_id,
                     )
                     participant = _prepare_recall_participant(fixture, selection)
 
@@ -91,22 +110,16 @@ class MemoryOperationExecutionProfileTests(unittest.TestCase):
                     self.assertEqual(profile.response_utf8_byte_limit, 1_048_576)
 
     def test_observe_policy_explicitly_admits_or_omits_persistence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             cases = (
                 (_PERSISTENCE_ADMITTED_POLICY_ID, True),
                 (_NO_PERSISTENCE_POLICY_ID, False),
             )
             for policy_id, persistence_admitted in cases:
                 with self.subTest(policy_id=policy_id):
-                    selection = replace(
-                        _observe_selection(
-                            fixture,
-                            provider_number=1,
-                            ordinal=0,
-                        ),
-                        policy=MemoryPolicyProfile(policy_id),
-                        limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+                    selection = _bounded_selection(
+                        _observe_selection(fixture, provider_number=1, ordinal=0),
+                        policy_id,
                     )
                     participant = _prepare_observe_participant(fixture, selection)
 
@@ -124,49 +137,24 @@ class MemoryOperationExecutionProfileTests(unittest.TestCase):
                     self.assertIsNone(profile.deadline_seconds)
 
     def test_unknown_policy_or_limits_fail_closed_with_one_fixed_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            cases = (
-                (
-                    MemoryPolicyProfile("agent.memory_policy.unrecognized.v1"),
-                    MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                ),
-                (
-                    MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                    MemoryLimitsProfile("agent.memory_limits.unrecognized.v1"),
-                ),
-            )
+        with _plan_fixture() as fixture:
+            cases = _unrecognized_profiles()
             for policy, limits in cases:
                 with self.subTest(policy=policy.policy_id, limits=limits.limits_id):
                     selection = replace(
-                        _recall_selection(
-                            fixture,
-                            provider_number=1,
-                            ordinal=0,
-                        ),
+                        _recall_selection(fixture, provider_number=1, ordinal=0),
                         policy=policy,
                         limits=limits,
                     )
                     participant = _prepare_recall_participant(fixture, selection)
 
-                    with self.assertRaisesRegex(
-                        _MemoryExecutionProfileUnavailable,
-                        f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
-                    ):
+                    with self._assert_profile_unavailable():
                         _resolve_memory_recall_execution_profile(participant=participant)
 
     def test_observe_unknown_and_fixture_profiles_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             cases = (
-                (
-                    MemoryPolicyProfile("agent.memory_policy.unrecognized.v1"),
-                    MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                ),
-                (
-                    MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                    MemoryLimitsProfile("agent.memory_limits.unrecognized.v1"),
-                ),
+                *_unrecognized_profiles(),
                 (
                     MemoryPolicyProfile("fixture.memory.policy.local_first.v1"),
                     MemoryLimitsProfile("fixture.memory.limits.default.v1"),
@@ -175,25 +163,17 @@ class MemoryOperationExecutionProfileTests(unittest.TestCase):
             for policy, limits in cases:
                 with self.subTest(policy=policy.policy_id, limits=limits.limits_id):
                     selection = replace(
-                        _observe_selection(
-                            fixture,
-                            provider_number=1,
-                            ordinal=0,
-                        ),
+                        _observe_selection(fixture, provider_number=1, ordinal=0),
                         policy=policy,
                         limits=limits,
                     )
                     participant = _prepare_observe_participant(fixture, selection)
 
-                    with self.assertRaisesRegex(
-                        _MemoryExecutionProfileUnavailable,
-                        f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
-                    ):
+                    with self._assert_profile_unavailable():
                         _resolve_memory_observe_execution_profile(participant=participant)
 
     def test_resolvers_reject_the_other_operation_lane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             profiles = {
                 "policy": MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
                 "limits": MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
@@ -219,24 +199,15 @@ class MemoryOperationExecutionProfileTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(resolver=resolver.__name__),
-                    self.assertRaisesRegex(
-                        _MemoryExecutionProfileUnavailable,
-                        f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
-                    ),
+                    self._assert_profile_unavailable(),
                 ):
                     resolver(participant=participant)  # type: ignore[arg-type]
 
     def test_profile_identity_must_still_match_the_sealed_memory_binding(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            selection = replace(
-                _recall_selection(
-                    fixture,
-                    provider_number=1,
-                    ordinal=0,
-                ),
-                policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+        with _plan_fixture() as fixture:
+            selection = _bounded_selection(
+                _recall_selection(fixture, provider_number=1, ordinal=0),
+                _PERSISTENCE_ADMITTED_POLICY_ID,
             )
             participant = _prepare_recall_participant(fixture, selection)
             object.__setattr__(
@@ -245,10 +216,7 @@ class MemoryOperationExecutionProfileTests(unittest.TestCase):
                 MemoryPolicyProfile(_NO_PERSISTENCE_POLICY_ID),
             )
 
-            with self.assertRaisesRegex(
-                _MemoryExecutionProfileUnavailable,
-                f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
-            ):
+            with self._assert_profile_unavailable():
                 _resolve_memory_recall_execution_profile(participant=participant)
 
     def test_private_profiles_are_closed_fixed_field_value_objects(self) -> None:
@@ -290,19 +258,13 @@ class MemoryOperationExecutionProfileTests(unittest.TestCase):
             ).__all__,
             (),
         )
-        with self.assertRaisesRegex(
-            _MemoryExecutionProfileUnavailable,
-            f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
-        ):
+        with self._assert_profile_unavailable():
             _MemoryRecallExecutionProfile(
                 policy_id=_PERSISTENCE_ADMITTED_POLICY_ID,
                 limits_id=_BOUNDED_LIMITS_ID,
                 query_embedding_call_limit=2,
             )
-        with self.assertRaisesRegex(
-            _MemoryExecutionProfileUnavailable,
-            f"^{_MEMORY_EXECUTION_PROFILE_UNAVAILABLE_REASON}$",
-        ):
+        with self._assert_profile_unavailable():
             _MemoryObserveExecutionProfile(
                 policy_id=_NO_PERSISTENCE_POLICY_ID,
                 limits_id=_BOUNDED_LIMITS_ID,
