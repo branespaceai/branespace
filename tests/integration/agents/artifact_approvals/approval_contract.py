@@ -374,6 +374,7 @@ class ArtifactApprovalTests:
         value.update(
             schema_id="agent.run.web_shell_tool_operation_presenter_proof.v1",
             target_kind="tool_operation",
+            expires_at=(self.now + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         tool_proof = ToolOperationPresenterProof(value)
         with self.assertRaises(WebShellPresenterProofRejectedError):
