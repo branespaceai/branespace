@@ -140,6 +140,43 @@ def initial_coordination_values(
     }
 
 
+def _inflight_values(operation: RelevanceHostProjectionOperation) -> tuple[str | int | None, ...]:
+    return (
+        operation.operation_id,
+        operation.operation_kind.value,
+        operation.opening_acquisition_generation,
+        operation.opening_checkpoint_revision,
+        operation.opening_target_revision,
+        operation.target_generation_digest,
+        operation.base_generation_digest,
+        operation.target_corpus_revision,
+        operation.from_revision,
+        operation.through_revision,
+        operation.batch_digest,
+    )
+
+
+def opening_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    operation: RelevanceHostProjectionOperation,
+    now: str,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> tuple[str | int | None, ...]:
+    return (
+        *_inflight_values(operation),
+        operation.opened_at,
+        now,
+        current.job_id,
+        current.authorization_digest,
+        acquisition,
+        checkpoint,
+        target,
+        RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    )
+
+
 def promotion_values(
     current: RelevanceHostProjectionCoordinationRecord,
     now: str,

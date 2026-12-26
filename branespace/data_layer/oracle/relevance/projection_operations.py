@@ -10,6 +10,9 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     checkpoint_update,
     operation_to_open,
 )
+from branespace.data_layer.common.relevance.current.projection_records import (
+    opening_values,
+)
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.oracle.database.statements import row as native_row
@@ -291,26 +294,8 @@ def begin_operation(
             "SELECT 1 FROM jobs WHERE jobs.id = relevance_host_projection_coordination.job_id AND "
             "DBMS_LOB.COMPARE(jobs.job_type,:19)=0 AND jobs.state IN ('queued', 'running') )"
         ),
-        (
-            operation.operation_id,
-            operation.operation_kind.value,
-            operation.opening_acquisition_generation,
-            operation.opening_checkpoint_revision,
-            operation.opening_target_revision,
-            operation.target_generation_digest,
-            operation.base_generation_digest,
-            operation.target_corpus_revision,
-            operation.from_revision,
-            operation.through_revision,
-            operation.batch_digest,
-            operation.opened_at,
-            exact_now,
-            current.job_id,
-            current.authorization_digest,
-            exact_acquisition,
-            exact_checkpoint,
-            exact_target,
-            RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+        opening_values(
+            current, operation, exact_now, exact_acquisition, exact_checkpoint, exact_target
         ),
         select="SELECT "
         + COLUMNS
