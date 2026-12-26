@@ -16,9 +16,6 @@ from branespace.app.services.extensions.domain_records import (
 from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.extensions.domain_records.semantic_snapshots import (
-    read_domain_record_semantic_authority_snapshot,
-)
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -118,6 +115,7 @@ from .queries import (
 from .query_inputs import (
     SpatialSemanticRecordNeighborhoodV2CursorExpired,
     SpatialSemanticRecordNeighborhoodV2CursorStale,
+    _default_record_reader,
     _FocusItem,
     _public_record,
     _RecordItem,
@@ -189,16 +187,8 @@ class SpatialSemanticRecordNeighborhoodV2Service:
         self._clock = clock
         self._corpus_revision_reader = corpus_revision_reader or self._storage.revision
         self._focus_page_reader = focus_page_reader or self._storage.read_focus_page
-        self._record_snapshot_reader = record_snapshot_reader or (
-            lambda **kwargs: read_domain_record_semantic_authority_snapshot(
-                **kwargs,
-                mounted_runtime=(
-                    runtime_loading_result
-                    if type(runtime_loading_result) is MountedPluginRuntime
-                    else None
-                ),
-                vault=secret_vault,
-            )
+        self._record_snapshot_reader = record_snapshot_reader or _default_record_reader(
+            self._storage, runtime_loading_result, secret_vault
         )
         self._activated_record_catalog_reader = activated_record_catalog_reader
 

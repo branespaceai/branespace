@@ -16,7 +16,11 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticSnapshot,
 )
 from branespace.app.services.extensions.domain_records.queries import DomainRecordQueryUnavailable
+from branespace.app.services.extensions.domain_records.semantic_snapshots import (
+    read_domain_record_semantic_authority_snapshot,
+)
 from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
     PluginRuntimeLoadingResult,
 )
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
@@ -174,6 +178,17 @@ def _bounded_scalars(value: str, *, maximum: int) -> str:
     if len(value) <= maximum:
         return value
     return value[: maximum - 1].rstrip() + "…"
+
+
+def _default_record_reader(storage, runtime, vault) -> _RecordSnapshotReader:
+    mounted = runtime if type(runtime) is MountedPluginRuntime else None
+
+    def read(**kwargs):
+        return read_domain_record_semantic_authority_snapshot(
+            **kwargs, mounted_runtime=mounted, vault=vault, expected_history=storage.history
+        )
+
+    return read
 
 
 def read_record_inputs(*, app_home, plugin_source_roots, snapshot_reader, catalog_reader, limit):

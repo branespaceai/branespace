@@ -17,7 +17,7 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
 from branespace.kernel.domain.extensions.domain_records import DomainRecordValidationError
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.substrate.branes import BraneReadError
 from branespace.kernel.ports.substrate.events import EventReadError
 from branespace.kernel.ports.substrate.relations import RelationReadError
@@ -162,6 +162,7 @@ def read_domain_record_semantic_authority_snapshot(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime | None,
     vault: SecretVault | None,
+    expected_history: CoreHistoryAdmission | None = None,
     limit: int = 257,
     catalog_reader: _CatalogReader = list_activated_domain_record_types,
     authority_resolver: _AuthorityResolver = resolve_domain_record_authority,
@@ -185,7 +186,13 @@ def read_domain_record_semantic_authority_snapshot(
                         app_home, mounted_runtime=mounted_runtime, source_roots=source_roots
                     )
                 )
-            if catalog_reader is list_activated_domain_record_types:
+            if expected_history is not None and (
+                type(expected_history) is not CoreHistoryAdmission
+                or storage is None
+                or storage.history != expected_history
+            ):
+                raise CoreStorageUnavailable("Record snapshot history does not match the caller.")
+            if storage is not None:
                 with storage.snapshot() as session:
                     catalog = catalog_reader(
                         app_home=app_home, plugin_source_roots=source_roots, storage_session=session

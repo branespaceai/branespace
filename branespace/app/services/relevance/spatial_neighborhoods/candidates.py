@@ -40,6 +40,12 @@ class SpatialCandidateAccess:
         snapshot = runtime.loading_result if type(runtime) is MountedPluginRuntime else runtime
         return cls(home=home, provider=provider, runtime_snapshot=snapshot)
 
+    @property
+    def history(self):
+        if self._history is None:
+            raise SpatialSemanticCandidateStoreError("Spatial source history is unavailable.")
+        return self._history
+
     def read_for_home(self, *, app_home, focus_session_id, focus_turn_id):
         if app_home != self.home:
             raise SpatialSemanticCandidateStoreError("Spatial source home changed.")

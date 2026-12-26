@@ -74,7 +74,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
             )
             cleanup.callback(lambda: asyncio.run(mounted_runtime.stop()))
             with patch(
-                "branespace.app.services.relevance.record_neighborhoods.queries."
+                "branespace.app.services.relevance.record_neighborhoods.query_inputs."
                 "read_domain_record_semantic_authority_snapshot",
                 return_value=record_snapshot,
             ) as reader:
@@ -100,6 +100,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
         for call in reader.call_args_list:
             self.assertIs(call.kwargs["mounted_runtime"], mounted_runtime)
             self.assertIs(call.kwargs["vault"], vault)
+            self.assertIs(call.kwargs["expected_history"], storage.history)
 
         for phase, callback in (("preflight", preflight), ("invoke", invoke)):
             with self.subTest(phase=phase):

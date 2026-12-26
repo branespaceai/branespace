@@ -36,6 +36,7 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
+from branespace.app.services.relevance import record_neighborhoods as records
 from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodService,
 )
@@ -123,6 +124,44 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                 {node.session_id for node in result.nodes},
                 {focus.conversation_id, candidate.conversation_id},
             )
+
+    def test_standalone_record_queries_refuse_a_different_workspace_history(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, revision = _configured_service(Path(tmpdir))
+            with closing(service):
+                focus = _complete_session(
+                    service,
+                    preset_id=preset_id,
+                    preset_revision=revision,
+                    suffix="focus",
+                    prompt="Which workspace owns these records?",
+                    output="Use the conversation workspace.",
+                )
+            other = ensure_home(Path(tmpdir) / "other")
+            initialize_selected_core(other)
+            options = dict(
+                storage_provider=_spatial_storage(service.app_home),
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            )
+            query = dict(
+                focus_session_id=focus.conversation_id, command_origin=LOCAL_HTTP_COMMAND_ORIGIN
+            )
+            first = records.SpatialSemanticRecordNeighborhoodQuery(**query)
+            paged = records.SpatialSemanticRecordNeighborhoodV2Query(
+                **query, caller_coordinate=AUTHORITY_SCOPE
+            )
+            with self.subTest(version=1):
+                v1 = records.SpatialSemanticRecordNeighborhoodService
+                result = v1(app_home=service.app_home, **options).query(first)
+                self.assertEqual(result.reason_code, "provider_unavailable")
+                with self.assertRaises(records.SpatialSemanticRecordNeighborhoodUnavailable):
+                    v1(app_home=other, **options).query(first)
+            with self.subTest(version=2):
+                v2 = records.SpatialSemanticRecordNeighborhoodV2Service
+                result = v2(app_home=service.app_home, **options).paged_query(paged)
+                self.assertEqual(result.reason_code, "provider_unavailable")
+                with self.assertRaises(records.SpatialSemanticRecordNeighborhoodUnavailable):
+                    v2(app_home=other, **options).paged_query(paged)
 
     @patch.object(
         socket.socket,
