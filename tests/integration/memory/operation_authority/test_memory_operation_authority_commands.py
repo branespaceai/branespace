@@ -52,6 +52,7 @@ from branespace.kernel.services.permissions.scoped_grants import (
 )
 from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
+    _Fixture,
     _observe_selection,
     _plan_fixture,
     _prepare_observe_plan,
@@ -66,32 +67,15 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
     ) -> None:
         with _plan_fixture() as fixture:
             observe_selection = _observe_selection(
-                fixture,
-                provider_number=1,
-                ordinal=7,
-                required=True,
+                fixture, provider_number=1, ordinal=7, required=True
             )
             recall_selection = _recall_selection(
-                fixture,
-                provider_number=1,
-                ordinal=11,
-                required=False,
+                fixture, provider_number=1, ordinal=11, required=False
             )
-            prepared_observe = _prepare_observe_plan(
-                fixture,
-                (observe_selection,),
-            ).participants[0]
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                return_value=fixture.runtime,
-            ) as load_runtime:
-                observe = grant_memory_observe_authority(
-                    **_observe_arguments(fixture, observe_selection)
-                )
-                recall = grant_memory_recall_authority(
-                    **_recall_arguments(fixture, recall_selection)
-                )
+            prepared_observe = _prepare_observe_plan(fixture, (observe_selection,)).participants[0]
+            with _patch_runtime(fixture) as load_runtime:
+                observe = grant_memory_observe_authority(**_args(fixture, observe_selection))
+                recall = grant_memory_recall_authority(**_args(fixture, recall_selection))
 
             self.assertEqual(load_runtime.call_count, 2)
             self.assertEqual(observe.operation, "grant")
@@ -136,29 +120,13 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
         with _plan_fixture() as fixture:
             observe_selection = _observe_selection(fixture, provider_number=1, ordinal=1)
             recall_selection = _recall_selection(fixture, provider_number=1, ordinal=2)
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                return_value=fixture.runtime,
-            ):
-                first = grant_memory_observe_authority(
-                    **_observe_arguments(fixture, observe_selection)
-                )
-                duplicate = grant_memory_observe_authority(
-                    **_observe_arguments(fixture, observe_selection)
-                )
-                recall = grant_memory_recall_authority(
-                    **_recall_arguments(fixture, recall_selection)
-                )
-                revoked = revoke_memory_observe_authority(
-                    **_observe_arguments(fixture, observe_selection)
-                )
-                revoked_again = revoke_memory_observe_authority(
-                    **_observe_arguments(fixture, observe_selection)
-                )
-                reactivated = grant_memory_observe_authority(
-                    **_observe_arguments(fixture, observe_selection)
-                )
+            with _patch_runtime(fixture):
+                first = grant_memory_observe_authority(**_args(fixture, observe_selection))
+                duplicate = grant_memory_observe_authority(**_args(fixture, observe_selection))
+                recall = grant_memory_recall_authority(**_args(fixture, recall_selection))
+                revoked = revoke_memory_observe_authority(**_args(fixture, observe_selection))
+                revoked_again = revoke_memory_observe_authority(**_args(fixture, observe_selection))
+                reactivated = grant_memory_observe_authority(**_args(fixture, observe_selection))
 
             self.assertFalse(first.already_granted)
             self.assertTrue(duplicate.already_granted)
@@ -185,44 +153,24 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
         self,
     ) -> None:
         with _plan_fixture() as fixture:
-            stable = _observe_selection(
-                fixture,
-                provider_number=1,
-                ordinal=9,
-                required=True,
-            )
-            sibling = _observe_selection(
-                fixture,
-                provider_number=2,
-                ordinal=3,
-                required=False,
-            )
+            stable = _observe_selection(fixture, provider_number=1, ordinal=9, required=True)
+            sibling = _observe_selection(fixture, provider_number=2, ordinal=3, required=False)
             one = _prepare_observe_plan(fixture, (stable,))
             two = _prepare_observe_plan(fixture, (stable, sibling))
             reordered = _prepare_observe_plan(fixture, (sibling, stable))
             self.assertEqual(one.participants[0].binding, two.participants[0].binding)
             self.assertEqual(one.participants[0].binding, reordered.participants[1].binding)
 
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                return_value=fixture.runtime,
-            ):
-                original = grant_memory_observe_authority(**_observe_arguments(fixture, stable))
+            with _patch_runtime(fixture):
+                original = grant_memory_observe_authority(**_args(fixture, stable))
                 unchanged = grant_memory_observe_authority(
-                    **_observe_arguments(fixture, two.participants[0].selection)
+                    **_args(fixture, two.participants[0].selection)
                 )
                 ordinal_drift = grant_memory_observe_authority(
-                    **_observe_arguments(
-                        fixture,
-                        replace(stable, participant_ordinal=10),
-                    )
+                    **_args(fixture, replace(stable, participant_ordinal=10))
                 )
                 required_drift = grant_memory_observe_authority(
-                    **_observe_arguments(
-                        fixture,
-                        replace(stable, participant_required=False),
-                    )
+                    **_args(fixture, replace(stable, participant_required=False))
                 )
 
             self.assertTrue(unchanged.already_granted)
@@ -241,12 +189,8 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             selection = _observe_selection(fixture, provider_number=1, ordinal=1)
             _grant_generic_memory_observe(fixture.app_home)
 
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                return_value=fixture.runtime,
-            ):
-                revoked = revoke_memory_observe_authority(**_observe_arguments(fixture, selection))
+            with _patch_runtime(fixture):
+                revoked = revoke_memory_observe_authority(**_args(fixture, selection))
 
             self.assertFalse(revoked.grant_found)
             self.assertTrue(revoked.already_revoked)
@@ -265,19 +209,10 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
         with _plan_fixture() as fixture:
             recall_selection = _recall_selection(fixture, provider_number=1, ordinal=1)
             with (
-                patch.object(
-                    authority_commands,
-                    "load_plugin_runtime_providers",
-                    return_value=fixture.runtime,
-                ),
+                _patch_runtime(fixture),
                 self.assertRaises(MemoryOperationAuthorityCommandError) as raised,
             ):
-                grant_memory_observe_authority(
-                    **_observe_arguments(
-                        fixture,
-                        recall_selection,  # type: ignore[arg-type]
-                    )
-                )
+                grant_memory_observe_authority(**_args(fixture, recall_selection))
             self.assertEqual(str(raised.exception), "Memory operation plan unavailable.")
 
         def roots_that_must_not_be_read():
@@ -384,11 +319,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(command=command.__name__),
-                    patch.object(
-                        authority_commands,
-                        "load_plugin_runtime_providers",
-                        return_value=fixture.runtime,
-                    ),
+                    _patch_runtime(fixture),
                     patch.object(
                         ScopedPermissionGrantService,
                         method_name,
@@ -398,7 +329,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                     ),
                     self.assertRaises(MemoryOperationAuthorityCommandError) as raised,
                 ):
-                    command(**_observe_arguments(fixture, selection))
+                    command(**_args(fixture, selection))
                 self.assertEqual(str(raised.exception), expected_reason)
                 self.assertNotIn("PRIVATE_TRANSACTION_DETAIL", str(raised.exception))
 
@@ -408,11 +339,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(command=command.__name__, failure="database"),
-                    patch.object(
-                        authority_commands,
-                        "load_plugin_runtime_providers",
-                        return_value=fixture.runtime,
-                    ),
+                    _patch_runtime(fixture),
                     patch.object(
                         type(fixture.runtime._publication_metadata.storage_provider),
                         "session",
@@ -420,7 +347,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                     ),
                     self.assertRaises(MemoryOperationAuthorityCommandError) as raised,
                 ):
-                    command(**_observe_arguments(fixture, selection))
+                    command(**_args(fixture, selection))
                 self.assertEqual(str(raised.exception), expected_reason)
                 self.assertNotIn("PRIVATE_DATABASE_DETAIL", str(raised.exception))
             self.assertEqual(_total_calls(fixture), 0)
@@ -434,20 +361,14 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
         ):
             with self.subTest(command=command.__name__), _plan_fixture() as fixture:
                 selection = _observe_selection(fixture, provider_number=1, ordinal=1)
-                with patch.object(
-                    authority_commands,
-                    "load_plugin_runtime_providers",
-                    return_value=fixture.runtime,
-                ):
-                    granted = grant_memory_observe_authority(
-                        **_observe_arguments(fixture, selection)
-                    )
+                with _patch_runtime(fixture):
+                    granted = grant_memory_observe_authority(**_args(fixture, selection))
                     _corrupt_scope_json(
                         fixture.app_home,
                         authority_scope_digest=granted.authority_scope_digest,
                     )
                     with self.assertRaises(MemoryOperationAuthorityCommandError) as raised:
-                        command(**_observe_arguments(fixture, selection))
+                        command(**_args(fixture, selection))
 
                 self.assertEqual(str(raised.exception), expected_reason)
                 self.assertNotIn("valid JSON", str(raised.exception))
@@ -481,7 +402,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                 ),
                 self.assertRaises(MemoryOperationAuthorityCommandError) as revoke_raised,
             ):
-                revoke_memory_observe_authority(**_observe_arguments(fixture, selection))
+                revoke_memory_observe_authority(**_args(fixture, selection))
             self.assertEqual(str(revoke_raised.exception), AUTHORITY_REVOKE_FAILED_REASON)
             self.assertNotIn("PRIVATE_RUNTIME_DETAIL", str(revoke_raised.exception))
 
@@ -515,19 +436,16 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
         )
 
 
-def _observe_arguments(fixture, selection) -> dict[str, object]:
-    return {
-        "home": fixture.app_home,
-        "storage_provider": fixture.runtime._publication_metadata.storage_provider,
-        "caller_plugin_id": CALLER_PLUGIN_ID,
-        "selection": selection,
-        "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
-        "plugin_source_roots": (fixture.source_root,),
-        "actor_id": "local-user",
-    }
+def _patch_runtime(fixture: _Fixture):
+    return patch.object(
+        authority_commands, "load_plugin_runtime_providers", return_value=fixture.runtime
+    )
 
 
-def _recall_arguments(fixture, selection) -> dict[str, object]:
+def _args(
+    fixture: _Fixture,
+    selection: MemoryObserveParticipantSelection | MemoryRecallParticipantSelection,
+) -> dict[str, object]:
     return {
         "home": fixture.app_home,
         "storage_provider": fixture.runtime._publication_metadata.storage_provider,
