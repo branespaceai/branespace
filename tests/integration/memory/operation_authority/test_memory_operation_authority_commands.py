@@ -17,6 +17,7 @@ from branespace.app.services.memory.operation_authority.authority_commands impor
     MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
     MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
     MemoryOperationAuthorityCommandError,
+    MemoryOperationAuthorityOutcomeUnknown,
     grant_memory_observe_authority,
     grant_memory_recall_authority,
     revoke_memory_observe_authority,
@@ -331,6 +332,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                 ):
                     command(**_args(fixture, selection))
                 self.assertEqual(str(raised.exception), expected_reason)
+                self.assertIsInstance(raised.exception, MemoryOperationAuthorityOutcomeUnknown)
                 self.assertNotIn("PRIVATE_TRANSACTION_DETAIL", str(raised.exception))
 
             for command, expected_reason in (
@@ -349,6 +351,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                 ):
                     command(**_args(fixture, selection))
                 self.assertEqual(str(raised.exception), expected_reason)
+                self.assertNotIsInstance(raised.exception, MemoryOperationAuthorityOutcomeUnknown)
                 self.assertNotIn("PRIVATE_DATABASE_DETAIL", str(raised.exception))
             self.assertEqual(_total_calls(fixture), 0)
 
