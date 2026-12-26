@@ -2,15 +2,13 @@ from __future__ import annotations
 
 import base64
 import unittest
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import (
     AppAgentSessionEndpoint,
-)
-from branespace.app.services.agents.sequential_presets import (
-    create_sequential_agent_run_composition_preset_v5,
 )
 from branespace.app.services.artifacts import import_artifact
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -29,14 +27,47 @@ from tests.integration.agents.sessions.http_session_fixtures import (
     route_app,
     submit_historical_artifact_turn,
 )
+from tests.integration.agents.sessions.test_sequential_session_acceptance import _bound_preset
 from tests.support.agents.runs.session_facts import (
     finish_canonical_agent_run,
 )
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
-    TEST_COMPUTER_SELECTION_ID,
     managed_session_service,
 )
+
+
+@contextmanager
+def _recording_client(key: str):
+    with managed_session_service() as (service, preset_id, preset_revision):
+        endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+        created = endpoint.create(
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key=f"{key}-create",
+        )
+        projection = endpoint.submit_turn(
+            session_id=created.session.session_id,
+            preset_id=preset_id,
+            preset_revision=preset_revision,
+            model_id=None,
+            text_blocks=("Bounded projection fixture.",),
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key=f"{key}-fixture",
+        )
+        recording = _RecordingTurnSubmitEndpoint(projection)
+        with closing(TestClient(route_app(recording))) as client:
+            preset = {"preset_id": preset_id, "preset_revision": preset_revision}
+            yield client, recording, f"{PATH}/{created.session.session_id}/turns", preset
+
+
+def _sequential_body(preset):
+    return {
+        **preset,
+        "sequential_preset_id": "sequential-preset",
+        "sequential_preset_revision": "sequential-revision",
+        "model_id": None,
+        "goal": [{"type": "text", "text": "Use the computer."}],
+    }
 
 
 class HttpDurableAgentSessionTests(unittest.TestCase):
@@ -417,39 +448,16 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_sequential_turn_requires_and_forwards_exact_web_presenter_headers(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            created = endpoint.create(
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="presenter-http-create",
-            )
-            projection = endpoint.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Bounded projection fixture.",),
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="presenter-http-fixture",
-            )
-            recording = _RecordingTurnSubmitEndpoint(projection)
-            client = TestClient(route_app(recording))
+        with _recording_client("presenter-http") as (client, recording, url, preset):
             response = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers={
                     **AUTHORIZATION,
                     "Idempotency-Key": "presenter-http-submit",
                     "Origin": SHELL_ORIGIN,
                     "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID,
                 },
-                json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
-                    "sequential_preset_id": "sequential-preset",
-                    "sequential_preset_revision": "sequential-revision",
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Use the computer."}],
-                },
+                json=_sequential_body(preset),
             )
 
         self.assertEqual(response.status_code, 202, response.text)
@@ -465,36 +473,18 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_exact_sequential_retry_replays_before_fresh_presenter_preacceptance(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            sequential = create_sequential_agent_run_composition_preset_v5(
-                home=service.app_home,
-                display_name="Standard agent",
-                agent_provider_id="ai.example.agent.sequential_trusted_host",
-                agent_provider_plugin_id="ai.example.agent",
-                model_provider_id="ai.example.model.default",
-                model_provider_plugin_id="ai.example.model",
-                model_id="example-model",
-                memory_mode="bound",
-                memory_plugin_id="ai.example.memory",
-                memory_recall_provider_id="ai.example.memory.recall",
-                memory_observe_provider_id="ai.example.memory.observe",
-                memory_scope_id="default",
-                computer_selection_id=TEST_COMPUTER_SELECTION_ID,
-                image_generation_provider_id=None,
-                image_generation_provider_plugin_id=None,
-                image_generation_model_id=None,
-                web_search_provider_id=None,
-                web_search_provider_plugin_id=None,
-                web_search_model_id=None,
-                command_origin="local.cli",
-            ).preset
+        with (
+            managed_session_service() as (service, preset_id, preset_revision),
+            ExitStack() as clients,
+        ):
+            sequential = _bound_preset(service, display_name="Standard agent", tools_profile=False)
             control = _SequentialControl()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
                 worker=None,
                 sequential_control=control,
             )
-            client = TestClient(route_app(endpoint))
+            client = clients.enter_context(closing(TestClient(route_app(endpoint))))
             created = client.post(
                 PATH,
                 headers={**AUTHORIZATION, "Idempotency-Key": "presenter-replay-create"},
@@ -563,33 +553,10 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_sequential_turn_rejects_missing_duplicate_or_noncanonical_presenter_headers(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            created = endpoint.create(
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="presenter-invalid-create",
-            )
-            projection = endpoint.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Bounded projection fixture.",),
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="presenter-invalid-fixture",
-            )
-            recording = _RecordingTurnSubmitEndpoint(projection)
-            client = TestClient(route_app(recording))
-            body = {
-                "preset_id": preset_id,
-                "preset_revision": preset_revision,
-                "sequential_preset_id": "sequential-preset",
-                "sequential_preset_revision": "sequential-revision",
-                "model_id": None,
-                "goal": [{"type": "text", "text": "Use the computer."}],
-            }
+        with _recording_client("presenter-invalid") as (client, recording, url, preset):
+            body = _sequential_body(preset)
             missing = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers={
                     **AUTHORIZATION,
                     "Idempotency-Key": "presenter-missing",
@@ -598,7 +565,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             duplicate = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers=[
                     ("Authorization", "Bearer local-secret"),
                     ("Idempotency-Key", "presenter-duplicate"),
@@ -612,7 +579,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             noncanonical = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers={
                     **AUTHORIZATION,
                     "Idempotency-Key": "presenter-noncanonical",
@@ -630,42 +597,19 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_sequential_turn_rejects_missing_duplicate_remote_or_noncanonical_origin(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            created = endpoint.create(
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="origin-invalid-create",
-            )
-            projection = endpoint.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Bounded projection fixture.",),
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="origin-invalid-fixture",
-            )
-            recording = _RecordingTurnSubmitEndpoint(projection)
-            client = TestClient(route_app(recording))
-            body = {
-                "preset_id": preset_id,
-                "preset_revision": preset_revision,
-                "sequential_preset_id": "sequential-preset",
-                "sequential_preset_revision": "sequential-revision",
-                "model_id": None,
-                "goal": [{"type": "text", "text": "Use the computer."}],
-            }
+        with _recording_client("origin-invalid") as (client, recording, url, preset):
+            body = _sequential_body(preset)
             base_headers = [
                 ("Authorization", "Bearer local-secret"),
                 ("Branespace-Presenter-Session-Id", PRESENTER_SESSION_ID),
             ]
             missing = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers=[*base_headers, ("Idempotency-Key", "origin-missing")],
                 json=body,
             )
             duplicate = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers=[
                     *base_headers,
                     ("Idempotency-Key", "origin-duplicate"),
@@ -675,7 +619,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             remote = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers=[
                     *base_headers,
                     ("Idempotency-Key", "origin-remote"),
@@ -684,7 +628,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             noncanonical = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers=[
                     *base_headers,
                     ("Idempotency-Key", "origin-noncanonical"),
@@ -701,31 +645,14 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_nonsequential_turn_ignores_normal_origin_but_rejects_presenter_selector(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            created = endpoint.create(
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="generic-origin-create",
-            )
-            projection = endpoint.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Bounded projection fixture.",),
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="generic-origin-fixture",
-            )
-            recording = _RecordingTurnSubmitEndpoint(projection)
-            client = TestClient(route_app(recording))
+        with _recording_client("generic-origin") as (client, recording, url, preset):
             body = {
-                "preset_id": preset_id,
-                "preset_revision": preset_revision,
+                **preset,
                 "model_id": None,
                 "goal": [{"type": "text", "text": "Use one move."}],
             }
             accepted = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers={
                     **AUTHORIZATION,
                     "Idempotency-Key": "generic-origin-accepted",
@@ -734,7 +661,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 json=body,
             )
             rejected = client.post(
-                f"{PATH}/{created.session.session_id}/turns",
+                url,
                 headers={
                     **AUTHORIZATION,
                     "Idempotency-Key": "generic-origin-rejected",
