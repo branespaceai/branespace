@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -46,13 +47,24 @@ _REFERENCE = {
 }
 
 
-def _build_structured_fixture(root: Path):
-    result_path = root / "structured-result.json"
-    result_path.write_text(
-        json.dumps(
-            {"schema_version": 1, "outcome": "complete", "value_canonical_json": '{"keep":false}'}
-        )
+def _model_result(outcome):
+    if outcome not in {"complete", "invalid", "duplicate"}:
+        return json.dumps({"schema_version": 1, "outcome": outcome})
+    value = '{"keep":"wrong"}' if outcome == "invalid" else '{"keep":false}'
+    return json.dumps({"schema_version": 1, "outcome": "complete", "value_canonical_json": value})
+
+
+def _plain_dependency(structured):
+    sidecar = replace(
+        structured.provider_contract,
+        contract_id=MODEL_INFER_CONTRACT_ID,
+        contract_digest=MODEL_INFER_CONTRACT_DIGEST,
     )
+    return replace(structured, provider_contract=sidecar)
+
+
+@contextmanager
+def _structured_fixture():
     original_memory_source = runtime_fixture._memory_runtime_source
 
     def memory_source(*args, **kwargs):
@@ -120,20 +132,27 @@ def register(context):
         provider_class="deterministic_test",data_egress_class="none",connection_type_id=None)
 """
 
-    with (
-        patch.object(
-            runtime_fixture, "_model_inference_contract_reference", return_value=_REFERENCE
-        ),
-        patch.object(runtime_fixture, "_memory_runtime_source", side_effect=memory_source),
-        patch.object(runtime_fixture, "_model_inference_runtime_source", side_effect=model_source),
-    ):
-        return runtime_fixture._build_fixture(root), result_path
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        result_path = root / "structured-result.json"
+        result_path.write_text(_model_result("complete"))
+        with (
+            patch.object(
+                runtime_fixture, "_model_inference_contract_reference", return_value=_REFERENCE
+            ),
+            patch.object(runtime_fixture, "_memory_runtime_source", side_effect=memory_source),
+            patch.object(
+                runtime_fixture, "_model_inference_runtime_source", side_effect=model_source
+            ),
+        ):
+            fixture = runtime_fixture._build_fixture(root)
+        with fixture:
+            yield fixture, result_path
 
 
 class StructuredRetentionContextTests(unittest.TestCase):
     def test_currentness_captures_exact_structured_contract_and_rejects_substitution(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = _build_structured_fixture(Path(directory))
+        with _structured_fixture() as (fixture, _):
             runtime = fixture.mounted_runtime.loading_result
             selection = fixture.participant.selection
             dependency = selection.dependency.retention_inference
@@ -166,12 +185,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
             currentness._revalidate_memory_retention_inference_currentness(
                 **arguments, currentness=captured
             )
-            ordinary_sidecar = replace(
-                dependency.provider_contract,
-                contract_id=MODEL_INFER_CONTRACT_ID,
-                contract_digest=MODEL_INFER_CONTRACT_DIGEST,
-            )
-            ordinary = replace(dependency, provider_contract=ordinary_sidecar)
+            ordinary = _plain_dependency(dependency)
             with self.assertRaises(MemoryOperationPlanError):
                 currentness._capture_memory_retention_inference_currentness(
                     **(arguments | {"dependency": ordinary})
@@ -183,7 +197,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
                     _dependency_token=dependency,
                 )
             for substitute in (
-                ordinary_sidecar,
+                ordinary.provider_contract,
                 replace(dependency.provider_contract, contract_digest="sha256:" + "0" * 64),
             ):
                 with self.subTest(
@@ -209,8 +223,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
             self.assertEqual(_corpus_rows(fixture), ())
 
     def test_real_observation_releases_only_complete_value_and_commits_exact_new_binding(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = _build_structured_fixture(Path(directory))
+        with _structured_fixture() as (fixture, _):
             child = fixture.participant.selection.dependency.retention_inference
             self.assertEqual(
                 child.schema_id, MEMORY_RETENTION_STRUCTURED_INFERENCE_DEPENDENCY_SCHEMA_ID
@@ -223,8 +236,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
             self.assertEqual(_memory_outcome(fixture).payload["outcome_state"], "success")
 
     def test_no_result_or_duplicate_callback_cannot_write_or_retry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, result_path = _build_structured_fixture(Path(directory))
+        with _structured_fixture() as (fixture, result_path):
             for outcome in (
                 "max_output_tokens",
                 "provider_stopped",
@@ -233,16 +245,7 @@ class StructuredRetentionContextTests(unittest.TestCase):
                 "duplicate",
             ):
                 with self.subTest(outcome=outcome):
-                    if outcome in {"invalid", "duplicate"}:
-                        value = '{"keep":"wrong"}' if outcome == "invalid" else '{"keep":false}'
-                        response = {
-                            "schema_version": 1,
-                            "outcome": "complete",
-                            "value_canonical_json": value,
-                        }
-                    else:
-                        response = {"schema_version": 1, "outcome": outcome}
-                    result_path.write_text(json.dumps(response))
+                    result_path.write_text(_model_result(outcome))
                     before = len(_inference_calls(fixture))
                     result = runtime_fixture._invoke(fixture, mode=outcome)
                     self.assertIn(result.invocation_state, {"provider_failed", "response_invalid"})
@@ -254,8 +257,11 @@ class StructuredRetentionContextTests(unittest.TestCase):
                     )
 
     def test_caught_schema_mapping_failures_poison_context_before_database_or_model(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = _build_structured_fixture(Path(directory))
+        with _structured_fixture() as (fixture, _):
+
+            def last_schema_log(suffix):
+                return Path(f"{fixture.mode_path}.schema-{suffix}").read_text().splitlines()[-1]
+
             for mode in ("schema_iterator", "schema_language", "schema_value"):
                 with self.subTest(mode=mode):
                     result = runtime_fixture._invoke(fixture, mode=mode)
@@ -266,36 +272,22 @@ class StructuredRetentionContextTests(unittest.TestCase):
                     self.assertEqual(_corpus_rows(fixture), ())
                     self.assertEqual(_inference_calls(fixture), ())
                     self.assertEqual(
-                        Path(str(fixture.mode_path) + ".schema-errors")
-                        .read_text()
-                        .splitlines()[-1],
-                        "Memory observe context unavailable.",
+                        last_schema_log("errors"), "Memory observe context unavailable."
                     )
-                    self.assertEqual(
-                        Path(str(fixture.mode_path) + ".schema-db-attempts")
-                        .read_text()
-                        .splitlines()[-1],
-                        mode,
-                    )
+                    self.assertEqual(last_schema_log("db-attempts"), mode)
                     self.assertNotEqual(
                         _memory_events(fixture)[-1].payload["outcome_state"], "success"
                     )
 
     def test_sidecar_selection_has_no_format_preference_and_old_child_bytes_stay_distinct(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture, _ = _build_structured_fixture(Path(directory))
+        with _structured_fixture() as (fixture, _):
             structured = fixture.participant.selection.dependency.retention_inference
-            plain_sidecar = replace(
-                structured.provider_contract,
-                contract_id=MODEL_INFER_CONTRACT_ID,
-                contract_digest=MODEL_INFER_CONTRACT_DIGEST,
-            )
-            plain = replace(structured, provider_contract=plain_sidecar)
+            plain = _plain_dependency(structured)
             self.assertEqual(plain.schema_id, "memory.operation.retention_inference_dependency.v1")
             self.assertNotEqual(plain.digest, structured.digest)
             runtime = replace(
                 fixture.mounted_runtime.loading_result,
-                provider_contract_sidecars=(plain_sidecar, structured.provider_contract),
+                provider_contract_sidecars=(plain.provider_contract, structured.provider_contract),
             )
             accepted = frozenset((tuple(_REFERENCE.values()),))
             self.assertEqual(
