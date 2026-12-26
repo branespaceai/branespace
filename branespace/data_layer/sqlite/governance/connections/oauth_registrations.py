@@ -7,7 +7,6 @@ HTTP request. Reads and rebuilds never rerun that admission or grant authority.
 
 from __future__ import annotations
 
-import uuid
 from contextlib import contextmanager, nullcontext
 
 from branespace.data_layer.common.authorization_journal.source.current_slot import (
@@ -20,7 +19,9 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     read_provenance,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
+    publication_relation_mismatch,
     publications,
+    registration_relation,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -37,7 +38,6 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable as RegistrationPersistenceUnavailable,
@@ -451,17 +451,8 @@ class SQLiteAuthorizationRegistrationStore:
         if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
             raise RegistrationPersistenceUnavailable
         relation = relations.get_relation(relation_id)
-        if (
-            relation is None
-            or related != (relation,)
-            or (
-                relation.relation_type,
-                relation.participants,
-                relation.source_event_id,
-                relation.schema_version,
-                relation.weight,
-            )
-            != (OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION, participants, event.id, 1, 1.0)
+        if publication_relation_mismatch(
+            relation, related, OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION, participants, event
         ):
             raise RegistrationPersistenceUnavailable
         expected = sorted(
@@ -491,18 +482,7 @@ class SQLiteAuthorizationRegistrationStore:
 
     @staticmethod
     def _relation(registration):
-        identity, origin = registration.payload["registration_id"], registration.payload["origin"]
-        if origin["origin_class"] != "local_operator":
-            return None, None
-        relation_id = str(
-            uuid.uuid5(uuid.UUID(identity), OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION)
-        )
-        return relation_id, (
-            RelationParticipant("registration", RelationTargetType.BRANE, identity, 1),
-            RelationParticipant(
-                "source", RelationTargetType.BRANE, origin["remote_source_brane_id"], 2
-            ),
-        )
+        return registration_relation(registration)
 
     @staticmethod
     def _pointer(slot, event_id):

@@ -7,7 +7,9 @@ Scalar keys are unioned before event payload joins, including Oracle CLOBs.
 
 from contextlib import closing
 from importlib import import_module
+from uuid import UUID, uuid5
 
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,
@@ -27,6 +29,9 @@ from branespace.kernel.ports.external_authorizations.registrations import (
 )
 from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,
+)
+from branespace.kernel.services.connections.oauth import (
+    OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
 )
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENT_SOURCE,
@@ -58,6 +63,34 @@ def _rows(connection, statement, parameters, dialect):
     )
     with closing(reader):
         yield from reader
+
+
+def registration_relation(registration):
+    identity, origin = registration.payload["registration_id"], registration.payload["origin"]
+    if origin["origin_class"] != "local_operator":
+        return None, None
+    relation_id = str(uuid5(UUID(identity), OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION))
+    return relation_id, (
+        RelationParticipant("registration", RelationTargetType.BRANE, identity, 1),
+        RelationParticipant(
+            "source", RelationTargetType.BRANE, origin["remote_source_brane_id"], 2
+        ),
+    )
+
+
+def publication_relation_mismatch(relation, related, relation_type, participants, event):
+    return (
+        relation is None
+        or related != (relation,)
+        or (
+            relation.relation_type,
+            relation.participants,
+            relation.source_event_id,
+            relation.schema_version,
+            relation.weight,
+        )
+        != (relation_type, participants, event.id, 1, 1.0)
+    )
 
 
 def publications(store, identities, *, kind, dialect, event):
