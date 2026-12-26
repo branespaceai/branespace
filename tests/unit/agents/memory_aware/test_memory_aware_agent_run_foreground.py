@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch, sentinel
 
 import branespace.app.services.agents.runs.memory_aware.commands as commands_module
@@ -27,17 +28,32 @@ MODEL_PROVIDER_ID = "model.provider.primary"
 MODEL_ID = "model.primary"
 
 
+def _invocation_arguments(request_payload: object) -> dict[str, Any]:
+    return dict(
+        home=APP_HOME,
+        request_payload=request_payload,
+        profile_plan=MemoryAwareAgentRunProfilePlan(),
+        agent_provider_id=AGENT_PROVIDER_ID,
+        model_provider_id=MODEL_PROVIDER_ID,
+        model_id=MODEL_ID,
+        plugin_source_roots=(SOURCE_ROOT,),
+    )
+
+
+def _grant_arguments() -> dict[str, Any]:
+    return dict(
+        profile_plan=MemoryAwareAgentRunProfilePlan(),
+        memory_provider_id="memory.provider.primary",
+        agent_provider_id=AGENT_PROVIDER_ID,
+        model_provider_id=MODEL_PROVIDER_ID,
+        model_id=MODEL_ID,
+        plugin_source_roots=(SOURCE_ROOT,),
+    )
+
+
 class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
     def test_invoke_requires_supplied_storage_before_admission(self) -> None:
-        arguments = dict(
-            home=APP_HOME,
-            request_payload=object(),
-            profile_plan=MemoryAwareAgentRunProfilePlan(),
-            agent_provider_id=AGENT_PROVIDER_ID,
-            model_provider_id=MODEL_PROVIDER_ID,
-            model_id=MODEL_ID,
-            plugin_source_roots=(SOURCE_ROOT,),
-        )
+        arguments = _invocation_arguments(object())
         for storage_arguments in ({}, {"storage_provider": None}):
             with (
                 self.subTest(storage_arguments=storage_arguments),
@@ -64,13 +80,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
                 storage_provider=sentinel.storage,
                 memory_native_vector_layouts=sentinel.layouts,
-                home=APP_HOME,
-                request_payload=object(),
-                profile_plan=MemoryAwareAgentRunProfilePlan(),
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                plugin_source_roots=(SOURCE_ROOT,),
+                **_invocation_arguments(object()),
             )
 
         self.assertEqual(result.invocation_state, "command_denied")
@@ -96,13 +106,9 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
                 storage_provider=sentinel.storage,
                 memory_native_vector_layouts=sentinel.layouts,
                 native_stats_repository=sentinel.statistics,
-                home=APP_HOME,
-                request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "x"}]},
-                profile_plan=MemoryAwareAgentRunProfilePlan(),
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                plugin_source_roots=(SOURCE_ROOT,),
+                **_invocation_arguments(
+                    {"schema_version": 1, "goal": [{"type": "text", "text": "x"}]}
+                ),
             )
 
         self.assertIs(result, expected)
@@ -134,13 +140,9 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
         ):
             invoke_memory_aware_agent_run_in_foreground_from_local_operator(
                 storage_provider=sentinel.storage,
-                home=APP_HOME,
-                request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "x"}]},
-                profile_plan=MemoryAwareAgentRunProfilePlan(),
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                plugin_source_roots=(SOURCE_ROOT,),
+                **_invocation_arguments(
+                    {"schema_version": 1, "goal": [{"type": "text", "text": "x"}]}
+                ),
             )
 
         loader.assert_called_once_with(
@@ -159,12 +161,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             grant_memory_aware_agent_run_recall_authority_in_foreground(
                 storage_provider=sentinel.storage,
                 home=APP_HOME,
-                profile_plan=MemoryAwareAgentRunProfilePlan(),
-                memory_provider_id="memory.provider.primary",
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                plugin_source_roots=(SOURCE_ROOT,),
+                **_grant_arguments(),
                 actor_id=" padded actor ",
             )
 
@@ -188,12 +185,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             result = grant_memory_aware_agent_run_recall_authority_in_foreground(
                 storage_provider=sentinel.storage,
                 home=APP_HOME,
-                profile_plan=MemoryAwareAgentRunProfilePlan(),
-                memory_provider_id="memory.provider.primary",
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                plugin_source_roots=(SOURCE_ROOT,),
+                **_grant_arguments(),
                 actor_id="local-user",
             )
 
@@ -236,12 +228,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
                     grant_memory_aware_agent_run_recall_authority_in_foreground(
                         home=APP_HOME,
                         storage_provider=sentinel.storage,
-                        profile_plan=MemoryAwareAgentRunProfilePlan(),
-                        memory_provider_id="memory.provider.primary",
-                        agent_provider_id=AGENT_PROVIDER_ID,
-                        model_provider_id=MODEL_PROVIDER_ID,
-                        model_id=MODEL_ID,
-                        plugin_source_roots=(SOURCE_ROOT,),
+                        **_grant_arguments(),
                     )
                 self.assertNotIn("private", str(raised.exception))
             self.assertEqual((runtime.start_count, runtime.stop_count), (1, 1))
