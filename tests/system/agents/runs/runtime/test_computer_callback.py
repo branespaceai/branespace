@@ -67,8 +67,62 @@ from tests.support.agents.storage_inspection.runs import (
 
 _PRIVATE_ARGUMENT = "computer-private-argument-f8206a11"
 
+_NO_DISPATCH_HANDLER = (
+    "def handle(request, context):\n"
+    "    context.execute_bound_computer(request={"
+    "'schema_version': 1, 'executable': '/bin/printf', "
+    "'arguments': ['%s', 'must-not-dispatch'], 'cwd': '/tmp'})\n"
+    "    return {'schema_version': 1, 'output': []}\n"
+)
+
+
+def _execution_counts(connection, run_id: str) -> tuple[int, int]:
+    move_count = connection.execute(
+        "SELECT COUNT(*) FROM moves WHERE run_id = ?", (run_id,)
+    ).fetchone()[0]
+    operation_count = connection.execute(
+        "SELECT COUNT(*) FROM agent_run_sequential_computer_operations WHERE run_id = ?",
+        (run_id,),
+    ).fetchone()[0]
+    return move_count, operation_count
+
 
 class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
+    def _claim_physical_gate(self, arranged) -> PhysicalResourceGateOperationHandoff:
+        handoff = PhysicalResourceGateOperationHandoff()
+        acquired = arranged.computer_process_gates.try_acquire_physical_resource(
+            physical_resource_lock_id=arranged.computer_resource.physical_resource_lock_id,
+            operation_id=str(uuid4()),
+            handoff=handoff,
+        )
+        self.assertIs(acquired.state, PhysicalResourceGateAcquireState.ACQUIRED)
+        handoff.claim()
+        return handoff
+
+    def _assert_invalidated(self, arranged, run_id: str, reason: str) -> None:
+        with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+            approval = connection.execute(
+                """
+                SELECT state, invalidation_code
+                FROM agent_run_sequential_computer_operation_approvals
+                WHERE run_id = ?
+                """,
+                (run_id,),
+            ).fetchone()
+            counts = _execution_counts(connection, run_id)
+        self.assertEqual(tuple(approval), ("invalidated", reason))
+        self.assertEqual(counts, (0, 0))
+
+    def _assert_no_execution(self, arranged, run_id: str, lock_id: str) -> None:
+        with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+            counts = _execution_counts(connection, run_id)
+        self.assertEqual(counts, (0, 0))
+        self.assertFalse(
+            arranged.computer_process_gates.is_physical_resource_quarantined(
+                physical_resource_lock_id=lock_id
+            )
+        )
+
     def test_per_operation_approval_parks_before_t1_then_consumes_with_execution(
         self,
     ) -> None:
@@ -107,18 +161,7 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                         """,
                         (packet.plan.payload["run_id"],),
                     ).fetchone()
-                    move_count = connection.execute(
-                        "SELECT COUNT(*) FROM moves WHERE run_id = ?",
-                        (packet.plan.payload["run_id"],),
-                    ).fetchone()[0]
-                    operation_count = connection.execute(
-                        """
-                        SELECT COUNT(*)
-                        FROM agent_run_sequential_computer_operations
-                        WHERE run_id = ?
-                        """,
-                        (packet.plan.payload["run_id"],),
-                    ).fetchone()[0]
+                    counts = _execution_counts(connection, packet.plan.payload["run_id"])
                     delegation = connection.execute(
                         """
                         SELECT allowance_reserved, active_operation_id
@@ -128,19 +171,9 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                         (packet.plan.payload["run_id"],),
                     ).fetchone()
                 self.assertEqual(tuple(approval), ("prepared", 1, 1))
-                self.assertEqual((move_count, operation_count), (0, 0))
+                self.assertEqual(counts, (0, 0))
                 self.assertEqual(tuple(delegation), (0, None))
-                handoff = PhysicalResourceGateOperationHandoff()
-                acquired = arranged.computer_process_gates.try_acquire_physical_resource(
-                    physical_resource_lock_id=(
-                        arranged.computer_resource.physical_resource_lock_id
-                    ),
-                    operation_id=str(uuid4()),
-                    handoff=handoff,
-                )
-                self.assertIs(acquired.state, PhysicalResourceGateAcquireState.ACQUIRED)
-                handoff.claim()
-                handoff.close_proven_pre_t1()
+                self._claim_physical_gate(arranged).close_proven_pre_t1()
                 return True
 
             with patch.object(
@@ -193,35 +226,18 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
             self.assertNotIn(private_argument, database_dump)
 
     def test_per_operation_approved_then_busy_gate_invalidates_without_t1(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'must-not-dispatch'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
                 Path(temporary),
-                handler_source=source,
+                handler_source=_NO_DISPATCH_HANDLER,
                 computer_approval_requirement="per_operation",
             ) as arranged,
         ):
             retained_handoffs = []
 
             def approve_while_resource_becomes_busy(_presenter, _packet) -> bool:
-                handoff = PhysicalResourceGateOperationHandoff()
-                acquired = arranged.computer_process_gates.try_acquire_physical_resource(
-                    physical_resource_lock_id=(
-                        arranged.computer_resource.physical_resource_lock_id
-                    ),
-                    operation_id=str(uuid4()),
-                    handoff=handoff,
-                )
-                self.assertIs(acquired.state, PhysicalResourceGateAcquireState.ACQUIRED)
-                handoff.claim()
-                retained_handoffs.append(handoff)
+                retained_handoffs.append(self._claim_physical_gate(arranged))
                 return True
 
             try:
@@ -239,45 +255,16 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 (result.state, result.reason_code),
                 ("failed", "computer_resource_unavailable"),
             )
-            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                approval = connection.execute(
-                    """
-                    SELECT state, invalidation_code
-                    FROM agent_run_sequential_computer_operation_approvals
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()
-                move_count = connection.execute(
-                    "SELECT COUNT(*) FROM moves WHERE run_id = ?",
-                    (result.run_id,),
-                ).fetchone()[0]
-                operation_count = connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM agent_run_sequential_computer_operations
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()[0]
-            self.assertEqual(tuple(approval), ("invalidated", "worker_unavailable"))
-            self.assertEqual((move_count, operation_count), (0, 0))
+            self._assert_invalidated(arranged, result.run_id, "worker_unavailable")
 
     def test_per_operation_expiry_invalidates_approval_before_delegation_cas(
         self,
     ) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'must-not-dispatch'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
                 Path(temporary),
-                handler_source=source,
+                handler_source=_NO_DISPATCH_HANDLER,
                 computer_approval_requirement="per_operation",
             ) as arranged,
         ):
@@ -350,29 +337,7 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 (result.state, result.reason_code),
                 ("failed", "computer_delegation_expired"),
             )
-            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                approval = connection.execute(
-                    """
-                    SELECT state, invalidation_code
-                    FROM agent_run_sequential_computer_operation_approvals
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()
-                move_count = connection.execute(
-                    "SELECT COUNT(*) FROM moves WHERE run_id = ?",
-                    (result.run_id,),
-                ).fetchone()[0]
-                operation_count = connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM agent_run_sequential_computer_operations
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()[0]
-            self.assertEqual(tuple(approval), ("invalidated", "delegation_changed"))
-            self.assertEqual((move_count, operation_count), (0, 0))
+            self._assert_invalidated(arranged, result.run_id, "delegation_changed")
 
     def test_run_delegated_known_response_commits_t1_t2_and_delivers_once(self) -> None:
         source = (
@@ -505,18 +470,11 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
             self.assertTrue(later_reservation.record["resource_quarantined"])
 
     def test_t1_reservation_readback_mismatch_never_invokes_provider(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'must-not-dispatch'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
                 Path(temporary),
-                handler_source=source,
+                handler_source=_NO_DISPATCH_HANDLER,
             ) as arranged,
         ):
             exact_read = SQLiteSequentialRunComputerExecutionStore.get_physical_resource_reservation
@@ -570,7 +528,7 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as temporary,
                 sequential_runtime_fixture(
                     Path(temporary),
-                    handler_source=source,
+                    handler_source=_NO_DISPATCH_HANDLER,
                 ) as arranged,
             ):
                 sent_operations: list[str] = []
@@ -845,24 +803,8 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 (result.state, result.reason_code),
                 ("failed", "computer_admission_invalid"),
             )
-            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                move_count = connection.execute(
-                    "SELECT COUNT(*) FROM moves WHERE run_id = ?",
-                    (result.run_id,),
-                ).fetchone()[0]
-                operation_count = connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM agent_run_sequential_computer_operations
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()[0]
-            self.assertEqual((move_count, operation_count), (0, 0))
-            self.assertFalse(
-                arranged.computer_process_gates.is_physical_resource_quarantined(
-                    physical_resource_lock_id=(arranged.computer_resource.physical_resource_lock_id)
-                )
+            self._assert_no_execution(
+                arranged, result.run_id, arranged.computer_resource.physical_resource_lock_id
             )
 
     def test_exhausted_second_callback_adds_no_second_move_or_operation(self) -> None:
@@ -1004,18 +946,11 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
             self.assertNotIn(private_failure, database_dump)
 
     def test_busy_physical_gate_fails_before_move_or_operation_t1(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'must-not-dispatch'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
                 Path(temporary),
-                handler_source=source,
+                handler_source=_NO_DISPATCH_HANDLER,
             ) as arranged,
         ):
             ready = threading.Event()
@@ -1044,8 +979,8 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
 
             holder = threading.Thread(target=hold_physical_gate)
             holder.start()
-            self.assertTrue(ready.wait(10.0))
             try:
+                self.assertTrue(ready.wait(10.0))
                 if errors:
                     raise errors[0]
                 result = SequentialAgentRunCoordinator().execute(arranged.custody)
@@ -1059,22 +994,4 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 (result.state, result.reason_code),
                 ("failed", "computer_resource_unavailable"),
             )
-            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                move_count = connection.execute(
-                    "SELECT COUNT(*) FROM moves WHERE run_id = ?",
-                    (result.run_id,),
-                ).fetchone()[0]
-                operation_count = connection.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM agent_run_sequential_computer_operations
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()[0]
-            self.assertEqual((move_count, operation_count), (0, 0))
-            self.assertFalse(
-                arranged.computer_process_gates.is_physical_resource_quarantined(
-                    physical_resource_lock_id=lock_id
-                )
-            )
+            self._assert_no_execution(arranged, result.run_id, lock_id)
