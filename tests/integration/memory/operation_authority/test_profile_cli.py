@@ -9,13 +9,30 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.memory.operation_authority.authority_commands import (
     MemoryOperationAuthorityOutcomeUnknown,
 )
 from tests.integration.agents.memory_aware.test_memory_aware_agent_run_commands import _profile_plan
 from tests.support.agents.memory_aware.coordination import _build_profile_fixture_with_model
 from tests.support.agents.memory_aware.execution import _agent_runtime_source
+
+
+def _memory_grants_after(session, binding, *, operation, role):
+    from branespace.kernel.domain.governance.permissions import RiskClass
+    from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
+
+    return session.scoped_permissions.list_current_grants(
+        caller_plugin_id=binding["agent_provider"]["provider_plugin_id"],
+        capability_name="memory." + role,
+        risk_class=RiskClass.HIGH,
+        status=(
+            ScopedPermissionGrantStatus.ACTIVE
+            if operation == "grant"
+            else ScopedPermissionGrantStatus.REVOKED
+        ),
+        limit=10,
+    )
 
 
 class MemoryProfileCliTests(unittest.TestCase):
@@ -76,25 +93,14 @@ class MemoryProfileCliTests(unittest.TestCase):
                             )
                         self.assertEqual(code, 0, output.getvalue() + error.getvalue())
                         self.assertEqual(error.getvalue(), "")
-                    provider = select_core_storage(home).conversation_storage()
-                    with provider.session(readonly=True) as session, session.read_snapshot():
-                        from branespace.kernel.domain.governance.permissions import RiskClass
-                        from branespace.kernel.domain.governance.scoped_permissions import (
-                            ScopedPermissionGrantStatus,
-                        )
-
-                        expected = (
-                            ScopedPermissionGrantStatus.ACTIVE
-                            if operation == "grant"
-                            else ScopedPermissionGrantStatus.REVOKED
-                        )
+                    with (
+                        conversation_storage_scope(home) as provider,
+                        provider.session(readonly=True) as session,
+                        session.read_snapshot(),
+                    ):
                         for role in ("recall", "observe"):
-                            records = session.scoped_permissions.list_current_grants(
-                                caller_plugin_id=binding["agent_provider"]["provider_plugin_id"],
-                                capability_name="memory." + role,
-                                risk_class=RiskClass.HIGH,
-                                status=expected,
-                                limit=10,
+                            records = _memory_grants_after(
+                                session, binding, operation=operation, role=role
                             )
                             self.assertEqual(len(records), 1)
                 self.assertFalse(calls.exists())
@@ -105,10 +111,6 @@ class MemoryProfileCliTests(unittest.TestCase):
     def test_postcommit_profile_change_preserves_durable_grant_and_revoke(self):
         from branespace.app.services.agents.runs.memory_aware import authority_commands as commands
         from branespace.app.services.agents.runs.memory_aware import profile_preparation
-        from branespace.kernel.domain.governance.permissions import RiskClass
-        from branespace.kernel.domain.governance.scoped_permissions import (
-            ScopedPermissionGrantStatus,
-        )
         from tests.integration.agents.memory_aware.test_memory_aware_agent_run_commands import (
             _profile_authority_arguments,
         )
@@ -149,18 +151,8 @@ class MemoryProfileCliTests(unittest.TestCase):
                     self.assertEqual(len(checkpoints), 3)
                     provider = arguments["storage_provider"]
                     with provider.session(readonly=True) as session, session.read_snapshot():
-                        records = session.scoped_permissions.list_current_grants(
-                            caller_plugin_id=joined.binding.payload["agent_provider"][
-                                "provider_plugin_id"
-                            ],
-                            capability_name="memory.recall",
-                            risk_class=RiskClass.HIGH,
-                            status=(
-                                ScopedPermissionGrantStatus.ACTIVE
-                                if operation == "grant"
-                                else ScopedPermissionGrantStatus.REVOKED
-                            ),
-                            limit=10,
+                        records = _memory_grants_after(
+                            session, joined.binding.payload, operation=operation, role="recall"
                         )
                     self.assertEqual(len(records), 1)
             finally:
