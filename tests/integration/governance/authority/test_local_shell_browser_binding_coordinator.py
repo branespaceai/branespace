@@ -18,6 +18,7 @@ from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserAuthorityGeneration,
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
+    BrowserBindingChallengeResult,
     BrowserBindingProtocolError,
     InventoryProof,
     ManagementChallengeRequest,
@@ -25,6 +26,7 @@ from branespace.app.services.governance.local_access.browser_bindings import (
     PairingProof,
     RegistrationChallengeRequest,
     RegistrationProof,
+    RegistrationResult,
     RenewalChallengeRequest,
     RenewalProof,
     RenewalResult,
@@ -41,6 +43,7 @@ from branespace.app.services.governance.local_access.trusted_shell_launch import
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
+    WebShellPresenterSession,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
@@ -63,6 +66,34 @@ SHELL_ORIGIN = "http://127.0.0.1:49152"
 AUTHORITY_SCOPE = "app_home:/private/tmp/brane-home"
 AUTHORITY_TOKEN = "current-process-bearer"
 HANDOFF_CODE = encode_canonical_base64url(b"h" * 32)
+
+
+def _pairing_request() -> PairingChallengeRequest:
+    return PairingChallengeRequest(
+        binding_id=BINDING_ID,
+        page_instance_id=PAGE_INSTANCE_ID,
+        pairing_request_id="10000000-0000-4000-8000-000000000010",
+        target_browser="safari",
+    )
+
+
+def _launch_fields(url: str) -> dict[str, str]:
+    return {
+        key: values[0]
+        for key, values in parse_qs(urlsplit(url).fragment, strict_parsing=True).items()
+    }
+
+
+def _renewal_request(request_id: str = RENEWAL_REQUEST_ID) -> RenewalChallengeRequest:
+    return RenewalChallengeRequest(
+        binding_id=BINDING_ID, page_instance_id=PAGE_INSTANCE_ID, renewal_request_id=request_id
+    )
+
+
+def _new_page_renewal_request() -> RenewalChallengeRequest:
+    return RenewalChallengeRequest(
+        binding_id=BINDING_ID, page_instance_id=str(uuid4()), renewal_request_id=str(uuid4())
+    )
 
 
 class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
@@ -196,13 +227,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             new_uuid=lambda: next(presenter_ids),
             binding_authority_validator=self.gate.allows,
         )
-        self.launch_presenter = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-            shell_origin=SHELL_ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        self.launch_presenter = self._redeem_presenter(HANDOFF_CODE)
         coordinator_ids = iter(f"20000000-0000-4000-8000-{index:012d}" for index in range(1, 33))
         self.command_handoffs = InMemoryShellAuthorityHandoffCommand(
             authority_token=AUTHORITY_TOKEN,
@@ -251,29 +276,10 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.registry.close()
 
     def test_dual_proof_registration_then_bearer_free_renewal_returns_one_generation(self) -> None:
-        registration = RegistrationChallengeRequest(
-            binding_id=BINDING_ID,
-            registration_request_id=REGISTRATION_REQUEST_ID,
-            launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-            credential_schema=BINDING_CREDENTIAL_SCHEMA,
-            public_spki_base64url=self.public_spki,
-        )
+        registration = self._registration_request(self.launch_presenter)
         challenge = self.coordinator.create_registration_challenge(registration)
         duplicate_challenge = self.coordinator.create_registration_challenge(registration)
-        signing_input = decode_canonical_base64url(challenge.signing_input_base64url)
-        launch_key = base64.urlsafe_b64decode(self.launch_presenter.presenter_session_key + "=")
-
-        registered = self.coordinator.complete_registration(
-            RegistrationProof(
-                challenge_id=challenge.challenge_id,
-                binding_id=BINDING_ID,
-                launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-                ecdsa_signature_base64url=_sign(self.private_key, signing_input),
-                launch_presenter_mac=(
-                    f"hmac-sha256:{hmac.digest(launch_key, signing_input, 'sha256').hex()}"
-                ),
-            )
-        )
+        registered = self._complete_registration(challenge, self.launch_presenter)
 
         self.assertTrue(challenge.created)
         self.assertFalse(duplicate_challenge.created)
@@ -289,23 +295,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
                 host_generation_id=HOST_GENERATION_ID,
             )
         )
-        renewal = self.coordinator.create_renewal_challenge(
-            RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=PAGE_INSTANCE_ID,
-                renewal_request_id=RENEWAL_REQUEST_ID,
-            )
-        )
-        renewed = self.coordinator.complete_renewal(
-            RenewalProof(
-                challenge_id=renewal.challenge_id,
-                binding_id=BINDING_ID,
-                ecdsa_signature_base64url=_sign(
-                    self.private_key,
-                    decode_canonical_base64url(renewal.signing_input_base64url),
-                ),
-            )
-        )
+        renewed = self._renew(_renewal_request())
 
         self.assertEqual(renewed.authority_generation.authority_token, AUTHORITY_TOKEN)
         self.assertEqual(
@@ -348,21 +338,9 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
 
     def test_challenge_is_burned_before_invalid_proof_verification(self) -> None:
         challenge = self.coordinator.create_registration_challenge(
-            RegistrationChallengeRequest(
-                binding_id=BINDING_ID,
-                registration_request_id=REGISTRATION_REQUEST_ID,
-                launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-                credential_schema=BINDING_CREDENTIAL_SCHEMA,
-                public_spki_base64url=self.public_spki,
-            )
+            self._registration_request(self.launch_presenter)
         )
-        invalid = RegistrationProof(
-            challenge_id=challenge.challenge_id,
-            binding_id=BINDING_ID,
-            launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-            ecdsa_signature_base64url=encode_canonical_base64url(b"\x01" * 64),
-            launch_presenter_mac="hmac-sha256:" + "0" * 64,
-        )
+        invalid = self._invalid_registration_proof(challenge)
 
         with self.assertRaises(BrowserBindingProtocolError) as first:
             self.coordinator.complete_registration(invalid)
@@ -421,68 +399,18 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.assertEqual(reopened.get(BINDING_ID), original)
 
     def test_fresh_explicit_pairing_resumes_the_exact_pending_key(self) -> None:
-        first_request = RegistrationChallengeRequest(
-            binding_id=BINDING_ID,
-            registration_request_id=REGISTRATION_REQUEST_ID,
-            launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-            credential_schema=BINDING_CREDENTIAL_SCHEMA,
-            public_spki_base64url=self.public_spki,
-        )
+        first_request = self._registration_request(self.launch_presenter)
         first_challenge = self.coordinator.create_registration_challenge(first_request)
         with self.assertRaises(BrowserBindingProtocolError) as failed:
             self.coordinator.complete_registration(
-                RegistrationProof(
-                    challenge_id=first_challenge.challenge_id,
-                    binding_id=BINDING_ID,
-                    launch_presenter_session_id=(self.launch_presenter.presenter_session_id),
-                    ecdsa_signature_base64url=encode_canonical_base64url(b"\x01" * 64),
-                    launch_presenter_mac="hmac-sha256:" + "0" * 64,
-                )
+                self._invalid_registration_proof(first_challenge)
             )
         self.assertEqual(failed.exception.code, "proof_invalid")
 
-        replacement_handoff = self.registry.issue_handoff()
-        replacement_presenter = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=replacement_handoff),
-            shell_origin=SHELL_ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
-        replacement_request = RegistrationChallengeRequest(
-            binding_id=BINDING_ID,
-            registration_request_id=REGISTRATION_REQUEST_ID,
-            launch_presenter_session_id=replacement_presenter.presenter_session_id,
-            credential_schema=BINDING_CREDENTIAL_SCHEMA,
-            public_spki_base64url=self.public_spki,
-        )
+        replacement_presenter = self._redeem_presenter(self.registry.issue_handoff())
+        replacement_request = self._registration_request(replacement_presenter)
         replacement_challenge = self.coordinator.create_registration_challenge(replacement_request)
-        replacement_signing_input = decode_canonical_base64url(
-            replacement_challenge.signing_input_base64url
-        )
-        replacement_key = base64.urlsafe_b64decode(
-            replacement_presenter.presenter_session_key + "="
-        )
-
-        registered = self.coordinator.complete_registration(
-            RegistrationProof(
-                challenge_id=replacement_challenge.challenge_id,
-                binding_id=BINDING_ID,
-                launch_presenter_session_id=(replacement_presenter.presenter_session_id),
-                ecdsa_signature_base64url=_sign(
-                    self.private_key,
-                    replacement_signing_input,
-                ),
-                launch_presenter_mac=(
-                    "hmac-sha256:"
-                    + hmac.digest(
-                        replacement_key,
-                        replacement_signing_input,
-                        "sha256",
-                    ).hex()
-                ),
-            )
-        )
+        registered = self._complete_registration(replacement_challenge, replacement_presenter)
 
         self.assertNotEqual(
             first_challenge.challenge_id,
@@ -491,32 +419,13 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.assertEqual(registered.binding_id, BINDING_ID)
 
     def test_fresh_presenter_cannot_replace_a_live_pending_challenge(self) -> None:
-        first_request = RegistrationChallengeRequest(
-            binding_id=BINDING_ID,
-            registration_request_id=REGISTRATION_REQUEST_ID,
-            launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-            credential_schema=BINDING_CREDENTIAL_SCHEMA,
-            public_spki_base64url=self.public_spki,
-        )
+        first_request = self._registration_request(self.launch_presenter)
         self.coordinator.create_registration_challenge(first_request)
-        replacement_handoff = self.registry.issue_handoff()
-        replacement_presenter = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=replacement_handoff),
-            shell_origin=SHELL_ORIGIN,
-            actor_id="local.node.operator",
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        replacement_presenter = self._redeem_presenter(self.registry.issue_handoff())
 
         with self.assertRaises(BrowserBindingProtocolError) as raised:
             self.coordinator.create_registration_challenge(
-                RegistrationChallengeRequest(
-                    binding_id=BINDING_ID,
-                    registration_request_id=REGISTRATION_REQUEST_ID,
-                    launch_presenter_session_id=(replacement_presenter.presenter_session_id),
-                    credential_schema=BINDING_CREDENTIAL_SCHEMA,
-                    public_spki_base64url=self.public_spki,
-                )
+                self._registration_request(replacement_presenter)
             )
 
         self.assertEqual(raised.exception.code, "idempotency_conflict")
@@ -524,31 +433,9 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
     def test_pair_inventory_and_self_revocation_are_binding_proof_gated(self) -> None:
         self._register_binding()
 
-        pairing = self.coordinator.create_pairing_challenge(
-            PairingChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=PAGE_INSTANCE_ID,
-                pairing_request_id="10000000-0000-4000-8000-000000000010",
-                target_browser="safari",
-            )
-        )
-        pairing_result = self.coordinator.complete_pairing(
-            PairingProof(
-                challenge_id=pairing.challenge_id,
-                binding_id=BINDING_ID,
-                ecdsa_signature_base64url=_sign(
-                    self.private_key,
-                    decode_canonical_base64url(pairing.signing_input_base64url),
-                ),
-            )
-        )
-        launch_fields = {
-            key: values[0]
-            for key, values in parse_qs(
-                urlsplit(pairing_result.trusted_launch_url).fragment,
-                strict_parsing=True,
-            ).items()
-        }
+        pairing = self.coordinator.create_pairing_challenge(_pairing_request())
+        pairing_result = self.coordinator.complete_pairing(self._pairing_proof(pairing))
+        launch_fields = _launch_fields(pairing_result.trusted_launch_url)
 
         inventory_challenge = self.coordinator.create_management_challenge(
             ManagementChallengeRequest(
@@ -606,60 +493,29 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         )
         with self.assertRaises(BrowserBindingProtocolError) as after_revocation:
             self.coordinator.create_renewal_challenge(
-                RenewalChallengeRequest(
-                    binding_id=BINDING_ID,
-                    page_instance_id=PAGE_INSTANCE_ID,
-                    renewal_request_id="10000000-0000-4000-8000-000000000013",
-                )
+                _renewal_request("10000000-0000-4000-8000-000000000013")
             )
         self.assertEqual(after_revocation.exception.code, "binding_revoked")
 
     def test_pairing_readback_requires_a_fresh_one_use_challenge(self) -> None:
         self._register_binding()
-        request = PairingChallengeRequest(
-            binding_id=BINDING_ID,
-            page_instance_id=PAGE_INSTANCE_ID,
-            pairing_request_id="10000000-0000-4000-8000-000000000010",
-            target_browser="safari",
-        )
+        request = _pairing_request()
         first_challenge = self.coordinator.create_pairing_challenge(request)
-        first_proof = PairingProof(
-            challenge_id=first_challenge.challenge_id,
-            binding_id=BINDING_ID,
-            ecdsa_signature_base64url=_sign(
-                self.private_key,
-                decode_canonical_base64url(first_challenge.signing_input_base64url),
-            ),
-        )
+        first_proof = self._pairing_proof(first_challenge)
         first = self.coordinator.complete_pairing(first_proof)
 
         with self.assertRaises(BrowserBindingProtocolError) as replay:
             self.coordinator.complete_pairing(first_proof)
 
         second_challenge = self.coordinator.create_pairing_challenge(request)
-        second = self.coordinator.complete_pairing(
-            PairingProof(
-                challenge_id=second_challenge.challenge_id,
-                binding_id=BINDING_ID,
-                ecdsa_signature_base64url=_sign(
-                    self.private_key,
-                    decode_canonical_base64url(second_challenge.signing_input_base64url),
-                ),
-            )
-        )
+        second = self.coordinator.complete_pairing(self._pairing_proof(second_challenge))
 
         self.assertEqual(replay.exception.code, "challenge_consumed")
         self.assertNotEqual(first_challenge.challenge_id, second_challenge.challenge_id)
         self.assertTrue(first.created)
         self.assertFalse(second.created)
         self.assertEqual(second.trusted_launch_url, first.trusted_launch_url)
-        launch_fields = {
-            key: values[0]
-            for key, values in parse_qs(
-                urlsplit(first.trusted_launch_url).fragment,
-                strict_parsing=True,
-            ).items()
-        }
+        launch_fields = _launch_fields(first.trusted_launch_url)
 
         self.coordinator.close()
 
@@ -674,11 +530,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self,
     ) -> None:
         self._register_binding()
-        request = RenewalChallengeRequest(
-            binding_id=BINDING_ID,
-            page_instance_id=PAGE_INSTANCE_ID,
-            renewal_request_id=RENEWAL_REQUEST_ID,
-        )
+        request = _renewal_request()
         first = self._renew(request)
         readback = self._renew(request)
 
@@ -699,13 +551,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             first.authority_generation.presenter_session.presenter_session_id,
         )
 
-        replacement = self._renew(
-            RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=PAGE_INSTANCE_ID,
-                renewal_request_id="10000000-0000-4000-8000-000000000014",
-            )
-        )
+        replacement = self._renew(_renewal_request("10000000-0000-4000-8000-000000000014"))
         self.assertNotEqual(
             replacement.authority_generation.presenter_session.presenter_session_id,
             first.authority_generation.presenter_session.presenter_session_id,
@@ -723,36 +569,12 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self,
     ) -> None:
         self._register_binding()
-        renewal_request = RenewalChallengeRequest(
-            binding_id=BINDING_ID,
-            page_instance_id=PAGE_INSTANCE_ID,
-            renewal_request_id=RENEWAL_REQUEST_ID,
-        )
+        renewal_request = _renewal_request()
         self._renew(renewal_request)
-        pairing_request = PairingChallengeRequest(
-            binding_id=BINDING_ID,
-            page_instance_id=PAGE_INSTANCE_ID,
-            pairing_request_id="10000000-0000-4000-8000-000000000010",
-            target_browser="safari",
-        )
+        pairing_request = _pairing_request()
         pairing_challenge = self.coordinator.create_pairing_challenge(pairing_request)
-        pairing = self.coordinator.complete_pairing(
-            PairingProof(
-                challenge_id=pairing_challenge.challenge_id,
-                binding_id=BINDING_ID,
-                ecdsa_signature_base64url=_sign(
-                    self.private_key,
-                    decode_canonical_base64url(pairing_challenge.signing_input_base64url),
-                ),
-            )
-        )
-        launch_fields = {
-            key: values[0]
-            for key, values in parse_qs(
-                urlsplit(pairing.trusted_launch_url).fragment,
-                strict_parsing=True,
-            ).items()
-        }
+        pairing = self.coordinator.complete_pairing(self._pairing_proof(pairing_challenge))
+        launch_fields = _launch_fields(pairing.trusted_launch_url)
         self.monotonic = 401.0
 
         with self.assertRaises(BrowserBindingProtocolError) as renewal_expired:
@@ -761,18 +583,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
 
         second_pairing_challenge = self.coordinator.create_pairing_challenge(pairing_request)
         with self.assertRaises(BrowserBindingProtocolError) as pairing_expired:
-            self.coordinator.complete_pairing(
-                PairingProof(
-                    challenge_id=second_pairing_challenge.challenge_id,
-                    binding_id=BINDING_ID,
-                    ecdsa_signature_base64url=_sign(
-                        self.private_key,
-                        decode_canonical_base64url(
-                            second_pairing_challenge.signing_input_base64url
-                        ),
-                    ),
-                )
-            )
+            self.coordinator.complete_pairing(self._pairing_proof(second_pairing_challenge))
         self.assertEqual(pairing_expired.exception.code, "expired")
         self.assertEqual(
             self.command_handoffs.redeem(
@@ -786,21 +597,11 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
     ) -> None:
         self._register_binding()
         self.registry._new_uuid = lambda: str(uuid4())
-        other = self._renew(
-            RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=str(uuid4()),
-                renewal_request_id=str(uuid4()),
-            )
-        ).authority_generation.presenter_session
+        other = self._renew(_new_page_renewal_request()).authority_generation.presenter_session
         previous = None
         for _ in range(20):
             current = self._renew(
-                RenewalChallengeRequest(
-                    binding_id=BINDING_ID,
-                    page_instance_id=PAGE_INSTANCE_ID,
-                    renewal_request_id=str(uuid4()),
-                )
+                _renewal_request(str(uuid4()))
             ).authority_generation.presenter_session
             if previous is not None:
                 self.assertNotIn(previous.presenter_session_id, self.registry._sessions)
@@ -820,13 +621,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             # Ordinary fresh document opens, without close delivery or expiry.
             # Stay inside the existing request-rate budget throughout.
             self.monotonic += 3.0
-            renewed = self._renew(
-                RenewalChallengeRequest(
-                    binding_id=BINDING_ID,
-                    page_instance_id=str(uuid4()),
-                    renewal_request_id=str(uuid4()),
-                )
-            )
+            renewed = self._renew(_new_page_renewal_request())
             presenters.append(renewed.authority_generation.presenter_session)
 
         self.assertEqual(len(self.registry._sessions), 64)
@@ -847,43 +642,19 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.registry._random_bytes = secrets.token_bytes
         self.coordinator._new_uuid = lambda: str(uuid4())
         for _ in range(31):  # Registration used the first challenge in this window.
-            self._renew(
-                RenewalChallengeRequest(
-                    binding_id=BINDING_ID,
-                    page_instance_id=str(uuid4()),
-                    renewal_request_id=str(uuid4()),
-                )
-            )
+            self._renew(_new_page_renewal_request())
         with self.assertRaises(BrowserBindingProtocolError) as limited:
-            self._renew(
-                RenewalChallengeRequest(
-                    binding_id=BINDING_ID,
-                    page_instance_id=str(uuid4()),
-                    renewal_request_id=str(uuid4()),
-                )
-            )
+            self._renew(_new_page_renewal_request())
         self.assertEqual(limited.exception.code, "quota_exceeded")
         self.monotonic += 61.0
-        renewed = self._renew(
-            RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=str(uuid4()),
-                renewal_request_id=str(uuid4()),
-            )
-        )
+        renewed = self._renew(_new_page_renewal_request())
         self.assertEqual(renewed.binding_id, BINDING_ID)
         self.assertEqual(len(self.registry._sessions), 32)
 
     def test_global_challenge_quota_recovers_after_eager_expiry_cleanup(self) -> None:
         self._register_binding()
         self.coordinator._global_challenge_limit = 2
-        first = self.coordinator.create_renewal_challenge(
-            RenewalChallengeRequest(
-                binding_id=BINDING_ID,
-                page_instance_id=PAGE_INSTANCE_ID,
-                renewal_request_id=RENEWAL_REQUEST_ID,
-            )
-        )
+        first = self.coordinator.create_renewal_challenge(_renewal_request())
         self.coordinator.create_renewal_challenge(
             RenewalChallengeRequest(
                 binding_id=BINDING_ID,
@@ -917,13 +688,7 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         self.assertEqual(purged.exception.code, "challenge_unknown")
 
     def test_registration_grant_has_a_bounded_proof_attempt_rate(self) -> None:
-        request = RegistrationChallengeRequest(
-            binding_id=BINDING_ID,
-            registration_request_id=REGISTRATION_REQUEST_ID,
-            launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-            credential_schema=BINDING_CREDENTIAL_SCHEMA,
-            public_spki_base64url=self.public_spki,
-        )
+        request = self._registration_request(self.launch_presenter)
         for _attempt in range(4):
             challenge = self.coordinator.create_registration_challenge(request)
             signing_input = decode_canonical_base64url(challenge.signing_input_base64url)
@@ -946,28 +711,69 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
             self.coordinator.create_registration_challenge(request)
         self.assertEqual(saturated.exception.code, "quota_exceeded")
 
-    def _register_binding(self) -> None:
-        challenge = self.coordinator.create_registration_challenge(
-            RegistrationChallengeRequest(
-                binding_id=BINDING_ID,
-                registration_request_id=REGISTRATION_REQUEST_ID,
-                launch_presenter_session_id=self.launch_presenter.presenter_session_id,
-                credential_schema=BINDING_CREDENTIAL_SCHEMA,
-                public_spki_base64url=self.public_spki,
-            )
+    def _redeem_presenter(self, handoff: str) -> WebShellPresenterSession:
+        return self.registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=handoff),
+            shell_origin=SHELL_ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
         )
+
+    def _registration_request(
+        self, presenter: WebShellPresenterSession
+    ) -> RegistrationChallengeRequest:
+        return RegistrationChallengeRequest(
+            binding_id=BINDING_ID,
+            registration_request_id=REGISTRATION_REQUEST_ID,
+            launch_presenter_session_id=presenter.presenter_session_id,
+            credential_schema=BINDING_CREDENTIAL_SCHEMA,
+            public_spki_base64url=self.public_spki,
+        )
+
+    def _invalid_registration_proof(
+        self, challenge: BrowserBindingChallengeResult
+    ) -> RegistrationProof:
+        return RegistrationProof(
+            challenge_id=challenge.challenge_id,
+            binding_id=BINDING_ID,
+            launch_presenter_session_id=self.launch_presenter.presenter_session_id,
+            ecdsa_signature_base64url=encode_canonical_base64url(b"\x01" * 64),
+            launch_presenter_mac="hmac-sha256:" + "0" * 64,
+        )
+
+    def _complete_registration(
+        self, challenge: BrowserBindingChallengeResult, presenter: WebShellPresenterSession
+    ) -> RegistrationResult:
         signing_input = decode_canonical_base64url(challenge.signing_input_base64url)
-        launch_key = base64.urlsafe_b64decode(self.launch_presenter.presenter_session_key + "=")
-        self.coordinator.complete_registration(
+        launch_key = base64.urlsafe_b64decode(presenter.presenter_session_key + "=")
+
+        return self.coordinator.complete_registration(
             RegistrationProof(
                 challenge_id=challenge.challenge_id,
                 binding_id=BINDING_ID,
-                launch_presenter_session_id=self.launch_presenter.presenter_session_id,
+                launch_presenter_session_id=presenter.presenter_session_id,
                 ecdsa_signature_base64url=_sign(self.private_key, signing_input),
                 launch_presenter_mac=(
                     f"hmac-sha256:{hmac.digest(launch_key, signing_input, 'sha256').hex()}"
                 ),
             )
+        )
+
+    def _register_binding(self) -> None:
+        challenge = self.coordinator.create_registration_challenge(
+            self._registration_request(self.launch_presenter)
+        )
+        self._complete_registration(challenge, self.launch_presenter)
+
+    def _pairing_proof(self, challenge: BrowserBindingChallengeResult) -> PairingProof:
+        return PairingProof(
+            challenge_id=challenge.challenge_id,
+            binding_id=BINDING_ID,
+            ecdsa_signature_base64url=_sign(
+                self.private_key,
+                decode_canonical_base64url(challenge.signing_input_base64url),
+            ),
         )
 
     def _renew(self, request: RenewalChallengeRequest) -> RenewalResult:
