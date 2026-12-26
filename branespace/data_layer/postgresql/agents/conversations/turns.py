@@ -466,11 +466,7 @@ class PostgreSQLAgentSessionTurnStore:
                 )
         return tuple(self._record(row) for row in rows)
 
-    def _required(self, turn_id):
-        record = self._projection(turn_id)
-        if record is None:
-            raise AgentSessionTurnValidationError("session turn was not persisted.")
-        return record
+    _required = store_operations.required
 
     def _record(self, row):
         attachments, relation_ids = read_attachments(self._connection, row["turn_id"])

@@ -25,6 +25,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 _FUNCTION_TOOL_PROFILES = (
     FUNCTION_TOOLS_PROFILE,
@@ -260,3 +261,62 @@ def accepted_history(self, record, accepted, history, *, last_sequence=None):
         return history_id
     except KeyError, TypeError, ValueError:
         raise AgentSessionTurnValidationError("Turn acceptance history is unavailable.") from None
+
+
+# PostgreSQL has its own history snapshot and candidate handling.
+def current_history(self):
+    for participant in (self._history, self._conversations):
+        if (
+            participant._connection is not self._connection
+            or participant._transactions is not self._transactions
+        ):
+            raise TransactionScopeError("Turn participants belong to another storage session.")
+    return self._history.require_current(self._expected_history)
+
+
+def active_for_conversation(self, conversation_id):
+    conversation_id = validate_uuid("conversation_id", conversation_id)
+    with self._snapshot():
+        history = self._current_history()
+        current = [
+            record
+            for record, cohort in self._active_records(conversation_id, history)
+            if cohort == history.history_id
+        ]
+        if len(current) > 1:
+            raise AgentSessionTurnValidationError("Current history has conflicting active turns.")
+        return current[0] if current else None
+
+
+def active_records(self, conversation_id, history, *, exclude_turn_id=None):
+    from branespace.data_layer.common.agent_custody.turns.candidates import active_candidate_ids
+
+    identities = active_candidate_ids(self, conversation_id, history, self._active_candidate_ids)
+    records = []
+    for identity in identities:
+        # insert_queued owns this exact newly appended acceptance, which
+        # legitimately has no projection until the same writer inserts it.
+        if exclude_turn_id is not None and identity == exclude_turn_id:
+            continue
+        record, cohort = self._canonical_latest(self._accepted(identity), conversation_id, history)
+        if record.state not in {
+            AgentSessionTurnState.QUEUED,
+            AgentSessionTurnState.RUNNING,
+            AgentSessionTurnState.CANCELLATION_REQUESTED,
+        }:
+            raise AgentSessionTurnValidationError("Canonical active turn differs from projection.")
+        records.append((record, cohort))
+    return records
+
+
+def get_session(self, conversation_id):
+    with self._snapshot():
+        self._current_history()
+        return self._conversations.get_session(conversation_id)
+
+
+def required(self, turn_id):
+    record = self._projection(turn_id)
+    if record is None:
+        raise AgentSessionTurnValidationError("session turn was not persisted.")
+    return record
