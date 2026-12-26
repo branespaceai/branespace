@@ -112,12 +112,7 @@ class EventRepositoryTests(unittest.TestCase):
     def test_append_event_persists_and_reads_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             with _event_store(tmpdir) as repository:
-                event = repository.append(
-                    event_type="kernel.started",
-                    actor_id="system",
-                    source="test",
-                    payload={"ok": True, "count": 1},
-                )
+                event = _append_test_event(repository, "kernel.started", {"ok": True, "count": 1})
 
                 self.assertEqual(event.sequence, 1)
                 self.assertEqual(event.event_type, "kernel.started")
@@ -136,18 +131,8 @@ class EventRepositoryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as tmpdir,
             _event_store(tmpdir) as repository,
         ):
-            first = repository.append(
-                event_type="first",
-                actor_id="system",
-                source="test",
-                payload={"value": 1},
-            )
-            repository.append(
-                event_type="second",
-                actor_id=None,
-                source="test",
-                payload={"value": 2},
-            )
+            first = _append_test_event(repository, "first", {"value": 1})
+            _append_test_event(repository, "second", {"value": 2}, actor_id=None)
 
             self.assertEqual(repository.get_event(first.id), first)
             self.assertIsNone(repository.get_event("missing-event"))
@@ -175,18 +160,8 @@ class EventRepositoryTests(unittest.TestCase):
     def test_events_are_read_back_in_append_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             with _event_store(tmpdir) as repository:
-                first = repository.append(
-                    event_type="first",
-                    actor_id=None,
-                    source="test",
-                    payload={"value": 1},
-                )
-                second = repository.append(
-                    event_type="second",
-                    actor_id=None,
-                    source="test",
-                    payload={"value": 2},
-                )
+                first = _append_test_event(repository, "first", {"value": 1}, actor_id=None)
+                second = _append_test_event(repository, "second", {"value": 2}, actor_id=None)
 
                 events = repository.list_events()
 
@@ -505,12 +480,7 @@ class EventRepositoryTests(unittest.TestCase):
             with closing(connect_database(initialized_database_path(tmpdir))) as connection:
                 repository = SQLiteEventStore(connection)
 
-                event = repository.append(
-                    event_type="payload.test",
-                    actor_id="system",
-                    source="test",
-                    payload={"b": 2, "a": 1},
-                )
+                event = _append_test_event(repository, "payload.test", {"b": 2, "a": 1})
                 raw_payload = connection.execute(
                     "SELECT payload_json FROM events WHERE id = ?",
                     (event.id,),
@@ -548,12 +518,7 @@ class EventRepositoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with closing(connect_database(initialized_database_path(tmpdir))) as connection:
                 repository = SQLiteEventStore(connection)
-                event = repository.append(
-                    event_type="kernel.started",
-                    actor_id="system",
-                    source="test",
-                    payload={"ok": True},
-                )
+                event = _append_test_event(repository, "kernel.started", {"ok": True})
 
                 with self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
                     connection.execute(
@@ -571,12 +536,7 @@ class EventRepositoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with _event_store(tmpdir) as repository:
                 with self.assertRaises(EventValidationError):
-                    repository.append(
-                        event_type="bad.payload",
-                        actor_id="system",
-                        source="test",
-                        payload={"not_json": object()},
-                    )
+                    _append_test_event(repository, "bad.payload", {"not_json": object()})
 
                 events = repository.list_events()
 
@@ -592,12 +552,7 @@ class EventRepositoryTests(unittest.TestCase):
                 )
                 for payload in invalid_payloads:
                     with self.subTest(payload=payload), self.assertRaises(EventValidationError):
-                        repository.append(
-                            event_type="secret.payload",
-                            actor_id="system",
-                            source="test",
-                            payload=payload,
-                        )
+                        _append_test_event(repository, "secret.payload", payload)
 
                 events = repository.list_events()
 
@@ -606,11 +561,10 @@ class EventRepositoryTests(unittest.TestCase):
     def test_secret_reference_payload_is_allowed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             with _event_store(tmpdir) as repository:
-                event = repository.append(
-                    event_type="secret.payload",
-                    actor_id="system",
-                    source="test",
-                    payload={"api_key": {"secret_ref": "local:openai-api-key"}},
+                event = _append_test_event(
+                    repository,
+                    "secret.payload",
+                    {"api_key": {"secret_ref": "local:openai-api-key"}},
                 )
 
             self.assertEqual(event.payload, {"api_key": {"secret_ref": "local:openai-api-key"}})
@@ -620,12 +574,7 @@ class EventRepositoryTests(unittest.TestCase):
             with _event_store(tmpdir) as repository:
                 for payload in ({1: "integer key"}, {"nested": {1: "integer key"}}):
                     with self.subTest(payload=payload), self.assertRaises(EventValidationError):
-                        repository.append(
-                            event_type="bad.payload",
-                            actor_id="system",
-                            source="test",
-                            payload=payload,
-                        )
+                        _append_test_event(repository, "bad.payload", payload)
 
                 events = repository.list_events()
 
@@ -716,6 +665,16 @@ def _secret_payload(build: Callable[..., dict[str, object]]) -> dict[str, object
         requirement_name=REQUIREMENT_NAME,
         origin=ORIGIN,
     )
+
+
+def _append_test_event(
+    store: SQLiteEventStore,
+    event_type: str,
+    payload: dict[str, object],
+    *,
+    actor_id: str | None = "system",
+) -> Event:
+    return store.append(event_type=event_type, actor_id=actor_id, source="test", payload=payload)
 
 
 def _append_operation_events(store: SQLiteEventStore) -> None:
