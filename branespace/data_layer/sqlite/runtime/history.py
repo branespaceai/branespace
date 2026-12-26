@@ -6,6 +6,7 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.common.runtime.history import (
     _already_enrolled,
+    _append_receipt_events,
     _parse,
     _participants,
     _publish_anchor,
@@ -32,8 +33,6 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.substrate.branes import (
-    BRANE_CREATED_EVENT_TYPE,
-    BRANE_EVENT_SOURCE,
     RelationParticipant,
     RelationTargetType,
 )
@@ -44,7 +43,6 @@ from branespace.kernel.domain.substrate.storage import (
     CORE_HISTORY_BRANE_TYPE,
     CORE_HISTORY_RELATION,
     CORE_HISTORY_TRANSITION_EVENT,
-    CORE_STORE_EVENT_SOURCE,
     CORE_STORE_INITIALIZED_EVENT,
     CoreAnchorEnrollment,
     CoreHistoryAdmission,
@@ -299,21 +297,7 @@ class SQLiteHistoryStore:
 
     def _publish(self, value, *, receipt_id, kind, event_type, brane_type, relation_type):
         with self._receipt():
-            created = self._events.append(
-                event_type=BRANE_CREATED_EVENT_TYPE,
-                source=BRANE_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload={"brane_id": receipt_id, "brane_type": brane_type},
-            )
-            self._branes.create_brane(
-                brane_id=receipt_id, brane_type=brane_type, source_event_id=created.id
-            )
-            event = self._events.append(
-                event_type=event_type,
-                source=CORE_STORE_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=value.to_payload(),
-            )
+            event = _append_receipt_events(self, value, receipt_id, event_type, brane_type)
             self._relations.create_relation(
                 relation_id=_relation_id(receipt_id),
                 relation_type=relation_type,

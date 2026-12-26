@@ -4,6 +4,7 @@ from uuid import UUID, uuid5
 
 from branespace.data_layer.common.runtime.history import (
     _already_enrolled,
+    _append_receipt_events,
     _inspect_enrolled_history,
     _parse,
     _participants,
@@ -28,16 +29,11 @@ from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
-from branespace.kernel.domain.substrate.branes import (
-    BRANE_CREATED_EVENT_TYPE,
-    BRANE_EVENT_SOURCE,
-)
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_ENROLLED_EVENT,
     CORE_ANCHOR_RELATION,
     CORE_HISTORY_RELATION,
     CORE_HISTORY_TRANSITION_EVENT,
-    CORE_STORE_EVENT_SOURCE,
     CORE_STORE_INITIALIZED_EVENT,
     CoreAnchorEnrollment,
     CoreHistoryAdmission,
@@ -213,21 +209,7 @@ class SQLServerHistoryStore:
         return self._inspect()
 
     def _publish(self, value, *, receipt_id, kind, event_type, brane_type, relation_type):
-        created = self._events.append(
-            event_type=BRANE_CREATED_EVENT_TYPE,
-            source=BRANE_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload={"brane_id": receipt_id, "brane_type": brane_type},
-        )
-        self._branes.create_brane(
-            brane_id=receipt_id, brane_type=brane_type, source_event_id=created.id
-        )
-        event = self._events.append(
-            event_type=event_type,
-            source=CORE_STORE_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload=value.to_payload(),
-        )
+        event = _append_receipt_events(self, value, receipt_id, event_type, brane_type)
         self._relations.create_relation(
             relation_id=_relation_id(receipt_id),
             relation_type=relation_type,

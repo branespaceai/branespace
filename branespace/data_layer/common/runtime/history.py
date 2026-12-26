@@ -179,3 +179,21 @@ def _publish_transition(store, transition):
         brane_type=CORE_HISTORY_BRANE_TYPE,
         relation_type=CORE_HISTORY_RELATION,
     )
+
+
+def _append_receipt_events(store, value, receipt_id, event_type, brane_type):
+    created = store._events.append(
+        event_type=BRANE_CREATED_EVENT_TYPE,
+        source=BRANE_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload={"brane_id": receipt_id, "brane_type": brane_type},
+    )
+    store._branes.create_brane(
+        brane_id=receipt_id, brane_type=brane_type, source_event_id=created.id
+    )
+    return store._events.append(
+        event_type=event_type,
+        source=CORE_STORE_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload=value.to_payload(),
+    )
