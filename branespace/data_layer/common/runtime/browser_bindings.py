@@ -1,8 +1,12 @@
 """Browser-binding registration identity and projection values shared by native stores."""
 
+from dataclasses import replace
+from uuid import RFC_4122, UUID
+
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalShellBrowserBinding,
     LocalShellBrowserBindingRegistration,
+    replay_browser_binding_events,
 )
 from branespace.kernel.ports.governance.browser_bindings import (
     BindingProjectionError,
@@ -24,6 +28,15 @@ REGISTRATION_IDENTITIES = (
     "registration_grant_id",
 )
 _REGISTRATION_COLUMNS = frozenset(REGISTRATION_IDENTITIES)
+
+
+def require_store_identity(expected_store_id: str) -> None:
+    try:
+        identity = UUID(expected_store_id) if type(expected_store_id) is str else None
+    except ValueError:
+        identity = None
+    if identity is None or str(identity) != expected_store_id or identity.variant != RFC_4122:
+        raise ValueError("An exact Core store identity is required.")
 
 
 def require_registration_column(column: str) -> None:
@@ -112,3 +125,31 @@ def inventory_binding_ids(canonical, projected):
     if len(set(canonical_ids)) != len(canonical_ids) or canonical_ids != projected_ids:
         raise BindingProjectionError("browser-binding inventory contradicts canonical history.")
     return canonical_ids
+
+
+def registered_binding_id(facts) -> str:
+    if len(facts) != 1:
+        raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
+    binding_id = facts[0].payload.get("binding_id")
+    if type(binding_id) is not str:
+        raise BindingProjectionError("browser-binding registration identity is invalid.")
+    return binding_id
+
+
+def checked_binding_history(events, brane):
+    try:
+        return replay_browser_binding_events(events, {} if brane is None else {brane.id: brane})
+    except ValueError, TypeError, KeyError:
+        raise BindingProjectionError("browser-binding canonical history is invalid.") from None
+
+
+def checked_binding_projection(
+    binding_id, projected, binding, canonical
+) -> LocalShellBrowserBinding:
+    if (
+        binding is None
+        or projected != binding
+        or replace(binding, last_used_at=None) != canonical.get(binding_id)
+    ):
+        raise BindingProjectionError("browser-binding projection contradicts canonical history.")
+    return binding

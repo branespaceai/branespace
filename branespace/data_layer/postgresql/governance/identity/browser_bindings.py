@@ -5,7 +5,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import RFC_4122, UUID
 
 from psycopg import Connection, Error
 
@@ -15,11 +14,15 @@ from branespace.data_layer.common.runtime.browser_bindings import (
 from branespace.data_layer.common.runtime.browser_bindings import (
     REGISTRATION_IDENTITIES,
     active_binding_ids,
+    checked_binding_history,
+    checked_binding_projection,
     inventory_binding_ids,
     rebuilt_values,
+    registered_binding_id,
     registration_values,
     require_registration,
     require_registration_column,
+    require_store_identity,
 )
 from branespace.data_layer.common.runtime.browser_bindings import (
     same_registration as _same_registration,
@@ -52,7 +55,6 @@ from branespace.kernel.domain.governance.http_command_authority import (
     LocalShellBrowserBindingRevocation,
     LocalShellBrowserBindingValidationError,
     registration_payload,
-    replay_browser_binding_events,
     revocation_payload,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -78,12 +80,7 @@ class PostgreSQLLocalShellBrowserBindingStore:
         expected_history=None,
         connection_owner=None,
     ) -> None:
-        try:
-            identity = UUID(expected_store_id) if type(expected_store_id) is str else None
-        except ValueError:
-            identity = None
-        if identity is None or str(identity) != expected_store_id or identity.variant != RFC_4122:
-            raise ValueError("An exact Core store identity is required.")
+        require_store_identity(expected_store_id)
         self._destination = destination
         self._connection_owner = connection_owner
         self._expected_store_id = expected_store_id
@@ -308,11 +305,7 @@ def _verified_binding_by_column(connection, transactions, column, value):
     facts = _registered_candidates(connection, transactions, column, value)
     if not facts and projected is None:
         return None
-    if len(facts) != 1:
-        raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
-    binding_id = facts[0].payload.get("binding_id")
-    if type(binding_id) is not str:
-        raise BindingProjectionError("browser-binding registration identity is invalid.")
+    binding_id = registered_binding_id(facts)
     for identity_column in REGISTRATION_IDENTITIES:
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
@@ -350,24 +343,13 @@ def _verified_binding_by_column(connection, transactions, column, value):
         if type(brane_id) is str
         else None
     )
-    try:
-        canonical = replay_browser_binding_events(
-            events, {} if brane is None else {brane.id: brane}
-        )
-    except ValueError, TypeError, KeyError:
-        raise BindingProjectionError("browser-binding canonical history is invalid.") from None
+    canonical = checked_binding_history(events, brane)
     binding = (
         projected
         if (column, value) == ("binding_id", binding_id)
         else _binding_by_column(connection, "binding_id", binding_id)
     )
-    if (
-        binding is None
-        or projected != binding
-        or replace(binding, last_used_at=None) != canonical.get(binding_id)
-    ):
-        raise BindingProjectionError("browser-binding projection contradicts canonical history.")
-    return binding
+    return checked_binding_projection(binding_id, projected, binding, canonical)
 
 
 def _registration_collision(connection, transactions, value):
