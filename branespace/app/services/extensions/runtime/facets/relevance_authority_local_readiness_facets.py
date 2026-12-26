@@ -30,6 +30,8 @@ from .relevance_provider_facets import (
     RelevanceProviderRuntimeDeclaration,
     RelevanceProviderRuntimeFacet,
     _retained_relevance_handler,
+    _same_object_tuple,
+    _same_route_set,
 )
 
 RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID = "relevance.query.authority_local.readiness.v1"
@@ -511,31 +513,6 @@ def _validate_materialization_runtime(
             raise RelevanceAuthorityLocalReadinessFacetValidationError(
                 "relevance readiness provider facet does not match activation."
             )
-
-
-def _same_object_tuple(left: object, right: object) -> bool:
-    return (
-        type(left) is tuple
-        and type(right) is tuple
-        and len(left) == len(right)
-        and all(item is candidate for item, candidate in zip(left, right, strict=True))
-    )
-
-
-def _same_route_set(
-    left: Iterable[tuple[RelevanceProviderRuntimeFacet, RelevanceProviderRouteSupport]],
-    right: Iterable[tuple[RelevanceProviderRuntimeFacet, RelevanceProviderRouteSupport]],
-) -> bool:
-    left = tuple(left)
-    right = tuple(right)
-    left_keys = tuple((id(facet), id(support)) for facet, support in left)
-    right_keys = tuple((id(facet), id(support)) for facet, support in right)
-    return (
-        len(left_keys) == len(right_keys)
-        and len(set(left_keys)) == len(left_keys)
-        and len(set(right_keys)) == len(right_keys)
-        and frozenset(left_keys) == frozenset(right_keys)
-    )
 
 
 def _route_support_sort_key(support: RelevanceProviderRouteSupport) -> tuple[object, ...]:

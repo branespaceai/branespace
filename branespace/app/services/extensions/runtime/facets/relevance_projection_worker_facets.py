@@ -28,7 +28,9 @@ from .relevance_provider_facets import (
     RelevanceProviderRouteSupport,
     RelevanceProviderRuntimeDeclaration,
     RelevanceProviderRuntimeFacet,
+    _projection_route_sort_key,
     _retained_relevance_handler,
+    _same_object_tuple,
     relevance_registration_context,
 )
 
@@ -445,7 +447,7 @@ def materialize_relevance_projection_worker_runtime_facets(
             key=lambda item: (
                 item[0].provider_id,
                 item[2],
-                _route_support_sort_key(item[1]),
+                _projection_route_sort_key(item[1]),
             ),
         )
     )
@@ -528,7 +530,7 @@ def published_relevance_projection_worker_runtime_facets(
             key=lambda facet: (
                 facet.provider_id,
                 facet.worker_facet_id,
-                _route_support_sort_key(facet.route_support),
+                _projection_route_sort_key(facet.route_support),
             ),
         )
     )
@@ -642,15 +644,6 @@ def _validate_worker_materialization_runtime(
             )
 
 
-def _same_object_tuple(left: object, right: object) -> bool:
-    return (
-        type(left) is tuple
-        and type(right) is tuple
-        and len(left) == len(right)
-        and all(item is candidate for item, candidate in zip(left, right, strict=True))
-    )
-
-
 def _same_worker_route_set(
     left: Iterable[tuple[RelevanceProviderRuntimeFacet, RelevanceProviderRouteSupport, str]],
     right: Iterable[tuple[RelevanceProviderRuntimeFacet, RelevanceProviderRouteSupport, str]],
@@ -664,19 +657,6 @@ def _same_worker_route_set(
         and len(set(left_keys)) == len(left_keys)
         and len(set(right_keys)) == len(right_keys)
         and frozenset(left_keys) == frozenset(right_keys)
-    )
-
-
-def _route_support_sort_key(support: RelevanceProviderRouteSupport) -> tuple[object, ...]:
-    return (
-        support.route_kind.value,
-        support.authority_kind,
-        support.query_mode.value,
-        support.provider_class,
-        "" if support.connection_type_id is None else support.connection_type_id,
-        support.destination_id,
-        support.data_egress_class,
-        support.host_vector_space_digests,
     )
 
 
