@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
@@ -20,7 +20,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.app.services.governance.connections import create_connection, update_connection
 from branespace.app.services.governance.connections.catalog.authority import (
@@ -43,8 +42,8 @@ from branespace.kernel.ports.tools.recipient_acceptance import (
     RecipientAcceptancePersistenceError,
 )
 from tests.integration.extensions.catalogs import test_selected_client_selections as choices
-from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
 from tests.integration.extensions.mcp_gateway.commands import test_recipient_review as recipient
+from tests.support.extensions.catalog_graph import commit_graph_fixture
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -73,10 +72,7 @@ class SelectedCatalogGrantContract:
         self.runtime = load_plugin_runtime_providers(
             home=self.home, plugin_source_roots=(self.root,), storage_provider=self.reopen()
         )
-        self.mounted = mount_plugin_runtime(
-            home=self.home, source_roots=(self.root,), loading_result=self.runtime
-        )
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        self.mounted = choices.mount_selected(self, self.runtime)
         self.generation = str(uuid4())
         scope = "app_home:" + str(self.home.resolve())
         self.presenters = InMemoryWebShellPresenterRegistry(
@@ -277,34 +273,39 @@ class SelectedCatalogGrantContract:
         self.command(review, presenter_proof=self.proof(review))
         self.assertIsNotNone(self.record())
 
+    def _fault_authority(self, provider, session):
+        # Read the saved selection through its admitted phase before faulting the writer.
+        return self.new_authority(
+            storage_provider=SimpleNamespace(phase_session=provider.phase_session, session=session)
+        )
+
     def test_consumed_nonce_survives_atomic_acceptance_failure(self):
         self.prepare(static=True)
         provider = self.reopen()
 
-        class FailedAcceptance:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with (
-                    provider.session(readonly=readonly) as storage,
-                    patch.object(
-                        storage.recipient_acceptance,
-                        "accept",
-                        side_effect=RuntimeError("synthetic acceptance failure"),
-                    ),
-                ):
-                    yield storage
+        accept = Mock(side_effect=RuntimeError("synthetic acceptance failure"))
 
-        authority = self.new_authority(storage_provider=FailedAcceptance())
+        @contextmanager
+        def fail_acceptance(*, readonly=False):
+            with (
+                provider.session(readonly=readonly) as storage,
+                patch.object(storage.recipient_acceptance, "accept", accept),
+            ):
+                yield storage
+
+        authority = self._fault_authority(provider, fail_acceptance)
         review = authority.inspect_saved(**self.query)
         proof, key = self.proof(review), str(uuid4())
         before = self.events()
         with self.assertRaises(RemoteCatalogAuthorityUnavailable):
             self.command(review, authority=authority, presenter_proof=proof, idempotency_key=key)
+        accept.assert_called_once()
         self.assertEqual(self.events(), before)
         self.assertIsNone(self.record())
         with self.assertRaises(RemoteCatalogAuthorityUnavailable):
             self.command(review, authority=authority, presenter_proof=proof, idempotency_key=key)
         self.assertEqual(self.events(), before)
+        accept.assert_called_once()
         fresh = self.authority.inspect_saved(**self.query)
         self.command(fresh, presenter_proof=self.proof(fresh))
         self.assertIsNotNone(self.record())
@@ -313,15 +314,14 @@ class SelectedCatalogGrantContract:
         self.prepare(static=True)
         provider = self.reopen()
 
-        class LostAcknowledgement:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    yield storage
-                if not readonly:
-                    raise RuntimeError("synthetic lost grant acknowledgement")
+        @contextmanager
+        def lose_acknowledgement(*, readonly=False):
+            with provider.session(readonly=readonly) as storage:
+                yield storage
+            if not readonly:
+                raise RuntimeError("synthetic lost grant acknowledgement")
 
-        authority = self.new_authority(storage_provider=LostAcknowledgement())
+        authority = self._fault_authority(provider, lose_acknowledgement)
         review = authority.inspect_saved(**self.query)
         proof, key = self.proof(review), str(uuid4())
         with self.assertRaises(RemoteCatalogAuthorityOutcomeUnknown):
@@ -338,25 +338,24 @@ class SelectedCatalogGrantContract:
         self.prepare(static=True)
         provider = self.reopen()
 
-        class PartialCommit:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    append = storage.recipient_acceptance._events.append
+        @contextmanager
+        def commit_early(*, readonly=False):
+            with provider.session(readonly=readonly) as storage:
+                append = storage.recipient_acceptance._events.append
 
-                    def lose_acknowledgement(**values):
-                        event = append(**values)
-                        if values["event_type"] == RECIPIENT_ACCEPTANCE_EVENTS[0]:
-                            storage._connection.commit()
-                            raise RuntimeError("synthetic partial grant commit")
-                        return event
+                def lose_acknowledgement(**values):
+                    event = append(**values)
+                    if values["event_type"] == RECIPIENT_ACCEPTANCE_EVENTS[0]:
+                        commit_graph_fixture(storage)
+                        raise RuntimeError("synthetic partial grant commit")
+                    return event
 
-                    with patch.object(
-                        storage.recipient_acceptance._events, "append", lose_acknowledgement
-                    ):
-                        yield storage
+                with patch.object(
+                    storage.recipient_acceptance._events, "append", lose_acknowledgement
+                ):
+                    yield storage
 
-        authority = self.new_authority(storage_provider=PartialCommit())
+        authority = self._fault_authority(provider, commit_early)
         review = authority.inspect_saved(**self.query)
         proof, key = self.proof(review), str(uuid4())
         with self.assertRaises(RemoteCatalogAuthorityOutcomeUnknown):
@@ -371,21 +370,20 @@ class SelectedCatalogGrantContract:
         self.prepare(static=True)
         provider = self.reopen()
 
-        class LostParticipant:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    complete = storage.idempotency.complete
+        @contextmanager
+        def lose_participant(*, readonly=False):
+            with provider.session(readonly=readonly) as storage:
+                complete = storage.idempotency.complete
 
-                    def lose(**values):
-                        result = complete(**values)
-                        storage.recipient_acceptance._connection = object()
-                        return result
+                def lose(**values):
+                    result = complete(**values)
+                    storage.recipient_acceptance._connection = object()
+                    return result
 
-                    with patch.object(storage.idempotency, "complete", lose):
-                        yield storage
+                with patch.object(storage.idempotency, "complete", lose):
+                    yield storage
 
-        authority = self.new_authority(storage_provider=LostParticipant())
+        authority = self._fault_authority(provider, lose_participant)
         review = authority.inspect_saved(**self.query)
         before = self.events()
         with self.assertRaises(RemoteCatalogAuthorityUnavailable):
@@ -492,18 +490,7 @@ class SelectedCatalogGrantContract:
             presenter_registry=self.presenters,
             storage_provider=self.reopen(),
         )
-        self.addCleanup(endpoint.close)
-        client = http.TestClient(
-            http.create_asgi_app(
-                services=http.HttpServices(
-                    status_service=http.StaticStatusService(http.KernelStatus(checks=())),
-                    local_http_command_authority_verifier=http.FakeAuthorityVerifier(allowed=True),
-                    remote_tool_endpoint=endpoint,
-                )
-            ),
-            headers=http.AUTHORIZATION,
-        )
-        self.addCleanup(client.close)
+        client = choices.remote_client(self, endpoint)
         route = (
             "/api/v1/agent-tool-remote-sources/" + self.query["source_id"] + "/catalog-authority"
         )

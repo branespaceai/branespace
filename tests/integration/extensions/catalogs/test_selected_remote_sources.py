@@ -1,6 +1,5 @@
 """Metadata-only remote source lifecycle on the selected canonical store."""
 
-import asyncio
 import json
 import os
 import subprocess
@@ -23,7 +22,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.app.services.governance.connections import create_connection
 from branespace.app.services.governance.connections.catalog.sources import (
@@ -49,8 +47,8 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
 from tests.integration.extensions.authorization.registration_storage.fixture import (
     prepare_native_selected_store,
 )
+from tests.integration.extensions.catalogs import test_selected_client_selections as choices
 from tests.integration.extensions.catalogs.test_selected_client_selections import graph_acquisitions
-from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
@@ -219,12 +217,16 @@ class SelectedRemoteSourceContract:
         self.assertEqual(tuple(e.event_type for e in events), REMOTE_SOURCE_EVENTS)
         self.assertNotIn("private-endpoint", repr(tuple(e.payload for e in events)))
 
-    def test_prompt_source_reuses_graph_and_reads_fresh_heads_after_source_update(self):
+    def _source_with_history(self):
         self.prepare()
         source = self.commands.create(**self.body).source
         provider = self.reopen()
         with provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
+        return source, provider, history
+
+    def test_prompt_source_reuses_graph_and_reads_fresh_heads_after_source_update(self):
+        source, provider, history = self._source_with_history()
         observed = self.enterContext(
             PreparationObservations(provider=provider, history=history, require_local=lambda: None)
         )
@@ -310,11 +312,7 @@ class SelectedRemoteSourceContract:
             )
 
     def corrupt_retained_source_graph(self, *, external, projection=False):
-        self.prepare()
-        source = self.commands.create(**self.body).source
-        provider = self.reopen()
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
+        source, provider, history = self._source_with_history()
         observed = self.enterContext(
             PreparationObservations(provider=provider, history=history, require_local=lambda: None)
         )
@@ -366,11 +364,7 @@ class SelectedRemoteSourceContract:
             read()
 
     def test_retained_source_refuses_replaced_registered_facet(self):
-        self.prepare()
-        source = self.commands.create(**self.body).source
-        provider = self.reopen()
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
+        source, provider, history = self._source_with_history()
         with (
             PreparationObservations(
                 provider=provider, history=history, require_local=lambda: None
@@ -394,11 +388,7 @@ class SelectedRemoteSourceContract:
             self.assertEqual(original.get(source.source_brane_id), source)
 
     def test_same_writer_raw_source_change_cannot_reuse_phase_head(self):
-        self.prepare()
-        source = self.commands.create(**self.body).source
-        provider = self.reopen()
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
+        source, provider, history = self._source_with_history()
         observed = self.enterContext(
             PreparationObservations(provider=provider, history=history, require_local=lambda: None)
         )
@@ -428,11 +418,7 @@ class SelectedRemoteSourceContract:
         self.assertEqual(self.read(source), source)
 
     def test_writer_source_acquisition_requires_complete_exclusion(self):
-        self.prepare()
-        source = self.commands.create(**self.body).source
-        provider = self.reopen()
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
+        source, provider, history = self._source_with_history()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
         checked = False
         try:
@@ -565,23 +551,8 @@ class SelectedRemoteSourceContract:
         runtime = load_plugin_runtime_providers(
             home=self.home, plugin_source_roots=(self.root,), storage_provider=self.reopen()
         )
-        metadata = runtime._publication_metadata
-        history_id = str(uuid4())
-        wrong = replace(
-            runtime,
-            _publication_metadata=replace(
-                metadata,
-                history=replace(
-                    metadata.history,
-                    history_id=history_id,
-                    identity=replace(metadata.history.identity, history_id=history_id),
-                ),
-            ),
-        )
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=wrong, source_roots=(self.root,)
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        wrong = choices.foreign_history(runtime)
+        mounted = choices.mount_selected(self, wrong)
         inventory = RemoteSourceInventory(
             home=self.home,
             plugin_source_roots=(self.root,),
@@ -851,28 +822,14 @@ class SelectedRemoteSourceContract:
         self.assertEqual(
             runtime.plugin_results[0].state, "loaded", runtime.plugin_results[0].detail
         )
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=runtime, source_roots=(self.root,)
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        mounted = choices.mount_selected(self, runtime)
         endpoint = AppRemoteToolEndpoint(
             app_home=self.home,
             plugin_source_roots=(self.root,),
             mounted_runtime=mounted,
             storage_provider=self.reopen(),
         )
-        self.addCleanup(endpoint.close)
-        client = http.TestClient(
-            http.create_asgi_app(
-                services=http.HttpServices(
-                    status_service=http.StaticStatusService(http.KernelStatus(checks=())),
-                    local_http_command_authority_verifier=http.FakeAuthorityVerifier(allowed=True),
-                    remote_tool_endpoint=endpoint,
-                )
-            ),
-            headers=http.AUTHORIZATION,
-        )
-        self.addCleanup(client.close)
+        client = choices.remote_client(self, endpoint)
         body = {k: v for k, v in self.body.items() if k != "command_origin"}
         base = "/api/v1/agent-tool-remote-sources"
         with patch("socket.getaddrinfo", side_effect=AssertionError("source management did DNS")):

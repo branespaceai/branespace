@@ -58,10 +58,52 @@ from tests.support.extensions.catalog_graph import (
     graph_acquisitions,
     write_graph_fixture,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 OWNER = "ai.branespace.integration.mcp"
+
+
+def mount_selected(case, runtime):
+    mounted = mount_plugin_runtime(
+        home=case.home, loading_result=runtime, source_roots=(case.root,)
+    )
+    with mount_handoff(mounted):
+        case.addCleanup(lambda: asyncio.run(mounted.stop()))
+    return mounted
+
+
+def foreign_history(runtime):
+    metadata = runtime._publication_metadata
+    history_id = str(uuid4())
+    return replace(
+        runtime,
+        _publication_metadata=replace(
+            metadata,
+            history=replace(
+                metadata.history,
+                history_id=history_id,
+                identity=replace(metadata.history.identity, history_id=history_id),
+            ),
+        ),
+    )
+
+
+def remote_client(case, endpoint):
+    case.addCleanup(endpoint.close)
+    client = http.TestClient(
+        http.create_asgi_app(
+            services=http.HttpServices(
+                status_service=http.StaticStatusService(http.KernelStatus(checks=())),
+                local_http_command_authority_verifier=http.FakeAuthorityVerifier(allowed=True),
+                remote_tool_endpoint=endpoint,
+            )
+        ),
+        headers=http.AUTHORIZATION,
+    )
+    case.addCleanup(client.close)
+    return client
 
 
 class SelectionAcquisitionContract:
@@ -395,10 +437,7 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
             {h.capability_name for h in self.runtime.provider_handlers},
             {"mcp.catalog.read", "mcp.tool.invoke"},
         )
-        self.mounted = mount_plugin_runtime(
-            home=self.home, source_roots=(self.root,), loading_result=self.runtime
-        )
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        self.mounted = mount_selected(self, self.runtime)
         self.connection = create_connection(
             home=self.home,
             plugin_source_roots=(self.root,),
@@ -696,23 +735,8 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
 
     def test_foreign_runtime_history_cannot_issue_new_options(self):
         self.prepare()
-        metadata = self.runtime._publication_metadata
-        history_id = str(uuid4())
-        wrong = replace(
-            self.runtime,
-            _publication_metadata=replace(
-                metadata,
-                history=replace(
-                    metadata.history,
-                    history_id=history_id,
-                    identity=replace(metadata.history.identity, history_id=history_id),
-                ),
-            ),
-        )
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=wrong, source_roots=(self.root,)
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        wrong = foreign_history(self.runtime)
+        mounted = mount_selected(self, wrong)
         catalog = RemoteToolClientOptionsCatalog(
             home=self.home,
             plugin_source_roots=(self.root,),
@@ -772,18 +796,7 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
             mounted_runtime=self.mounted,
             storage_provider=self.reopen(),
         )
-        self.addCleanup(endpoint.close)
-        client = http.TestClient(
-            http.create_asgi_app(
-                services=http.HttpServices(
-                    status_service=http.StaticStatusService(http.KernelStatus(checks=())),
-                    local_http_command_authority_verifier=http.FakeAuthorityVerifier(allowed=True),
-                    remote_tool_endpoint=endpoint,
-                )
-            ),
-            headers=http.AUTHORIZATION,
-        )
-        self.addCleanup(client.close)
+        client = remote_client(self, endpoint)
         base = "/api/v1/agent-tool-remote-sources/" + self.query["source_id"]
         query = {"connection_id": self.connection.connection_id}
         response = client.get(base + "/remote-client-options", params=query)
