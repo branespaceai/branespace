@@ -32,6 +32,21 @@ SECOND_DOWNSTREAM_PLUGIN_ID = "ai.branespace.fixture.second_model_runtime"
 SECOND_DOWNSTREAM_PROVIDER_ID = "ai.branespace.fixture.second_model_runtime.default"
 
 
+def _model_home(root: Path, *, second_downstream: bool = False) -> tuple[Path, Path]:
+    app_home = initialized_home(root)
+    source = root / "plugins"
+    write_model_provider_fixture(source, COMPOSITE_PLUGIN_ID, COMPOSITE_PROVIDER_ID, composite=True)
+    downstream = [(DOWNSTREAM_PLUGIN_ID, DOWNSTREAM_PROVIDER_ID)]
+    if second_downstream:
+        downstream.append((SECOND_DOWNSTREAM_PLUGIN_ID, SECOND_DOWNSTREAM_PROVIDER_ID))
+    for plugin_id, provider_id in downstream:
+        write_model_provider_fixture(source, plugin_id, provider_id)
+    install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, source)
+    for plugin_id, _ in downstream:
+        install_enable_activate_once(app_home, plugin_id, source)
+    return app_home, source
+
+
 class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
     def test_missing_database_reports_unavailable_without_creating_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -97,22 +112,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
     def test_explicit_runtime_primary_and_downstream_bindings_return_ready_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_model_provider_fixture(
-                plugin_source_root,
-                COMPOSITE_PLUGIN_ID,
-                COMPOSITE_PROVIDER_ID,
-                composite=True,
-            )
-            write_model_provider_fixture(
-                plugin_source_root,
-                DOWNSTREAM_PLUGIN_ID,
-                DOWNSTREAM_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = _model_home(Path(tmpdir))
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -151,32 +151,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
     def test_implicit_runtime_downstream_binding_reports_distinct_ambiguity(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_model_provider_fixture(
-                plugin_source_root,
-                COMPOSITE_PLUGIN_ID,
-                COMPOSITE_PROVIDER_ID,
-                composite=True,
-            )
-            write_model_provider_fixture(
-                plugin_source_root,
-                DOWNSTREAM_PLUGIN_ID,
-                DOWNSTREAM_PROVIDER_ID,
-            )
-            write_model_provider_fixture(
-                plugin_source_root,
-                SECOND_DOWNSTREAM_PLUGIN_ID,
-                SECOND_DOWNSTREAM_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(
-                app_home,
-                SECOND_DOWNSTREAM_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = _model_home(Path(tmpdir), second_downstream=True)
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -210,22 +185,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_model_provider_fixture(
-                plugin_source_root,
-                COMPOSITE_PLUGIN_ID,
-                COMPOSITE_PROVIDER_ID,
-                composite=True,
-            )
-            write_model_provider_fixture(
-                plugin_source_root,
-                DOWNSTREAM_PLUGIN_ID,
-                DOWNSTREAM_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = _model_home(Path(tmpdir))
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -261,22 +221,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_model_provider_fixture(
-                plugin_source_root,
-                COMPOSITE_PLUGIN_ID,
-                COMPOSITE_PROVIDER_ID,
-                composite=True,
-            )
-            write_model_provider_fixture(
-                plugin_source_root,
-                DOWNSTREAM_PLUGIN_ID,
-                DOWNSTREAM_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = _model_home(Path(tmpdir))
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -301,22 +246,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
     def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_model_provider_fixture(
-                plugin_source_root,
-                COMPOSITE_PLUGIN_ID,
-                COMPOSITE_PROVIDER_ID,
-                composite=True,
-            )
-            write_model_provider_fixture(
-                plugin_source_root,
-                DOWNSTREAM_PLUGIN_ID,
-                DOWNSTREAM_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = _model_home(Path(tmpdir))
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
