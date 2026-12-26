@@ -1,6 +1,16 @@
 """Decode completed spatial turns and build bounded focus pages from native reads."""
 
-from branespace.kernel.ports.relevance.spatial_candidates import SpatialSemanticCandidateRecord
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnValidationError,
+    validate_uuid,
+)
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    SpatialSemanticCandidateRecord,
+    SpatialSemanticFocusPageCursor,
+    SpatialSemanticFocusPageValidationError,
+    _validate_corpus_revision,
+    _validate_turn_ids,
+)
 
 
 def _record(row) -> SpatialSemanticCandidateRecord:
@@ -18,3 +28,43 @@ def _record(row) -> SpatialSemanticCandidateRecord:
         accepted_event_sequence=row["accepted_event_sequence"],
         completed_event_sequence=row["completed_event_sequence"],
     )
+
+
+def focus_page_coordinates(
+    focus_session_id: str,
+    focus_turn_id: str | None,
+    corpus_revision: int,
+    cursor: SpatialSemanticFocusPageCursor | None,
+) -> tuple[str, str | None, int]:
+    try:
+        focus_session_id = validate_uuid("focus_session_id", focus_session_id)
+        if focus_turn_id is not None:
+            focus_turn_id = validate_uuid("focus_turn_id", focus_turn_id)
+    except AgentSessionTurnValidationError as exc:
+        raise SpatialSemanticFocusPageValidationError("focus page identity is invalid.") from exc
+    corpus_revision = _validate_corpus_revision(corpus_revision)
+    if cursor is not None:
+        if type(cursor) is not SpatialSemanticFocusPageCursor:
+            raise SpatialSemanticFocusPageValidationError("focus page cursor is invalid.")
+        cursor._require_binding(
+            focus_session_id=focus_session_id,
+            focus_turn_id=focus_turn_id,
+            corpus_revision=corpus_revision,
+        )
+    if focus_turn_id is not None and cursor is not None:
+        raise SpatialSemanticFocusPageValidationError(
+            "an exact focus turn does not accept a page cursor."
+        )
+    return focus_session_id, focus_turn_id, corpus_revision
+
+
+def focus_record_coordinates(
+    focus_session_id: str, turn_ids: tuple[str, ...], corpus_revision: int
+) -> tuple[str, tuple[str, ...], int]:
+    try:
+        focus_session_id = validate_uuid("focus_session_id", focus_session_id)
+        normalized_turn_ids = _validate_turn_ids(turn_ids)
+    except AgentSessionTurnValidationError as exc:
+        raise SpatialSemanticFocusPageValidationError("focus record identity is invalid.") from exc
+    corpus_revision = _validate_corpus_revision(corpus_revision)
+    return focus_session_id, normalized_turn_ids, corpus_revision

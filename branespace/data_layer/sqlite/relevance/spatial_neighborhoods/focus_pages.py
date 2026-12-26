@@ -4,14 +4,14 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.common.relevance.query.spatial import _record
+from branespace.data_layer.common.relevance.query.spatial import (
+    _record,
+    focus_page_coordinates,
+    focus_record_coordinates,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
-)
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    AgentSessionTurnValidationError,
-    validate_uuid,
 )
 from branespace.kernel.ports.relevance.spatial_candidates import (
     MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
@@ -21,8 +21,6 @@ from branespace.kernel.ports.relevance.spatial_candidates import (
     SpatialSemanticFocusPageStoreError,
     SpatialSemanticFocusPageValidationError,
     SpatialSemanticFocusRecordSet,
-    _validate_corpus_revision,
-    _validate_turn_ids,
 )
 
 from .store import SpatialSemanticCandidateRecord
@@ -90,27 +88,9 @@ class SpatialSemanticFocusPageStore:
         corpus_revision: int,
         cursor: SpatialSemanticFocusPageCursor | None = None,
     ) -> SpatialSemanticFocusPage | None:
-        try:
-            focus_session_id = validate_uuid("focus_session_id", focus_session_id)
-            if focus_turn_id is not None:
-                focus_turn_id = validate_uuid("focus_turn_id", focus_turn_id)
-        except AgentSessionTurnValidationError as exc:
-            raise SpatialSemanticFocusPageValidationError(
-                "focus page identity is invalid."
-            ) from exc
-        corpus_revision = _validate_corpus_revision(corpus_revision)
-        if cursor is not None:
-            if type(cursor) is not SpatialSemanticFocusPageCursor:
-                raise SpatialSemanticFocusPageValidationError("focus page cursor is invalid.")
-            cursor._require_binding(
-                focus_session_id=focus_session_id,
-                focus_turn_id=focus_turn_id,
-                corpus_revision=corpus_revision,
-            )
-        if focus_turn_id is not None and cursor is not None:
-            raise SpatialSemanticFocusPageValidationError(
-                "an exact focus turn does not accept a page cursor."
-            )
+        focus_session_id, focus_turn_id, corpus_revision = focus_page_coordinates(
+            focus_session_id, focus_turn_id, corpus_revision, cursor
+        )
 
         session = self._connection.execute(
             """
@@ -176,14 +156,9 @@ class SpatialSemanticFocusPageStore:
     ) -> SpatialSemanticFocusRecordSet | None:
         """Read at most one page's exact completed turns in canonical order."""
 
-        try:
-            focus_session_id = validate_uuid("focus_session_id", focus_session_id)
-            normalized_turn_ids = _validate_turn_ids(turn_ids)
-        except AgentSessionTurnValidationError as exc:
-            raise SpatialSemanticFocusPageValidationError(
-                "focus record identity is invalid."
-            ) from exc
-        corpus_revision = _validate_corpus_revision(corpus_revision)
+        focus_session_id, normalized_turn_ids, corpus_revision = focus_record_coordinates(
+            focus_session_id, turn_ids, corpus_revision
+        )
         session = self._connection.execute(
             """
             SELECT s.archived
