@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,7 +58,7 @@ _PROVIDER_IDENTITY, _RUNTIME = _provider_runtime(_PROVIDER_PLUGIN_ID)
 
 class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
     def test_default_reader_uses_the_authority_aware_snapshot_service(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
             home = Path(directory)
             focus = _focus_snapshot(home)
             declaration = _activated_declaration()
@@ -67,6 +69,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 loading_result=_RUNTIME,
                 source_roots=(),
             )
+            cleanup.callback(lambda: asyncio.run(mounted_runtime.stop()))
             with patch(
                 "branespace.app.services.relevance.record_neighborhoods.queries."
                 "read_domain_record_semantic_authority_snapshot",
@@ -91,12 +94,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                     provider_durable_lifecycle_inspector=lambda **_: _PROVIDER_IDENTITY,
                 )
 
-                result = service.query(
-                    SpatialSemanticRecordNeighborhoodQuery(
-                        focus_session_id=_id(1),
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    )
-                )
+                result = service.query(_query())
 
         self.assertEqual(result.state, "ready")
         self.assertEqual(reader.call_count, 3)
@@ -119,12 +117,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 record_snapshot_reader=lambda **_: record_snapshot,
                 provider_invoker=_provider(observed),
             )
-            result = service.query(
-                SpatialSemanticRecordNeighborhoodQuery(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                )
-            )
+            result = service.query(_query())
 
         self.assertEqual(result.state, "ready")
         self.assertEqual(result.conversation_watermark, 12)
@@ -181,12 +174,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 declaration=declaration,
                 record_snapshot_reader=read_records,
                 provider_invoker=_provider([]),
-            ).query(
-                SpatialSemanticRecordNeighborhoodQuery(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                )
-            )
+            ).query(_query())
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason_code, "canonical_input_drifted")
@@ -213,17 +201,19 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 record_snapshot_reader=lambda **_: record_snapshot,
                 activated_record_catalog_reader=read_catalog,
                 provider_invoker=_provider([]),
-            ).query(
-                SpatialSemanticRecordNeighborhoodQuery(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                )
-            )
+            ).query(_query())
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason_code, "canonical_input_drifted")
         self.assertEqual(result.records, ())
         self.assertEqual(result.edges, ())
+
+
+def _query() -> SpatialSemanticRecordNeighborhoodQuery:
+    return SpatialSemanticRecordNeighborhoodQuery(
+        focus_session_id=_id(1),
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+    )
 
 
 def _service(

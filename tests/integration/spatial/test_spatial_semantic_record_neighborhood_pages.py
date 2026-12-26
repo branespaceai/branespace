@@ -151,9 +151,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                     home=home,
                     pages=pages,
                     declaration=declaration,
-                    record_snapshot_reader=lambda declaration=declaration, **_: _record_snapshot(
-                        declaration
-                    ),
                     provider_invoker=_provider(observed),
                     page_cursor_store=cursor_store,
                     focus_page_reader=read_focus,
@@ -177,13 +174,7 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             declaration = _activated_declaration()
-            service = _service(
-                home=home,
-                pages=_focus_pages(home),
-                declaration=declaration,
-                record_snapshot_reader=lambda **_: _record_snapshot(declaration),
-                provider_invoker=_provider([]),
-            )
+            service = _service(home=home, pages=_focus_pages(home), declaration=declaration)
             first = service.paged_query(_query(page_size=1))
 
             with self.assertRaises(SpatialSemanticRecordNeighborhoodConflict):
@@ -208,7 +199,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 pages=_focus_pages(home),
                 declaration=declaration,
                 record_snapshot_reader=read_records,
-                provider_invoker=_provider([]),
             )
             first = service.paged_query(_query(page_size=1))
             current = replace(
@@ -233,8 +223,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 home=home,
                 pages=_focus_pages(home),
                 declaration=declaration,
-                record_snapshot_reader=lambda **_: _record_snapshot(declaration),
-                provider_invoker=_provider([]),
                 page_cursor_store=store,
             )
             first = service.paged_query(_query(page_size=1))
@@ -251,7 +239,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 home=home,
                 pages=_focus_pages(home),
                 declaration=declaration,
-                record_snapshot_reader=lambda **_: _record_snapshot(declaration),
                 provider_invoker=_provider([], source_message_id=_id(999)),
             )
 
@@ -291,21 +278,10 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                     home=home,
                     pages=(first, original[1]),
                     declaration=declaration,
-                    record_snapshot_reader=lambda declaration=declaration, **_: _record_snapshot(
-                        declaration
-                    ),
-                    provider_invoker=_provider([]),
                 )
 
                 with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
-                    service.paged_query(
-                        SpatialSemanticRecordNeighborhoodV2Query(
-                            focus_session_id=_id(1),
-                            focus_turn_id=focus_turn_id,
-                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            caller_coordinate="authority:one",
-                        )
-                    )
+                    service.paged_query(_query(focus_turn_id=focus_turn_id))
 
     def test_response_envelope_must_match_exact_provider_and_capability(self) -> None:
         for envelope_overrides in (
@@ -322,9 +298,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                     home=home,
                     pages=_focus_pages(home),
                     declaration=declaration,
-                    record_snapshot_reader=lambda declaration=declaration, **_: _record_snapshot(
-                        declaration
-                    ),
                     provider_invoker=_provider([], **envelope_overrides),
                 )
 
@@ -348,8 +321,8 @@ def _service(
     home: Path,
     pages: tuple[SpatialSemanticFocusPage, SpatialSemanticFocusPage],
     declaration: ActivatedDomainRecordType,
-    record_snapshot_reader,
-    provider_invoker,
+    record_snapshot_reader=None,
+    provider_invoker=None,
     page_cursor_store: SpatialSemanticPageCursorStore | None = None,
     focus_page_reader: object | None = None,
     clock: object | None = None,
@@ -367,7 +340,7 @@ def _service(
         app_home=home,
         plugin_source_roots=(),
         runtime_loading_result=_RUNTIME,
-        provider_invoker=provider_invoker,
+        provider_invoker=_provider([]) if provider_invoker is None else provider_invoker,
         provider_preflight_inspector=_preflight,
         provider_runtime_route_sealer=lambda **kwargs: kwargs["runtime_snapshot"],
         provider_runtime_route_revalidator=lambda **_: None,
@@ -377,7 +350,9 @@ def _service(
         focus_page_reader=(focus_page_reader or read_focus),  # type: ignore[arg-type]
         clock=(clock or subject.time.monotonic),  # type: ignore[arg-type]
         query_deadline_seconds=query_deadline_seconds,
-        record_snapshot_reader=record_snapshot_reader,
+        record_snapshot_reader=record_snapshot_reader
+        if record_snapshot_reader is not None
+        else lambda **_: _record_snapshot(declaration),
         activated_record_catalog_reader=lambda **_: (declaration,),
     )
 
