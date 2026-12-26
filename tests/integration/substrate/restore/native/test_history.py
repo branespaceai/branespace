@@ -493,7 +493,7 @@ class SQLiteStorageHistoryTests(HistorySessionContract, unittest.TestCase):
 
         home = ensure_home(self.path.parent / "personal")
         initialize_selected_core(home)
-        selected = select_core_storage(home)
+        selected = self.enterContext(select_core_storage(home))
         with closing(connect_existing_database(database_path(home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             with transactions.transaction() as scope:
