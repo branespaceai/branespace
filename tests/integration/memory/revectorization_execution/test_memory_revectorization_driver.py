@@ -735,25 +735,9 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 class MemoryRevectorizationEmbeddingReplayTests(unittest.TestCase):
     def setUp(self) -> None:
         from tests.support.memory.revectorization import start as source
-        from tests.support.substrate.home import initialized_home
 
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        root = Path(temporary_directory.name)
-        app_home = initialized_home(root)
-        storage = self.enterContext(select_core_storage(app_home))
-        self.fixture = source._build_fixture(
-            root,
-            app_home=app_home,
-            storage_provider=storage.conversation_storage(),
-        )
-        self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
-        source._insert_active_generation(self.fixture)
-        with source._patched_target(self.fixture):
-            started = source._cli_start(self.fixture)
-        self.assertEqual(started.result_state, "queued")
-        assert started.job_id is not None
-        self.job_id = started.job_id
+        self.fixture = self.enterContext(source._temporary_fixture())
+        self.job_id = source._queue_active_generation(self, self.fixture)
 
     def _patched_target(self):
         from contextlib import ExitStack, contextmanager

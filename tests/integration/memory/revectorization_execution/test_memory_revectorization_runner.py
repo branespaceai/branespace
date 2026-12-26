@@ -46,11 +46,9 @@ from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
     SOURCE_PROVIDER_ID,
     _authorization_row,
-    _cli_start,
-    _insert_active_generation,
     _install_handler,
     _job_state,
-    _patched_target,
+    _queue_active_generation,
     _runtime_child_counts,
     _stage_ready_rebuild,
     _temporary_fixture,
@@ -62,12 +60,7 @@ _TRANSITION_TIME = "2026-07-18T14:00:00Z"
 class MemoryRevectorizationRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = self.enterContext(_temporary_fixture())
-        _insert_active_generation(self.fixture)
-        with _patched_target(self.fixture):
-            started = _cli_start(self.fixture)
-        self.assertEqual(started.result_state, "queued")
-        assert started.job_id is not None
-        self.job_id = started.job_id
+        self.job_id = _queue_active_generation(self, self.fixture)
 
     def test_build_proof_reacquires_target_confirmation_and_completes(self) -> None:
         _stage_ready_rebuild(self.fixture, self.job_id)

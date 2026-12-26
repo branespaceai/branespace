@@ -44,9 +44,7 @@ from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,
-    _cli_start,
-    _insert_active_generation,
-    _patched_target,
+    _queue_active_generation,
     _revoke_target_grant,
     _settings_document,
     _temporary_fixture,
@@ -62,12 +60,7 @@ _FOREIGN_MODEL_ID = "fixture.foreign.embedding.model.v1"
 class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = self.enterContext(_temporary_fixture())
-        _insert_active_generation(self.fixture)
-        with _patched_target(self.fixture):
-            started = _cli_start(self.fixture)
-        self.assertEqual(started.result_state, "queued")
-        assert started.job_id is not None
-        self.job_id = started.job_id
+        self.job_id = _queue_active_generation(self, self.fixture)
 
     def test_active_checkpoint_returns_only_exact_current_fence(self) -> None:
         attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)

@@ -541,6 +541,15 @@ def _cli_start(
     )
 
 
+def _queue_active_generation(test, fixture: _Fixture) -> str:
+    _insert_active_generation(fixture)
+    with _patched_target(fixture):
+        started = _cli_start(fixture)
+    test.assertEqual(started.result_state, "queued")
+    assert started.job_id is not None
+    return started.job_id
+
+
 def _authorization_row(fixture: _Fixture, job_id: str | None) -> Any:
     assert job_id is not None
     with closing(connect_existing_database(database_path(fixture.app_home))) as connection:

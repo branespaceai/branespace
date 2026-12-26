@@ -67,10 +67,8 @@ from tests.support.memory.profiles.profile_coordination import _build_join_fixtu
 from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
-    _cli_start,
-    _insert_active_generation,
     _install_handler,
-    _patched_target,
+    _queue_active_generation,
 )
 from tests.support.memory.revectorization.start import (
     _temporary_fixture as _temporary_revectorization_fixture,
@@ -379,11 +377,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
         with _temporary_revectorization_fixture() as fixture:
             shared_fence = None
             try:
-                _insert_active_generation(fixture)
-                with _patched_target(fixture):
-                    started = _cli_start(fixture)
-                self.assertEqual(started.result_state, "queued")
-                assert started.job_id is not None
+                job_id = _queue_active_generation(self, fixture)
                 enclosed_handler_called = False
                 successful_trackers: list[_TrackedFence] = []
 
@@ -417,7 +411,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                         app_home=fixture.app_home,
                         plugin_source_roots=(fixture.source_root,),
                         mounted_runtime=fixture.mounted_runtime,
-                        job_id=started.job_id,
+                        job_id=job_id,
                         lane=_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
                     )
 
@@ -474,7 +468,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                             app_home=fixture.app_home,
                             plugin_source_roots=(fixture.source_root,),
                             mounted_runtime=fixture.mounted_runtime,
-                            job_id=started.job_id,
+                            job_id=job_id,
                             lane=_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
                         )
                     )
