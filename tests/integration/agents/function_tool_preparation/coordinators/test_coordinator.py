@@ -84,6 +84,54 @@ def _inspect(home, run):
     )
 
 
+def cli_service(test, home):
+    service = AgentSessionService(app_home=home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",))
+    test.addCleanup(service.close)
+    return service
+
+
+def cancel_cli_turn(service, turn, home):
+    return service.cancel_turn(
+        session_id=turn.conversation_id,
+        turn_id=turn.turn_id,
+        command_origin="local.cli",
+        authority_scope=f"app_home:{home}",
+        idempotency_key=str(uuid4()),
+    )
+
+
+def model_responses(harness, hosts, responses):
+    original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
+
+    def model(host, **values):
+        if host not in hosts:
+            hosts.append(host)
+        harness.set_response(responses.pop(0))
+        return original(host, **values)
+
+    return patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model)
+
+
+def cli_terminal(displays, decision, select):
+    class Terminal:
+        def present_and_select_exact(self, **values):
+            displays.append(values["display_bytes"])
+            return select(values)
+
+        def present_and_confirm_prepared(self, **values):
+            displays.append(values["display_bytes"])
+            return decision
+
+    @contextmanager
+    def terminal():
+        yield Terminal()
+
+    return patch(
+        "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
+        side_effect=terminal,
+    )
+
+
 class FunctionToolWebCoordinatorTests(unittest.TestCase):
     def setUp(self, *, context_limit=65536):
         from tests.integration.agents.function_tool_preparation.initial_consent.test_owner import (
@@ -107,7 +155,6 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
     ):
         initial_requests = list(self.h.requests())
         attached = Event()
-        original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
 
         def ready(*, presenter, session):
             self.assertEqual(self.h.requests(), initial_requests)
@@ -115,12 +162,6 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             self.assertEqual(session.shell_origin, self.f.session.shell_origin)
             self.presenter, self.session = presenter, session
             attached.set()
-
-        def model(host, **values):
-            if host not in self.hosts:
-                self.hosts.append(host)
-            self.h.set_response(self.responses.pop(0))
-            return original(host, **values)
 
         def browser():
             try:
@@ -186,7 +227,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         )
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
-            patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
+            model_responses(self.h, self.hosts, self.responses),
             patch(
                 "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
                 side_effect=AssertionError("Web Run attempted controlling-terminal approval"),
@@ -328,36 +369,12 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.hosts, self.displays = [], []
 
     def execute(self, *, decision=True, behavior=None, runner=execute_function_tool_cli_launch):
-        original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
-        harness, responses, hosts, displays = (
-            self.f.owner.harness,
-            self.responses,
-            self.hosts,
-            self.displays,
-        )
-
-        def model(host, **values):
-            if host not in hosts:
-                hosts.append(host)
-            harness.set_response(responses.pop(0))
-            return original(host, **values)
-
-        class Terminal:
-            def present_and_select_exact(self, **values):
-                displays.append(values["display_bytes"])
-                return (
-                    ("once", "conversation", "profile", "deny").index(decision)
-                    if type(decision) is str
-                    else (0 if decision else 3)
-                )
-
-            def present_and_confirm_prepared(self, **values):
-                displays.append(values["display_bytes"])
-                return decision
-
-        @contextmanager
-        def terminal():
-            yield Terminal()
+        def select(_values):
+            return (
+                ("once", "conversation", "profile", "deny").index(decision)
+                if type(decision) is str
+                else (0 if decision else 3)
+            )
 
         behavior = behavior or (
             lambda body, _: reply(
@@ -365,11 +382,8 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             )
         )
         with (
-            patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
-            patch(
-                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
-                side_effect=terminal,
-            ),
+            model_responses(self.f.owner.harness, self.hosts, self.responses),
+            cli_terminal(self.displays, decision, select),
             fault_server(self.f.owner.http, behavior) as seen,
         ):
             result = runner(self.initialized.custody)
@@ -472,12 +486,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(self.initialized.custody._prepared)
 
     def _new_service(self):
-        service = AgentSessionService(
-            app_home=self.f.prepared.profile.home,
-            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-        )
-        self.addCleanup(service.close)
-        return service
+        return cli_service(self, self.f.prepared.profile.home)
 
     def publish(self, turn, result):
         service = self._new_service()
@@ -512,13 +521,7 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         result, _ = self.execute()
         self.assertEqual(result.state, "succeeded")
         service = self._new_service()
-        service.cancel_turn(
-            session_id=turn.conversation_id,
-            turn_id=turn.turn_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.f.prepared.profile.home}",
-            idempotency_key=str(uuid4()),
-        )
+        cancel_cli_turn(service, turn, self.f.prepared.profile.home)
         cancelled = self.publish(turn, result)
         self.assertIs(cancelled.state, AgentSessionTurnState.CANCELLED)
         self.assertIsNone(cancelled.output_message_id)

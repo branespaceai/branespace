@@ -5,7 +5,6 @@ from __future__ import annotations
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.execution import cli_presenter
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
@@ -16,10 +15,6 @@ from branespace.app.services.agents.runs.function_tools.execution.host_session i
     FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-    inspect_function_tool_run,
-)
-from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -28,8 +23,6 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as fixture,
 )
 from tests.support.extensions.mcp_gateway import reply
-from tests.support.substrate.home import sqlite_storage_provider
-from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolCancellationTests(unittest.TestCase):
@@ -40,17 +33,8 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.home = self.f.f.prepared.profile.home
 
     def cancel(self):
-        service = AgentSessionService(
-            app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
-        )
-        self.addCleanup(service.close)
-        return service.cancel_turn(
-            session_id=self.turn.conversation_id,
-            turn_id=self.turn.turn_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
+        service = fixture.cli_service(self, self.home)
+        return fixture.cancel_cli_turn(service, self.turn, self.home)
 
     def _cancel_before(self, target, method):
         invoke = getattr(target, method)
@@ -71,11 +55,7 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
 
     def _record(self, classification=None):
-        inspection = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            job_id=self.turn.job_id,
-        )
+        inspection = fixture._inspect(self.home, self.turn)
         if classification is not None:
             self.assertEqual(inspection["classification"], classification)
         return inspection["record"]

@@ -1,15 +1,12 @@
 """Actual typed read through Profile grants, initial consent and the worker host."""
 
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import asdict
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
-)
-from branespace.app.services.agents.runs.function_tools.execution.host_session import (
-    FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
@@ -85,40 +82,17 @@ class TypedFunctionToolCoordinatorTests(unittest.TestCase):
         self.responses[0]["proposal"]["arguments_json"] = '{"document_id":"approved-document"}'
 
     def execute(self, *, decision=True):
-        original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
-        harness = self.f.owner.harness
-        displays = self.displays
-
-        def model(host, **values):
-            if host not in self.hosts:
-                self.hosts.append(host)
-            harness.set_response(self.responses.pop(0))
-            return original(host, **values)
-
-        class Terminal:
-            def present_and_select_exact(self, **values):
-                displays.append(values["display_bytes"])
-                prefix = b"APPROVE TOOL " if decision else b"DENY TOOL "
-                return next(
-                    index
-                    for index, phrase in enumerate(values["accepted_phrases"])
-                    if phrase.startswith(prefix)
-                )
-
-            def present_and_confirm_prepared(self, **values):
-                displays.append(values["display_bytes"])
-                return decision
-
-        @contextmanager
-        def terminal():
-            yield Terminal()
+        def select(values):
+            prefix = b"APPROVE TOOL " if decision else b"DENY TOOL "
+            return next(
+                index
+                for index, phrase in enumerate(values["accepted_phrases"])
+                if phrase.startswith(prefix)
+            )
 
         with (
-            patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
-            patch(
-                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
-                side_effect=terminal,
-            ),
+            coordinator.model_responses(self.f.owner.harness, self.hosts, self.responses),
+            coordinator.cli_terminal(self.displays, decision, select),
         ):
             return execute_function_tool_cli_launch(self.initialized.custody)
 
