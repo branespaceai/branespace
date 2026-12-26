@@ -307,17 +307,6 @@ def _memory_consumption_authority_is_current_in_current_transaction(
     return True
 
 
-def _memory_participant_activations(
-    *,
-    participant: object,
-    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode,
-) -> list[_SequentialConsumptionActivationExpectation]:
-    return [
-        _activation_expectation(value, invalidation_code)
-        for value in _memory_participant_activation_values(participant=participant)
-    ]
-
-
 def _memory_participant_activation_values(
     *,
     participant: object,
@@ -372,20 +361,6 @@ def _activation_expectation(
 ) -> _SequentialConsumptionActivationExpectation:
     return _SequentialConsumptionActivationExpectation(
         activation=activation,
-        invalidation_code=invalidation_code,
-    )
-
-
-def _grant_expectation(
-    expectation: tuple[ScopedPermissionGrant, object],
-    invalidation_code: SequentialRunSupervisedChallengeInvalidationCode,
-) -> _SequentialConsumptionGrantExpectation:
-    grant, authority_scope = expectation
-    if type(grant) is not ScopedPermissionGrant or not isinstance(authority_scope, Mapping):
-        raise ValueError(_AUTHORITY_UNAVAILABLE)
-    return _SequentialConsumptionGrantExpectation(
-        grant=grant,
-        authority_scope=authority_scope,
         invalidation_code=invalidation_code,
     )
 
