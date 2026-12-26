@@ -33,6 +33,30 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.collaborators = fixtures._ConcreteCollaboratorHarness(self)
 
+    def _image_host(self, *, execution_profile: str | None = None):
+        host, predicate, _, _, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
+            native_execution_profile=execution_profile,
+        )
+        image = self.collaborators.image
+        assert image is not None
+        return host, predicate, image
+
+    def _native_tools_host(self):
+        host, predicate, _, model, _ = self.collaborators.host(
+            memory_mode="disabled",
+            native_roles=(
+                SequentialMoveRole.IMAGE_GENERATION,
+                SequentialMoveRole.WEB_SEARCH,
+            ),
+        )
+        image = self.collaborators.image
+        web = self.collaborators.web
+        assert image is not None
+        assert web is not None
+        return host, predicate, model, image, web
+
     def test_skill_catalog_writer_failure_is_logged_before_the_host_is_retired(self):
         host, *_ = self.collaborators.host(memory_mode="disabled")
 
@@ -91,13 +115,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
     def test_semantic_and_durable_ordinals_are_independent(self) -> None:
         host, predicate, _, model, _ = self.collaborators.host(memory_mode="disabled")
 
-        self.assertEqual(
-            host.seal_base_blocks(
-                operation_ordinal=1,
-                payload=fixtures._seal_payload(("goal",), start=0),
-            ),
-            {},
-        )
+        self.assertEqual(_seal_goal(host, ordinal=1), {})
         fixtures._deliver(host, operation="seal_base", ordinal=1)
         host.seal_transient_blocks(
             operation_ordinal=2,
@@ -140,22 +158,9 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         self.assertEqual(state.delivered_frame_count, 5)
 
     def test_native_tools_share_durable_ordinals_and_preserve_exact_payloads(self) -> None:
-        host, predicate, _, model, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(
-                SequentialMoveRole.IMAGE_GENERATION,
-                SequentialMoveRole.WEB_SEARCH,
-            ),
-        )
-        image = self.collaborators.image
-        web = self.collaborators.web
-        assert image is not None
-        assert web is not None
+        host, predicate, model, image, web = self._native_tools_host()
 
-        host.seal_base_blocks(
-            operation_ordinal=1,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(host, ordinal=1)
         fixtures._deliver(host, operation="seal_base", ordinal=1)
         model_result = host.invoke_bound_model_inference(
             operation_ordinal=2,
@@ -206,35 +211,18 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
             "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
         ):
             with self.subTest(execution_profile=execution_profile):
-                host, _, _, _, _ = self.collaborators.host(
-                    memory_mode="disabled",
-                    native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
-                    native_execution_profile=execution_profile,
-                )
-                image = self.collaborators.image
-                assert image is not None
+                host, _, image = self._image_host(execution_profile=execution_profile)
                 image.result["artifact"]["size_bytes"] = maximum_image_bytes
 
-                result = host.generate_bound_image(
-                    operation_ordinal=1,
-                    payload={"prompt": "render one image", "display_name": "generated.png"},
-                )
+                result = _generate_image(host)
 
                 self.assertEqual(result["artifact"]["size_bytes"], maximum_image_bytes)
                 fixtures._deliver(host, operation="image_generation", ordinal=1)
 
-        oversized_host, _, _, _, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
-        )
-        oversized_image = self.collaborators.image
-        assert oversized_image is not None
+        oversized_host, _, oversized_image = self._image_host()
         oversized_image.result["artifact"]["size_bytes"] = maximum_image_bytes + 1
 
-        oversized = oversized_host.generate_bound_image(
-            operation_ordinal=1,
-            payload={"prompt": "render one image", "display_name": "generated.png"},
-        )
+        oversized = _generate_image(oversized_host)
 
         self.assertEqual(oversized["reason"], "response_invalid")
         fixtures._deliver(oversized_host, operation="image_generation", ordinal=1)
@@ -242,10 +230,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
     def test_absent_native_tool_fails_without_allocating_a_durable_ordinal(self) -> None:
         host, predicate, _, _, _ = self.collaborators.host(memory_mode="disabled")
 
-        result = host.generate_bound_image(
-            operation_ordinal=1,
-            payload={"prompt": "render one image", "display_name": "generated.png"},
-        )
+        result = _generate_image(host)
         self.assertEqual(result["role"], "image_generation")
         self.assertEqual(result["reason"], "unavailable")
         fixtures._deliver(host, operation="image_generation", ordinal=1)
@@ -266,18 +251,10 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
                 )
 
     def test_native_tool_known_failure_and_uncertainty_remain_distinct(self) -> None:
-        known_host, known_predicate, _, _, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
-        )
-        known_image = self.collaborators.image
-        assert known_image is not None
+        known_host, known_predicate, known_image = self._image_host()
         known_image.failure_reason = "provider_failed"
 
-        known = known_host.generate_bound_image(
-            operation_ordinal=1,
-            payload={"prompt": "render one image", "display_name": "generated.png"},
-        )
+        known = _generate_image(known_host)
         self.assertEqual(known["reason"], "provider_failed")
         fixtures._deliver(known_host, operation="image_generation", ordinal=1)
         self.assertEqual(
@@ -286,18 +263,10 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         )
         self.assertFalse(known_host.prior_effect_or_commit_uncertainty_recorded())
 
-        rejected_host, rejected_predicate, _, _, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
-        )
-        rejected_image = self.collaborators.image
-        assert rejected_image is not None
+        rejected_host, rejected_predicate, rejected_image = self._image_host()
         rejected_image.failure_reason = "request_invalid"
 
-        rejected = rejected_host.generate_bound_image(
-            operation_ordinal=1,
-            payload={"prompt": "render one image", "display_name": "generated.png"},
-        )
+        rejected = _generate_image(rejected_host)
         self.assertEqual(rejected["reason"], "unavailable")
         fixtures._deliver(rejected_host, operation="image_generation", ordinal=1)
         self.assertEqual(
@@ -345,50 +314,22 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         )
         self.assertFalse(invalid_host.prior_effect_or_commit_uncertainty_recorded())
 
-        drifted_host, drifted_predicate, _, _, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(SequentialMoveRole.IMAGE_GENERATION,),
-        )
-        drifted_image = self.collaborators.image
-        assert drifted_image is not None
+        drifted_host, drifted_predicate, drifted_image = self._image_host()
         drifted_image.next_sequence = 7
 
-        drifted = drifted_host.generate_bound_image(
-            operation_ordinal=1,
-            payload={"prompt": "render one image", "display_name": "generated.png"},
-        )
+        drifted = _generate_image(drifted_host)
         self.assertEqual(drifted["reason"], "outcome_unknown")
         fixtures._deliver(drifted_host, operation="image_generation", ordinal=1)
         self.assertEqual(drifted_predicate.frame_checks, [])
         self.assertTrue(drifted_host.prior_effect_or_commit_uncertainty_recorded())
 
     def test_native_tool_callbacks_freeze_with_completion_and_cancellation(self) -> None:
-        host, _, _, _, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(
-                SequentialMoveRole.IMAGE_GENERATION,
-                SequentialMoveRole.WEB_SEARCH,
-            ),
-        )
-        image = self.collaborators.image
-        web = self.collaborators.web
-        assert image is not None
-        assert web is not None
+        host, _, _, image, web = self._native_tools_host()
         host.freeze_callbacks()
         self.assertTrue(image.frozen)
         self.assertTrue(web.frozen)
 
-        cancelled_host, _, _, _, _ = self.collaborators.host(
-            memory_mode="disabled",
-            native_roles=(
-                SequentialMoveRole.IMAGE_GENERATION,
-                SequentialMoveRole.WEB_SEARCH,
-            ),
-        )
-        cancelled_image = self.collaborators.image
-        cancelled_web = self.collaborators.web
-        assert cancelled_image is not None
-        assert cancelled_web is not None
+        cancelled_host, _, _, cancelled_image, cancelled_web = self._native_tools_host()
         cancelled_host.revoke_callbacks_for_cancellation()
         self.assertTrue(cancelled_image.frozen)
         self.assertTrue(cancelled_web.frozen)
@@ -416,10 +357,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
             {},
         )
         fixtures._deliver(host, operation="emit_activity", ordinal=1)
-        host.seal_base_blocks(
-            operation_ordinal=2,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(host, ordinal=2)
         fixtures._deliver(host, operation="seal_base", ordinal=2)
 
         self.assertEqual(
@@ -462,10 +400,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
     def test_bound_memory_handles_resolve_with_completed_recall_move(self) -> None:
         host, predicate, _, model, memory = self.collaborators.host(memory_mode="bound")
         assert memory is not None
-        host.seal_base_blocks(
-            operation_ordinal=1,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(host, ordinal=1)
         fixtures._deliver(host, operation="seal_base", ordinal=1)
         recalled = host.recall_bound_memory(operation_ordinal=2, payload={})
         self.assertEqual(
@@ -512,10 +447,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
 
     def test_known_model_failure_emits_fixed_error_then_poisoning_is_terminal(self) -> None:
         host, predicate, _, model, _ = self.collaborators.host(memory_mode="disabled")
-        host.seal_base_blocks(
-            operation_ordinal=1,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(host, ordinal=1)
         fixtures._deliver(host, operation="seal_base", ordinal=1)
         model.failure_reason = "provider_failed"
 
@@ -559,10 +491,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
 
     def test_cancellation_first_suppresses_pending_frame(self) -> None:
         host, _, lifecycle, _, _ = self.collaborators.host(memory_mode="disabled")
-        host.seal_base_blocks(
-            operation_ordinal=1,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(host, ordinal=1)
 
         with host.cancellation_delivery_window():
             host.revoke_callbacks_for_cancellation()
@@ -582,10 +511,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
 
     def test_delivery_first_holds_same_lock_through_fake_enqueue(self) -> None:
         host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
-        host.seal_base_blocks(
-            operation_ordinal=1,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(host, ordinal=1)
         enqueue_entered = threading.Event()
         release_enqueue = threading.Event()
         cancellation_entered = threading.Event()
@@ -621,10 +547,7 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         self.assertEqual(host.state_snapshot().delivered_frame_count, 1)
 
         failed_host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
-        failed_host.seal_base_blocks(
-            operation_ordinal=1,
-            payload=fixtures._seal_payload(("goal",), start=0),
-        )
+        _seal_goal(failed_host, ordinal=1)
         with (
             self.assertRaises(RuntimeError),
             failed_host.callback_delivery_window(
@@ -724,6 +647,20 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         self.assertEqual(proof.run_id, host.run_id)
         self.assertTrue(proof.callbacks_frozen)
         self.assertTrue(proof.no_active_callback)
+
+
+def _seal_goal(host, *, ordinal: int):
+    return host.seal_base_blocks(
+        operation_ordinal=ordinal,
+        payload=fixtures._seal_payload(("goal",), start=0),
+    )
+
+
+def _generate_image(host):
+    return host.generate_bound_image(
+        operation_ordinal=1,
+        payload={"prompt": "render one image", "display_name": "generated.png"},
+    )
 
 
 if __name__ == "__main__":
