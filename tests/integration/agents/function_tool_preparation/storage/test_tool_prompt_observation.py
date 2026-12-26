@@ -37,7 +37,10 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
             PendingInputCancellation,
         )
         from branespace.data_layer.common.transactions.connections import ConnectionOwner
-        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionAdmissionBusy,
+            TransactionError,
+        )
         from tools.repository.repository_paths import REPOSITORY_ROOT
 
         service = AgentSessionService(
@@ -117,13 +120,16 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
 
         stop.clear()
         entries = []
+        injected = TransactionAdmissionBusy("after entry")
         with (
             observations() as owner,
-            self.assertRaises(TransactionAdmissionBusy),
+            self.assertRaises(TransactionError) as failure,
             owner.stage(host_only=True),
         ):
             entries.append(True)
-            raise TransactionAdmissionBusy("after entry")
+            raise injected
+        self.assertIs(type(failure.exception), TransactionError)
+        self.assertIs(failure.exception.__cause__, injected)
         self.assertEqual(entries, [True])
         self.assertFalse(owner._retried_host_read)
 
