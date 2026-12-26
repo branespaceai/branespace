@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -22,19 +23,22 @@ from tests.support.connections.fixtures import last_event_sequence
 from tests.support.substrate.home import sqlite_storage_provider
 
 
-class RemoteSourceCommandTests(unittest.TestCase):
+class CustomSourceFixture:
     @classmethod
     def setUpClass(cls):
         fixture.CustomRemoteSourceTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.CustomRemoteSourceTests.tearDownClass()
+        cls.addClassCleanup(fixture.CustomRemoteSourceTests.tearDownClass)
+        cls.addClassCleanup(fixture.CustomRemoteSourceTests.runtime.close)
 
     def setUp(self):
         self.f = fixture.CustomRemoteSourceTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp()
+
+
+class RemoteSourceCommandTests(CustomSourceFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
         self.commands = CustomRemoteSourceCommands(
             storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,

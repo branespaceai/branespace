@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,7 +11,6 @@ from starlette.requests import ClientDisconnect, Request
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceOutcomeUnknown,
 )
@@ -20,33 +18,28 @@ from branespace.data_layer.sqlite.governance.connections.remote_sources import (
     SQLiteRemoteSourceStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from tests.integration.extensions.mcp_gateway.clients import test_custom_sources as fixture
+from tests.integration.extensions.catalogs.test_remote_source_commands import CustomSourceFixture
 from tests.integration.extensions.mcp_gateway.commands import (
     test_http_client_selection as http_fixture,
 )
 from tests.support.connections.fixtures import last_event_sequence
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.substrate.home import sqlite_storage_provider
 
 PATH = "/api/v1/agent-tool-remote-sources"
 
 
-class RemoteSourceHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.CustomRemoteSourceTests.setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.CustomRemoteSourceTests.tearDownClass()
-
+class RemoteSourceHttpTests(CustomSourceFixture, unittest.TestCase):
     def setUp(self):
-        self.f = fixture.CustomRemoteSourceTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
-        mounted = mount_plugin_runtime(
-            home=self.f.home, loading_result=self.f.runtime, source_roots=self.f.roots
+        super().setUp()
+        mounted = self.enterContext(
+            borrowed_mount(
+                self.f.runtime,
+                home=self.f.home,
+                loading_result=self.f.runtime,
+                source_roots=self.f.roots,
+            )
         )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
         self.profiles = AppFunctionToolPresetEndpoint(
             storage_provider=sqlite_storage_provider(self.f.home),
             app_home=self.f.home,

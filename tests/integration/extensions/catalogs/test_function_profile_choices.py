@@ -6,6 +6,7 @@ import asyncio
 import json
 import shutil
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -14,10 +15,7 @@ from branespace.app.server.features.agents.sequential_agent_run_composition_pres
     AppFunctionToolPresetEndpoint,
 )
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -89,17 +87,13 @@ def register(context):
         },
     )
     asyncio.run(f.mounted.stop())
-    f.mounted = mount_plugin_runtime(
-        home=f.home,
-        source_roots=(f.root,),
-        loading_result=load_plugin_runtime_providers(home=f.home, plugin_source_roots=(f.root,)),
-    )
+    f.mounted = load_and_mount_plugin_runtime(home=f.home, plugin_source_roots=(f.root,))
 
 
 class FunctionProfileChoicesTests(unittest.TestCase):
     def setUp(self):
         self.f = profiles.FunctionToolPresetCommandTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp()
         install_agent(self.f)
         self.endpoint = AppFunctionToolPresetEndpoint(
