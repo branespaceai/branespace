@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import asdict
@@ -63,6 +62,7 @@ from tests.integration.extensions.runtime_agents.test_function_tool_contribution
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
+from . import effect_leases
 from . import test_plugin_source as mcp_fixture
 from .test_discovery_attempt import OAuthDiscoveryScenario
 
@@ -262,47 +262,12 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             after.pointer["bundle_revision"],
         )
 
-    @contextmanager
-    def observe_effect_leases(self, vault):
-        from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket
+    observe_effect_leases = effect_leases.observe_effect_leases
+    assert_effects_released = effect_leases.assert_effects_released
 
-        provider = self.runtime._publication_metadata.storage_provider
-        handler = next(
-            item for item in self.runtime.provider_handlers if item.provider_id == self.source_id
-        )
-        codes = {handler.handler.__code__: "handler", FakeTlsSocket.sendall.__code__: "send"}
-        codes.update(
-            (getattr(type(vault), name).__code__, name)
-            for name in ("has_secret", "read_secret", "store_secret", "delete_secret")
-        )
-        effects = []
-
-        def observe(code, _offset):
-            effects.append((codes[code], provider.connection_owner.state().active))
-
-        monitoring, event = sys.monitoring, sys.monitoring.events.PY_START
-        for tool_id in range(6):
-            try:
-                monitoring.use_tool_id(tool_id, "branespace.oauth_effect_leases")
-            except ValueError:
-                continue
-            break
-        else:
-            self.fail("No monitoring tool slot is available for effect lease observation")
-        try:
-            monitoring.register_callback(tool_id, event, observe)
-            for code in codes:
-                monitoring.set_local_events(tool_id, code, event)
-            yield effects
-        finally:
-            for code in codes:
-                monitoring.set_local_events(tool_id, code, 0)
-            monitoring.register_callback(tool_id, event, None)
-            monitoring.free_tool_id(tool_id)
-
-    def assert_effects_released(self, effects):
-        self.assertTrue({"handler", "send", "read_secret"} <= {name for name, _ in effects})
-        self.assertTrue(all(active == 0 for _, active in effects), effects)
+    @staticmethod
+    def active_storage_leases(provider):
+        return provider.connection_owner.state().active
 
     def invoke_resource(
         self, vault, *, text="Authorized document", document_id="doc-1", replay=False
