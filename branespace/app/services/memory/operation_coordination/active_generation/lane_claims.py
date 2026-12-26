@@ -203,19 +203,59 @@ class _MemoryProfileLaneClaimsMixin:
     ) -> _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane:
         """Take one pre-snapshotted lane without revalidating its siblings."""
 
+        lane = self._take_fanout_lane(
+            _guard, prepared_owner, participant, operation_nonce, persistence_denied=False
+        )
+        if lane is None:
+            raise _pin_unavailable()
+        return lane
+
+    def _take_persistence_denied_outcome_for_profile_fanout(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        participant: PreparedMemoryObserveParticipant,
+        operation_nonce: str,
+    ) -> None:
+        """Take one pre-snapshotted no-persistence outcome lane."""
+
+        self._take_fanout_lane(
+            _guard, prepared_owner, participant, operation_nonce, persistence_denied=True
+        )
+
+    def _take_fanout_lane(
+        self,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
+        operation_nonce: str,
+        *,
+        persistence_denied: bool,
+    ) -> _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane | None:
+        """Take only this lane. Earlier siblings can already be spent."""
         try:
             self._require_lane_guard(_guard)
             self._require_lane_prepared_owner(prepared_owner)
             _validate_operation_nonce(operation_nonce)
-            if self._is_exact_memory_recall_profile_lane_execution_custody(self):
-                claim_mode = "recall"
-                participant_type = PreparedMemoryRecallParticipant
-            elif self._is_exact_memory_observe_profile_lane_execution_custody(self):
-                claim_mode = "observe"
-                participant_type = PreparedMemoryObserveParticipant
-            else:
+            if type(persistence_denied) is not bool:
                 raise _pin_unavailable()
-            if type(participant) is not participant_type:
+            if persistence_denied:
+                if (
+                    not self._is_exact_memory_observe_profile_lane_execution_custody(self)
+                    or type(participant) is not PreparedMemoryObserveParticipant
+                ):
+                    raise _pin_unavailable()
+                claim_mode = "persistence_denied"
+            elif self._is_exact_memory_recall_profile_lane_execution_custody(self):
+                if type(participant) is not PreparedMemoryRecallParticipant:
+                    raise _pin_unavailable()
+                claim_mode = "recall"
+            elif self._is_exact_memory_observe_profile_lane_execution_custody(self):
+                if type(participant) is not PreparedMemoryObserveParticipant:
+                    raise _pin_unavailable()
+                claim_mode = "observe"
+            else:
                 raise _pin_unavailable()
             with self._MemoryProfileLaneExecutionCustody__lock:
                 if (
@@ -271,7 +311,30 @@ class _MemoryProfileLaneClaimsMixin:
                     or self._MemoryProfileLaneExecutionCustody__claim_mode != claim_mode
                 ):
                     raise _pin_unavailable()
-                self._MemoryProfileLaneExecutionCustody__state = "taking_effect"
+                self._MemoryProfileLaneExecutionCustody__state = (
+                    "taking_outcome" if persistence_denied else "taking_effect"
+                )
+            if persistence_denied:
+                outcome_participant, outcome_nonce = (
+                    capsule._profile_lane_persistence_denied_identity(
+                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                        prepared_owner=bound_owner,
+                        lane_custody=self,
+                        participant_seal=participant_seal,
+                        ordinal=ordinal,
+                    )
+                )
+                with self._MemoryProfileLaneExecutionCustody__lock:
+                    if (
+                        self._MemoryProfileLaneExecutionCustody__state != "taking_outcome"
+                        or self._MemoryProfileLaneExecutionCustody__claim_mode
+                        != "persistence_denied"
+                    ):
+                        raise _pin_unavailable()
+                    self._MemoryProfileLaneExecutionCustody__state = "outcome_taken"
+                if outcome_participant is not participant or outcome_nonce != operation_nonce:
+                    raise _pin_unavailable()
+                return None
             admitted_lane = capsule._profile_lane_for_claimed_effect(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 prepared_owner=bound_owner,
@@ -292,106 +355,6 @@ class _MemoryProfileLaneClaimsMixin:
             ):
                 raise _pin_unavailable()
             return admitted_lane
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
-
-    def _take_persistence_denied_outcome_for_profile_fanout(
-        self,
-        *,
-        _guard: object,
-        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-        participant: PreparedMemoryObserveParticipant,
-        operation_nonce: str,
-    ) -> None:
-        """Take one pre-snapshotted no-persistence outcome lane."""
-
-        try:
-            self._require_lane_guard(_guard)
-            self._require_lane_prepared_owner(prepared_owner)
-            _validate_operation_nonce(operation_nonce)
-            if (
-                not self._is_exact_memory_observe_profile_lane_execution_custody(self)
-                or type(participant) is not PreparedMemoryObserveParticipant
-            ):
-                raise _pin_unavailable()
-            with self._MemoryProfileLaneExecutionCustody__lock:
-                if (
-                    self._MemoryProfileLaneExecutionCustody__state != "ready"
-                    or self._MemoryProfileLaneExecutionCustody__claim_mode is not None
-                ):
-                    raise _pin_unavailable()
-                capsule = self._MemoryProfileLaneExecutionCustody__capsule
-                bound_owner = self._MemoryProfileLaneExecutionCustody__prepared_owner
-                participant_seal = self._MemoryProfileLaneExecutionCustody__participant_seal
-                ordinal = self._MemoryProfileLaneExecutionCustody__ordinal
-            bound_owner._revalidate_profile_lane_execution_owner(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                lane_custody=self,
-            )
-            current_participant, current_nonce = capsule._profile_lane_fanout_identity(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=bound_owner,
-                lane_custody=self,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
-            if current_participant is not participant or current_nonce != operation_nonce:
-                raise _pin_unavailable()
-            bound_owner._revalidate_profile_lane_execution_owner(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                lane_custody=self,
-            )
-            with self._MemoryProfileLaneExecutionCustody__lock:
-                if (
-                    self._MemoryProfileLaneExecutionCustody__state != "ready"
-                    or self._MemoryProfileLaneExecutionCustody__claim_mode is not None
-                    or self._MemoryProfileLaneExecutionCustody__capsule is not capsule
-                    or self._MemoryProfileLaneExecutionCustody__prepared_owner is not bound_owner
-                    or self._MemoryProfileLaneExecutionCustody__participant_seal
-                    is not participant_seal
-                    or self._MemoryProfileLaneExecutionCustody__ordinal != ordinal
-                ):
-                    raise _pin_unavailable()
-                self._MemoryProfileLaneExecutionCustody__state = "claiming"
-                self._MemoryProfileLaneExecutionCustody__claim_mode = "persistence_denied"
-            capsule._claim_profile_lane_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=bound_owner,
-                lane_custody=self,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-                claim_mode="persistence_denied",
-            )
-            with self._MemoryProfileLaneExecutionCustody__lock:
-                if (
-                    self._MemoryProfileLaneExecutionCustody__state != "claiming"
-                    or self._MemoryProfileLaneExecutionCustody__claim_mode != "persistence_denied"
-                ):
-                    raise _pin_unavailable()
-                self._MemoryProfileLaneExecutionCustody__state = "taking_outcome"
-            outcome_participant, outcome_nonce = capsule._profile_lane_persistence_denied_identity(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=bound_owner,
-                lane_custody=self,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
-            with self._MemoryProfileLaneExecutionCustody__lock:
-                if (
-                    self._MemoryProfileLaneExecutionCustody__state != "taking_outcome"
-                    or self._MemoryProfileLaneExecutionCustody__claim_mode != "persistence_denied"
-                ):
-                    raise _pin_unavailable()
-                self._MemoryProfileLaneExecutionCustody__state = "outcome_taken"
-            if outcome_participant is not participant or outcome_nonce != operation_nonce:
-                raise _pin_unavailable()
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke()
             raise
