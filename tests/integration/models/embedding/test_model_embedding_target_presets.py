@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
     list_agent_run_composition_presets,
@@ -46,6 +47,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
+from tests.integration.models.embedding import test_http_model_embedding_target_presets as http
 from tests.integration.substrate.persistence import test_conversation_storage as _storage_base
 from tests.integration.substrate.persistence import test_runtime_storage as _runtime_base
 from tests.support.substrate.home import initialized_home
@@ -126,27 +128,21 @@ class ModelEmbeddingTargetPresetTests(unittest.TestCase):
                 preset_id_factory=lambda: PRESET_ID,
             ).preset
 
-            with self.assertRaises(ModelEmbeddingTargetPresetCommandConflict):
-                replace_model_embedding_target_preset(
-                    home=home,
-                    preset_id=PRESET_ID,
-                    expected_revision="rev_00000000000000000000000000000000",
-                    display_name="Organization embeddings",
-                    embedding_provider_id=ENTERPRISE_PROVIDER,
-                    embedding_provider_plugin_id=ENTERPRISE_PLUGIN,
-                    embedding_model_id="org-embed-v1",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-
-            replaced = replace_model_embedding_target_preset(
+            replacement = dict(
                 home=home,
                 preset_id=PRESET_ID,
-                expected_revision=created.revision,
                 display_name="Organization embeddings",
                 embedding_provider_id=ENTERPRISE_PROVIDER,
                 embedding_provider_plugin_id=ENTERPRISE_PLUGIN,
                 embedding_model_id="org-embed-v1",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            with self.assertRaises(ModelEmbeddingTargetPresetCommandConflict):
+                replace_model_embedding_target_preset(
+                    **replacement, expected_revision="rev_00000000000000000000000000000000"
+                )
+            replaced = replace_model_embedding_target_preset(
+                **replacement, expected_revision=created.revision
             ).preset
             selected = set_default_model_embedding_target_preset(
                 home=home,
@@ -272,10 +268,6 @@ class ModelEmbeddingTargetPresetTests(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SelectedEmbeddingPresetContract:
     def create(self, *, provider=None, preset_id=PRESET_ID):
         return create_model_embedding_target_preset(
@@ -289,33 +281,34 @@ class SelectedEmbeddingPresetContract:
             preset_id_factory=lambda: preset_id,
         ).preset
 
-    def test_selected_command_and_http_cas_default_tombstone_survive_reopen(self):
+    def preset_client(self, provider):
         from fastapi.testclient import TestClient
 
         from branespace.app.server.features.model_embedding_target_presets.composition import (
             AppModelEmbeddingTargetPresetEndpoint,
         )
+
+        endpoint = AppModelEmbeddingTargetPresetEndpoint(
+            app_home=self.home,
+            storage_provider=provider,
+            plugin_source_roots=(),
+            runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+        )
+        return TestClient(http.route_app(endpoint))
+
+    def test_selected_command_and_http_cas_default_tombstone_survive_reopen(self):
         from branespace.app.services.models.embedding_presets import (
             ModelEmbeddingTargetPresetCommandError,
             get_model_embedding_target_preset,
         )
-        from tests.integration.models.embedding import (
-            test_http_model_embedding_target_presets as http,
-        )
 
         created = self.create(provider=_FalseyProvider(self.provider))
-        endpoint = AppModelEmbeddingTargetPresetEndpoint(
-            app_home=self.home,
-            storage_provider=self.provider,
-            plugin_source_roots=(),
-            runtime_snapshot=PluginRuntimeLoadingResult.empty(),
-        )
         with (
             patch(
                 "branespace.app.runtime.storage.selection.select_core_storage",
                 side_effect=AssertionError("selected endpoint must not reselect local storage"),
             ),
-            TestClient(http.route_app(endpoint)) as client,
+            self.preset_client(self.provider) as client,
         ):
             denied = client.put(
                 f"{http.PATH}/{PRESET_ID}",
@@ -391,9 +384,8 @@ class SelectedEmbeddingPresetContract:
                 if e.event_type.startswith("kernel.model.embedding_target_preset.")
             )
         self.assertEqual(len(events), 5)
-        self.assertFalse(
-            database_path(self.home).exists() if hasattr(self, "destination") else False
-        )
+        if hasattr(self, "destination"):
+            self.assertFalse(database_path(self.home).exists())
 
     def test_unknown_commit_rollback_and_cleanup_preserve_unknown_without_replay(self):
         from branespace.app.services.models.embedding_presets import (
@@ -415,23 +407,8 @@ class SelectedEmbeddingPresetContract:
             self.assertEqual(record is None, mode == "rollback")
 
     def test_http_commit_uncertainty_is_distinct_and_never_replayed(self):
-        from fastapi.testclient import TestClient
-
-        from branespace.app.server.features.model_embedding_target_presets.composition import (
-            AppModelEmbeddingTargetPresetEndpoint,
-        )
-        from tests.integration.models.embedding import (
-            test_http_model_embedding_target_presets as http,
-        )
-
         provider = _UnknownPresetProvider(self.provider, "commit")
-        endpoint = AppModelEmbeddingTargetPresetEndpoint(
-            app_home=self.home,
-            storage_provider=provider,
-            plugin_source_roots=(),
-            runtime_snapshot=PluginRuntimeLoadingResult.empty(),
-        )
-        with TestClient(http.route_app(endpoint)) as client:
+        with self.preset_client(provider) as client:
             response = client.post(http.PATH, headers=http.AUTHORIZATION, json=http.document_body())
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("outcome is unknown", response.json()["detail"])
@@ -469,7 +446,6 @@ class SelectedEmbeddingPresetContract:
             commands,
             contract_resolution,
         )
-        from tests.integration.substrate.persistence import test_runtime_storage as runtime
         from tests.support.models import provider_options as options
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -481,11 +457,12 @@ class SelectedEmbeddingPresetContract:
                 ),
             )
             roots = (fixture.plugin_source_root,)
-            runtime.RuntimeStorageContract.activate(self, options.PROVIDER_PLUGIN_ID, roots)
+            _runtime_base.RuntimeStorageContract.activate(self, options.PROVIDER_PLUGIN_ID, roots)
+            runtime_inputs = dict(
+                home=self.home, storage_provider=self.provider, plugin_source_roots=roots
+            )
             created_connection = commands.create_connection(
-                home=self.home,
-                storage_provider=self.provider,
-                plugin_source_roots=roots,
+                **runtime_inputs,
                 connection_type_id=options.CONNECTION_TYPE_ID,
                 display_name="Selected settings",
                 settings=options._expected_settings(),
@@ -499,11 +476,7 @@ class SelectedEmbeddingPresetContract:
                 connection_id=created_connection.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            runtime_snapshot = load_plugin_runtime_providers(
-                home=self.home,
-                storage_provider=self.provider,
-                plugin_source_roots=roots,
-            )
+            runtime_snapshot = load_plugin_runtime_providers(**runtime_inputs)
             preset = create_model_embedding_target_preset(
                 home=self.home,
                 storage_provider=self.provider,
@@ -518,47 +491,32 @@ class SelectedEmbeddingPresetContract:
                 resolve_model_provider_option,
             )
 
-            listed = list_model_provider_options(
-                home=self.home,
-                storage_provider=self.provider,
-                plugin_source_roots=roots,
-                provider_id=options.PROVIDER_ID,
-            )
+            listed = list_model_provider_options(**runtime_inputs, provider_id=options.PROVIDER_ID)
             self.assertEqual(listed.state, "ready", listed.reason)
+            published = dict(**runtime_inputs, runtime_snapshot=runtime_snapshot)
             exact = resolve_model_provider_option(
-                home=self.home,
-                storage_provider=self.provider,
-                plugin_source_roots=roots,
-                runtime_snapshot=runtime_snapshot,
+                **published,
                 provider_id=options.PROVIDER_ID,
                 model_id=options.MODEL_ID,
             )
             self.assertEqual(exact.model_id, options.MODEL_ID)
             fixture.clear_query_log()
-            args = dict(
-                home=self.home,
-                storage_provider=self.provider,
-                plugin_source_roots=roots,
-                runtime_snapshot=runtime_snapshot,
-            )
             with patch.object(
                 contract_resolution,
                 "discover_source_plugins",
                 side_effect=AssertionError("unexpected source rediscovery"),
             ) as discovery:
-                available = inspect_model_embedding_target_preset_availability(preset, **args)
+                available = inspect_model_embedding_target_preset_availability(preset, **published)
                 self.assertEqual(available.state, "available", available.reason)
                 self.assertIsNotNone(available.resolved_vector_space_digest)
                 self.assertEqual(len(fixture.query_log()), 1)
                 # The separate fixture home has no default connection; success above
                 # therefore depends on the exact selected connection closure.
                 self.assertEqual(fixture.provider_call_count, 0)
-                from branespace.app.runtime.storage.selection import select_core_storage
-
-                foreign = select_core_storage(fixture.app_home).conversation_storage()
-                mismatch = inspect_model_embedding_target_preset_availability(
-                    preset, **{**args, "storage_provider": foreign}
-                )
+                with select_core_storage(fixture.app_home) as foreign:
+                    mismatch = inspect_model_embedding_target_preset_availability(
+                        preset, **(published | {"storage_provider": foreign.conversation_storage()})
+                    )
                 self.assertEqual(mismatch.state, "indeterminate")
                 self.assertEqual(len(fixture.query_log()), 1)
                 commands.disable_connection(
@@ -567,7 +525,7 @@ class SelectedEmbeddingPresetContract:
                     connection_id=created_connection.connection_id,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
-                denied = inspect_model_embedding_target_preset_availability(preset, **args)
+                denied = inspect_model_embedding_target_preset_availability(preset, **published)
                 self.assertEqual(denied.state, "indeterminate")
                 self.assertEqual(len(fixture.query_log()), 1)
                 disable_plugin(
@@ -576,7 +534,7 @@ class SelectedEmbeddingPresetContract:
                     plugin_id=options.PROVIDER_PLUGIN_ID,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
-                stale = inspect_model_embedding_target_preset_availability(preset, **args)
+                stale = inspect_model_embedding_target_preset_availability(preset, **published)
                 self.assertEqual(stale.state, "indeterminate")
                 self.assertEqual(len(fixture.query_log()), 1)
                 discovery.assert_not_called()
@@ -646,3 +604,7 @@ class SQLiteSelectedEmbeddingPresetTests(SelectedEmbeddingPresetContract, unitte
 class PostgreSQLSelectedEmbeddingPresetTests(SelectedEmbeddingPresetContract, unittest.TestCase):
     setUp = _storage_base.PostgreSQLConversationStorageTests.setUp
     reopen = _storage_base.PostgreSQLConversationStorageTests.reopen
+
+
+if __name__ == "__main__":
+    unittest.main()
