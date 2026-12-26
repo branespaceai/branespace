@@ -18,6 +18,7 @@ from branespace.data_layer.common.agent_custody.computer.approval_rules import (
 )
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.computer.terminal_reads import (
+    _APPROVAL_COLUMNS,
     _APPROVAL_FIELDS,
     OracleSequentialComputerApprovalReader,
     _approval,
@@ -74,24 +75,13 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
                 row = mutate_returning(
                     self._connection,
                     self._transactions,
-                    "INSERT INTO agent_run_sequential_computer_operation_approvals (schema_id, schema_version, "
-                    "approval_id, invocation_id, job_id, run_id, delegation_id, worker_generation_id, "
-                    "callback_ordinal, predicate_ordinal, expected_delegation_revision, operation_id, "
-                    "prospective_allowance_ordinal, operation_request_commitment, approval_plan_commitment, "
-                    "fingerprint, presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
-                    "issued_at, expires_at, state_changed_at, approved_at, consumed_at, invalidation_code, "
-                    "remote_channel_json, presenter_decision_proof_digest) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, "
-                    ":9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, :23, :24, :25, :26, :27, "
-                    ":28, :29)",
+                    "INSERT INTO agent_run_sequential_computer_operation_approvals "
+                    f"({_APPROVAL_COLUMNS}) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, "
+                    ":12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, :23, :24, :25, :26, "
+                    ":27, :28, :29)",
                     _values(exact),
                     select=(
-                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, "
-                        "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
-                        "expected_delegation_revision, operation_id, prospective_allowance_ordinal, "
-                        "operation_request_commitment, approval_plan_commitment, fingerprint, "
-                        "presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
-                        "issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
-                        "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
+                        f"SELECT {_APPROVAL_COLUMNS} FROM "
                         "agent_run_sequential_computer_operation_approvals WHERE approval_id=:3"
                     ),
                     select_bindings=("3",),
@@ -143,13 +133,7 @@ class OracleSequentialComputerApprovalStore(OracleSequentialComputerApprovalRead
                     "(presenter_decision_proof_digest IS NULL AND :35 IS NULL))",
                     (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
                     select=(
-                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, "
-                        "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
-                        "expected_delegation_revision, operation_id, prospective_allowance_ordinal, "
-                        "operation_request_commitment, approval_plan_commitment, fingerprint, "
-                        "presenter_session_id, presenter_nonce, presenter_id, approval_method, state, "
-                        "issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
-                        "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
+                        f"SELECT {_APPROVAL_COLUMNS} FROM "
                         "agent_run_sequential_computer_operation_approvals WHERE approval_id=:9"
                     ),
                     select_bindings=("9",),

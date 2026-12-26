@@ -143,13 +143,8 @@ class OracleSequentialComputerApprovalReader:
         with self._snapshot():
             row = native_row(
                 self._connection,
-                "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, delegation_id, "
-                "worker_generation_id, callback_ordinal, predicate_ordinal, expected_delegation_revision, "
-                "operation_id, prospective_allowance_ordinal, operation_request_commitment, "
-                "approval_plan_commitment, fingerprint, presenter_session_id, presenter_nonce, presenter_id, "
-                "approval_method, state, issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
-                "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
-                "agent_run_sequential_computer_operation_approvals WHERE approval_id = :1",
+                f"SELECT {_APPROVAL_COLUMNS} FROM agent_run_sequential_computer_operation_approvals"
+                " WHERE approval_id = :1",
                 (_require_uuid("approval_id", approval_id),),
             )
             return None if row is None else _approval(row)
@@ -158,14 +153,9 @@ class OracleSequentialComputerApprovalReader:
         with self._snapshot():
             rows = native_rows(
                 self._connection,
-                "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, run_id, delegation_id, "
-                "worker_generation_id, callback_ordinal, predicate_ordinal, expected_delegation_revision, "
-                "operation_id, prospective_allowance_ordinal, operation_request_commitment, "
-                "approval_plan_commitment, fingerprint, presenter_session_id, presenter_nonce, presenter_id, "
-                "approval_method, state, issued_at, expires_at, state_changed_at, approved_at, consumed_at, "
-                "invalidation_code, remote_channel_json, presenter_decision_proof_digest FROM "
-                "agent_run_sequential_computer_operation_approvals WHERE run_id = :1 AND state IN ('prepared', "
-                "'approved') ORDER BY issued_at, approval_id FETCH FIRST 2 ROWS ONLY",
+                f"SELECT {_APPROVAL_COLUMNS} FROM agent_run_sequential_computer_operation_approvals"
+                " WHERE run_id = :1 AND state IN ('prepared', 'approved') ORDER BY issued_at, "
+                "approval_id FETCH FIRST 2 ROWS ONLY",
                 (_require_uuid("run_id", run_id),),
             )
             if len(rows) > 1:

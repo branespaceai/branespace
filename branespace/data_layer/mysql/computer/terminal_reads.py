@@ -151,16 +151,8 @@ class MySQLSequentialComputerApprovalReader:
             row = native_row(
                 self._connection,
                 (
-                    "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
-                    "run_id, delegation_id, worker_generation_id, callback_ordinal, "
-                    "predicate_ordinal, expected_delegation_revision, operation_id, "
-                    "prospective_allowance_ordinal, operation_request_commitment, "
-                    "approval_plan_commitment, fingerprint, presenter_session_id, "
-                    "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                    "expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, presenter_decision_proof_digest "
-                    "FROM agent_run_sequential_computer_operation_approvals WHERE approval_id "
-                    "= %(1)s"
+                    f"SELECT {_APPROVAL_COLUMNS} FROM "
+                    "agent_run_sequential_computer_operation_approvals WHERE approval_id = %(1)s"
                 ),
                 (_require_uuid("approval_id", approval_id),),
             )
@@ -171,17 +163,9 @@ class MySQLSequentialComputerApprovalReader:
             rows = native_rows(
                 self._connection,
                 (
-                    "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
-                    "run_id, delegation_id, worker_generation_id, callback_ordinal, "
-                    "predicate_ordinal, expected_delegation_revision, operation_id, "
-                    "prospective_allowance_ordinal, operation_request_commitment, "
-                    "approval_plan_commitment, fingerprint, presenter_session_id, "
-                    "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                    "expires_at, state_changed_at, approved_at, consumed_at, "
-                    "invalidation_code, remote_channel_json, presenter_decision_proof_digest "
-                    "FROM agent_run_sequential_computer_operation_approvals WHERE run_id = "
-                    "%(1)s AND state IN ('prepared', 'approved') ORDER BY issued_at, "
-                    "approval_id LIMIT 2"
+                    f"SELECT {_APPROVAL_COLUMNS} FROM "
+                    "agent_run_sequential_computer_operation_approvals WHERE run_id = %(1)s AND "
+                    "state IN ('prepared', 'approved') ORDER BY issued_at, approval_id LIMIT 2"
                 ),
                 (_require_uuid("run_id", run_id),),
             )

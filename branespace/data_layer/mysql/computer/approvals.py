@@ -18,6 +18,7 @@ from branespace.data_layer.common.agent_custody.computer.approval_rules import (
 )
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.computer.terminal_reads import (
+    _APPROVAL_COLUMNS,
     _APPROVAL_FIELDS,
     MySQLSequentialComputerApprovalReader,
     _approval,
@@ -78,33 +79,16 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
                     self._connection,
                     self._transactions,
                     (
-                        "INSERT INTO agent_run_sequential_computer_operation_approvals (schema_id, "
-                        "schema_version, approval_id, invocation_id, job_id, run_id, "
-                        "delegation_id, worker_generation_id, callback_ordinal, predicate_ordinal, "
-                        "expected_delegation_revision, operation_id, "
-                        "prospective_allowance_ordinal, operation_request_commitment, "
-                        "approval_plan_commitment, fingerprint, presenter_session_id, "
-                        "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                        "expires_at, state_changed_at, approved_at, consumed_at, "
-                        "invalidation_code, remote_channel_json, presenter_decision_proof_digest) "
-                        "VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, "
-                        "%(10)s, %(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, %(18)s, "
-                        "%(19)s, %(20)s, %(21)s, %(22)s, %(23)s, %(24)s, %(25)s, %(26)s, %(27)s, "
-                        "%(28)s, %(29)s)"
+                        "INSERT INTO agent_run_sequential_computer_operation_approvals "
+                        f"({_APPROVAL_COLUMNS}) VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, "
+                        "%(7)s, %(8)s, %(9)s, %(10)s, %(11)s, %(12)s, %(13)s, %(14)s, %(15)s, "
+                        "%(16)s, %(17)s, %(18)s, %(19)s, %(20)s, %(21)s, %(22)s, %(23)s, %(24)s, "
+                        "%(25)s, %(26)s, %(27)s, %(28)s, %(29)s)"
                     ),
                     _values(exact),
                     select=(
-                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
-                        "run_id, delegation_id, worker_generation_id, callback_ordinal, "
-                        "predicate_ordinal, expected_delegation_revision, operation_id, "
-                        "prospective_allowance_ordinal, operation_request_commitment, "
-                        "approval_plan_commitment, fingerprint, presenter_session_id, "
-                        "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                        "expires_at, state_changed_at, approved_at, consumed_at, "
-                        "invalidation_code, remote_channel_json, "
-                        "presenter_decision_proof_digest FROM "
-                        "agent_run_sequential_computer_operation_approvals WHERE "
-                        "approval_id=%(3)s"
+                        f"SELECT {_APPROVAL_COLUMNS} FROM "
+                        "agent_run_sequential_computer_operation_approvals WHERE approval_id=%(3)s"
                     ),
                     select_bindings=("3",),
                     deleting=False,
@@ -167,17 +151,8 @@ class MySQLSequentialComputerApprovalStore(MySQLSequentialComputerApprovalReader
                     ),
                     (*(replacement.payload.get(column) for column in _MUTABLE), *_values(expected)),
                     select=(
-                        "SELECT schema_id, schema_version, approval_id, invocation_id, job_id, "
-                        "run_id, delegation_id, worker_generation_id, callback_ordinal, "
-                        "predicate_ordinal, expected_delegation_revision, operation_id, "
-                        "prospective_allowance_ordinal, operation_request_commitment, "
-                        "approval_plan_commitment, fingerprint, presenter_session_id, "
-                        "presenter_nonce, presenter_id, approval_method, state, issued_at, "
-                        "expires_at, state_changed_at, approved_at, consumed_at, "
-                        "invalidation_code, remote_channel_json, "
-                        "presenter_decision_proof_digest FROM "
-                        "agent_run_sequential_computer_operation_approvals WHERE "
-                        "approval_id=%(9)s"
+                        f"SELECT {_APPROVAL_COLUMNS} FROM "
+                        "agent_run_sequential_computer_operation_approvals WHERE approval_id=%(9)s"
                     ),
                     select_bindings=("9",),
                     deleting=False,
