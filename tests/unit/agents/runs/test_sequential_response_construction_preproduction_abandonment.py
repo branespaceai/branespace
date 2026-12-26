@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import copy
 import os
 import pickle
 import threading
 import unittest
-from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -16,10 +14,6 @@ from branespace.app.services.agents.runs.sequential.construction.local_cli.runti
 )
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     prelaunch_abandonment as abandonment,
-)
-from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
-    _open_local_cli_sequential_response_construction_runtime_fence,
-    _require_local_cli_sequential_response_construction_runtime_scope,
 )
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.prelaunch_abandonment import (
     _abandon_local_cli_sequential_response_construction_preproduction,
@@ -34,18 +28,12 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.app.services.extensions.runtime.mounted.mount import (
-    MountedPluginRuntime,
-    mount_plugin_runtime,
-)
+from tests.unit.agents.runs._response_construction_fence import RuntimeFence
 
 
 class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name).resolve()
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.fixture = self._new_fixture("default")
 
     def test_success_claim_and_ack_scrub_without_result_publication(self) -> None:
@@ -504,67 +492,18 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         self.assertEqual(outcome, b"rejected")
 
     def _new_fixture(self, name: str) -> _Fixture:
-        app_home = (self.root / name).resolve()
-        app_home.mkdir(parents=True, exist_ok=True)
-        runtime = mount_plugin_runtime(
-            home=app_home,
-            loading_result=PluginRuntimeLoadingResult.empty(),
-            source_roots=(),
-        )
-        self.addCleanup(self._stop_runtime, runtime)
-        gates = ComputerExecutionProcessGates()
-        owner = _open_local_cli_sequential_response_construction_runtime_fence()
-        binding = owner._bind(mounted_runtime=runtime, process_gates=gates)
-        production_owner = (
+        return _Fixture(self, self.root / name)
+
+
+class _Fixture(RuntimeFence):
+    def __init__(self, test: unittest.TestCase, home: Path) -> None:
+        super().__init__(test, home)
+        self.production_owner = (
             _open_local_cli_sequential_response_construction_production_execution_owner()
         )
-        destination = production_owner._preproduction_result_destination()
-        production_owner._bind_local_cli_runtime_fence(binding=binding)
-        destination_binding = production_owner._runtime_fence_destination_binding()
-        scope = _require_local_cli_sequential_response_construction_runtime_scope(
-            binding,
-            destination_binding=destination_binding,
-            mounted_runtime=runtime,
-            process_gates=gates,
-        )
-        return _Fixture(
-            runtime=runtime,
-            gates=gates,
-            owner=owner,
-            binding=binding,
-            destination_binding=destination_binding,
-            result_destination=destination,
-            production_owner=production_owner,
-            scope=scope,
-        )
-
-    @staticmethod
-    def _stop_runtime(runtime: MountedPluginRuntime) -> None:
-        with suppress(BaseException):
-            asyncio.run(runtime.stop())
-
-
-class _Fixture:
-    def __init__(
-        self,
-        *,
-        runtime,
-        gates,
-        owner,
-        binding,
-        destination_binding,
-        result_destination,
-        production_owner,
-        scope,
-    ) -> None:
-        self.runtime = runtime
-        self.gates = gates
-        self.owner = owner
-        self.binding = binding
-        self.destination_binding = destination_binding
-        self.result_destination = result_destination
-        self.production_owner = production_owner
-        self.scope = scope
+        self.result_destination = self.production_owner._preproduction_result_destination()
+        self.production_owner._bind_local_cli_runtime_fence(binding=self.binding)
+        self.bind_scope(self.production_owner._runtime_fence_destination_binding())
 
     def abandon(self, *, module=abandonment) -> bool:
         return module._abandon_local_cli_sequential_response_construction_preproduction(
