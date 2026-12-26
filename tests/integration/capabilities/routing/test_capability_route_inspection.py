@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.extensions.management.lifecycle.commands import (
@@ -12,38 +11,37 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.governance.capabilities.routes import inspect_capability_route
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.capabilities.admission import (
+    BROKEN_RUNTIME_PLUGIN_ID,
+    BROWSER_CAPABILITY_NAME,
+    BROWSER_PROVIDER_ID,
+    BROWSER_PROVIDER_PLUGIN_ID,
+    CAPABILITY_NAME,
+    EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT,
+    HIGH_CAPABILITY_NAME,
+    HIGH_PROVIDER_ID,
+    HIGH_PROVIDER_PLUGIN_ID,
+    PLUGIN_SOURCE_ROOT,
+    PROVIDER_ID,
+    PROVIDER_PLUGIN_ID,
+    RUNTIME_OBSERVATION_EVENT_TYPE,
+    RUNTIME_PROBE_PLUGIN_ID,
+    SECOND_HIGH_PROVIDER_ID,
+    SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    event_types,
+    lifecycle_states,
+    many_provider_plugin_id,
+    write_broken_runtime_fixture,
+    write_many_provider_fixtures,
+    write_provider_fixture,
+)
 from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home
-
-PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
-
-PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
-PROVIDER_ID = "ai.branespace.system.provider_probe.default"
-CAPABILITY_NAME = "system.provider_probe.observe"
-
-HIGH_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.high_provider"
-SECOND_HIGH_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.second_high_provider"
-BROWSER_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.browser_provider"
-BROKEN_RUNTIME_PLUGIN_ID = "ai.branespace.fixture.broken_runtime"
-HIGH_CAPABILITY_NAME = "fixture.high.observe"
-BROWSER_CAPABILITY_NAME = "browser.navigate"
-HIGH_PROVIDER_ID = "ai.branespace.fixture.high_provider.default"
-SECOND_HIGH_PROVIDER_ID = "ai.branespace.fixture.second_high_provider.default"
-BROWSER_PROVIDER_ID = "ai.branespace.fixture.browser_provider.default"
-RUNTIME_PROBE_PLUGIN_ID = "ai.branespace.system.runtime_probe"
-RUNTIME_OBSERVATION_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
-EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT = 50
 
 
 class CapabilityRouteInspectionTests(unittest.TestCase):
@@ -485,91 +483,9 @@ def install_enable_activate_plugin(
     )
 
 
-def write_many_provider_fixtures(source_root: Path, total_provider_count: int) -> tuple[str, ...]:
-    provider_ids = tuple(many_provider_id(index) for index in range(total_provider_count))
-    for index, provider_id in enumerate(provider_ids):
-        write_provider_fixture(
-            source_root,
-            many_provider_plugin_id(index),
-            provider_id,
-        )
-    return provider_ids
-
-
-def many_provider_plugin_id(index: int) -> str:
-    return f"ai.branespace.fixture.many_provider_{index:03d}"
-
-
-def many_provider_id(index: int) -> str:
-    return f"ai.branespace.fixture.many_provider_{index:03d}.default"
-
-
-def write_provider_fixture(
-    source_root: Path,
-    plugin_id: str,
-    provider_id: str,
-    *,
-    capability_name: str = HIGH_CAPABILITY_NAME,
-) -> Path:
-    module_name = plugin_id.rsplit(".", 1)[-1]
-    plugin_dir = source_root / module_name
-    plugin_dir.mkdir(parents=True)
-    write_manifest(
-        plugin_dir,
-        plugin_id=plugin_id,
-        entrypoint=f"{module_name}:register",
-        provides=[{"name": capability_name, "risk_class": "high"}],
-        requires=[],
-    )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    context.provide_capability(",
-                f"        provider_id={provider_id!r},",
-                f"        capability_name={capability_name!r},",
-                "        risk_class='high',",
-                "    )",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-    return plugin_dir / "plugin.json"
-
-
-def write_broken_runtime_fixture(source_root: Path) -> Path:
-    plugin_dir = source_root / "broken_runtime"
-    plugin_dir.mkdir(parents=True)
-    write_manifest(
-        plugin_dir,
-        plugin_id=BROKEN_RUNTIME_PLUGIN_ID,
-        entrypoint="missing_runtime:register",
-        provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
-        requires=[],
-    )
-    return plugin_dir / "plugin.json"
-
-
 def write_malformed_manifest(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("[]\n", encoding="utf-8")
-
-
-def event_types(app_home: Path) -> tuple[str, ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())
-
-
-def lifecycle_states(app_home: Path) -> tuple[tuple[str, str], ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(
-            (record.plugin_id, record.state.value)
-            for record in SQLitePluginLifecycleStore(connection).list_records()
-        )
 
 
 if __name__ == "__main__":
