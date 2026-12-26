@@ -118,9 +118,10 @@ class SequentialAgentRunCompositionPresetDefaultClearRequest(BaseModel):
     expected_preset_revision: str | None = Field(default=None, pattern=_REVISION_PATTERN)
 
 
-class SequentialAgentRunCompositionPresetResponse(BaseModel):
-    family: Literal["agent.run.composition_preset.sequential_trusted_host.v1"]
-    execution_profile: Literal["agent.run.sequential.trusted_host.v1"]
+class _SequentialPresetFields(BaseModel):
+    # Keep the discriminators first. Each response narrows them to its exact literals.
+    family: str
+    execution_profile: str
     preset_id: str
     display_name: str
     agent_provider_id: str
@@ -135,6 +136,11 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
     memory_recall_provider_id: str | None
     memory_observe_provider_id: str | None
     memory_scope_id: str | None
+
+
+class SequentialAgentRunCompositionPresetResponse(_SequentialPresetFields):
+    family: Literal["agent.run.composition_preset.sequential_trusted_host.v1"]
+    execution_profile: Literal["agent.run.sequential.trusted_host.v1"]
     computer_resource_reference: str
     revision: str
     status: Literal["active", "deleted"]
@@ -171,93 +177,40 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
         return cls(**asdict(projection))
 
 
-class SequentialAgentRunCompositionPresetResponseV2(BaseModel):
+class _ResourceToolPresetFields(_SequentialPresetFields):
+    computer_resource_reference: str
+    image_generation_provider_id: str | None
+    image_generation_provider_plugin_id: str | None
+    image_generation_model_id: str | None
+    web_search_provider_id: str | None
+    web_search_provider_plugin_id: str | None
+    web_search_model_id: str | None
+    revision: str
+    status: Literal["active", "deleted"]
+    created_at: str
+    updated_at: str
+    deleted_at: str | None
+    availability: Literal["available", "unavailable", "indeterminate"]
+    availability_reason: str | None
+
+
+class SequentialAgentRunCompositionPresetResponseV2(_ResourceToolPresetFields):
     family: Literal["agent.run.composition_preset.sequential_trusted_host.v2"]
     execution_profile: Literal["agent.run.sequential.conversation_tools_trusted_host.v3"]
-    preset_id: str
-    display_name: str
-    agent_provider_id: str
-    agent_provider_plugin_id: str
-    model_provider_id: str
-    model_provider_plugin_id: str
-    model_id: str
-    compaction_provider_id: str | None
-    compaction_provider_plugin_id: str | None
-    memory_mode: Literal["disabled", "bound"]
-    memory_plugin_id: str | None
-    memory_recall_provider_id: str | None
-    memory_observe_provider_id: str | None
-    memory_scope_id: str | None
-    computer_resource_reference: str
-    image_generation_provider_id: str | None
-    image_generation_provider_plugin_id: str | None
-    image_generation_model_id: str | None
-    web_search_provider_id: str | None
-    web_search_provider_plugin_id: str | None
-    web_search_model_id: str | None
-    revision: str
-    status: Literal["active", "deleted"]
-    created_at: str
-    updated_at: str
-    deleted_at: str | None
-    availability: Literal["available", "unavailable", "indeterminate"]
-    availability_reason: str | None
 
 
-class SequentialAgentRunCompositionPresetResponseV3(BaseModel):
+class SequentialAgentRunCompositionPresetResponseV3(_ResourceToolPresetFields):
     family: Literal["agent.run.composition_preset.sequential_trusted_host.v3"]
     execution_profile: Literal["agent.run.sequential.conversation_tools_trusted_host.v4"]
-    preset_id: str
-    display_name: str
-    agent_provider_id: str
-    agent_provider_plugin_id: str
-    model_provider_id: str
-    model_provider_plugin_id: str
-    model_id: str
-    compaction_provider_id: str | None
-    compaction_provider_plugin_id: str | None
-    memory_mode: Literal["disabled", "bound"]
-    memory_plugin_id: str | None
-    memory_recall_provider_id: str | None
-    memory_observe_provider_id: str | None
-    memory_scope_id: str | None
-    computer_resource_reference: str
-    image_generation_provider_id: str | None
-    image_generation_provider_plugin_id: str | None
-    image_generation_model_id: str | None
-    web_search_provider_id: str | None
-    web_search_provider_plugin_id: str | None
-    web_search_model_id: str | None
-    revision: str
-    status: Literal["active", "deleted"]
-    created_at: str
-    updated_at: str
-    deleted_at: str | None
-    availability: Literal["available", "unavailable", "indeterminate"]
-    availability_reason: str | None
 
 
 class SequentialAgentRunCompositionPresetResponseV4(SequentialAgentRunCompositionPresetResponseV3):
     family: Literal["agent.run.composition_preset.sequential_trusted_host.v4"]
 
 
-class SequentialAgentRunCompositionPresetResponseV5(BaseModel):
+class SequentialAgentRunCompositionPresetResponseV5(_SequentialPresetFields):
     family: Literal["agent.run.composition_preset.sequential_trusted_host.v5"]
     execution_profile: Literal["agent.run.sequential.conversation_tools_trusted_host.v4"]
-    preset_id: str
-    display_name: str
-    agent_provider_id: str
-    agent_provider_plugin_id: str
-    model_provider_id: str
-    model_provider_plugin_id: str
-    model_id: str
-    compaction_provider_id: str | None
-    compaction_provider_plugin_id: str | None
-    memory_mode: Literal["disabled", "bound"]
-    memory_plugin_id: str | None
-    memory_recall_provider_id: str | None
-    memory_observe_provider_id: str | None
-    memory_scope_id: str | None
     computer_selection_id: str = Field(pattern=_SHA256_PATTERN)
     image_generation_provider_id: str | None
     image_generation_provider_plugin_id: str | None
