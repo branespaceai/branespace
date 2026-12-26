@@ -11,6 +11,7 @@ from branespace.data_layer.common.memory_corpus.job_records import (
 from branespace.data_layer.common.memory_corpus.job_records import (
     _LIVE_SCAN_COLUMNS,
     _live_record_from_row,
+    _live_records,
     _record_from_row,
     _require_authorization,
     _require_digest,
@@ -184,32 +185,9 @@ class OracleMemoryRevectorizeJobAuthorizationStore:
                     record["live_job_id"],
                 ),
             )
-        if len(rows) > exact_limit:
-            raise MemoryRevectorizationValidationError(
-                "Memory revectorization live scan exceeded its limit."
-            )
-        records: list[MemoryRevectorizeLiveJobAuthorizationRecord] = []
-        previous_ordering_key: tuple[int, str, str, str] | None = None
-        seen_job_ids: set[str] = set()
-        for row in rows:
-            record = _live_record_from_row(row, decode=decode)
-            last_acquired_at = record.authorization_record.last_acquired_at
-            ordering_key = (
-                int(last_acquired_at is not None),
-                "" if last_acquired_at is None else last_acquired_at,
-                record.job.created_at,
-                record.job.id,
-            )
-            if record.job.id in seen_job_ids or (
-                previous_ordering_key is not None and ordering_key <= previous_ordering_key
-            ):
-                raise MemoryRevectorizationValidationError(
-                    "Memory revectorization live scan evidence is duplicate or unordered."
-                )
-            seen_job_ids.add(record.job.id)
-            previous_ordering_key = ordering_key
-            records.append(record)
-        return tuple(records)
+        return _live_records(
+            rows, exact_limit, lambda row: _live_record_from_row(row, decode=decode)
+        )
 
     def acquire(
         self,

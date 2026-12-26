@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from branespace.kernel.domain.extensions.runtime import Job, JobState, RuntimeValidationError
@@ -72,6 +72,39 @@ _LIVE_SCAN_COLUMNS = """
     authorizations.cutover_reserved_at AS cutover_reserved_at,
     authorizations.invalidated_at AS invalidated_at
 """
+
+
+def _live_records[Row](
+    rows: Sequence[Row],
+    exact_limit: int,
+    materialize: Callable[[Row], MemoryRevectorizeLiveJobAuthorizationRecord],
+) -> tuple[MemoryRevectorizeLiveJobAuthorizationRecord, ...]:
+    if len(rows) > exact_limit:
+        raise MemoryRevectorizationValidationError(
+            "Memory revectorization live scan exceeded its limit."
+        )
+    records: list[MemoryRevectorizeLiveJobAuthorizationRecord] = []
+    previous_ordering_key: tuple[int, str, str, str] | None = None
+    seen_job_ids: set[str] = set()
+    for row in rows:
+        record = materialize(row)
+        last_acquired_at = record.authorization_record.last_acquired_at
+        ordering_key = (
+            int(last_acquired_at is not None),
+            "" if last_acquired_at is None else last_acquired_at,
+            record.job.created_at,
+            record.job.id,
+        )
+        if record.job.id in seen_job_ids or (
+            previous_ordering_key is not None and ordering_key <= previous_ordering_key
+        ):
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization live scan evidence is duplicate or unordered."
+            )
+        seen_job_ids.add(record.job.id)
+        previous_ordering_key = ordering_key
+        records.append(record)
+    return tuple(records)
 
 
 def _live_record_from_row(
