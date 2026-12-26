@@ -84,6 +84,11 @@ from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.agents.runs.sequential.computer import (
     test_operation_sqlite_projection as operation_projection,
 )
+from tests.integration.agents.runs.sequential.execution.test_cancellation_race_classification import (
+    _WORKER_GENERATION_ID,
+    _CancellationOwner,
+    _WorkerSession,
+)
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _currentness_harness,
 )
@@ -91,8 +96,6 @@ from tests.support.agents.storage_inspection.runs import (
     _VOCABULARY,
     SQLiteSequentialInspectionSnapshotReader,
 )
-
-_WORKER_GENERATION_ID = "40000000-0000-4000-8000-000000000022"
 
 
 class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
@@ -503,10 +506,6 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
             )
 
 
-class _WorkerSession:
-    worker_generation_id = _WORKER_GENERATION_ID
-
-
 class _UnavailableFence:
     def __init__(self) -> None:
         self.reason_code: str | None = None
@@ -522,50 +521,6 @@ class _UnavailableFence:
         **_values: object,
     ) -> None:
         self.invalidate_called = True
-
-
-class _CancellationOwner:
-    def __init__(
-        self,
-        *,
-        host_generation_id: str,
-        prior_uncertainty: bool = False,
-        effects_known: bool = True,
-    ) -> None:
-        self.host_generation_id = host_generation_id
-        self.worker_session = _WorkerSession()
-        self.signal_count = 0
-        self.prior_uncertainty = prior_uncertainty
-        self.effects_known = effects_known
-
-    @contextmanager
-    def cancellation_delivery_window(self):
-        yield None
-
-    def freeze(self) -> object:
-        return object()
-
-    def revoke_callbacks_for_cancellation(
-        self,
-        *,
-        active_computer_operation_id: str | None = None,
-    ) -> None:
-        del active_computer_operation_id
-        self.signal_count += 1
-
-    def terminate_and_reap_worker(self, *, reason_code: str) -> object:
-        del reason_code
-        self.signal_count += 1
-        return object()
-
-    def cancellation_freeze_proof(self) -> None:
-        return None
-
-    def prior_effect_or_commit_uncertainty_recorded(self) -> bool:
-        return self.prior_uncertainty
-
-    def relevant_effect_outcomes_are_known(self) -> bool:
-        return self.effects_known
 
 
 def _record_expired_active_operation(
