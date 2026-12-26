@@ -87,23 +87,8 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 provider_invoker=_provider(observed),
             )
 
-            first = service.paged_query(
-                SpatialSemanticRecordNeighborhoodV2Query(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    caller_coordinate="authority:one",
-                    page_size=2,
-                )
-            )
-            second = service.paged_query(
-                SpatialSemanticRecordNeighborhoodV2Query(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    caller_coordinate="authority:one",
-                    page_size=None,
-                    cursor=first.next_cursor,
-                )
-            )
+            first = service.paged_query(_query(page_size=2))
+            second = service.paged_query(_query(page_size=None, cursor=first.next_cursor))
 
         self.assertEqual(first.state, "ready")
         self.assertEqual([edge.rank for edge in first.edges], [1, 2])
@@ -191,13 +176,7 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                         "exceeded its bounded deadline",
                     ),
                 ):
-                    service.paged_query(
-                        SpatialSemanticRecordNeighborhoodV2Query(
-                            focus_session_id=_id(1),
-                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            caller_coordinate="authority:one",
-                        )
-                    )
+                    service.paged_query(_query())
 
                 self.assertEqual([item["operation"] for item in observed], ["open"])
                 self.assertEqual(cursor_store.retain_calls, 0)
@@ -213,23 +192,12 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 record_snapshot_reader=lambda **_: _record_snapshot(declaration),
                 provider_invoker=_provider([]),
             )
-            first = service.paged_query(
-                SpatialSemanticRecordNeighborhoodV2Query(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    caller_coordinate="authority:one",
-                    page_size=1,
-                )
-            )
+            first = service.paged_query(_query(page_size=1))
 
             with self.assertRaises(SpatialSemanticRecordNeighborhoodConflict):
                 service.paged_query(
-                    SpatialSemanticRecordNeighborhoodV2Query(
-                        focus_session_id=_id(1),
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        caller_coordinate="authority:two",
-                        page_size=None,
-                        cursor=first.next_cursor,
+                    _query(
+                        caller_coordinate="authority:two", page_size=None, cursor=first.next_cursor
                     )
                 )
 
@@ -250,29 +218,14 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 record_snapshot_reader=read_records,
                 provider_invoker=_provider([]),
             )
-            first = service.paged_query(
-                SpatialSemanticRecordNeighborhoodV2Query(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    caller_coordinate="authority:one",
-                    page_size=1,
-                )
-            )
+            first = service.paged_query(_query(page_size=1))
             current = replace(
                 original,
                 corpus_watermark="sha256:" + "4" * 64,
             )
 
             with self.assertRaises(SpatialSemanticRecordNeighborhoodV2CursorStale):
-                service.paged_query(
-                    SpatialSemanticRecordNeighborhoodV2Query(
-                        focus_session_id=_id(1),
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        caller_coordinate="authority:one",
-                        page_size=None,
-                        cursor=first.next_cursor,
-                    )
-                )
+                service.paged_query(_query(page_size=None, cursor=first.next_cursor))
 
     def test_evicted_process_local_snapshot_reports_expired_cursor(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -292,26 +245,11 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 provider_invoker=_provider([]),
                 page_cursor_store=store,
             )
-            first = service.paged_query(
-                SpatialSemanticRecordNeighborhoodV2Query(
-                    focus_session_id=_id(1),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    caller_coordinate="authority:one",
-                    page_size=1,
-                )
-            )
+            first = service.paged_query(_query(page_size=1))
             now = 2.0
 
             with self.assertRaises(SpatialSemanticRecordNeighborhoodV2CursorExpired):
-                service.paged_query(
-                    SpatialSemanticRecordNeighborhoodV2Query(
-                        focus_session_id=_id(1),
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        caller_coordinate="authority:one",
-                        page_size=None,
-                        cursor=first.next_cursor,
-                    )
-                )
+                service.paged_query(_query(page_size=None, cursor=first.next_cursor))
 
     def test_provider_source_outside_complete_focus_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -326,13 +264,7 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
             )
 
             with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
-                service.paged_query(
-                    SpatialSemanticRecordNeighborhoodV2Query(
-                        focus_session_id=_id(1),
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        caller_coordinate="authority:one",
-                    )
-                )
+                service.paged_query(_query())
 
     def test_focus_reader_cannot_inject_foreign_oversized_or_reordered_records(self) -> None:
         for defect in ("foreign_session", "oversized", "reordered", "wrong_exact_turn"):
@@ -405,13 +337,18 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 )
 
                 with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
-                    service.paged_query(
-                        SpatialSemanticRecordNeighborhoodV2Query(
-                            focus_session_id=_id(1),
-                            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                            caller_coordinate="authority:one",
-                        )
-                    )
+                    service.paged_query(_query())
+
+
+def _query(
+    *, caller_coordinate: str = "authority:one", **paging
+) -> SpatialSemanticRecordNeighborhoodV2Query:
+    return SpatialSemanticRecordNeighborhoodV2Query(
+        focus_session_id=_id(1),
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        caller_coordinate=caller_coordinate,
+        **paging,
+    )
 
 
 def _service(
@@ -499,26 +436,19 @@ def _focus_pages(
         _accepted_event_sequence=ordered_records[7].accepted_event_sequence,
         _turn_id=ordered_records[7].turn_id,
     )
-    return (
-        SpatialSemanticFocusPage(
+
+    def page(records, next_cursor):
+        return SpatialSemanticFocusPage(
             focus_session_id=_id(1),
             focus_turn_id=None,
             corpus_revision=500,
             focus_archived=False,
             focus_title="Whole focus",
-            records=ordered_records[:8],
-            next_cursor=cursor,
-        ),
-        SpatialSemanticFocusPage(
-            focus_session_id=_id(1),
-            focus_turn_id=None,
-            corpus_revision=500,
-            focus_archived=False,
-            focus_title="Whole focus",
-            records=ordered_records[8:],
-            next_cursor=None,
-        ),
-    )
+            records=records,
+            next_cursor=next_cursor,
+        )
+
+    return page(ordered_records[:8], cursor), page(ordered_records[8:], None)
 
 
 def _activated_declaration() -> ActivatedDomainRecordType:
