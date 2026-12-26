@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,6 +60,22 @@ from branespace.kernel.domain.extensions.runtime import JobState, MoveState, Run
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
+@contextmanager
+def _computer_fixture(argument: str, **options):
+    source = (
+        "def handle(request, context):\n"
+        "    context.execute_bound_computer(request={"
+        "'schema_version': 1, 'executable': '/bin/printf', "
+        f"'arguments': ['%s', {argument!r}], 'cwd': '/tmp'}})\n"
+        "    return {'schema_version': 1, 'output': []}\n"
+    )
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        sequential_runtime_fixture(Path(temporary), handler_source=source, **options) as arranged,
+    ):
+        yield arranged
+
+
 class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
     def test_owner_accessor_returns_the_exact_slot_interrupt_event(self) -> None:
         cancellation = create_sequential_agent_run_live_cancellation()
@@ -94,21 +110,9 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
             slot._wait_for_interrupt_resolution_from_owner()
 
     def test_coordinator_passes_exact_slot_event_to_operation_presenter(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'event-identity'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                computer_approval_requirement="per_operation",
-            ) as arranged,
-        ):
+        with _computer_fixture(
+            "event-identity", computer_approval_requirement="per_operation"
+        ) as arranged:
             slot = _create_sequential_agent_live_cancellation_control_slot()
             exact_event = slot._interrupt_event_from_owner()
             observed_events: list[threading.Event | None] = []
@@ -138,21 +142,9 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
             self.assertEqual(result.state, "failed")
 
     def test_owner_first_prompt_interrupt_waits_for_revocation_without_t1(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'must-not-run'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                computer_approval_requirement="per_operation",
-            ) as arranged,
-        ):
+        with _computer_fixture(
+            "must-not-run", computer_approval_requirement="per_operation"
+        ) as arranged:
             cancellation = create_sequential_agent_run_live_cancellation()
             interrupt_event = cancellation.interrupt_event_for_owner()
             slot = cancellation._claim_for_invocation()
@@ -203,9 +195,9 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
 
             canceller = threading.Thread(target=request_cancellation)
             releaser = threading.Thread(target=release_after_owner_waits)
-            canceller.start()
-            releaser.start()
             try:
+                canceller.start()
+                releaser.start()
                 with (
                     patch.object(
                         slot_type,
@@ -221,22 +213,23 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                     result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
                         arranged.custody
                     )
+            except BaseException:
+                # Setup can abort before the coordinator publishes or closes the slot.
+                slot._close_from_owner()
+                raise
             finally:
                 interrupt_event.set()
                 release_control.set()
-                canceller.join(timeout=10)
-                releaser.join(timeout=10)
+                if canceller.ident is not None:
+                    canceller.join(timeout=10)
+                if releaser.ident is not None:
+                    releaser.join(timeout=10)
 
             self.assertFalse(canceller.is_alive())
             self.assertFalse(releaser.is_alive())
             self.assertEqual(thread_failures, [])
             self.assertEqual(owner_blocked_observations, [True])
-            self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(cancellation_results[0].state, "revoked")
-            self.assertEqual(
-                (result.state, result.reason_code),
-                ("cancelled", "operator_cancelled"),
-            )
+            self._assert_operator_cancellation(cancellation_results, result)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 approval = connection.execute(
                     """
@@ -262,6 +255,12 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
             self.assertEqual((move_count, operation_count), (0, 0))
 
     def test_cancellation_before_first_callback_revokes_and_closes_exact_run(self) -> None:
+        self._cancel_before_first_callback(stale_revision=False)
+
+    def test_stale_revision_releases_attempt_for_host_shutdown(self) -> None:
+        self._cancel_before_first_callback(stale_revision=True)
+
+    def _cancel_before_first_callback(self, *, stale_revision: bool) -> None:
         source = (
             "def handle(request, context):\n"
             "    context.seal_base_blocks(tuple(request['goal']))\n"
@@ -270,10 +269,7 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
+            sequential_runtime_fixture(Path(temporary), handler_source=source) as arranged,
         ):
             slot = _create_sequential_agent_live_cancellation_control_slot()
             callback_entered = threading.Event()
@@ -301,35 +297,48 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                     control = slot.wait_for_control(timeout_seconds=2)
                     if not callback_entered.wait(timeout=10):
                         raise AssertionError("first callback barrier was not reached")
-                    cancellation_results.append(control.cancel(reason_code="operator_cancelled"))
+                    if not stale_revision:
+                        cancellation_results.append(
+                            control.cancel(reason_code="operator_cancelled")
+                        )
+                        return
+                    with closing(
+                        connect_existing_database(database_path(arranged.app_home))
+                    ) as connection:
+                        current_revision = connection.execute(
+                            "SELECT revision FROM agent_run_sequential_delegations"
+                        ).fetchone()[0]
+                    cancellation_results.append(
+                        control.cancel(
+                            reason_code="operator_cancelled",
+                            expected_delegation_revision=current_revision + 1,
+                        )
+                    )
+                    cancellation_results.append(control.cancel(reason_code="host_shutdown"))
                 except BaseException as exc:
                     cancellation_failures.append(exc)
                 finally:
                     release_callback.set()
 
-            canceller = threading.Thread(target=cancel)
-            canceller.start()
-            with patch.object(
-                SequentialAgentWorkerHostSession,
-                "seal_base_blocks",
-                blocked_seal,
+            with (
+                self._cancelling(cancel),
+                patch.object(SequentialAgentWorkerHostSession, "seal_base_blocks", blocked_seal),
             ):
                 result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
                     arranged.custody
                 )
-            canceller.join(timeout=10)
-
-            self.assertFalse(canceller.is_alive())
             self.assertEqual(cancellation_failures, [])
-            self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(
-                cancellation_results[0].state,
-                "revoked",
-                cancellation_results[0],
-            )
-            self.assertEqual(
-                (result.state, result.reason_code), ("cancelled", "operator_cancelled")
-            )
+            if stale_revision:
+                self.assertEqual(
+                    [(item.state, item.reason_code) for item in cancellation_results],
+                    [
+                        ("revision_conflict", "delegation_revision_changed"),
+                        ("revoked", "host_shutdown"),
+                    ],
+                )
+                self.assertEqual((result.state, result.reason_code), ("cancelled", "host_shutdown"))
+            else:
+                self._assert_operator_cancellation(cancellation_results, result)
             self._assert_cancelled_aggregate(
                 arranged.app_home,
                 job_id=result.job_id,
@@ -346,10 +355,7 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
+            sequential_runtime_fixture(Path(temporary), handler_source=source) as arranged,
         ):
             slot = _create_sequential_agent_live_cancellation_control_slot()
             effect_entered = threading.Event()
@@ -374,29 +380,15 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 finally:
                     release_effect.set()
 
-            canceller = threading.Thread(target=cancel)
-            canceller.start()
-            with patch.object(
-                model_facts,
-                "_invoke_typed_model_inference_provider",
-                blocked_invoke,
+            with (
+                self._cancelling(cancel),
+                patch.object(model_facts, "_invoke_typed_model_inference_provider", blocked_invoke),
             ):
                 result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
                     arranged.custody
                 )
-            canceller.join(timeout=10)
-
-            self.assertFalse(canceller.is_alive())
             self.assertEqual(cancellation_failures, [])
-            self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(
-                cancellation_results[0].state,
-                "revoked",
-                cancellation_results[0],
-            )
-            self.assertEqual(
-                (result.state, result.reason_code), ("cancelled", "operator_cancelled")
-            )
+            self._assert_operator_cancellation(cancellation_results, result)
             self.assertEqual(
                 arranged.model_call_log.read_text(encoding="utf-8").splitlines(),
                 ["model.infer called"],
@@ -406,93 +398,6 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 job_id=result.job_id,
                 run_id=result.run_id,
                 expected_move_states=(MoveState.COMPLETED,),
-            )
-
-    def test_stale_revision_releases_attempt_for_host_shutdown(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.seal_base_blocks(tuple(request['goal']))\n"
-            "    return {'schema_version': 1, 'output': "
-            "[{'type': 'text', 'text': 'must-not-return'}]}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
-        ):
-            slot = _create_sequential_agent_live_cancellation_control_slot()
-            callback_entered = threading.Event()
-            release_callback = threading.Event()
-            cancellation_results: list[SequentialCancellationResult] = []
-            cancellation_failures: list[BaseException] = []
-            exact_seal = SequentialAgentWorkerHostSession.seal_base_blocks
-
-            def blocked_seal(
-                host: SequentialAgentWorkerHostSession,
-                *,
-                operation_ordinal: int,
-                payload,
-            ):
-                callback_entered.set()
-                release_callback.wait(timeout=10)
-                return exact_seal(
-                    host,
-                    operation_ordinal=operation_ordinal,
-                    payload=payload,
-                )
-
-            def cancel() -> None:
-                try:
-                    control = slot.wait_for_control(timeout_seconds=2)
-                    if not callback_entered.wait(timeout=10):
-                        raise AssertionError("first callback barrier was not reached")
-                    with closing(
-                        connect_existing_database(database_path(arranged.app_home))
-                    ) as connection:
-                        current_revision = connection.execute(
-                            "SELECT revision FROM agent_run_sequential_delegations"
-                        ).fetchone()[0]
-                    cancellation_results.append(
-                        control.cancel(
-                            reason_code="operator_cancelled",
-                            expected_delegation_revision=current_revision + 1,
-                        )
-                    )
-                    cancellation_results.append(control.cancel(reason_code="host_shutdown"))
-                except BaseException as exc:
-                    cancellation_failures.append(exc)
-                finally:
-                    release_callback.set()
-
-            canceller = threading.Thread(target=cancel)
-            canceller.start()
-            with patch.object(
-                SequentialAgentWorkerHostSession,
-                "seal_base_blocks",
-                blocked_seal,
-            ):
-                result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
-                    arranged.custody
-                )
-            canceller.join(timeout=10)
-
-            self.assertFalse(canceller.is_alive())
-            self.assertEqual(cancellation_failures, [])
-            self.assertEqual(
-                [(item.state, item.reason_code) for item in cancellation_results],
-                [
-                    ("revision_conflict", "delegation_revision_changed"),
-                    ("revoked", "host_shutdown"),
-                ],
-            )
-            self.assertEqual((result.state, result.reason_code), ("cancelled", "host_shutdown"))
-            self._assert_cancelled_aggregate(
-                arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                expected_move_states=(),
             )
 
     def test_computer_t1_and_cancellation_have_two_serialized_orders(self) -> None:
@@ -505,22 +410,9 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
         "provider cancellation requires POSIX SIGUSR1",
     )
     def test_expired_in_flight_computer_cancellation_signals_and_retains_t2(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'expired-cancel'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                computer_allowance=2,
-                computer_cancel_response_on_signal=True,
-            ) as arranged,
-        ):
+        with _computer_fixture(
+            "expired-cancel", computer_allowance=2, computer_cancel_response_on_signal=True
+        ) as arranged:
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 delegation_id = connection.execute(
                     "SELECT delegation_id FROM agent_run_sequential_delegations"
@@ -608,9 +500,8 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 except BaseException as exc:
                     cancellation_failures.append(exc)
 
-            canceller = threading.Thread(target=cancel)
-            canceller.start()
             with (
+                self._cancelling(cancel),
                 patch.object(
                     computer_callback_module,
                     "_utc_timestamp",
@@ -636,16 +527,8 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
                     arranged.custody
                 )
-            canceller.join(timeout=10)
-
-            self.assertFalse(canceller.is_alive())
             self.assertEqual(cancellation_failures, [])
-            self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(cancellation_results[0].state, "revoked")
-            self.assertEqual(
-                (result.state, result.reason_code),
-                ("cancelled", "operator_cancelled"),
-            )
+            self._assert_operator_cancellation(cancellation_results, result)
             self.assertEqual(len(expired_observations), 1)
             expired_state, expired_revision, expired_operation_id = expired_observations[0]
             self.assertIs(expired_state, SequentialRunDelegationState.EXPIRED)
@@ -678,22 +561,11 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
             self.assertEqual(reservations, 0)
 
     def _run_computer_cancellation_order(self, *, cancellation_first: bool) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    context.execute_bound_computer(request={"
-            "'schema_version': 1, 'executable': '/bin/printf', "
-            "'arguments': ['%s', 'cancel-race'], 'cwd': '/tmp'})\n"
-            "    return {'schema_version': 1, 'output': []}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                computer_allowance=2,
-                computer_cancel_response_on_signal=not cancellation_first,
-            ) as arranged,
-        ):
+        with _computer_fixture(
+            "cancel-race",
+            computer_allowance=2,
+            computer_cancel_response_on_signal=not cancellation_first,
+        ) as arranged:
             slot = _create_sequential_agent_live_cancellation_control_slot()
             callback_entered = threading.Event()
             effect_entered = threading.Event()
@@ -779,60 +651,47 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                     if cancellation_first:
                         release_owner.set()
 
-            canceller = threading.Thread(target=cancel)
-            canceller.start()
-            if cancellation_first:
-                with (
-                    patch.object(
-                        SequentialAgentWorkerHostSession,
-                        "execute_bound_computer",
-                        blocked_execute,
-                    ),
-                    patch.object(
-                        ComputerResourceOperationHandoff,
-                        "invoke",
-                        autospec=True,
-                    ) as provider_invoke,
-                    patch.object(
-                        SequentialAgentComputerCallback,
-                        "request_active_operation_cancellation",
-                        new=observed_request_cancellation,
-                    ),
-                ):
-                    result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
-                        arranged.custody
-                    )
-                provider_invoke.assert_not_called()
-            else:
-                with (
-                    patch.object(
-                        ComputerResourceOperationHandoff,
-                        "invoke",
-                        new=blocked_invoke,
-                    ),
-                    patch.object(
-                        SequentialAgentComputerCallback,
-                        "request_active_operation_cancellation",
-                        new=observed_request_cancellation,
-                    ),
-                ):
-                    result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
-                        arranged.custody
-                    )
-            canceller.join(timeout=10)
-
-            self.assertFalse(canceller.is_alive())
+            with self._cancelling(cancel):
+                if cancellation_first:
+                    with (
+                        patch.object(
+                            SequentialAgentWorkerHostSession,
+                            "execute_bound_computer",
+                            blocked_execute,
+                        ),
+                        patch.object(
+                            ComputerResourceOperationHandoff,
+                            "invoke",
+                            autospec=True,
+                        ) as provider_invoke,
+                        patch.object(
+                            SequentialAgentComputerCallback,
+                            "request_active_operation_cancellation",
+                            new=observed_request_cancellation,
+                        ),
+                    ):
+                        result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                            arranged.custody
+                        )
+                    provider_invoke.assert_not_called()
+                else:
+                    with (
+                        patch.object(
+                            ComputerResourceOperationHandoff,
+                            "invoke",
+                            new=blocked_invoke,
+                        ),
+                        patch.object(
+                            SequentialAgentComputerCallback,
+                            "request_active_operation_cancellation",
+                            new=observed_request_cancellation,
+                        ),
+                    ):
+                        result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                            arranged.custody
+                        )
             self.assertEqual(cancellation_failures, [])
-            self.assertEqual(len(cancellation_results), 1)
-            self.assertEqual(
-                cancellation_results[0].state,
-                "revoked",
-                cancellation_results[0],
-            )
-            self.assertEqual(
-                (result.state, result.reason_code),
-                ("cancelled", "operator_cancelled"),
-            )
+            self._assert_operator_cancellation(cancellation_results, result)
             self.assertEqual(len(durable_observations), 1)
             delegation, moves, operations, reservations = durable_observations[0]
             if cancellation_first:
@@ -882,6 +741,25 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 () if cancellation_first else (("terminal_recorded",),),
             )
             self.assertEqual(final_reservations, 0)
+
+    @contextmanager
+    def _cancelling(self, cancel):
+        canceller = threading.Thread(target=cancel)
+        canceller.start()
+        try:
+            yield
+        finally:
+            canceller.join(timeout=10)
+        self.assertFalse(canceller.is_alive())
+
+    def _assert_operator_cancellation(self, cancellation_results, result) -> None:
+        self.assertEqual(len(cancellation_results), 1)
+        self.assertEqual(
+            cancellation_results[0].state,
+            "revoked",
+            cancellation_results[0],
+        )
+        self.assertEqual((result.state, result.reason_code), ("cancelled", "operator_cancelled"))
 
     def _assert_cancelled_aggregate(
         self,
