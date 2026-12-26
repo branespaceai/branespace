@@ -397,6 +397,20 @@ def _canonical_run_quarantining_locks(
     return tuple(quarantining)
 
 
+def _unresolved_run_lock(self, intent_event, *, terminals, excluded_operation):
+    intent = _run_intent_from_event(intent_event)
+    actor = self._run_intent_actor_from_job(intent, intent_event=intent_event)
+    if _run_terminal_clears_intent(
+        terminals, intent_event=intent_event, intent=intent, expected_actor_id=actor
+    ):
+        return None
+    if excluded_operation is not None and _run_intent_matches_operation(
+        intent_event, intent=intent, operation=excluded_operation
+    ):
+        return None
+    return intent_event.sequence, intent.payload["physical_resource_lock_id"]
+
+
 def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list[str]:
     """Collect canonical locks in event order, then retain surviving run projections."""
     reader._raise_for_orphan_operation_projection()
@@ -418,6 +432,24 @@ def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list
         reader._run_intent_recorded_projection_locks(excluded_operation=excluded_operation)
     )
     return locks
+
+
+def _require_exact_run_intent(reader, operation) -> None:
+    matches = []
+    for event in reader._canonical_events_in_fixed_pages(
+        event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
+    ):
+        intent = _run_intent_from_event(event)
+        if intent.operation_id == operation.operation_id:
+            matches.append((event, intent))
+    if len(matches) != 1 or not _run_intent_matches_operation(
+        matches[0][0], intent=matches[0][1], operation=operation
+    ):
+        raise ComputerExecutionPersistenceError(
+            "excluded run-delegated computer operation lacks exact canonical intent."
+        )
+    event, intent = matches[0]
+    _require_active_run_intent(reader, operation, event=event, intent=intent)
 
 
 def _require_active_run_intent(reader, operation, *, event, intent) -> None:

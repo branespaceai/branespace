@@ -9,12 +9,9 @@ from psycopg import Error
 from branespace.data_layer.common.agent_custody.computer import execution_records
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
     _quarantine_locks_before_reservations,
-    _require_active_run_intent,
+    _require_exact_run_intent,
     _reservation_matches_operation,
-    _run_intent_from_event,
-    _run_intent_matches_operation,
     _run_projection_locks,
-    _run_terminal_clears_intent,
     recorded_job_actor,
 )
 from branespace.data_layer.common.agent_custody.graph_sets.observations import (
@@ -34,7 +31,6 @@ from branespace.data_layer.postgresql.computer.records import (
 )
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
     SequentialRunComputerOperationRecord,
     SequentialRunComputerOperationState,
@@ -128,19 +124,7 @@ class PostgreSQLComputerQuarantineReader:
 
     _canonical_intent_evidence = execution_records._canonical_intent_evidence
     _canonical_run_quarantining_locks = execution_records._canonical_run_quarantining_locks
-
-    def _unresolved_run_lock(self, intent_event, *, terminals, excluded_operation):
-        intent = _run_intent_from_event(intent_event)
-        actor = self._run_intent_actor_from_job(intent, intent_event=intent_event)
-        if _run_terminal_clears_intent(
-            terminals, intent_event=intent_event, intent=intent, expected_actor_id=actor
-        ):
-            return None
-        if excluded_operation is not None and _run_intent_matches_operation(
-            intent_event, intent=intent, operation=excluded_operation
-        ):
-            return None
-        return intent_event.sequence, intent.payload["physical_resource_lock_id"]
+    _unresolved_run_lock = execution_records._unresolved_run_lock
 
     def _run_intent_recorded_projection_locks(
         self,
@@ -174,21 +158,7 @@ class PostgreSQLComputerQuarantineReader:
     def _require_exact_run_operation_exclusion_evidence(
         self, operation: SequentialRunComputerOperationRecord
     ) -> None:
-        matches = []
-        for event in self._canonical_events_in_fixed_pages(
-            event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
-        ):
-            intent = _run_intent_from_event(event)
-            if intent.operation_id == operation.operation_id:
-                matches.append((event, intent))
-        if len(matches) != 1 or not _run_intent_matches_operation(
-            matches[0][0], intent=matches[0][1], operation=operation
-        ):
-            raise ComputerExecutionPersistenceError(
-                "excluded run-delegated computer operation lacks exact canonical intent."
-            )
-        event, intent = matches[0]
-        _require_active_run_intent(self, operation, event=event, intent=intent)
+        _require_exact_run_intent(self, operation)
         rows = self._connection.execute(
             f"SELECT {_RUN_OPERATION_COLUMNS_SQL} FROM agent_run_sequential_computer_operations "
             "WHERE operation_id = %s",
