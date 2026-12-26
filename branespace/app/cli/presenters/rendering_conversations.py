@@ -188,26 +188,22 @@ def print_context_bound_conversation_model_turn_result(
 
 
 def print_conversation_list_result(result: ConversationListResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "limit": result.limit,
-                "returned_count": result.returned_count,
-                "conversations": [
-                    {
-                        "conversation_id": conversation.conversation_id,
-                        "brane_type": conversation.brane_type,
-                        "source_event_id": conversation.source_event_id,
-                        "created_at": conversation.created_at,
-                    }
-                    for conversation in result.conversations
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "limit": result.limit,
+            "returned_count": result.returned_count,
+            "conversations": [
+                {
+                    "conversation_id": conversation.conversation_id,
+                    "brane_type": conversation.brane_type,
+                    "source_event_id": conversation.source_event_id,
+                    "created_at": conversation.created_at,
+                }
+                for conversation in result.conversations
+            ],
+        }
     )
 
 
@@ -244,206 +240,182 @@ def conversation_window_messages_to_json(
 
 
 def print_local_main_conversation_result(result: LocalMainConversationResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "state": result.state,
-                "database_error": result.database_error,
-                "conversation_id": result.conversation_id,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "designation_relation_id": result.designation_relation_id,
-                "relation_type": result.relation_type,
-                "designation_count": result.designation_count,
-                "diagnostic": result.diagnostic,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "command_name": result.command_name,
+            "command_origin": result.command_origin,
+            "state": result.state,
+            "database_error": result.database_error,
+            "conversation_id": result.conversation_id,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "designation_relation_id": result.designation_relation_id,
+            "relation_type": result.relation_type,
+            "designation_count": result.designation_count,
+            "diagnostic": result.diagnostic,
+        }
     )
 
 
 def print_local_main_conversation_window_result(
     result: LocalMainConversationWindowResult,
 ) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "state": result.state,
-                "conversation_id": result.conversation_id,
-                "mode": result.mode,
-                "limit": result.limit,
-                "before_cursor": result.before_cursor,
-                "returned_count": result.returned_count,
-                "oldest_cursor": result.oldest_cursor,
-                "newest_cursor": result.newest_cursor,
-                "has_older": result.has_older,
-                "include_content": result.include_content,
-                "messages": conversation_window_messages_to_json(result.messages),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "state": result.state,
+            "conversation_id": result.conversation_id,
+            "mode": result.mode,
+            "limit": result.limit,
+            "before_cursor": result.before_cursor,
+            "returned_count": result.returned_count,
+            "oldest_cursor": result.oldest_cursor,
+            "newest_cursor": result.newest_cursor,
+            "has_older": result.has_older,
+            "include_content": result.include_content,
+            "messages": conversation_window_messages_to_json(result.messages),
+        }
     )
 
 
 def print_context_preview_result(result: ContextPreviewResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "command_name": result.command_name,
-                "command_origin": result.command_origin,
-                "database_error": result.database_error,
-                "conversation_id": result.conversation_id,
-                "found": result.found,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "type_error": result.type_error,
-                "mode": result.mode,
-                "requested_message_limit": result.requested_message_limit,
-                "effective_message_limit": result.effective_message_limit,
-                "requested_text_character_budget": result.requested_text_character_budget,
-                "effective_text_character_budget": result.effective_text_character_budget,
-                "fetched_count": result.fetched_count,
-                "candidate_count": result.candidate_count,
-                "included_count": result.included_count,
-                "omitted_count": result.omitted_count,
-                "oldest_cursor": result.oldest_cursor,
-                "newest_cursor": result.newest_cursor,
-                "has_older": result.has_older,
-                "reveal_selected_text": result.reveal_selected_text,
-                "messages": [
-                    {
-                        "relation_id": message.relation_id,
-                        "relation_type": message.relation_type,
-                        "source_event_id": message.source_event_id,
-                        "source_event_sequence": message.source_event_sequence,
-                        "message_id": message.message_id,
-                        "relation_error": message.relation_error,
-                        "included": message.included,
-                        "omission_reason": message.omission_reason,
-                        "text_character_count": message.text_character_count,
-                        "content_objects": [
-                            {
-                                "relation_id": content.relation_id,
-                                "object_id": content.object_id,
-                                "content_state": content.content_state,
-                                "content_schema_id": content.content_schema_id,
-                                "text_block_count": content.text_block_count,
-                                "text_character_count": content.text_character_count,
-                                "content_error": content.content_error,
-                                "text_blocks": list(content.text_blocks),
-                            }
-                            for content in message.content_objects
-                        ],
-                    }
-                    for message in result.messages
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "command_name": result.command_name,
+            "command_origin": result.command_origin,
+            "database_error": result.database_error,
+            "conversation_id": result.conversation_id,
+            "found": result.found,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "type_error": result.type_error,
+            "mode": result.mode,
+            "requested_message_limit": result.requested_message_limit,
+            "effective_message_limit": result.effective_message_limit,
+            "requested_text_character_budget": result.requested_text_character_budget,
+            "effective_text_character_budget": result.effective_text_character_budget,
+            "fetched_count": result.fetched_count,
+            "candidate_count": result.candidate_count,
+            "included_count": result.included_count,
+            "omitted_count": result.omitted_count,
+            "oldest_cursor": result.oldest_cursor,
+            "newest_cursor": result.newest_cursor,
+            "has_older": result.has_older,
+            "reveal_selected_text": result.reveal_selected_text,
+            "messages": [
+                {
+                    "relation_id": message.relation_id,
+                    "relation_type": message.relation_type,
+                    "source_event_id": message.source_event_id,
+                    "source_event_sequence": message.source_event_sequence,
+                    "message_id": message.message_id,
+                    "relation_error": message.relation_error,
+                    "included": message.included,
+                    "omission_reason": message.omission_reason,
+                    "text_character_count": message.text_character_count,
+                    "content_objects": [
+                        {
+                            "relation_id": content.relation_id,
+                            "object_id": content.object_id,
+                            "content_state": content.content_state,
+                            "content_schema_id": content.content_schema_id,
+                            "text_block_count": content.text_block_count,
+                            "text_character_count": content.text_character_count,
+                            "content_error": content.content_error,
+                            "text_blocks": list(content.text_blocks),
+                        }
+                        for content in message.content_objects
+                    ],
+                }
+                for message in result.messages
+            ],
+        }
     )
 
 
 def print_conversation_message_window_result(result: ConversationMessageWindowResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "conversation_id": result.conversation_id,
-                "found": result.found,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "type_error": result.type_error,
-                "limit": result.limit,
-                "after_cursor": result.after_cursor,
-                "returned_count": result.returned_count,
-                "next_cursor": result.next_cursor,
-                "has_more": result.has_more,
-                "include_content": result.include_content,
-                "messages": conversation_window_messages_to_json(result.messages),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "conversation_id": result.conversation_id,
+            "found": result.found,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "type_error": result.type_error,
+            "limit": result.limit,
+            "after_cursor": result.after_cursor,
+            "returned_count": result.returned_count,
+            "next_cursor": result.next_cursor,
+            "has_more": result.has_more,
+            "include_content": result.include_content,
+            "messages": conversation_window_messages_to_json(result.messages),
+        }
     )
 
 
 def print_conversation_inspect_result(result: ConversationInspectResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "conversation_id": result.conversation_id,
-                "found": result.found,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "type_error": result.type_error,
-                "message_count": result.message_count,
-                "messages": [
-                    {
-                        "relation_id": message.relation_id,
-                        "relation_type": message.relation_type,
-                        "source_event_id": message.source_event_id,
-                        "created_at": message.created_at,
-                        "message_id": message.message_id,
-                        "relation_error": message.relation_error,
-                    }
-                    for message in result.messages
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "conversation_id": result.conversation_id,
+            "found": result.found,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "type_error": result.type_error,
+            "message_count": result.message_count,
+            "messages": [
+                {
+                    "relation_id": message.relation_id,
+                    "relation_type": message.relation_type,
+                    "source_event_id": message.source_event_id,
+                    "created_at": message.created_at,
+                    "message_id": message.message_id,
+                    "relation_error": message.relation_error,
+                }
+                for message in result.messages
+            ],
+        }
     )
 
 
 def print_message_inspect_result(result: MessageInspectResult) -> None:
-    print(
-        json.dumps(
-            {
-                "app_home": str(result.app_home),
-                "database_error": result.database_error,
-                "message_id": result.message_id,
-                "include_content": result.include_content,
-                "found": result.found,
-                "brane_type": result.brane_type,
-                "source_event_id": result.source_event_id,
-                "created_at": result.created_at,
-                "type_error": result.type_error,
-                "content_object_count": result.content_object_count,
-                "content_objects": [
-                    {
-                        "relation_id": content.relation_id,
-                        "relation_type": content.relation_type,
-                        "source_event_id": content.source_event_id,
-                        "created_at": content.created_at,
-                        "object_id": content.object_id,
-                        "content_state": content.content_state,
-                        "size_bytes": content.size_bytes,
-                        "content_error": content.content_error,
-                        "content_schema_id": content.content_schema_id,
-                        "text_blocks": list(content.text_blocks),
-                    }
-                    for content in result.content_objects
-                ],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+    _print_payload(
+        {
+            "app_home": str(result.app_home),
+            "database_error": result.database_error,
+            "message_id": result.message_id,
+            "include_content": result.include_content,
+            "found": result.found,
+            "brane_type": result.brane_type,
+            "source_event_id": result.source_event_id,
+            "created_at": result.created_at,
+            "type_error": result.type_error,
+            "content_object_count": result.content_object_count,
+            "content_objects": [
+                {
+                    "relation_id": content.relation_id,
+                    "relation_type": content.relation_type,
+                    "source_event_id": content.source_event_id,
+                    "created_at": content.created_at,
+                    "object_id": content.object_id,
+                    "content_state": content.content_state,
+                    "size_bytes": content.size_bytes,
+                    "content_error": content.content_error,
+                    "content_schema_id": content.content_schema_id,
+                    "text_blocks": list(content.text_blocks),
+                }
+                for content in result.content_objects
+            ],
+        }
     )
 
 
