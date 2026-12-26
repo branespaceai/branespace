@@ -31,7 +31,15 @@ REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.remembered_approval.v1"
 TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.typed_remembered_approval.v1"
 REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.request_remembered_approval.v1"
 REQUEST_CONNECTION_APPROVAL_SCHEMA = "agent.tool.request_connection_approval.v1"
+CONVERSATION_CONNECTION_APPROVAL_SCHEMA = "agent.tool.conversation_connection_approval.v1"
 REMEMBERED_TOOL_APPROVAL_EVENT = "kernel.agent_tool.remembered_approval.transitioned"
+_SCOPES = {
+    REMEMBERED_TOOL_APPROVAL_SCHEMA: ("conversation", "profile"),
+    TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA: ("conversation",),
+    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA: ("request",),
+    REQUEST_CONNECTION_APPROVAL_SCHEMA: ("request",),
+    CONVERSATION_CONNECTION_APPROVAL_SCHEMA: ("conversation",),
+}
 _FIELDS = {
     "schema_id",
     "schema_version",
@@ -100,8 +108,12 @@ def _identity_payload(binding, model, agent_binding):
 
 
 def connection_member_authority(agent_use, leaf_schema, leaf, requirement, effect, egress):
+    # The leaf requirement includes Job, Run and worker IDs. Each operation validates
+    # its own live requirement. Only request consent may pin those IDs across calls.
     return tool_value_digest(
-        "agent.tool.request_connection_member.v1",
+        "agent.tool.conversation_connection_member.v1"
+        if requirement is None
+        else "agent.tool.request_connection_member.v1",
         {
             "agent_use": agent_use,
             "leaf_schema": leaf_schema,
@@ -113,23 +125,28 @@ def connection_member_authority(agent_use, leaf_schema, leaf, requirement, effec
     )
 
 
-def _member_authority(value):
+def _member_authority(value, *, conversation):
     return connection_member_authority(
         value["agent_use_scope_digest"],
         value["leaf_scope_schema_id"],
         value["leaf_scope_digest"],
-        value["leaf_consumer_requirement_digest"],
+        None if conversation else value["leaf_consumer_requirement_digest"],
         value["effect_class"],
         value["data_egress_class"],
     )
 
 
+def conversation_connection_identity(members):
+    return tool_value_digest(CONVERSATION_CONNECTION_APPROVAL_SCHEMA, members)
+
+
 def _require_members(value, source):
     members = value["members"]
+    standing = value["scope"] == "conversation"
     if (
         source["source_class"] != "remote_mcp"
         or not isinstance(members, Mapping)
-        or not 1 <= len(members) <= MAX_SELECTED_TOOLS
+        or not (2 if standing else 1) <= len(members) <= MAX_SELECTED_TOOLS
     ):
         raise ValueError
     for binding, member in members.items():
@@ -138,10 +155,12 @@ def _require_members(value, source):
             raise ValueError
         require_digest(member["identity"])
         require_digest(member["authority"])
-    if members.get(source["saved_profile_tool_binding_digest"]) != {
-        "authority": _member_authority(source),
-        "identity": value["tool_identity_digest"],
-    }:
+    anchor = members[source["saved_profile_tool_binding_digest"]]
+    identity = conversation_connection_identity(members) if standing else anchor["identity"]
+    if (
+        anchor["authority"] != _member_authority(source, conversation=standing)
+        or identity != value["tool_identity_digest"]
+    ):
         raise ValueError
 
 
@@ -152,44 +171,28 @@ class RememberedToolApproval:
     def __post_init__(self):
         try:
             value = bounded_json_value(self.payload, maximum_bytes=16_384)
-            group = (
-                isinstance(value, Mapping)
-                and value.get("schema_id") == REQUEST_CONNECTION_APPROVAL_SCHEMA
+            if not isinstance(value, Mapping):
+                raise ValueError
+            schema = value["schema_id"]
+            request = value["scope"] == "request"
+            group = schema in (
+                REQUEST_CONNECTION_APPROVAL_SCHEMA,
+                CONVERSATION_CONNECTION_APPROVAL_SCHEMA,
             )
+            fields = _REQUEST_FIELDS if request else _FIELDS
             if (
-                not isinstance(value, Mapping)
-                or set(value)
-                != (
-                    _REQUEST_FIELDS | {"members"}
-                    if group
-                    else _REQUEST_FIELDS
-                    if value.get("scope") == "request"
-                    else _FIELDS
-                )
-                or value["schema_id"]
-                not in {
-                    REMEMBERED_TOOL_APPROVAL_SCHEMA,
-                    TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
-                    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
-                    REQUEST_CONNECTION_APPROVAL_SCHEMA,
-                }
+                value["scope"] not in _SCOPES[schema]
+                or set(value) != (fields | {"members"} if group else fields)
                 or type(value["schema_version"]) is not int
                 or value["schema_version"] != 1
-                or value["scope"] not in {"request", "conversation", "profile"}
-                or (value["scope"] == "request")
-                != (group or value["schema_id"] == REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA)
                 or value["state"] not in {"active", "revoked"}
                 or type(value["revision"]) is not int
                 or value["revision"] != (1 if value["state"] == "active" else 2)
                 or (value["conversation_id"] is None) != (value["scope"] == "profile")
-                or value["schema_id"] == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
-                and value["scope"] != "conversation"
             ):
                 raise ValueError
             require_correlation_id(value["consent_id"])
-            validate_preset_id(
-                value["source_profile_id" if value["scope"] == "request" else "profile_id"]
-            )
+            validate_preset_id(value["source_profile_id" if request else "profile_id"])
             if value["conversation_id"] is not None:
                 require_correlation_id(value["conversation_id"])
             require_digest(value["tool_identity_digest"])
@@ -199,23 +202,18 @@ class RememberedToolApproval:
             if group:
                 _require_members(value, source.payload)
             typed = source.payload["source_class"] == "typed_capability"
-            standing_schema = (
-                TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA if typed else REMEMBERED_TOOL_APPROVAL_SCHEMA
-            )
             if (
-                value["scope"] == "request"
+                (request or group)
                 and (
                     source.payload["presenter_origin"] != "local.http"
                     or source.payload["presenter_decision_proof_digest"] is None
                 )
                 or source.payload["schema_id"] != TOOL_OPERATION_APPROVAL_SCHEMA_ID
                 or source.payload["state"] != "approved"
-                or value["schema_id"]
-                not in (
-                    standing_schema,
-                    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
-                    REQUEST_CONNECTION_APPROVAL_SCHEMA,
-                )
+                or schema == REMEMBERED_TOOL_APPROVAL_SCHEMA
+                and typed
+                or schema == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
+                and not typed
                 or source.payload["source_class"] not in ("typed_capability", "remote_mcp")
                 or typed
                 and (
@@ -263,7 +261,7 @@ class RememberedToolApproval:
         )
 
     def admits_identity(self, binding_digest, identity):
-        if self.payload["schema_id"] == REQUEST_CONNECTION_APPROVAL_SCHEMA:
+        if "members" in self.payload:
             member = self.payload["members"].get(binding_digest)
             return member is not None and member["identity"] == identity
         return self.payload["tool_identity_digest"] == identity
@@ -280,21 +278,27 @@ class RememberedToolApproval:
             "effect_class",
             "data_egress_class",
         )
-        if self.payload["schema_id"] == REQUEST_CONNECTION_APPROVAL_SCHEMA:
+        request = self.payload["scope"] == "request"
+        if "members" in self.payload:
             member = self.payload["members"].get(value["saved_profile_tool_binding_digest"])
-            if member is None or member["authority"] != _member_authority(value):
+            if member is None or member["authority"] != _member_authority(
+                value, conversation=not request
+            ):
                 raise AgentToolContractValidationError("remembered_tool_approval_mismatch")
             member_fields = ()  # Each saved binding commits its own policy and authority.
-        if self.payload["scope"] == "request" and (
+        if request and (
+            value["call_ordinal"] <= source["call_ordinal"]
+            or any(
+                value[field] != source[field]
+                for field in ("job_id", "run_id", "worker_generation", "presenter_session_id")
+            )
+        ):
+            raise AgentToolContractValidationError("remembered_tool_approval_mismatch")
+        if (request or "members" in self.payload) and (
             value["approval_id"] == source["approval_id"]
-            or value["call_ordinal"] <= source["call_ordinal"]
             or any(
                 value[field] != source[field]
                 for field in (
-                    "job_id",
-                    "run_id",
-                    "worker_generation",
-                    "presenter_session_id",
                     "presenter_origin",
                     "saved_profile_tool_binding_set_digest",
                     "destination_model",

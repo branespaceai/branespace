@@ -1,4 +1,4 @@
-# ADR-014: Unified Agent Tool Broker: Typed Tools, Remote MCP, Pending Reviews, Native Media/Search, and Files
+# ADR-014: Unified Agent Tool Broker: Typed Tools, Remote MCP, Scoped Approvals, Native Media/Search, and Files
 
 Date: 2026-12-15
 
@@ -154,9 +154,13 @@ writes after uncertain network faults.
   to `per_operation`-only turns without `function_tool_delegations` or `ADR-020`
   `response_construction`. Repeat consents cover initial read-only
   `agent.run.tool_delegation_allowance.v1`, Run-scoped `request` (`request_connection` on
-  `remote_mcp` only), and revalidated persistent approvals (`conversation` or `profile` on
-  `remote_mcp`; `conversation`-only on `v2` `authentication_class = "none"` typed tools, forbidding
-  typed `profile` scope).
+  `remote_mcp` only), and revalidated single-tool approvals (`conversation` or `profile` on
+  `remote_mcp`, `conversation` only on `v2` `authentication_class = "none"` typed tools).
+  In a private conversation the Web Shell may also sign `conversation_connection` for the
+  exact selected MCP tools shown with their effects on one connection. One revocable consent
+  binds that set to the conversation and Profile across Runs. Each use revalidates the
+  selection, member identity and authority, connection and model destination. A change to
+  those commitments requires new consent. No tool added later inherits approval.
 - **Three-way monotonic settlement polarity:**
   1. **Pre-Move `approval_denied` / refusal:** Appends `kernel.agent_tool.proposal.rejected`
      (`no_effect`), creates **no** `Move`, and disables **only** that `binding.digest` for the Run

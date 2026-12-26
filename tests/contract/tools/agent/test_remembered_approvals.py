@@ -21,12 +21,14 @@ from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
+    CONVERSATION_CONNECTION_APPROVAL_SCHEMA,
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
     REQUEST_CONNECTION_APPROVAL_SCHEMA,
     REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
     connection_member_authority,
+    conversation_connection_identity,
     remembered_tool_identity,
     typed_remembered_tool_identity,
 )
@@ -92,7 +94,7 @@ def consent_payload(*, typed=True, source=None):
     }
 
 
-def derived_approval(record):
+def derived_approval(record, **changes):
     return ToolOperationApproval(
         record.payload["source_approval"]
         | {
@@ -101,8 +103,33 @@ def derived_approval(record):
             "remembered_approval_id": record.payload["consent_id"],
             "remembered_approval_revision": 1,
             "remembered_approval_digest": record.digest,
+            **changes,
         }
     )
+
+
+def web_followup(record, **changes):
+    return derived_approval(
+        record,
+        presenter_decision_proof_digest=None,
+        approval_id=OTHER_IDENTITY,
+        call_ordinal=record.payload["source_approval"]["call_ordinal"] + 1,
+        **changes,
+    )
+
+
+def connection_member(source, *, conversation):
+    return {
+        "identity": DIGEST,
+        "authority": connection_member_authority(
+            source["agent_use_scope_digest"],
+            source["leaf_scope_schema_id"],
+            source["leaf_scope_digest"],
+            None if conversation else source["leaf_consumer_requirement_digest"],
+            source["effect_class"],
+            source["data_egress_class"],
+        ),
+    }
 
 
 class TypedRememberedApprovalTests(unittest.TestCase):
@@ -143,19 +170,7 @@ class TypedRememberedApprovalTests(unittest.TestCase):
                 record = RememberedToolApproval(payload | {"source_approval": signed})
                 with self.assertRaises(AgentToolContractValidationError):
                     RememberedToolApproval(record.payload | {"profile_id": PROFILE})
-                derived = ToolOperationApproval(
-                    signed
-                    | {
-                        "schema_id": record.operation_schema_id,
-                        "presenter_decision_proof_digest": None,
-                        "approval_id": OTHER_IDENTITY,
-                        "issued_at": NOW,
-                        "call_ordinal": signed["call_ordinal"] + 1,
-                        "remembered_approval_id": record.payload["consent_id"],
-                        "remembered_approval_revision": 1,
-                        "remembered_approval_digest": record.digest,
-                    }
-                )
+                derived = web_followup(record)
                 record.require_operation(derived)
                 for field in (
                     "job_id",
@@ -188,17 +203,7 @@ class TypedRememberedApprovalTests(unittest.TestCase):
             "presenter_decision_proof_digest": DIGEST,
         }
         binding = source["saved_profile_tool_binding_digest"]
-        member = {
-            "identity": value["tool_identity_digest"],
-            "authority": connection_member_authority(
-                source["agent_use_scope_digest"],
-                source["leaf_scope_schema_id"],
-                source["leaf_scope_digest"],
-                source["leaf_consumer_requirement_digest"],
-                source["effect_class"],
-                source["data_egress_class"],
-            ),
-        }
+        member = connection_member(source, conversation=False)
         value.update(
             schema_id=REQUEST_CONNECTION_APPROVAL_SCHEMA,
             scope="request",
@@ -211,19 +216,7 @@ class TypedRememberedApprovalTests(unittest.TestCase):
         self.assertFalse(record.admits_identity(binding, OTHER_DIGEST))
         other_binding = next(key for key in (DIGEST, OTHER_DIGEST) if key != binding)
         self.assertFalse(record.admits_identity(other_binding, member["identity"]))
-        derived = ToolOperationApproval(
-            source
-            | {
-                "schema_id": record.operation_schema_id,
-                "presenter_decision_proof_digest": None,
-                "approval_id": OTHER_IDENTITY,
-                "call_ordinal": source["call_ordinal"] + 1,
-                "remembered_approval_id": record.payload["consent_id"],
-                "remembered_approval_revision": 1,
-                "remembered_approval_digest": record.digest,
-                "issued_at": NOW,
-            }
-        )
+        derived = web_followup(record)
         record.require_operation(derived)
         for change in (
             {"saved_profile_tool_binding_digest": other_binding},
@@ -238,6 +231,70 @@ class TypedRememberedApprovalTests(unittest.TestCase):
                 record.require_operation(ToolOperationApproval(derived.payload | change))
         with self.assertRaises(AgentToolContractValidationError):
             RememberedToolApproval(value | {"members": {other_binding: member}})
+
+    def test_signed_conversation_selection_binds_each_members_authority_across_runs(self):
+        value = consent_payload(typed=False)
+        source = value["source_approval"] | {
+            "presenter_origin": "local.http",
+            "presenter_decision_proof_digest": DIGEST,
+        }
+        anchor = source["saved_profile_tool_binding_digest"]
+        member = connection_member(source, conversation=True)
+        sibling = {
+            "saved_profile_tool_binding_digest": OTHER_DIGEST,
+            "leaf_scope_digest": OTHER_DIGEST,
+        }
+        members = {
+            anchor: member,
+            OTHER_DIGEST: connection_member(source | sibling, conversation=True)
+            | {"identity": OTHER_DIGEST},
+        }
+        value.update(
+            schema_id=CONVERSATION_CONNECTION_APPROVAL_SCHEMA,
+            source_approval=source,
+            members=members,
+            tool_identity_digest=conversation_connection_identity(members),
+        )
+        record = RememberedToolApproval(value)
+        derived = web_followup(
+            record,
+            **sibling,
+            run_id=OTHER_IDENTITY,
+            job_id=OTHER_IDENTITY,
+            leaf_consumer_requirement_digest=OTHER_DIGEST,
+        )
+        record.require_operation(derived)
+        self.assertTrue(record.admits_identity(OTHER_DIGEST, OTHER_DIGEST))
+        self.assertFalse(record.admits_identity(OTHER_DIGEST, DIGEST))
+        for change in (
+            {"saved_profile_tool_binding_digest": anchor},
+            {"agent_use_scope_digest": OTHER_DIGEST},
+            {"leaf_scope_digest": source["leaf_scope_digest"]},
+            {"saved_profile_tool_binding_set_digest": OTHER_DIGEST},
+            {"presenter_origin": "local.cli"},
+            {"destination_model": source["destination_model"] | {"model_id": "other"}},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                record.require_operation(ToolOperationApproval(derived.payload | change))
+        with self.assertRaises(AgentToolContractValidationError):
+            record.revoke(now=NOW).require_operation(derived)
+        for change in (
+            {"members": {anchor: member}},
+            {"members": members | {DIGEST: member}},
+            {"members": members | {OTHER_DIGEST: member}},
+            {"scope": "profile", "conversation_id": None},
+            {"schema_id": REMEMBERED_TOOL_APPROVAL_SCHEMA},
+            {"source_approval": source_approval(typed=False).payload},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                RememberedToolApproval(value | change)
+        # A full selection must fit the existing record and event bounds.
+        full = members | {f"sha256:{i:064x}": member for i in range(30)}
+        large = RememberedToolApproval(
+            value
+            | {"members": full, "tool_identity_digest": conversation_connection_identity(full)}
+        )
+        self.assertEqual(len(large.revoke(now=NOW).payload["members"]), 32)
 
     def test_typed_lifecycle_requires_matching_consent_variant(self):
         typed = RememberedToolApproval(consent_payload())
@@ -386,6 +443,10 @@ class TypedRememberedApprovalTests(unittest.TestCase):
         )
         remote = SavedToolBinding(remote_binding_payload())
         self.assertEqual(remembered_consent_scopes(owner, remote), ("conversation", "profile"))
+        owner._presenter_origin = "local.http"
+        other = SimpleNamespace(payload=remote.payload | {"endpoint_digest": OTHER_DIGEST})
+        owner._admission = SimpleNamespace(_bindings=SimpleNamespace(bindings=(remote, other)))
+        self.assertNotIn("conversation_connection", remembered_consent_scopes(owner, remote))
         owner._remote = object()
         self.assertEqual(remembered_consent_scopes(owner, remote), ())
         self.assertEqual(remembered_consent_scopes(owner, binding), ())
@@ -393,6 +454,7 @@ class TypedRememberedApprovalTests(unittest.TestCase):
     def test_unsupported_scope_is_rejected_before_transaction_or_cas(self):
         approval = source_approval()
         for scopes, choice in (
+            (("conversation", "request_connection"), "conversation_connection"),
             (("conversation",), "profile"),
             ((), "conversation"),
             ((), "profile"),
