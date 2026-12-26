@@ -190,6 +190,25 @@ def build_schema_plan(request, object_factory):
     )
 
 
+def prepared_layout(catalog, plan: SchemaPlan, record_type_id: str):
+    """Recheck server preparation and layout receipts on every native field access."""
+    prepared = catalog.preparation(plan)
+    if prepared is None or prepared["completion_event_id"] is None:
+        raise RecordSchemaUnavailable("Native record preparation is unsettled.")
+    matches = tuple(
+        (layout, objects)
+        for layout, objects in zip(plan.layouts, plan.objects, strict=True)
+        if layout.declaration.record_type_id == record_type_id
+    )
+    if len(matches) != 1:
+        raise RecordSchemaUnavailable("Native record declaration is unavailable.")
+    layout, objects = matches[0]
+    retained = catalog.layout(layout, objects)
+    if retained is None or retained["completion_event_id"] is None:
+        raise RecordSchemaUnavailable("Native record layout is unsettled.")
+    return layout
+
+
 def missing_step_for_resume(plan, request_facts, verified_preparations):
     """Select one unresolved CREATE or GRANT from a freshly authenticated catalog.
 

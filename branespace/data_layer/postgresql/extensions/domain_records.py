@@ -9,6 +9,7 @@ from branespace.data_layer.common.domain_record_fields.current_set import (
     decode_rows,
     require_owned_ids,
 )
+from branespace.data_layer.common.domain_record_fields.preparation import prepared_layout
 from branespace.data_layer.common.domain_record_fields.rows import (
     MAX_FIELD_ROWS,
     FieldRow,
@@ -744,20 +745,7 @@ class PostgreSQLDomainRecordFieldStore:
             self._compiled = schema_plan(request)
         plan = self._compiled
         catalog = SchemaCatalog(self._connection)
-        prepared = catalog.preparation(plan)
-        if prepared is None or prepared["completion_event_id"] is None:
-            raise RecordSchemaUnavailable("Native record preparation is unsettled.")
-        matches = tuple(
-            (layout, objects)
-            for layout, objects in zip(plan.layouts, plan.objects, strict=True)
-            if layout.declaration.record_type_id == record_type_id
-        )
-        if len(matches) != 1:
-            raise RecordSchemaUnavailable("Native record declaration is unavailable.")
-        layout, objects = matches[0]
-        retained = catalog.layout(layout, objects)
-        if retained is None or retained["completion_event_id"] is None:
-            raise RecordSchemaUnavailable("Native record layout is unsettled.")
+        layout = prepared_layout(catalog, plan, record_type_id)
         return PostgreSQLRecordFields(self._connection, layout=layout, principal=self._principal)
 
     def publish(self, *, request, record_type_id, version, document, scope):
