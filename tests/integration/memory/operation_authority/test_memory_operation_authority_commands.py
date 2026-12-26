@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import inspect
 import sqlite3
-import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import fields, replace
@@ -53,8 +52,8 @@ from branespace.kernel.services.permissions.scoped_grants import (
 )
 from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
-    _build_fixture,
     _observe_selection,
+    _plan_fixture,
     _prepare_observe_plan,
     _recall_selection,
     _total_calls,
@@ -65,8 +64,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
     def test_grants_only_exact_observe_and_recall_scopes_without_invoking_providers(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             observe_selection = _observe_selection(
                 fixture,
                 provider_number=1,
@@ -135,8 +133,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             )
 
     def test_grant_revoke_are_idempotent_and_cross_operation_isolated(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             observe_selection = _observe_selection(fixture, provider_number=1, ordinal=1)
             recall_selection = _recall_selection(fixture, provider_number=1, ordinal=2)
             with patch.object(
@@ -187,8 +184,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
     def test_stable_lane_survives_unrelated_sibling_while_lane_drift_needs_new_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             stable = _observe_selection(
                 fixture,
                 provider_number=1,
@@ -241,8 +237,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_generic_high_risk_grant_is_not_exact_memory_authority(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             selection = _observe_selection(fixture, provider_number=1, ordinal=1)
             _grant_generic_memory_observe(fixture.app_home)
 
@@ -267,8 +262,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(generic.status.value, "active")
 
     def test_wrong_selection_type_fails_closed_and_non_cli_origin_short_circuits(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             recall_selection = _recall_selection(fixture, provider_number=1, ordinal=1)
             with (
                 patch.object(
@@ -374,8 +368,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                 )
 
     def test_transaction_and_database_failures_are_fixed_and_sanitized(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             selection = _observe_selection(fixture, provider_number=1, ordinal=1)
             for command, method_name, expected_reason in (
                 (
@@ -439,8 +432,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             (grant_memory_observe_authority, AUTHORITY_GRANT_FAILED_REASON),
             (revoke_memory_observe_authority, AUTHORITY_REVOKE_FAILED_REASON),
         ):
-            with self.subTest(command=command.__name__), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _build_fixture(Path(tmpdir))
+            with self.subTest(command=command.__name__), _plan_fixture() as fixture:
                 selection = _observe_selection(fixture, provider_number=1, ordinal=1)
                 with patch.object(
                     authority_commands,
@@ -462,8 +454,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                 self.assertNotIn("duplicate", str(raised.exception))
 
     def test_derivation_failures_are_fixed_after_origin_admission(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _plan_fixture() as fixture:
             selection = _observe_selection(fixture, provider_number=1, ordinal=1)
 
             def exploding_roots():
