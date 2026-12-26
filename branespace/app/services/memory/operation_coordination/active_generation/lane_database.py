@@ -478,7 +478,7 @@ class _MemoryProfileLaneDatabaseMixin:
                 bound_owner,
                 participant_seal,
                 ordinal,
-            ) = self._local_profile_database_failure_cleanup_identity(
+            ) = self._local_profile_database_cleanup_identity(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )

@@ -214,40 +214,6 @@ class _MemoryProfileLaneStateMixin:
                 self._MemoryProfileLaneExecutionCustody__ordinal,
             )
 
-    def _local_profile_database_failure_cleanup_identity(
-        self,
-        *,
-        _guard: object,
-        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-    ) -> tuple[
-        object,
-        _MemoryProfilePreparedCoordinationOwner,
-        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
-        int,
-    ]:
-        """Retain exact cleanup ownership without granting a provider operation."""
-
-        self._require_lane_guard(_guard)
-        self._require_lane_prepared_owner(prepared_owner)
-        expected_claim_mode = (
-            "recall"
-            if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-            else "observe"
-        )
-        with self._MemoryProfileLaneExecutionCustody__lock:
-            if (
-                self._MemoryProfileLaneExecutionCustody__state
-                not in ("effect_taken", "releasing", "spent", "revoked")
-                or self._MemoryProfileLaneExecutionCustody__claim_mode != expected_claim_mode
-            ):
-                raise _pin_unavailable()
-            return (
-                self._MemoryProfileLaneExecutionCustody__capsule,
-                self._MemoryProfileLaneExecutionCustody__prepared_owner,
-                self._MemoryProfileLaneExecutionCustody__participant_seal,
-                self._MemoryProfileLaneExecutionCustody__ordinal,
-            )
-
     def _local_profile_database_cleanup_identity(
         self,
         *,
@@ -259,7 +225,7 @@ class _MemoryProfileLaneStateMixin:
         _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
         int,
     ]:
-        """Retain only exact terminal-evidence retrieval after capsule revocation."""
+        """Identify cleanup custody after revocation without granting provider access."""
 
         self._require_lane_guard(_guard)
         self._require_lane_prepared_owner(prepared_owner)
