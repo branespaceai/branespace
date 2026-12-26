@@ -75,7 +75,7 @@ class PersonalRoutingRecoveryTests(unittest.TestCase):
     def restore(self):
         self.capture()
         self.apply(self.prepare())
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def recover_owner(self):
         def transaction(callback):
@@ -222,7 +222,7 @@ class PersonalRoutingRecoveryTests(unittest.TestCase):
                 clock=lambda: 1792340001,
             )
         )
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         fresh = self.reserve()
         with self.provider.session() as session, session.transaction() as scope:
             store = session.routing_attempts
