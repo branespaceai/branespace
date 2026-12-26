@@ -6,6 +6,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread, get_ident
 from unittest.mock import patch
@@ -48,11 +49,26 @@ _CONNECTION_TYPE = "ai.fixture.connection"
 _PROFILE_KEYS = frozenset({("profile", _PROFILE)})
 
 
+def _readonly_database(factory, opened=None):
+    def readonly(path, **options):
+        connection = sqlite3.connect(
+            f"{path.as_uri()}?mode=ro",
+            uri=True,
+            isolation_level=None,
+            factory=factory,
+            check_same_thread=options.get("check_same_thread", True),
+        )
+        connection.row_factory = sqlite3.Row
+        if opened is not None:
+            opened.append(connection)
+        return connection
+
+    return patch.object(manager, "connect_readonly_database", readonly)
+
+
 class ProfilePreparationChangeTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = Path(temporary.name)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = database_path(self.home)
         self.path.parent.mkdir(parents=True)
         self.database = self.open_writer()
@@ -232,11 +248,8 @@ class ProfilePreparationChangeTests(unittest.TestCase):
         self.profile_changed()
         cursor = self.tracker.acquire_snapshot()
         replacement = self.path.with_name("replacement.sqlite3")
-        target = sqlite3.connect(replacement)
-        try:
+        with closing(sqlite3.connect(replacement)) as target:
             self.database.backup(target)
-        finally:
-            target.close()
         self.database.close()
         replacement.replace(self.path)
         self.assert_invalidated(self.tracker.changes_since(cursor))
@@ -353,19 +366,8 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                     owner.profile_changed(writer=writer)
                 return result
 
-        def readonly(path, **options):
-            connection = sqlite3.connect(
-                f"{path.as_uri()}?mode=ro",
-                uri=True,
-                isolation_level=None,
-                factory=CommitAfterFirstEventRead,
-                check_same_thread=options.get("check_same_thread", True),
-            )
-            connection.row_factory = sqlite3.Row
-            return connection
-
         tracker = self.new_tracker()
-        with patch.object(manager, "connect_readonly_database", readonly):
+        with _readonly_database(CommitAfterFirstEventRead):
             first = tracker.changes_since(cursor)
         self.assertEqual(committed, [True])
         self.assertFalse(first.invalidate_all)
@@ -475,13 +477,16 @@ class ProfilePreparationChangeTests(unittest.TestCase):
         with patch.object(changes, "_read", blocked):
             reader, closer = Thread(target=read), Thread(target=close)
             reader.start()
-            self.assertTrue(entered.wait(timeout=3))
-            closer.start()
-            self.assertTrue(closing.wait(timeout=3))
-            self.assertFalse(closed.is_set())
-            release.set()
-            reader.join(timeout=3)
-            closer.join(timeout=3)
+            try:
+                self.assertTrue(entered.wait(timeout=3))
+                closer.start()
+                self.assertTrue(closing.wait(timeout=3))
+                self.assertFalse(closed.is_set())
+            finally:
+                release.set()
+                reader.join(timeout=3)
+                if closer.ident is not None:
+                    closer.join(timeout=3)
             self.assertFalse(reader.is_alive())
             self.assertFalse(closer.is_alive())
         self.assertEqual(failures, [])
@@ -496,20 +501,8 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                     raise sqlite3.OperationalError("fixture rollback unavailable")
                 return super().execute(sql, parameters)
 
-        def readonly(path, **options):
-            connection = sqlite3.connect(
-                f"{path.as_uri()}?mode=ro",
-                uri=True,
-                isolation_level=None,
-                factory=FailedRollback,
-                check_same_thread=options.get("check_same_thread", True),
-            )
-            connection.row_factory = sqlite3.Row
-            opened.append(connection)
-            return connection
-
         with (
-            patch.object(manager, "connect_readonly_database", readonly),
+            _readonly_database(FailedRollback, opened),
             self.assertRaises(ProfilePreparationChangesUnavailable),
         ):
             self.tracker.acquire_snapshot()
@@ -531,23 +524,11 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                     raise KeyboardInterrupt
                 return super().execute(sql, parameters)
 
-        def readonly(path, **options):
-            connection = sqlite3.connect(
-                f"{path.as_uri()}?mode=ro",
-                uri=True,
-                isolation_level=None,
-                factory=InterruptedControl,
-                check_same_thread=options.get("check_same_thread", True),
-            )
-            connection.row_factory = sqlite3.Row
-            opened.append(connection)
-            return connection
-
         for interrupted_sql in ("BEGIN", "ROLLBACK"):
             tracker = self.new_tracker()
             with (
                 self.subTest(sql=interrupted_sql),
-                patch.object(manager, "connect_readonly_database", readonly),
+                _readonly_database(InterruptedControl, opened),
                 self.assertRaises(KeyboardInterrupt),
             ):
                 tracker.acquire_snapshot()
@@ -571,11 +552,8 @@ class ProfilePreparationChangeTests(unittest.TestCase):
         with self.assertRaises(sqlite3.ProgrammingError):
             previous.execute("SELECT 1")
         replacement = self.path.with_name("replacement.sqlite3")
-        target = sqlite3.connect(replacement)
-        try:
+        with closing(sqlite3.connect(replacement)) as target:
             self.database.backup(target)
-        finally:
-            target.close()
         self.database.close()
         replacement.replace(self.path)
         with patch.object(manager, "connect_readonly_database", readonly):
