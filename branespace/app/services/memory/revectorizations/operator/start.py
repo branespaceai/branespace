@@ -349,6 +349,19 @@ def _start_memory_revectorization(
             reason=INPUT_INVALID_REASON,
         )
 
+    def normalized_result(
+        result_state: str, result_reason: str
+    ) -> MemoryRevectorizationStartResult:
+        return _result(
+            app_home=app_home,
+            command_origin=decision.origin,
+            provider_id=normalized_provider_id,
+            memory_scope_id=scope_profile.memory_scope_id,
+            expected_revision=normalized_revision,
+            state=result_state,
+            reason=result_reason,
+        )
+
     try:
         start_source = _read_memory_revectorization_start_source(
             app_home=app_home,
@@ -358,25 +371,9 @@ def _start_memory_revectorization(
             memory_scope=scope_profile,
         )
     except Exception:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="unavailable",
-            reason=UNAVAILABLE_REASON,
-        )
+        return normalized_result("unavailable", UNAVAILABLE_REASON)
     if start_source.source is None:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="no_generation",
-            reason=NO_GENERATION_REASON,
-        )
+        return normalized_result("no_generation", NO_GENERATION_REASON)
 
     try:
         desired_target = _resolve_desired_target(
@@ -387,25 +384,9 @@ def _start_memory_revectorization(
             expected_revision=normalized_revision,
         )
     except _MemoryRevectorizationSettingsRevisionConflict:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="revision_conflict",
-            reason=REVISION_CONFLICT_REASON,
-        )
+        return normalized_result("revision_conflict", REVISION_CONFLICT_REASON)
     except Exception:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="unavailable",
-            reason=UNAVAILABLE_REASON,
-        )
+        return normalized_result("unavailable", UNAVAILABLE_REASON)
 
     try:
         eligibility = _inspect_memory_revectorization_target_eligibility(
@@ -471,15 +452,7 @@ def _start_memory_revectorization(
                 "consent_required": "Approve this collection and exact embedding target before rebuilding.",
             }[state]
             return replace(
-                _result(
-                    app_home=app_home,
-                    command_origin=decision.origin,
-                    provider_id=normalized_provider_id,
-                    memory_scope_id=scope_profile.memory_scope_id,
-                    expected_revision=normalized_revision,
-                    state=state,
-                    reason=reason,
-                ),
+                normalized_result(state, reason),
                 approval_digest=binding.digest,
                 source_model_id=start_source.source.embedding_model_id,
                 target_provider_id=target_binding.provider_id,
@@ -535,39 +508,15 @@ def _start_memory_revectorization(
             approve_target_grant=approved,
         )
     except _MemoryRevectorizationTargetAuthorityDenied:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="authority_denied",
-            reason=AUTHORITY_DENIED_REASON,
-        )
+        return normalized_result("authority_denied", AUTHORITY_DENIED_REASON)
     except Exception:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="unavailable",
-            reason=UNAVAILABLE_REASON,
-        )
+        return normalized_result("unavailable", UNAVAILABLE_REASON)
 
     try:
         with _memory_revectorization_start_runtime_fence(start_source.evidence):
             persisted = _persist_start(prepared)
     except Exception:
-        return _result(
-            app_home=app_home,
-            command_origin=decision.origin,
-            provider_id=normalized_provider_id,
-            memory_scope_id=scope_profile.memory_scope_id,
-            expected_revision=normalized_revision,
-            state="unavailable",
-            reason=UNAVAILABLE_REASON,
-        )
+        return normalized_result("unavailable", UNAVAILABLE_REASON)
     return _result(
         app_home=prepared.app_home,
         command_origin=prepared.command_origin,
