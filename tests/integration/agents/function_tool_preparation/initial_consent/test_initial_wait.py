@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -35,7 +36,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 class FunctionToolInitialWaitTests(unittest.TestCase):
     def prepared(self):
         current = fixture.FunctionToolWebInitialOwnerTests()
-        self.addCleanup(current.doCleanups)
+        current.addCleanup = self.enterContext(ExitStack()).callback
         current.setUp()
         gates = ComputerExecutionProcessGates()
         self.addCleanup(gates.finish_shutdown, timeout_seconds=1)

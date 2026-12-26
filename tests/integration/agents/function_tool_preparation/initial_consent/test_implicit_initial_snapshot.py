@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import ExitStack
 from dataclasses import asdict
 from unittest.mock import patch
 from uuid import uuid4
@@ -32,7 +33,7 @@ class FunctionToolImplicitInitialSnapshotTests(unittest.TestCase):
     def setUp(self):
         # Compose helpers without inheriting and rerunning the fixture's tests.
         self.factory = implicit_fixture.FunctionToolImplicitWebInitialOwnerTests()
-        self.addCleanup(self.factory.doCleanups)
+        self.factory.addCleanup = self.enterContext(ExitStack()).callback
 
     def assert_no_effects(self, fixture):
         self.assertEqual(fixture.h.requests(), [])

@@ -6,6 +6,7 @@ import copy
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -63,10 +64,20 @@ _PRESENTER = (
 )
 
 
+def _assert_initialized(case, result):
+    if result.custody is not None:
+        case.addCleanup(result.custody.close)
+    case.assertEqual(result.state.value, "initialized")
+
+
 class FunctionToolWebInitialOwnerTests(unittest.TestCase):
     def setUp(self):
+        self._prepare_web_owner(per_operation=False)
+        self.assertIs(self.initial.state, SequentialRunSupervisedChallengeState.PREPARED)
+
+    def _prepare_web_owner(self, *, per_operation):
         self.f = submission_fixture.FunctionToolSubmissionTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp()
         self.h = self.f.f.harness
         self.roles, self.registry = self.f.web_roles()
@@ -84,6 +95,9 @@ class FunctionToolWebInitialOwnerTests(unittest.TestCase):
         )
         _, self.turn = self.f.submit_web(self.roles)
         _, request, _ = consent_fixture.payloads(self.turn.execution_profile)
+        if per_operation:
+            for predicate in request["computer_predicates"]:
+                predicate["approval_requirement"] = "per_operation"
         self.prepared = prepare_function_tool_web_turn(
             roles=self.roles,
             claimed=self.turn,
@@ -92,7 +106,7 @@ class FunctionToolWebInitialOwnerTests(unittest.TestCase):
         self.owner = prepare_function_tool_web_initial_run(self.prepared)
         self.addCleanup(self.owner.close)
         self.initial = self.read()
-        self.assertIs(self.initial.state, SequentialRunSupervisedChallengeState.PREPARED)
+        return grants
 
     def read(self):
         return read_durable_sequential_run_challenge(
@@ -135,8 +149,7 @@ class FunctionToolWebInitialOwnerTests(unittest.TestCase):
                 self.owner.present_and_consume()
             terminal.assert_not_called()
         result = self.owner.decide_web_and_consume(**inputs)
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        _assert_initialized(self, result)
         self.assertEqual(self.read(), result.challenge)
         self.assertIs(result.challenge.state, SequentialRunSupervisedChallengeState.CONSUMED)
         with self.assertRaises(FunctionToolInitialOwnerUnavailable):
@@ -213,9 +226,7 @@ class FunctionToolWebInitialOwnerTests(unittest.TestCase):
 class FunctionToolInitialOwnerTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolInitialAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
-        self.f.owner.authorize(self.f.owner.grants.inspect())
+        self.f.set_up_authorized(self)
 
     def prepare(self):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
@@ -233,10 +244,9 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
             pool.submit(owner.present_and_consume).result()
         with patch(_PRESENTER, return_value=True) as presenter:
             result = owner.present_and_consume()
-        self.assertEqual(result.state.value, "initialized")
+        _assert_initialized(self, result)
         presenter.assert_called_once_with(self.f.prepared.prepare_result)
         self.assertIs(result.challenge.state, SequentialRunSupervisedChallengeState.CONSUMED)
-        self.addCleanup(result.custody.close)
         self.assert_opaque(result.custody)
         with ThreadPoolExecutor(max_workers=1) as pool, self.assertRaises(RuntimeError):
             pool.submit(result.custody._claim_for_worker_launch).result()
@@ -316,15 +326,7 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
         self.assert_no_run(before)
 
     def test_missing_exact_grant_prevents_preparation_without_regranting(self):
-        inspection = self.f.owner.grants.inspect()
-        item = next(value for value in inspection.requirements if value.role == "agent_use")
-        self.f.owner.grants.revoke(
-            requirement_id=item.requirement_id,
-            expected_preset_revision=inspection.preset_revision,
-            expected_grant_revision=item.grant_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
+        self.f.revoke_agent_use()
         before = self.f.owner.harness.events.list_events()
         with self.assertRaisesRegex(
             FunctionToolInitialOwnerUnavailable, "^function_tool_initial_owner_unavailable$"

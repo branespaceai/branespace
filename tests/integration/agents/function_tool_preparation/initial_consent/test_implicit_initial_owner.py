@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import ExitStack
 from dataclasses import asdict
 from threading import Event, get_ident
 from unittest.mock import patch
@@ -11,16 +12,9 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.function_tools.preparation import owner as owner_module
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerUnavailable,
-    prepare_function_tool_web_initial_run,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as initial_challenge_persistence,
-)
-from branespace.app.services.agents.sequential_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
-)
-from branespace.app.services.agents.sessions.context.function_tool_context import (
-    prepare_function_tool_web_turn,
 )
 from branespace.app.services.agents.sessions.runtime import function_tool_web as web_module
 from branespace.app.services.computer_executions.custody import live_challenge_owners
@@ -40,12 +34,8 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
 )
 from tests.integration.agents.function_tool_preparation.submissions import (
-    test_submission as submission_fixture,
-)
-from tests.integration.agents.function_tool_preparation.submissions import (
     test_web_controls as http_fixture,
 )
-from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 _IMPLICIT_CAS = "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt"
 _INITIALIZE = "_consume_approved_challenge_and_initialize_sequential_agent_session"
@@ -56,37 +46,9 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
         # Compose the existing fixture's real submission and proof helpers;
         # unittest must not inherit and rerun its separate signed-API tests.
         fixture = initial_fixture.FunctionToolWebInitialOwnerTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.f = submission_fixture.FunctionToolSubmissionTests()
-        fixture.addCleanup(fixture.f.doCleanups)
-        fixture.f.setUp()
-        fixture.h = fixture.f.f.harness
-        fixture.roles, fixture.registry = fixture.f.web_roles()
-        fixture.session = fixture.f.web_session
-        fixture.grants = FunctionToolProfileAuthority(
-            profile=fixture.roles.profile, computer=fixture.roles.computer
-        )
-        fixture.addCleanup(fixture.grants.close)
-        review = fixture.grants.inspect()
-        fixture.grants.authorize_all(
-            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
-            expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.http",
-        )
-        _, fixture.turn = fixture.f.submit_web(fixture.roles)
-        _, request, _ = consent_fixture.payloads(fixture.turn.execution_profile)
-        if per_operation:
-            for predicate in request["computer_predicates"]:
-                predicate["approval_requirement"] = "per_operation"
-        fixture.prepared = prepare_function_tool_web_turn(
-            roles=fixture.roles,
-            claimed=fixture.turn,
-            computer_predicates=request["computer_predicates"],
-        )
-        fixture.owner = prepare_function_tool_web_initial_run(fixture.prepared)
-        fixture.addCleanup(fixture.owner.close)
-        fixture.initial = fixture.read()
+        fixture.cleanup = self.enterContext(ExitStack())
+        fixture.addCleanup = fixture.cleanup.callback
+        fixture.grants = fixture._prepare_web_owner(per_operation=per_operation)
         self.assertIs(fixture.initial.state, SequentialRunSupervisedChallengeState.PREPARED)
         return fixture
 
@@ -123,10 +85,11 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
             ),
         ):
             result = fixture.owner.consume_web_without_effect_delegation()
+            if result.custody is not None:
+                self.addCleanup(result.custody.close)
             terminal.assert_not_called()
             signed.assert_not_called()
         self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
         self.assertEqual(fixture.read(), result.challenge)
         self.assertIs(result.challenge.state, SequentialRunSupervisedChallengeState.CONSUMED)
         self.assertIsNone(result.custody._initial_proof_digest)
@@ -211,7 +174,7 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
                         store.get_current_with_event_revision(**asdict(requirement.grant)), before
                     )
                 finally:
-                    fixture.doCleanups()
+                    fixture.cleanup.close()
 
     def test_profile_or_presenter_changes_after_eligibility_cannot_approve_the_challenge(self):
         for change in ("profile", "presenter"):
@@ -236,7 +199,7 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
                         self.assert_refused_before_initialization(fixture)
                     self.assertEqual(fixture.read(), fixture.initial)
                 finally:
-                    fixture.doCleanups()
+                    fixture.cleanup.close()
 
     def test_expiry_inside_the_implicit_transaction_creates_no_run(self):
         fixture = self.fixture()
@@ -291,8 +254,7 @@ class FunctionToolImplicitWebInitialOwnerTests(unittest.TestCase):
         self.assertEqual(fixture.read(), fixture.initial)
         self.assertEqual(fixture.h.events.list_events(), before)
         result = fixture.owner.decide_web_and_consume(**fixture.inputs())
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
+        initial_fixture._assert_initialized(self, result)
         self.assertIsNotNone(result.custody._initial_proof_digest)
         self.assertIs(result.challenge.state, SequentialRunSupervisedChallengeState.CONSUMED)
         self.assert_no_effects(fixture)
@@ -308,7 +270,7 @@ class FunctionToolConcurrentInitialAdmissionTests(unittest.TestCase):
         from branespace.app.services.agents.sessions.runtime import function_tool_wait
 
         fixture = initial_fixture.FunctionToolWebInitialOwnerTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         fixture.setUp()
         observed = fixture.roles._observations
         self.assertIs(
@@ -371,7 +333,7 @@ class FunctionToolConcurrentInitialAdmissionTests(unittest.TestCase):
 
     def test_initial_window_releases_on_cancellation_error_and_before_human_wait(self):
         fixture = http_fixture.FunctionToolWebHttpWorkerTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         fixture.setUp()
         for mode in ("cancellation", "error", "human_wait"):
             with self.subTest(mode=mode):
@@ -470,7 +432,7 @@ class FunctionToolConcurrentInitialAdmissionTests(unittest.TestCase):
 
     def test_simultaneous_sends_consume_each_initial_challenge_before_releasing_its_tuple(self):
         fixture = http_fixture.FunctionToolWebHttpWorkerTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         fixture.setUp()
         second = fixture.f.f.sessions.create_session(
             command_origin="local.cli",
