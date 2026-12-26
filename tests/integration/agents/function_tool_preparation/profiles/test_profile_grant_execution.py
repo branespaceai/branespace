@@ -53,10 +53,10 @@ class FunctionToolProfileGrantExecutionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 real_gate.release()
 
-        def currentness():
+        def currentness(session, scope):
             # Retained plugin callbacks can enter this runtime lane.
             with snapshot_imports.plugin_runtime_callback_gate():
-                return original()
+                return original(session, scope)
 
         def other_run():
             with snapshot_imports.plugin_runtime_callback_gate():
@@ -76,8 +76,8 @@ class FunctionToolProfileGrantExecutionTests(unittest.TestCase):
         ):
             thread = Thread(target=other_run)
             thread.start()
-            self.assertTrue(held.wait(2))
             try:
+                self.assertTrue(held.wait(2))
                 grants.authorize_all(
                     grant_requirements_snapshot_id=inspection.grant_requirements_snapshot_id,
                     expected_preset_revision=inspection.preset_revision,
