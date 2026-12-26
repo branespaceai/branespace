@@ -89,6 +89,29 @@ def observation(reservation, *, success=False, confirmed=False, stage="response"
     )
 
 
+def _typed_oauth_reservation():
+    binding = typed_binding_payload() | {
+        "authentication_class": "oauth_bearer",
+        **dict.fromkeys(CONNECTION_COMMITMENT_FIELDS, DIGEST),
+    }
+    return ToolInvocationReservation(
+        reservation_payload(authentication="oauth_bearer", binding_payload=binding)
+    )
+
+
+def _settle(
+    reservation, observation, *, dispatched=True, response_admission_digest=None, result_bytes=0
+):
+    return tool_invocation_settlement_fact(
+        reservation,
+        observation=observation,
+        dispatched=dispatched,
+        response_admission_digest=response_admission_digest,
+        result_bytes=result_bytes,
+        settled_at=NOW,
+    )
+
+
 class ToolInvocationRecordContractTests(unittest.TestCase):
     def test_owned_reservation_derives_approval_and_digests_once(self):
         reservation = detached_value(ToolInvocationReservation(reservation_payload()))
@@ -185,14 +208,7 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
                 reservation = ToolInvocationReservation(payload)
                 for confirmed in (False, True):
                     success = observation(reservation, success=True, confirmed=confirmed)
-                    fact = tool_invocation_settlement_fact(
-                        reservation,
-                        observation=success,
-                        dispatched=True,
-                        response_admission_digest=None,
-                        result_bytes=10,
-                        settled_at=NOW,
-                    )
+                    fact = _settle(reservation, success, result_bytes=10)
                     self.assertEqual(
                         validate_tool_invocation_settlement_fact(
                             reservation, fact, dispatched=True
@@ -208,14 +224,7 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
                     }
                 )
                 with self.assertRaises(AgentToolContractValidationError):
-                    tool_invocation_settlement_fact(
-                        legacy_scope,
-                        observation=observation(legacy_scope, success=True),
-                        dispatched=True,
-                        response_admission_digest=None,
-                        result_bytes=10,
-                        settled_at=NOW,
-                    )
+                    _settle(legacy_scope, observation(legacy_scope, success=True), result_bytes=10)
 
     def test_context_scope_cannot_admit_remote_no_op_or_read_only_effect(self):
         for remote in (False, True):
@@ -226,13 +235,10 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
                 }
                 reservation = ToolInvocationReservation(payload)
                 with self.assertRaises(AgentToolContractValidationError):
-                    tool_invocation_settlement_fact(
+                    _settle(
                         reservation,
-                        observation=observation(reservation, success=True, confirmed=not remote),
-                        dispatched=True,
-                        response_admission_digest=None,
+                        observation(reservation, success=True, confirmed=not remote),
                         result_bytes=10,
-                        settled_at=NOW,
                     )
 
     def test_context_scope_cannot_relax_authenticated_typed_effect_certainty(self):
@@ -252,13 +258,11 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
         }
         reservation = ToolInvocationReservation(payload)
         with self.assertRaises(AgentToolContractValidationError):
-            tool_invocation_settlement_fact(
+            _settle(
                 reservation,
-                observation=observation(reservation, success=True),
-                dispatched=True,
+                observation(reservation, success=True),
                 response_admission_digest=DIGEST,
                 result_bytes=10,
-                settled_at=NOW,
             )
 
     def test_empty_binding_limits_admit_no_tool_reservation(self):
@@ -270,16 +274,7 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
             ToolInvocationReservation(reservation_payload() | {"limits": limits.payload})
 
     def test_known_typed_oauth_failure_requires_admission_of_the_returned_response(self):
-        binding = typed_binding_payload() | {
-            "authentication_class": "oauth_bearer",
-            **dict.fromkeys(CONNECTION_COMMITMENT_FIELDS, DIGEST),
-        }
-        reserved = ToolInvocationReservation(
-            reservation_payload(
-                authentication="oauth_bearer",
-                binding_payload=binding,
-            )
-        )
+        reserved = _typed_oauth_reservation()
         values = dict(
             observation=observation(reserved), result_bytes=0, settled_at=NOW, dispatched=True
         )
@@ -303,16 +298,7 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
             )
 
     def test_typed_oauth_dispatch_requires_exact_closed_resource_metadata(self):
-        binding = typed_binding_payload() | {
-            "authentication_class": "oauth_bearer",
-            **dict.fromkeys(CONNECTION_COMMITMENT_FIELDS, DIGEST),
-        }
-        reserved = ToolInvocationReservation(
-            reservation_payload(
-                authentication="oauth_bearer",
-                binding_payload=binding,
-            )
-        )
+        reserved = _typed_oauth_reservation()
         resource = {
             "schema_id": "connection.authorization.oauth.protected_resource_dispatch.v1",
             "schema_version": 1,
@@ -506,22 +492,8 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
                 self.subTest(confirmed=confirmed),
                 self.assertRaises(AgentToolContractValidationError),
             ):
-                tool_invocation_settlement_fact(
-                    reservation,
-                    observation=observation(reservation, confirmed=confirmed),
-                    dispatched=True,
-                    response_admission_digest=None,
-                    result_bytes=0,
-                    settled_at=NOW,
-                )
-        fact = tool_invocation_settlement_fact(
-            reservation,
-            observation=observation(reservation, stage="dispatch"),
-            dispatched=False,
-            response_admission_digest=None,
-            result_bytes=0,
-            settled_at=NOW,
-        )
+                _settle(reservation, observation(reservation, confirmed=confirmed))
+        fact = _settle(reservation, observation(reservation, stage="dispatch"), dispatched=False)
         self.assertEqual(fact["revision"], 2)
         self.assertEqual(fact["effect_certainty"], "no_effect")
 
@@ -530,33 +502,15 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
             reservation_payload(remote=True, authentication="static_bearer")
         )
         success = observation(reservation, success=True, confirmed=True)
+        admitted = {"response_admission_digest": DIGEST, "result_bytes": 10}
         for changes in (
             {"response_admission_digest": None},
             {"result_bytes": 65537},
             {"dispatched": False},
         ):
             with self.subTest(changes=changes), self.assertRaises(AgentToolContractValidationError):
-                tool_invocation_settlement_fact(
-                    reservation,
-                    **(
-                        {
-                            "observation": success,
-                            "dispatched": True,
-                            "response_admission_digest": DIGEST,
-                            "result_bytes": 10,
-                            "settled_at": NOW,
-                        }
-                        | changes
-                    ),
-                )
-        fact = tool_invocation_settlement_fact(
-            reservation,
-            observation=success,
-            dispatched=True,
-            response_admission_digest=DIGEST,
-            result_bytes=10,
-            settled_at=NOW,
-        )
+                _settle(reservation, success, **(admitted | changes))
+        fact = _settle(reservation, success, **admitted)
         self.assertEqual(
             validate_tool_invocation_settlement_fact(reservation, fact, dispatched=True), success
         )
@@ -569,16 +523,4 @@ class ToolInvocationRecordContractTests(unittest.TestCase):
             {"response_admission_digest": DIGEST},
         ):
             with self.subTest(changes=changes), self.assertRaises(AgentToolContractValidationError):
-                tool_invocation_settlement_fact(
-                    reservation,
-                    **(
-                        {
-                            "observation": observation(reservation),
-                            "dispatched": True,
-                            "response_admission_digest": None,
-                            "result_bytes": 0,
-                            "settled_at": NOW,
-                        }
-                        | changes
-                    ),
-                )
+                _settle(reservation, **({"observation": observation(reservation)} | changes))
