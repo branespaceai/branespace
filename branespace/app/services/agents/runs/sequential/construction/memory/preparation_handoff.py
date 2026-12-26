@@ -149,28 +149,6 @@ def _memory_preparation_handoff_owns(
         return False
 
 
-def _deposit_response_construction_memory_initial_owner_from_source(
-    handoff: object,
-    *,
-    preparation: object,
-    owner: object,
-) -> bool:
-    try:
-        if (
-            type(handoff) is not _SequentialResponseConstructionMemoryPreparationHandoff
-            or get_ident() != handoff._owner_thread_id
-        ):
-            return False
-        with handoff._lock:
-            return (
-                handoff._state in {"claimed", "owner_deposited", "owner_published", "owner_claimed"}
-                and handoff._preparation is preparation
-                and handoff._initial_owner is owner
-            )
-    except BaseException:
-        return False
-
-
 def _deposit_response_construction_memory_initial_owner_from_mint(
     handoff: object,
     *,
