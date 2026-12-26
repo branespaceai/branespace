@@ -1,7 +1,8 @@
 """Real query membrane and SQLite receipts around a changing source snapshot."""
 
+import asyncio
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Event, current_thread
 from types import SimpleNamespace
@@ -69,7 +70,18 @@ from tests.unit.app.services.relevance.test_coordinator import _facts
 from tests.unit.app.services.relevance.test_preparation import _query_response_for
 
 
-class StaleQueryAdmissionTests(unittest.TestCase):
+def _resolve_local_route(record_source, mounted):
+    return resolve_relevance_route(
+        source=record_source,
+        selected_authority=selected(record_source.authority, "local", None),
+        mounted_runtime=mounted,
+        provider_selection=selection(
+            query_mode=RelevanceQueryMode.AUTHORITY_QUERY, data_egress_class="local_process"
+        ),
+    )
+
+
+class _QueryAdmissionFixture(unittest.TestCase):
     setUpClass = classmethod(message_fixture.MessageRelevanceWorkflowTests.setUpClass.__func__)
     tearDownClass = classmethod(
         message_fixture.MessageRelevanceWorkflowTests.tearDownClass.__func__
@@ -87,8 +99,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
         self.now = 1_800_000_000_000
         self.current = lambda admission, _check: admission > 1
         self.grant_current = True
-        authority = authority_declaration()
-        self.source = source(authority=authority)
+        self.source = source(authority=authority_declaration())
 
         def handler(envelope, _context):
             request = RelevanceQueryRequest.from_payload(to_json_compatible(envelope.payload))
@@ -108,14 +119,8 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                 ),
             ),
         )
-        self.resolution = resolve_relevance_route(
-            source=self.source,
-            selected_authority=selected(authority, "local", None),
-            mounted_runtime=mounted,
-            provider_selection=selection(
-                query_mode=RelevanceQueryMode.AUTHORITY_QUERY, data_egress_class="local_process"
-            ),
-        )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        self.resolution = _resolve_local_route(self.source, mounted)
         self.service = ProductionRelevanceQueryService(
             app_home=self.home,
             plugin_source_roots=(),
@@ -127,9 +132,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             ("_discover_routes", self.discover),
             ("_prepare_query_lane", self.prepare),
         ):
-            replacement = patch.object(self.service, name, side_effect=callback)
-            replacement.start()
-            self.addCleanup(replacement.stop)
+            self.enterContext(patch.object(self.service, name, side_effect=callback))
         self.addCleanup(self.service._settlement_recovery.stop)
 
     def discover(self, **_):
@@ -209,18 +212,23 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             corpus_id=facts.corpus_id,
         )
 
-    def query(self):
-        return self.service.query(
+    def _query_coordinates(self):
+        return dict(
             focus_session_id=self.focus,
             focus_turn_id=None,
             max_results=4,
             caller_coordinate="local-node:test",
         )
 
+    def query(self):
+        return self.service.query(**self._query_coordinates())
+
     def receipts(self):
         store = SQLiteRelevanceQueryOperationStore(self.connection)
         return [store.get(operation.operation_id) for operation in self.operations]
 
+
+class StaleQueryAdmissionTests(_QueryAdmissionFixture):
     def test_database_setup_failure_settles_without_uncertainty_and_next_query_recovers(self):
         self.current = lambda *_: True
         binding = self.binding
@@ -350,12 +358,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_mixed_or_uncertain_work_never_invites_readmission(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         lane = stale.lanes[0]
         accepted = replace(
             lane,
@@ -400,12 +403,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_mixed_http_marks_proved_source_drift_pending_without_repeating_completed_lane(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         mixed = self._mixed_result(stale)
         original_receipt = self.receipts()[0]
         with patch.object(self.service, "_query_once", return_value=mixed) as once:
@@ -433,12 +431,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_mixed_http_public_reason_without_private_proof_stays_failed(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         unproved = replace(stale, lanes=(replace(stale.lanes[0], source_refresh_required=False),))
         with patch.object(
             self.service, "_query_once", return_value=self._mixed_result(unproved)
@@ -464,12 +457,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                     "_settle_query_operation",
                     wraps=self.service._settle_query_operation if case == "postdispatch" else None,
                 ):
-                    stale = self.service._query_once(
-                        focus_session_id=self.focus,
-                        focus_turn_id=None,
-                        max_results=4,
-                        caller_coordinate="local-node:test",
-                    )
+                    stale = self.service._query_once(**self._query_coordinates())
                 with patch.object(
                     self.service, "_query_once", return_value=self._mixed_result(stale)
                 ) as once:
@@ -492,12 +480,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_proved_drift_and_only_predispatch_waits_return_pending_without_readmission(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         for reason in ("relevance.query_busy", "relevance.indexing_pending"):
             with self.subTest(reason=reason):
                 waiting = replace(
@@ -519,12 +502,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_proved_drift_never_turns_another_unknown_lane_into_global_pending(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         unknown = replace(
             stale.lanes[0],
             source_plugin_id="example.unknown",
@@ -540,12 +518,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_proved_drift_cannot_relabel_a_different_public_request_route(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         mixed = self._mixed_result(stale)
         mismatched = replace(
             mixed,
@@ -581,10 +554,6 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                 reason=RelevanceQueryInvocationReason.PROVIDER_INVOCATION_IN_FLIGHT,
             )
 
-        lane = self.service._query_invocation_lane(self.resolution.sealed_route)
-        lane.invoke(blocked, deadline_seconds=0.001)
-        self.assertTrue(entered.wait(1))
-
         def cleanup():
             release.set()
             for worker in workers:
@@ -592,6 +561,9 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
 
         self.addCleanup(cleanup)
+        lane = self.service._query_invocation_lane(self.resolution.sealed_route)
+        lane.invoke(blocked, deadline_seconds=0.001)
+        self.assertTrue(entered.wait(1))
         self.current = lambda *_: True
 
     def test_occupied_invocation_lane_returns_busy_without_retry_or_nonce_dispatch(self):
@@ -610,14 +582,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
         self.source = replace(
             self.source, source_plugin_id=message_fixture.MESSAGE_SOURCE_PLUGIN_ID
         )
-        self.resolution = resolve_relevance_route(
-            source=self.source,
-            selected_authority=selected(self.source.authority, "local", None),
-            mounted_runtime=self.service._mounted_runtime,
-            provider_selection=selection(
-                query_mode=RelevanceQueryMode.AUTHORITY_QUERY, data_egress_class="local_process"
-            ),
-        )
+        self.resolution = _resolve_local_route(self.source, self.service._mounted_runtime)
         self._occupy_invocation_lane()
         response = self.post(message=True)
         self.assertEqual(response.status_code, 429, response.text)
@@ -631,12 +596,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_mixed_occupied_lane_is_presented_busy_without_repeating_completed_lane(self):
         self._occupy_invocation_lane()
-        busy = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        busy = self.service._query_once(**self._query_coordinates())
         original_receipt = self.receipts()[0]
         with patch.object(
             self.service, "_query_once", return_value=self._mixed_result(busy)
@@ -652,12 +612,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_busy_reason_with_different_nonce_or_unknown_receipt_never_defers(self):
         self._occupy_invocation_lane()
-        busy = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        busy = self.service._query_once(**self._query_coordinates())
         receipt = self.receipts()[0]
 
         def projection():
@@ -716,14 +671,14 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             # race under test; its query, receipt, and HTTP handling remain real.
             spatial._coordinates = lambda *_: (focus, None, 1, 1, "fixture")
             services = replace(services, spatial_semantic_neighborhood_endpoint=spatial)
-        client = TestClient(create_asgi_app(services=services))
-        return client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query"
-            if message
-            else "/api/v1/relevance-federations/query",
-            headers={"Authorization": "Bearer relevance-test"},
-            json={"focus_session_id": self.focus, "page_size" if message else "max_results": 4},
-        )
+        with closing(TestClient(create_asgi_app(services=services))) as client:
+            return client.post(
+                "/api/v1/spatial-semantic-neighborhoods/paged-query"
+                if message
+                else "/api/v1/relevance-federations/query",
+                headers={"Authorization": "Bearer relevance-test"},
+                json={"focus_session_id": self.focus, "page_size" if message else "max_results": 4},
+            )
 
     def test_http_returns_recovered_result_without_scheduling_another_request(self):
         response = self.post()
@@ -759,12 +714,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
     def test_public_reason_without_private_proof_never_returns_pending(self):
         self.current = lambda *_: False
-        stale = self.service._query_once(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
+        stale = self.service._query_once(**self._query_coordinates())
         result = replace(stale, lanes=(replace(stale.lanes[0], source_refresh_required=False),))
         with patch.object(self.service, "_query_once", return_value=result) as once:
             response = self.post()
@@ -778,19 +728,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
         self.assertEqual(self.admissions, 1)
 
 
-class QueryWriteCommitTests(unittest.TestCase):
-    setUpClass = classmethod(StaleQueryAdmissionTests.setUpClass.__func__)
-    tearDownClass = classmethod(StaleQueryAdmissionTests.tearDownClass.__func__)
-    setUp = StaleQueryAdmissionTests.setUp
-    event = StaleQueryAdmissionTests.event
-    message = StaleQueryAdmissionTests.message
-    discover = StaleQueryAdmissionTests.discover
-    prepare = StaleQueryAdmissionTests.prepare
-    query = StaleQueryAdmissionTests.query
-    receipts = StaleQueryAdmissionTests.receipts
-    _create = StaleQueryAdmissionTests._create
-    _scope = StaleQueryAdmissionTests._scope
-
+class QueryWriteCommitTests(_QueryAdmissionFixture):
     @contextmanager
     def _lost_ack(self, *, commit_number=1, rollback=False):
         """Execute real SQLite boundaries, then lose one local acknowledgement."""
