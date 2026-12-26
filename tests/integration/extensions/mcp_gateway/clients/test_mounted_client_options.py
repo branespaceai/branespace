@@ -5,14 +5,15 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
+    load_and_mount_plugin_runtime,
     load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness
 from branespace.app.services.governance.connections import create_connection
@@ -114,9 +115,13 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before)
 
     def test_legacy_empty_custom_catalog_keeps_full_loader_fallback_without_a_default(self):
-        with tempfile.TemporaryDirectory(prefix="branespace-empty-custom-options-") as temporary:
+        with (
+            tempfile.TemporaryDirectory(prefix="branespace-empty-custom-options-") as temporary,
+            ExitStack() as cleanup,
+        ):
             root = Path(temporary).resolve()
             runtime, _ = load_gateway(root, include_sources=True)
+            cleanup.callback(runtime.close)
             home, roots = root / "home", (root / "plugins",)
             facet = next(
                 facet
@@ -149,40 +154,35 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
                 plugin_id=PLUGIN,
                 command_origin="local.cli",
             )
-            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
-            mounted = mount_plugin_runtime(home=home, loading_result=runtime, source_roots=roots)
+            mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+            cleanup.callback(lambda: asyncio.run(mounted.stop()))
             catalog = options_owner.RemoteToolClientOptionsCatalog(
                 storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=roots,
                 mounted_runtime=mounted,
             )
+            cleanup.callback(catalog.close)
             before = last_event_sequence(home)
-            try:
-                with (
-                    _legacy_loading_result(runtime),
-                    patch(
-                        "socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS")
-                    ),
-                    patch.object(
-                        options_owner,
-                        "load_plugin_runtime_providers",
-                        wraps=load_plugin_runtime_providers,
-                    ) as loaded,
-                    patch.object(
-                        options_owner,
-                        "_require_mounted_runtime_current",
-                        side_effect=AssertionError("empty participants used executable validator"),
-                    ),
-                ):
-                    result = catalog.issue(
-                        source_id=source.source_brane_id, connection_id=connection.connection_id
-                    )
-                self.assertEqual(result.options, ())
-                loaded.assert_called_once_with(
-                    home=home, plugin_source_roots=roots, storage_provider=catalog._provider
+            with (
+                _legacy_loading_result(mounted.loading_result),
+                patch("socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS")),
+                patch.object(
+                    options_owner,
+                    "load_plugin_runtime_providers",
+                    wraps=load_plugin_runtime_providers,
+                ) as loaded,
+                patch.object(
+                    options_owner,
+                    "_require_mounted_runtime_current",
+                    side_effect=AssertionError("empty participants used executable validator"),
+                ),
+            ):
+                result = catalog.issue(
+                    source_id=source.source_brane_id, connection_id=connection.connection_id
                 )
-                self.assertEqual(last_event_sequence(home), before)
-            finally:
-                catalog.close()
-                asyncio.run(mounted.stop())
+            self.assertEqual(result.options, ())
+            loaded.assert_called_once_with(
+                home=home, plugin_source_roots=roots, storage_provider=catalog._provider
+            )
+            self.assertEqual(last_event_sequence(home), before)
