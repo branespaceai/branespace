@@ -35,7 +35,6 @@ from branespace.data_layer.postgresql.computer.challenge_coordination import (
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunChallengeValidationError,
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
@@ -48,13 +47,6 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunDurableSupervisedChallenge,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-
-_ACTIVE_STATES = frozenset(
-    {
-        SequentialRunSupervisedChallengeState.PREPARED,
-        SequentialRunSupervisedChallengeState.APPROVED,
-    }
-)
 
 
 def placeholders(columns: tuple[str, ...] = CHALLENGE_COLUMNS) -> str:
@@ -167,33 +159,7 @@ class PostgreSQLSequentialRunChallengeStore:
             ) from None
         return challenge
 
-    def access(
-        self,
-        *,
-        scope: TransactionScope,
-        challenge_id: str,
-        now: str,
-    ) -> SequentialRunDurableSupervisedChallenge | None:
-        self._require_write_scope(scope)
-        now_value = require_timestamp("now", now)
-        current = self.get(challenge_id)
-        if current is None or current.state not in _ACTIVE_STATES:
-            return current
-        if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
-            return current
-        try:
-            expired = _expire_challenge(
-                current,
-                transitioned_at=now,
-            )
-        except SequentialRunChallengeValidationError as exc:
-            raise SequentialRunChallengePersistenceError(
-                "active initial Run challenge cannot expire safely."
-            ) from exc
-        with repository_write(
-            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
-        ):
-            return self._replace(expected=current, replacement=expired)
+    access = challenge_transitions.access
 
     def compare_and_set(
         self,

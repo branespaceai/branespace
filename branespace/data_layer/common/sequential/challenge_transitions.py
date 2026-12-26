@@ -36,6 +36,10 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
+_ACTIVE_STATES = frozenset(
+    {SequentialRunSupervisedChallengeState.PREPARED, SequentialRunSupervisedChallengeState.APPROVED}
+)
+
 MUTABLE_COLUMNS = (
     "state",
     "state_changed_at",
@@ -204,3 +208,25 @@ def prepare(
 
 def _require_write_scope(self, scope: TransactionScope) -> None:
     self._transactions.require_active_for_connection(scope, connection=self._connection)
+
+
+def access(
+    self, *, scope: TransactionScope, challenge_id: str, now: str
+) -> SequentialRunDurableSupervisedChallenge | None:
+    self._require_write_scope(scope)
+    now_value = require_timestamp("now", now)
+    current = self.get(challenge_id)
+    if current is None or current.state not in _ACTIVE_STATES:
+        return current
+    if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
+        return current
+    try:
+        expired = _expire_challenge(current, transitioned_at=now)
+    except SequentialRunChallengeValidationError as exc:
+        raise SequentialRunChallengePersistenceError(
+            "active initial Run challenge cannot expire safely."
+        ) from exc
+    with repository_write(
+        self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+    ):
+        return self._replace(expected=current, replacement=expired)
