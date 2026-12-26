@@ -27,6 +27,28 @@ from .admission import (
     _PreparedMemoryProfileProviderDatabaseAdmission,
 )
 
+_LaneIdentity = tuple[
+    object,
+    _MemoryProfilePreparedCoordinationOwner,
+    _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+    int,
+]
+
+
+def _lane_identity_changed(
+    current: _LaneIdentity,
+    capsule: object,
+    bound_owner: _MemoryProfilePreparedCoordinationOwner,
+    participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+    ordinal: int,
+) -> bool:
+    return (
+        current[0] is not capsule
+        or current[1] is not bound_owner
+        or current[2] is not participant_seal
+        or current[3] != ordinal
+    )
+
 
 def _require_memory_profile_database_cleanup_lane_identity(
     *,
@@ -112,26 +134,24 @@ class _MemoryProfileLaneStateMixin:
             ):
                 raise _pin_unavailable()
 
+    def _expected_effect_claim_mode(self) -> str:
+        return (
+            "recall"
+            if self._is_exact_memory_recall_profile_lane_execution_custody(self)
+            else "observe"
+        )
+
     def _local_claimed_effect_identity(
         self,
         *,
         _guard: object,
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-    ) -> tuple[
-        object,
-        _MemoryProfilePreparedCoordinationOwner,
-        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
-        int,
-    ]:
+    ) -> _LaneIdentity:
         """Validate exact local custody without making a new semantic admission."""
 
         self._require_lane_guard(_guard)
         self._require_lane_prepared_owner(prepared_owner)
-        expected_claim_mode = (
-            "recall"
-            if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-            else "observe"
-        )
+        expected_claim_mode = self._expected_effect_claim_mode()
         with self._MemoryProfileLaneExecutionCustody__lock:
             if (
                 self._MemoryProfileLaneExecutionCustody__state != "effect_taken"
@@ -183,23 +203,14 @@ class _MemoryProfileLaneStateMixin:
         _guard: object,
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
         transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt,
-    ) -> tuple[
-        object,
-        _MemoryProfilePreparedCoordinationOwner,
-        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
-        int,
-    ]:
+    ) -> _LaneIdentity:
         """Retain only the exact identity of a capsule-registered transaction."""
 
         self._require_lane_guard(_guard)
         self._require_lane_prepared_owner(prepared_owner)
         if type(transaction_attempt) is not _MemoryProfileProviderDatabaseTransactionAttempt:
             raise _pin_unavailable()
-        expected_claim_mode = (
-            "recall"
-            if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-            else "observe"
-        )
+        expected_claim_mode = self._expected_effect_claim_mode()
         with self._MemoryProfileLaneExecutionCustody__lock:
             if (
                 self._MemoryProfileLaneExecutionCustody__state
@@ -219,21 +230,12 @@ class _MemoryProfileLaneStateMixin:
         *,
         _guard: object,
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-    ) -> tuple[
-        object,
-        _MemoryProfilePreparedCoordinationOwner,
-        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
-        int,
-    ]:
+    ) -> _LaneIdentity:
         """Identify cleanup custody after revocation without granting provider access."""
 
         self._require_lane_guard(_guard)
         self._require_lane_prepared_owner(prepared_owner)
-        expected_claim_mode = (
-            "recall"
-            if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-            else "observe"
-        )
+        expected_claim_mode = self._expected_effect_claim_mode()
         with self._MemoryProfileLaneExecutionCustody__lock:
             if (
                 self._MemoryProfileLaneExecutionCustody__state

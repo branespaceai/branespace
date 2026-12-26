@@ -26,6 +26,7 @@ from .admission import (
     _AdmittedMemoryRecallLane,
     _MemoryProfilePreparedCoordinationOwner,
 )
+from .lane_state import _lane_identity_changed
 
 
 class _MemoryProfileLaneClaimsMixin:
@@ -111,11 +112,7 @@ class _MemoryProfileLaneClaimsMixin:
         try:
             self._require_lane_guard(_guard)
             self._require_lane_prepared_owner(prepared_owner)
-            expected_claim_mode = (
-                "recall"
-                if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-                else "observe"
-            )
+            expected_claim_mode = self._expected_effect_claim_mode()
             self._revalidate_lane_snapshot(
                 expected_state="effect_taken",
                 expected_claim_mode=expected_claim_mode,
@@ -137,11 +134,7 @@ class _MemoryProfileLaneClaimsMixin:
         try:
             self._require_lane_guard(_guard)
             self._require_lane_prepared_owner(prepared_owner)
-            expected_claim_mode = (
-                "recall"
-                if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-                else "observe"
-            )
+            expected_claim_mode = self._expected_effect_claim_mode()
             self._revalidate_lane_snapshot(
                 expected_state="claimed",
                 expected_claim_mode=expected_claim_mode,
@@ -468,16 +461,11 @@ class _MemoryProfileLaneClaimsMixin:
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 lane_custody=self,
             )
-            current_identity = self._local_claimed_effect_identity(
+            current = self._local_claimed_effect_identity(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-            if (
-                current_identity[0] is not capsule
-                or current_identity[1] is not bound_owner
-                or current_identity[2] is not participant_seal
-                or current_identity[3] != ordinal
-            ):
+            if _lane_identity_changed(current, capsule, bound_owner, participant_seal, ordinal):
                 raise _pin_unavailable()
             return state
         except _MemoryActiveGenerationPinUnavailable:
@@ -526,16 +514,11 @@ class _MemoryProfileLaneClaimsMixin:
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 lane_custody=self,
             )
-            current_identity = self._local_persistence_denied_identity(
+            current = self._local_persistence_denied_identity(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-            if (
-                current_identity[0] is not capsule
-                or current_identity[1] is not bound_owner
-                or current_identity[2] is not participant_seal
-                or current_identity[3] != ordinal
-            ):
+            if _lane_identity_changed(current, capsule, bound_owner, participant_seal, ordinal):
                 raise _pin_unavailable()
         except _MemoryActiveGenerationPinUnavailable:
             raise

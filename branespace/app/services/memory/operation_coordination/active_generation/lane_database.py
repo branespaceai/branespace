@@ -3,10 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.services.memory.operation_authority.caller_owners import (
-    _MemoryObserveParticipantCallerSeal,
-    _MemoryRecallParticipantCallerSeal,
-)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _pin_unavailable,
@@ -29,6 +25,7 @@ from .admission import (
     _PreparedMemoryProfileProviderDatabaseAdmission,
 )
 from .binding_resolution import _validate_memory_profile_provider_database_snapshot
+from .lane_state import _lane_identity_changed, _LaneIdentity
 
 
 class _MemoryProfileLaneDatabaseMixin:
@@ -39,12 +36,7 @@ class _MemoryProfileLaneDatabaseMixin:
         *,
         _guard: object,
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-    ) -> tuple[
-        object,
-        _MemoryProfilePreparedCoordinationOwner,
-        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
-        int,
-    ]:
+    ) -> _LaneIdentity:
         try:
             (
                 capsule,
@@ -101,16 +93,11 @@ class _MemoryProfileLaneDatabaseMixin:
                 admitted_lane=admitted_lane,
                 admission=admission,
             )
-            current_identity = self._local_claimed_effect_identity(
+            current = self._local_claimed_effect_identity(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-            if (
-                current_identity[0] is not capsule
-                or current_identity[1] is not bound_owner
-                or current_identity[2] is not participant_seal
-                or current_identity[3] != ordinal
-            ):
+            if _lane_identity_changed(current, capsule, bound_owner, participant_seal, ordinal):
                 raise _pin_unavailable()
             return admission
         except BaseException as error:
@@ -152,16 +139,11 @@ class _MemoryProfileLaneDatabaseMixin:
                 admitted_lane=admitted_lane,
                 admission=admission,
             )
-            current_identity = self._local_claimed_effect_identity(
+            current = self._local_claimed_effect_identity(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-            if (
-                current_identity[0] is not capsule
-                or current_identity[1] is not bound_owner
-                or current_identity[2] is not participant_seal
-                or current_identity[3] != ordinal
-            ):
+            if _lane_identity_changed(current, capsule, bound_owner, participant_seal, ordinal):
                 raise _pin_unavailable()
         except BaseException as error:
             sanitize = _should_sanitize_pin_failure(error)
@@ -268,16 +250,11 @@ class _MemoryProfileLaneDatabaseMixin:
                 admitted_lane=admitted_lane,
                 admission=admission,
             )
-            current_identity = self._local_claimed_effect_identity(
+            current = self._local_claimed_effect_identity(
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-            if (
-                current_identity[0] is not capsule
-                or current_identity[1] is not bound_owner
-                or current_identity[2] is not participant_seal
-                or current_identity[3] != ordinal
-            ):
+            if _lane_identity_changed(current, capsule, bound_owner, participant_seal, ordinal):
                 raise _pin_unavailable()
         except BaseException as error:
             sanitize = _should_sanitize_pin_failure(error)
@@ -312,11 +289,7 @@ class _MemoryProfileLaneDatabaseMixin:
         try:
             self._require_lane_guard(_guard)
             self._require_lane_prepared_owner(prepared_owner)
-            expected_claim_mode = (
-                "recall"
-                if self._is_exact_memory_recall_profile_lane_execution_custody(self)
-                else "observe"
-            )
+            expected_claim_mode = self._expected_effect_claim_mode()
             with self._MemoryProfileLaneExecutionCustody__lock:
                 if self._MemoryProfileLaneExecutionCustody__claim_mode != expected_claim_mode:
                     raise _pin_unavailable()
