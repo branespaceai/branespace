@@ -373,6 +373,24 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
         with self.assertRaises(ImageGenerationV2ContractValidationError):
             ImageGenerationResponseV2.from_payload(noncanonical)
 
+    def test_image_response_error_order_is_version_specific(self) -> None:
+        # Both the byte count and file signature are wrong.
+        v1 = image_response_payload(content=b"wrong")
+        v2 = image_v2_response_payload(content=b"wrong")
+        for payload in (v1, v2):
+            image = payload["image"]
+            assert isinstance(image, dict)
+            image["size_bytes"] = 1
+
+        with self.assertRaisesRegex(
+            ImageGenerationContractValidationError, "byte count is invalid"
+        ):
+            ImageGenerationResponse.from_payload(v1)
+        with self.assertRaisesRegex(
+            ImageGenerationV2ContractValidationError, "bytes do not match the media type"
+        ):
+            ImageGenerationResponseV2.from_payload(v2)
+
     def test_image_domain_rejects_unsafe_or_unfulfillable_names_and_byte_drift(self) -> None:
         invalid_requests = (
             image_request_payload(display_name="portrait"),

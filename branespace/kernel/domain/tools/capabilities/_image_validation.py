@@ -1,5 +1,7 @@
-"""Common request and trace checks for the two image generation contracts."""
+"""Common validation for the two image generation contracts."""
 
+import hashlib
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -13,6 +15,20 @@ from branespace.kernel.domain.substrate.json_values import (
 MAX_PROMPT_CHARACTERS = 32_768
 MAX_PROMPT_UTF8_BYTES = 131_072
 MAX_MODEL_ID_CHARACTERS = 255
+
+MEDIA_TYPE_PNG = "image/png"
+MEDIA_TYPE_JPEG = "image/jpeg"
+MEDIA_TYPE_WEBP = "image/webp"
+_SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_MEDIA_TYPE_EXTENSIONS = {
+    MEDIA_TYPE_PNG: (".png",),
+    MEDIA_TYPE_JPEG: (".jpg", ".jpeg"),
+    MEDIA_TYPE_WEBP: (".webp",),
+}
+RASTER_EXTENSIONS = tuple(
+    extension for extensions in _MEDIA_TYPE_EXTENSIONS.values() for extension in extensions
+)
+MEDIA_TYPES = frozenset(_MEDIA_TYPE_EXTENSIONS)
 
 _REQUIRED = frozenset(("schema_version", "prompt", "display_name", "model"))
 _ALLOWED = _REQUIRED | {"generation", "metadata"}
@@ -76,6 +92,44 @@ def validate_provider_trace(
         raise error_type("image generation provider trace request schema is invalid.")
     if trace["response_schema"] != response_schema_id:
         raise error_type("image generation provider trace response schema is invalid.")
+
+
+def validate_media_type(display_name: str, media_type: Any, error_type: type[ValueError]) -> None:
+    if type(media_type) is not str or media_type not in MEDIA_TYPES:
+        raise error_type("image generation response media type is unsupported.")
+    if not display_name.casefold().endswith(_MEDIA_TYPE_EXTENSIONS[media_type]):
+        raise error_type("image generation response display name does not match its media type.")
+
+
+def validate_byte_metadata(
+    image: Mapping[str, Any], content: bytes, error_type: type[ValueError]
+) -> None:
+    size_bytes = image["size_bytes"]
+    if type(size_bytes) is not int or size_bytes != len(content):
+        raise error_type("image generation response byte count is invalid.")
+    digest = image["sha256"]
+    expected_digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
+    if (
+        type(digest) is not str
+        or _SHA256_PATTERN.fullmatch(digest) is None
+        or digest != expected_digest
+    ):
+        raise error_type("image generation response content digest is invalid.")
+
+
+def validate_signature(content: bytes, media_type: str, error_type: type[ValueError]) -> None:
+    if not _matches_media_type_signature(content, media_type):
+        raise error_type("image generation response bytes do not match the media type.")
+
+
+def _matches_media_type_signature(content: bytes, media_type: str) -> bool:
+    if media_type == MEDIA_TYPE_PNG:
+        return content.startswith(b"\x89PNG\r\n\x1a\n")
+    if media_type == MEDIA_TYPE_JPEG:
+        return content.startswith(b"\xff\xd8\xff") and content.endswith(b"\xff\xd9")
+    if media_type == MEDIA_TYPE_WEBP:
+        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+    return False
 
 
 def exact_object(

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
-import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -39,16 +37,10 @@ IMAGE_GENERATE_MAX_BASE64_CHUNK_CHARACTERS = 1_048_576
 IMAGE_GENERATE_MAX_CONTENT_CHUNKS = 11
 IMAGE_GENERATE_MAX_CONTENT_BYTES = 8_388_608
 
-IMAGE_GENERATE_MEDIA_TYPE_PNG = "image/png"
-IMAGE_GENERATE_MEDIA_TYPE_JPEG = "image/jpeg"
-IMAGE_GENERATE_MEDIA_TYPE_WEBP = "image/webp"
-IMAGE_GENERATE_MEDIA_TYPES = frozenset(
-    (
-        IMAGE_GENERATE_MEDIA_TYPE_PNG,
-        IMAGE_GENERATE_MEDIA_TYPE_JPEG,
-        IMAGE_GENERATE_MEDIA_TYPE_WEBP,
-    )
-)
+IMAGE_GENERATE_MEDIA_TYPE_PNG = _image_validation.MEDIA_TYPE_PNG
+IMAGE_GENERATE_MEDIA_TYPE_JPEG = _image_validation.MEDIA_TYPE_JPEG
+IMAGE_GENERATE_MEDIA_TYPE_WEBP = _image_validation.MEDIA_TYPE_WEBP
+IMAGE_GENERATE_MEDIA_TYPES = _image_validation.MEDIA_TYPES
 
 _IMAGE_FIELDS = frozenset(
     (
@@ -59,15 +51,6 @@ _IMAGE_FIELDS = frozenset(
         "size_bytes",
         "sha256",
     )
-)
-_SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
-_MEDIA_TYPE_EXTENSIONS = {
-    IMAGE_GENERATE_MEDIA_TYPE_PNG: (".png",),
-    IMAGE_GENERATE_MEDIA_TYPE_JPEG: (".jpg", ".jpeg"),
-    IMAGE_GENERATE_MEDIA_TYPE_WEBP: (".webp",),
-}
-_RASTER_EXTENSIONS = tuple(
-    extension for extensions in _MEDIA_TYPE_EXTENSIONS.values() for extension in extensions
 )
 _DISPLAY_NAME_REASONS = frozenset(
     {
@@ -226,21 +209,7 @@ def _validate_image(value: Any) -> None:
         media_type=media_type,
         content=content,
     )
-    size_bytes = image["size_bytes"]
-    if type(size_bytes) is not int or size_bytes != len(content):
-        raise ImageGenerationContractValidationError(
-            "image generation response byte count is invalid."
-        )
-    digest = image["sha256"]
-    expected_digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
-    if (
-        type(digest) is not str
-        or _SHA256_PATTERN.fullmatch(digest) is None
-        or digest != expected_digest
-    ):
-        raise ImageGenerationContractValidationError(
-            "image generation response content digest is invalid."
-        )
+    _image_validation.validate_byte_metadata(image, content, ImageGenerationContractValidationError)
 
 
 def validate_image_generate_content(
@@ -255,22 +224,16 @@ def validate_image_generate_content(
         display_name,
         "image generation response display name",
     )
-    if type(media_type) is not str or media_type not in IMAGE_GENERATE_MEDIA_TYPES:
-        raise ImageGenerationContractValidationError(
-            "image generation response media type is unsupported."
-        )
-    if not normalized_name.casefold().endswith(_MEDIA_TYPE_EXTENSIONS[media_type]):
-        raise ImageGenerationContractValidationError(
-            "image generation response display name does not match its media type."
-        )
+    _image_validation.validate_media_type(
+        normalized_name, media_type, ImageGenerationContractValidationError
+    )
     if type(content) is not bytes or not content or len(content) > IMAGE_GENERATE_MAX_CONTENT_BYTES:
         raise ImageGenerationContractValidationError(
             "image generation response content size is invalid."
         )
-    if not _matches_media_type_signature(content, media_type):
-        raise ImageGenerationContractValidationError(
-            "image generation response bytes do not match the media type."
-        )
+    _image_validation.validate_signature(
+        content, media_type, ImageGenerationContractValidationError
+    )
 
 
 def _decode_content_chunk(value: Any) -> bytes:
@@ -300,16 +263,6 @@ def _decode_content_chunk(value: Any) -> bytes:
     return content
 
 
-def _matches_media_type_signature(content: bytes, media_type: str) -> bool:
-    if media_type == IMAGE_GENERATE_MEDIA_TYPE_PNG:
-        return content.startswith(b"\x89PNG\r\n\x1a\n")
-    if media_type == IMAGE_GENERATE_MEDIA_TYPE_JPEG:
-        return content.startswith(b"\xff\xd8\xff") and content.endswith(b"\xff\xd9")
-    if media_type == IMAGE_GENERATE_MEDIA_TYPE_WEBP:
-        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP"
-    return False
-
-
 def _display_name(value: Any, field_name: str) -> str:
     if type(value) is not str:
         raise ImageGenerationContractValidationError(
@@ -329,7 +282,7 @@ def _display_name(value: Any, field_name: str) -> str:
         reason = "filename_not_basename"
     elif any(not character.isprintable() for character in normalized):
         reason = "filename_non_printable"
-    elif not normalized.casefold().endswith(_RASTER_EXTENSIONS):
+    elif not normalized.casefold().endswith(_image_validation.RASTER_EXTENSIONS):
         reason = "filename_raster_suffix"
     if reason is not None:
         raise ImageGenerationContractValidationError(
