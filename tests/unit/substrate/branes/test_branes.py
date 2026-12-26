@@ -21,45 +21,37 @@ class FakeEventAppender(RecordingEventAppender):
 
 
 class BraneRegistryServiceTests(unittest.TestCase):
-    def test_create_brane_appends_event_and_persists_projection_in_one_transaction(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
+    def setUp(self) -> None:
+        self.store = FakeBraneRegistry()
+        self.events = FakeEventAppender()
+        self.transactions = FakeTransactionManager()
+        self.service = BraneRegistryService(
+            branes=self.store,
+            relations=self.store,
+            events=self.events,
+            transactions=self.transactions,
         )
 
-        brane = service.create_brane(brane_type="core.message", actor_id="user")
+    def test_create_brane_appends_event_and_persists_projection_in_one_transaction(self) -> None:
+        brane = self.service.create_brane(brane_type="core.message", actor_id="user")
 
         self.assertTrue(brane.id)
         self.assertEqual(brane.brane_type, "core.message")
         self.assertEqual(brane.source_event_id, "event-1")
-        self.assertEqual(transactions.calls, ["begin", "commit"])
-        self.assertEqual(events.appended[0]["event_type"], "kernel.brane.created")
+        self.assertEqual(self.transactions.calls, ["begin", "commit"])
+        self.assertEqual(self.events.appended[0]["event_type"], "kernel.brane.created")
         self.assertEqual(
-            events.appended[0]["payload"],
+            self.events.appended[0]["payload"],
             {"brane_id": brane.id, "brane_type": "core.message"},
         )
 
     def test_create_relation_requires_existing_branes(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-        brane = service.create_brane(brane_type="core.message", actor_id=None)
-        events.appended.clear()
-        transactions.calls.clear()
+        brane = self.service.create_brane(brane_type="core.message", actor_id=None)
+        self.events.appended.clear()
+        self.transactions.calls.clear()
 
         with self.assertRaises(BraneValidationError):
-            service.create_relation(
+            self.service.create_relation(
                 relation_type="derived_from",
                 participants=(
                     RelationParticipant(
@@ -78,24 +70,15 @@ class BraneRegistryServiceTests(unittest.TestCase):
                 actor_id="system",
             )
 
-        self.assertEqual(events.appended, [])
-        self.assertEqual(transactions.calls, ["begin", "rollback"])
+        self.assertEqual(self.events.appended, [])
+        self.assertEqual(self.transactions.calls, ["begin", "rollback"])
 
     def test_create_relation_requires_contiguous_ordered_participant_positions(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-        source = service.create_brane(brane_type="core.message", actor_id=None)
-        derived = service.create_brane(brane_type="core.memory", actor_id=None)
+        source = self.service.create_brane(brane_type="core.message", actor_id=None)
+        derived = self.service.create_brane(brane_type="core.memory", actor_id=None)
 
         with self.assertRaises(BraneValidationError):
-            service.create_relation(
+            self.service.create_relation(
                 relation_type="derived_from",
                 participants=(
                     RelationParticipant(
@@ -115,41 +98,22 @@ class BraneRegistryServiceTests(unittest.TestCase):
             )
 
     def test_create_relation_rejects_non_participant_items_before_transaction(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-
         with self.assertRaises(BraneValidationError):
-            service.create_relation(
+            self.service.create_relation(
                 relation_type="derived_from",
                 participants=("source", "derived"),  # type: ignore[arg-type]
                 actor_id=None,
             )
 
-        self.assertEqual(events.appended, [])
-        self.assertEqual(transactions.calls, [])
+        self.assertEqual(self.events.appended, [])
+        self.assertEqual(self.transactions.calls, [])
 
     def test_create_relation_appends_event_and_preserves_contract_metadata(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-        source = service.create_brane(brane_type="core.message", actor_id=None)
-        derived = service.create_brane(brane_type="core.memory", actor_id=None)
-        events.appended.clear()
+        source = self.service.create_brane(brane_type="core.message", actor_id=None)
+        derived = self.service.create_brane(brane_type="core.memory", actor_id=None)
+        self.events.appended.clear()
 
-        relation = service.create_relation(
+        relation = self.service.create_relation(
             relation_type="derived_from",
             participants=(
                 RelationParticipant(
@@ -190,9 +154,9 @@ class BraneRegistryServiceTests(unittest.TestCase):
                 ),
             ),
         )
-        self.assertEqual(events.appended[0]["event_type"], "kernel.relation.created")
+        self.assertEqual(self.events.appended[0]["event_type"], "kernel.relation.created")
         self.assertEqual(
-            events.appended[0]["payload"],
+            self.events.appended[0]["payload"],
             {
                 "relation_id": relation.id,
                 "relation_type": "derived_from",
@@ -218,52 +182,33 @@ class BraneRegistryServiceTests(unittest.TestCase):
     def test_create_brane_in_current_transaction_does_not_start_nested_transaction(
         self,
     ) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-
-        with transactions.transaction() as scope:
-            brane = service.create_brane_in_current_transaction(
+        with self.transactions.transaction() as scope:
+            brane = self.service.create_brane_in_current_transaction(
                 scope=scope,
                 brane_type="core.conversation",
                 actor_id="user",
             )
 
-        self.assertEqual(transactions.calls, ["begin", "commit"])
+        self.assertEqual(self.transactions.calls, ["begin", "commit"])
         self.assertEqual(brane.brane_type, "core.conversation")
-        self.assertEqual(store.branes[brane.id], brane)
-        self.assertEqual(len(events.appended), 1)
-        self.assertEqual(events.appended[0]["event_type"], "kernel.brane.created")
+        self.assertEqual(self.store.branes[brane.id], brane)
+        self.assertEqual(len(self.events.appended), 1)
+        self.assertEqual(self.events.appended[0]["event_type"], "kernel.brane.created")
         self.assertEqual(
-            events.appended[0]["payload"],
+            self.events.appended[0]["payload"],
             {"brane_id": brane.id, "brane_type": "core.conversation"},
         )
 
     def test_create_relation_in_current_transaction_does_not_start_nested_transaction(
         self,
     ) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-        conversation = service.create_brane(brane_type="core.conversation", actor_id=None)
-        message = service.create_brane(brane_type="core.message", actor_id=None)
-        events.appended.clear()
-        transactions.calls.clear()
+        conversation = self.service.create_brane(brane_type="core.conversation", actor_id=None)
+        message = self.service.create_brane(brane_type="core.message", actor_id=None)
+        self.events.appended.clear()
+        self.transactions.calls.clear()
 
-        with transactions.transaction() as scope:
-            relation = service.create_relation_in_current_transaction(
+        with self.transactions.transaction() as scope:
+            relation = self.service.create_relation_in_current_transaction(
                 scope=scope,
                 relation_type="core.conversation.has_message",
                 participants=(
@@ -283,13 +228,13 @@ class BraneRegistryServiceTests(unittest.TestCase):
                 actor_id="user",
             )
 
-        self.assertEqual(transactions.calls, ["begin", "commit"])
+        self.assertEqual(self.transactions.calls, ["begin", "commit"])
         self.assertEqual(relation.relation_type, "core.conversation.has_message")
-        self.assertEqual(store.relations[relation.id], relation)
-        self.assertEqual(len(events.appended), 1)
-        self.assertEqual(events.appended[0]["event_type"], "kernel.relation.created")
+        self.assertEqual(self.store.relations[relation.id], relation)
+        self.assertEqual(len(self.events.appended), 1)
+        self.assertEqual(self.events.appended[0]["event_type"], "kernel.relation.created")
         self.assertEqual(
-            events.appended[0]["payload"],
+            self.events.appended[0]["payload"],
             {
                 "relation_id": relation.id,
                 "relation_type": "core.conversation.has_message",
@@ -313,18 +258,9 @@ class BraneRegistryServiceTests(unittest.TestCase):
         )
 
     def test_create_relation_validates_only_brane_targets_against_brane_store(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-        source = service.create_brane(brane_type="core.message", actor_id=None)
+        source = self.service.create_brane(brane_type="core.message", actor_id=None)
 
-        relation = service.create_relation(
+        relation = self.service.create_relation(
             relation_type="derived_from",
             participants=(
                 RelationParticipant(
@@ -344,36 +280,26 @@ class BraneRegistryServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(relation.participants[1].target_type, RelationTargetType.EVENT)
-        self.assertEqual(transactions.calls[-1], "commit")
+        self.assertEqual(self.transactions.calls[-1], "commit")
 
     def test_all_current_transaction_methods_require_active_scope(self) -> None:
-        store = FakeBraneRegistry()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = BraneRegistryService(
-            branes=store,
-            relations=store,
-            events=events,
-            transactions=transactions,
-        )
-
         with self.assertRaises(TransactionScopeError):
-            service.create_brane_in_current_transaction(
+            self.service.create_brane_in_current_transaction(
                 scope=None,
                 brane_type="core.message",
                 actor_id=None,
             )
         with self.assertRaises(TransactionScopeError):
-            service.create_relation_in_current_transaction(
+            self.service.create_relation_in_current_transaction(
                 scope=None,
                 relation_type="core.related",
                 participants=(),
                 actor_id=None,
             )
 
-        self.assertEqual(store.branes, {})
-        self.assertEqual(store.relations, {})
-        self.assertEqual(events.appended, [])
+        self.assertEqual(self.store.branes, {})
+        self.assertEqual(self.store.relations, {})
+        self.assertEqual(self.events.appended, [])
 
 
 class FakeBraneRegistry:
