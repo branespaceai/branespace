@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
+
 from .profile_scoped_plan_admission_support import (
     _BOUNDED_LIMITS_ID,
     _NO_PERSISTENCE_POLICY_ID,
@@ -83,6 +85,7 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
         )
 
         harness = SequentialMemoryOuterPrebindingTests()
+        self.addCleanup(harness.doCleanups)
         harness.setUp()
         self.addCleanup(harness.tearDown)
         publication = harness.fixture.runtime._publication_metadata
@@ -436,25 +439,26 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
     def test_unpinned_observe_preserves_exact_retention_evidence_without_calls(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            source_root.mkdir(parents=True, exist_ok=True)
-            profile_fixtures._write_outer_plugins(source_root)
-            memory, model_call_log = _build_dependency_fixture(root)
-            for plugin_id in (
-                profile_fixtures._MODEL_PLUGIN_ID,
-                profile_fixtures._AGENT_PLUGIN_ID,
-            ):
-                install_enable_activate_plugin(
-                    memory.app_home,
-                    plugin_id,
-                    memory.source_root,
-                )
-            runtime = load_plugin_runtime_providers(
-                home=memory.app_home,
-                plugin_source_roots=(memory.source_root,),
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source_root = root / "plugins"
+        source_root.mkdir(parents=True, exist_ok=True)
+        profile_fixtures._write_outer_plugins(source_root)
+        memory, model_call_log = _build_dependency_fixture(root)
+        memory.runtime.close()
+        for plugin_id in (
+            profile_fixtures._MODEL_PLUGIN_ID,
+            profile_fixtures._AGENT_PLUGIN_ID,
+        ):
+            install_enable_activate_plugin(
+                memory.app_home,
+                plugin_id,
+                memory.source_root,
             )
+        runtime = load_plugin_runtime_providers(
+            home=memory.app_home,
+            plugin_source_roots=(memory.source_root,),
+        )
+        with runtime_result_handoff(runtime, owned=True):
             memory = replace(memory, runtime=runtime)
             source_selection, _ = _dependent_selections(memory)
             dependency = source_selection.dependency
@@ -477,45 +481,45 @@ class MemoryProfileScopedPlanAdmissionRouteCases:
                 source_roots=(memory.source_root,),
             )
             self.addCleanup(lambda: asyncio.run(mounted_runtime.stop()))
-            outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
-                home=memory.app_home,
-                plugin_source_roots=(memory.source_root,),
-                mounted_runtime=mounted_runtime,
-                agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
-                model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
-                model_id=profile_fixtures._MODEL_ID,
-            )
-            claim = _begin_memory_observe_profile_caller_construction(
-                outer_prebinding=outer_prebinding,
+        outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
+            home=memory.app_home,
+            plugin_source_roots=(memory.source_root,),
+            mounted_runtime=mounted_runtime,
+            agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
+            model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
+            model_id=profile_fixtures._MODEL_ID,
+        )
+        claim = _begin_memory_observe_profile_caller_construction(
+            outer_prebinding=outer_prebinding,
+            selections=selections,
+        )
+        lease = claim._begin_plan_admission(selections=selections)
+
+        admitted = _admit_memory_observe_profile_plan(
+            home=memory.app_home,
+            plugin_source_roots=(memory.source_root,),
+            mounted_runtime=mounted_runtime,
+            prebinding_plan=_MemoryObservePrebindingPlan(
+                caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
                 selections=selections,
-            )
-            lease = claim._begin_plan_admission(selections=selections)
+            ),
+            admission_lease=lease,
+        )
 
-            admitted = _admit_memory_observe_profile_plan(
-                home=memory.app_home,
-                plugin_source_roots=(memory.source_root,),
-                mounted_runtime=mounted_runtime,
-                prebinding_plan=_MemoryObservePrebindingPlan(
-                    caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-                    selections=selections,
-                ),
-                admission_lease=lease,
-            )
-
-            self.assertIs(type(admitted.lanes[0]), _CertifiedUnpinnedMemoryObserveParticipant)
-            prepared_dependency = admitted.plan.participants[0].selection.dependency
-            self.assertEqual(
-                prepared_dependency.retention_inference,
-                dependency.retention_inference,
-            )
-            self.assertIsNone(prepared_dependency.document_embedding)
-            self.assertEqual(
-                runtime.active_capabilities.required_by_plugin(profile_fixtures._AGENT_PLUGIN_ID),
-                (MODEL_INFER_CAPABILITY_NAME,),
-            )
-            self.assertEqual(plan_fixtures._total_calls(memory), 0)
-            self.assertFalse(model_call_log.exists())
-            admitted._revoke()
+        self.assertIs(type(admitted.lanes[0]), _CertifiedUnpinnedMemoryObserveParticipant)
+        prepared_dependency = admitted.plan.participants[0].selection.dependency
+        self.assertEqual(
+            prepared_dependency.retention_inference,
+            dependency.retention_inference,
+        )
+        self.assertIsNone(prepared_dependency.document_embedding)
+        self.assertEqual(
+            runtime.active_capabilities.required_by_plugin(profile_fixtures._AGENT_PLUGIN_ID),
+            (MODEL_INFER_CAPABILITY_NAME,),
+        )
+        self.assertEqual(plan_fixtures._total_calls(memory), 0)
+        self.assertFalse(model_call_log.exists())
+        admitted._revoke()
 
     def test_lane_one_provider_lifecycle_or_handler_drift_revokes_both_lanes(self) -> None:
         for drift_kind in ("provider", "lifecycle", "handler"):
