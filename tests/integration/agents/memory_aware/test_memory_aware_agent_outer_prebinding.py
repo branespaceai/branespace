@@ -61,6 +61,12 @@ UNAVAILABLE = AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON
 
 
 class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
+    def _assert_unavailable(self):
+        return self.assertRaisesRegex(
+            _AgentRunMemoryAwareOuterPrebindingUnavailable,
+            f"^{UNAVAILABLE}$",
+        )
+
     def test_real_agent_and_terminal_model_evidence_seals_without_memory_or_provider_calls(
         self,
     ) -> None:
@@ -142,23 +148,14 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 {"mounted_runtime": object()},
             )
             for changes in cases:
-                with (
-                    self.subTest(changes=tuple(changes)),
-                    self.assertRaisesRegex(
-                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                        f"^{UNAVAILABLE}$",
-                    ),
-                ):
+                with self.subTest(changes=tuple(changes)), self._assert_unavailable():
                     _prepare(fixture, **changes)
 
             prebinding = _prepare(fixture)
             original_loading_result = fixture.mounted_runtime._loading_result
             fixture.mounted_runtime._loading_result = replace(fixture.runtime)
             try:
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{UNAVAILABLE}$",
-                ):
+                with self._assert_unavailable():
                     prebinding._revalidate_currentness()
             finally:
                 fixture.mounted_runtime._loading_result = original_loading_result
@@ -189,6 +186,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             )
 
             with _remount(fixture, fixture.runtime, source_roots=roots) as equivalent_mount:
+                self.assertIs(equivalent_mount.loading_result, fixture.runtime)
                 cases = (
                     {
                         "mounted_runtime": equivalent_mount,
@@ -207,22 +205,13 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                     },
                 )
                 for arguments in cases:
-                    with (
-                        self.subTest(arguments=tuple(arguments)),
-                        self.assertRaisesRegex(
-                            _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                            f"^{UNAVAILABLE}$",
-                        ),
-                    ):
+                    with self.subTest(arguments=tuple(arguments)), self._assert_unavailable():
                         prebinding._caller_activation_for_exact_mounted_runtime(**arguments)
 
             original_loading_result = fixture.mounted_runtime._loading_result
             fixture.mounted_runtime._loading_result = replace(fixture.runtime)
             try:
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{UNAVAILABLE}$",
-                ):
+                with self._assert_unavailable():
                     prebinding._caller_activation_for_exact_mounted_runtime(
                         mounted_runtime=fixture.mounted_runtime,
                         app_home=fixture.app_home,
@@ -241,6 +230,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 extra_root.mkdir()
             source_roots = (fixture.source_root, *extra_roots)
             with _remount(fixture, fixture.runtime, source_roots=source_roots) as mounted:
+                self.assertIs(mounted.loading_result, fixture.runtime)
                 prebinding = _prepare(
                     fixture,
                     plugin_source_roots=source_roots,
@@ -256,10 +246,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(source_roots=type(source_roots).__name__),
-                    self.assertRaisesRegex(
-                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                        f"^{UNAVAILABLE}$",
-                    ),
+                    self._assert_unavailable(),
                 ):
                     _prepare(fixture, plugin_source_roots=source_roots)
 
@@ -283,10 +270,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                         prebinding = _prepare(fixture, model_provider_id=provider_id)
                         prebinding._revalidate_currentness()
                     else:
-                        with self.assertRaisesRegex(
-                            _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                            f"^{UNAVAILABLE}$",
-                        ):
+                        with self._assert_unavailable():
                             _prepare(fixture, model_provider_id=provider_id)
 
     def test_model_connection_type_uses_profile_identifier_invariant(self) -> None:
@@ -318,10 +302,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                             prebinding = _prepare(fixture, mounted_runtime=mounted)
                             prebinding._revalidate_currentness()
                         else:
-                            with self.assertRaisesRegex(
-                                _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                                f"^{UNAVAILABLE}$",
-                            ):
+                            with self._assert_unavailable():
                                 _prepare(fixture, mounted_runtime=mounted)
 
     def test_agent_requires_only_global_model_infer_and_one_memory_aware_requirement(
@@ -355,13 +336,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             )
 
             for runtime in (missing_requirement, dual_requirement, widened_requirement):
-                with (
-                    _remount(fixture, runtime) as mounted,
-                    self.assertRaisesRegex(
-                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                        f"^{UNAVAILABLE}$",
-                    ),
-                ):
+                with _remount(fixture, runtime) as mounted, self._assert_unavailable():
                     _prepare(fixture, mounted_runtime=mounted)
 
     def test_separate_compaction_dependency_requires_its_exact_contract(self) -> None:
@@ -429,13 +404,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             self.assertEqual(model_sidecar.contract_digest, MODEL_INFER_CONTRACT_DIGEST)
 
             for runtime in (missing_sidecar, composite):
-                with (
-                    _remount(fixture, runtime) as mounted,
-                    self.assertRaisesRegex(
-                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                        f"^{UNAVAILABLE}$",
-                    ),
-                ):
+                with _remount(fixture, runtime) as mounted, self._assert_unavailable():
                     _prepare(fixture, mounted_runtime=mounted)
 
     def test_revalidation_detects_handler_and_loaded_result_identity_drift(self) -> None:
@@ -453,10 +422,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
 
             object.__setattr__(agent_handler, "handler", replacement_handler)
             try:
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{UNAVAILABLE}$",
-                ):
+                with self._assert_unavailable():
                     prebinding._revalidate_currentness()
             finally:
                 object.__setattr__(agent_handler, "handler", original_handler)
@@ -470,10 +436,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             original_detail = agent_load_result.detail
             object.__setattr__(agent_load_result, "detail", "drifted")
             try:
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{UNAVAILABLE}$",
-                ):
+                with self._assert_unavailable():
                     prebinding._revalidate_currentness()
             finally:
                 object.__setattr__(agent_load_result, "detail", original_detail)
@@ -483,20 +446,14 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             prebinding = _prepare(fixture)
             activation = _activation(fixture, AGENT_PLUGIN_ID)
             equivalent_activation = replace(activation)
-            with self.assertRaisesRegex(
-                _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                f"^{UNAVAILABLE}$",
-            ):
+            with self._assert_unavailable():
                 prebinding._revalidate_memory_plan_caller_activation(equivalent_activation)
 
             wrong_model_binding = _zero_lane_binding(
                 fixture,
                 model_id="fixture:another-terminal-v1",
             )
-            with self.assertRaisesRegex(
-                _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                f"^{UNAVAILABLE}$",
-            ):
+            with self._assert_unavailable():
                 prebinding._revalidate_outer_binding_roles(wrong_model_binding)
 
     def test_prebinding_is_opaque_noncopyable_nonserializable_and_revocable(self) -> None:
@@ -519,10 +476,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 json.dumps(prebinding)
 
             prebinding._revoke()
-            with self.assertRaisesRegex(
-                _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                f"^{UNAVAILABLE}$",
-            ):
+            with self._assert_unavailable():
                 prebinding._revalidate_currentness()
 
 
