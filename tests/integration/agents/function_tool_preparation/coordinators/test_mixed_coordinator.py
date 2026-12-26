@@ -66,7 +66,7 @@ class MixedFunctionToolConversationTests(unittest.TestCase):
             ),
             patch.object(initial, "prepare_function_tool_cli_turn", prepare_reads),
         ):
-            scenario.setUp(public_submission=True)
+            scenario.setUp()
         bindings = scenario.f.prepared.profile.record.document.function_tool_bindings.bindings
         scenario.responses[0]["proposal"]["arguments_json"] = '{"document_id":"mixed-document"}'
         for text in reversed(("first MCP request", "second MCP request")):
