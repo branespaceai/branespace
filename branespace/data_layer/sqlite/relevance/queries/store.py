@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from functools import wraps
 
 from branespace.data_layer.common.relevance.query.operations import (
+    COLUMNS as _COLUMNS,
+)
+from branespace.data_layer.common.relevance.query.operations import (
     creation_values,
     pending_records,
     recover_pending_operations,
@@ -29,14 +32,6 @@ from branespace.kernel.ports.relevance.relevance_queries import (
 from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceQueryRouteBusy as RelevanceQueryRouteBusy,
 )
-
-_COLUMNS = """
-operation_id, operation_nonce, operation_kind, runtime_generation, route_key_digest,
-operation_route_digest, source_plugin_id, authority_id, caller_plugin_id,
-purpose_id, focus_digest, authority_scope_digest, state, failure_code,
-created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availability_proven,
-provider_plugin_id
-"""
 
 
 def _journaled(method):

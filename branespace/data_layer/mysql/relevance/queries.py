@@ -5,6 +5,7 @@ from functools import wraps
 from pymysql import IntegrityError
 
 from branespace.data_layer.common.relevance.query.operations import (
+    COMPACT_COLUMNS,
     creation_values,
     pending_records,
     recover_pending_operations,
@@ -25,14 +26,6 @@ from branespace.kernel.domain.relevance.query_operations import (
 from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceQueryOperationConflict,
     RelevanceQueryRouteBusy,
-)
-
-_COLUMNS = (
-    "\noperation_id, operation_nonce, operation_kind, runtime_generation, "
-    "route_key_digest,\noperation_route_digest, source_plugin_id, authority_id, "
-    "caller_plugin_id,\npurpose_id, focus_digest, authority_scope_digest, state, "
-    "failure_code,\ncreated_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, "
-    "availability_proven,\nprovider_plugin_id\n"
 )
 
 
@@ -120,14 +113,10 @@ class MySQLRelevanceQueryOperationStore:
                 self._connection,
                 self._transactions,
                 (
-                    "INSERT INTO relevance_query_operations (operation_id, operation_nonce, "
-                    "operation_kind, runtime_generation, route_key_digest, "
-                    "operation_route_digest, source_plugin_id, authority_id, caller_plugin_id, "
-                    "purpose_id, focus_digest, authority_scope_digest, state, failure_code, "
-                    "created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, "
-                    "availability_proven, provider_plugin_id) VALUES (%(1)s, %(2)s, %(3)s, "
-                    "%(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, NULL, "
-                    "'prepared', NULL, %(12)s, %(13)s, NULL, NULL, %(14)s, 0, %(15)s)"
+                    f"INSERT INTO relevance_query_operations ({COMPACT_COLUMNS}) "
+                    "VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, "
+                    "%(9)s, %(10)s, %(11)s, "
+                    "NULL, 'prepared', NULL, %(12)s, %(13)s, NULL, NULL, %(14)s, 0, %(15)s)"
                 ),
                 creation_values(candidate),
                 select=(

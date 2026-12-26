@@ -5,6 +5,7 @@ from functools import wraps
 from oracledb import IntegrityError
 
 from branespace.data_layer.common.relevance.query.operations import (
+    COMPACT_COLUMNS,
     creation_values,
     pending_records,
     recover_pending_operations,
@@ -25,14 +26,6 @@ from branespace.kernel.domain.relevance.query_operations import (
 from branespace.kernel.ports.relevance.relevance_queries import (
     RelevanceQueryOperationConflict,
     RelevanceQueryRouteBusy,
-)
-
-_COLUMNS = (
-    "\noperation_id, operation_nonce, operation_kind, runtime_generation, "
-    "route_key_digest,\noperation_route_digest, source_plugin_id, authority_id, "
-    "caller_plugin_id,\npurpose_id, focus_digest, authority_scope_digest, state, "
-    "failure_code,\ncreated_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, "
-    "availability_proven,\nprovider_plugin_id\n"
 )
 
 
@@ -117,12 +110,9 @@ class OracleRelevanceQueryOperationStore:
             row = mutate_returning(
                 self._connection,
                 self._transactions,
-                "INSERT INTO relevance_query_operations (operation_id, operation_nonce, operation_kind, "
-                "runtime_generation, route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, state, failure_code, "
-                "created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availability_proven,"
-                " provider_plugin_id) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, NULL, 'prepared', "
-                "NULL, :12, :13, NULL, NULL, :14, 0, :15)",
+                f"INSERT INTO relevance_query_operations ({COMPACT_COLUMNS}) "
+                "VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, "
+                "NULL, 'prepared', NULL, :12, :13, NULL, NULL, :14, 0, :15)",
                 creation_values(candidate),
                 select=(
                     "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
