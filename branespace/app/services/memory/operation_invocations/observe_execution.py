@@ -6,6 +6,7 @@ from pathlib import Path
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.operation_authority.invocation_events import (
+    _ProvenMemoryOperationIntent,
     _record_memory_observe_persistence_denied_outcome,
     _record_memory_operation_intent,
     _require_caller_owned_memory_operation_intent,
@@ -35,10 +36,12 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
 from branespace.app.services.memory.operation_databases.database_facets import (
     _classify_memory_observe_database_snapshot,
     _MemoryObserveDatabaseEvidenceState,
+    _MemoryOperationDatabaseFacetOperation,
     _open_memory_operation_database_facet,
     _prepare_memory_observe_database_facet,
 )
 from branespace.app.services.memory.operation_databases.profile_database_facets import (
+    _MemoryProfileOperationDatabaseFacetOperation,
     _open_memory_profile_operation_database_facet,
     _prepare_memory_observe_profile_database_facet,
 )
@@ -480,72 +483,14 @@ def _run_memory_observe_profile_participant(
             _interrupt_no_raise(controller, operation)
             raise
 
-        fatal = controller.fatal_base_exception
-        if fatal is not None:
-            _interrupt_no_raise(controller, operation)
-            raise fatal
-
-        try:
-            context_snapshot = controller.freeze()
-        except Exception:
-            context_snapshot = _MemoryObserveContextSnapshot(
-                failure_state="provider_failed",
-                retention_inference_attempt_count=0,
-                document_embedding_attempt_count=0,
-                embedding_generation_state=(
-                    materialized.pin_state.value if materialized is not None else None
-                ),
-                document_embedding_succeeded=False,
-                generation_confirmed_after_embedding=False,
-            )
-            with suppress(BaseException):
-                controller.interrupt()
-        except BaseException:
-            _interrupt_no_raise(controller, operation)
-            raise
-
-        try:
-            database_snapshot = operation.freeze_and_revoke()
-        except Exception:
-            _interrupt_no_raise(controller, operation)
-            _close_escaped_callable_result(raw_response)
-            return _record_terminal_result(intent=intent, state="outcome_unknown")
-        except BaseException:
-            _interrupt_no_raise(controller, operation)
-            raise
-
-        database_evidence = _classify_memory_observe_database_snapshot(database_snapshot)
-        state = _provider_attempt_state(
+        return _settle_observe_attempt(
+            controller=controller,
+            operation=operation,
+            materialized=materialized,
+            intent=intent,
             handler_failed=handler_failed,
             raw_response=raw_response,
-            context_snapshot=context_snapshot,
-            database_state=database_evidence.state,
         )
-        if state is not None:
-            _close_escaped_callable_result(raw_response)
-            return _record_terminal_result(intent=intent, state=state)
-
-        try:
-            response = _validated_response(raw_response)
-        except Exception:
-            return _record_terminal_result(
-                intent=intent,
-                state=(
-                    "outcome_unknown"
-                    if database_evidence.state is _MemoryObserveDatabaseEvidenceState.READY
-                    else "response_invalid"
-                ),
-            )
-        generation_state = _embedding_generation_completion_state(
-            response=response,
-            context_snapshot=context_snapshot,
-            database_state=database_evidence.state,
-        )
-        if generation_state is not None:
-            return _record_terminal_result(intent=intent, state=generation_state)
-        if database_evidence.state is not _MemoryObserveDatabaseEvidenceState.READY:
-            return _record_terminal_result(intent=intent, state="response_invalid")
-        return _record_terminal_result(intent=intent, state="succeeded", response=response)
     except Exception:
         _interrupt_no_raise(controller, operation)
         return _record_terminal_result(
@@ -767,75 +712,13 @@ def _run_memory_observe_participant(
             _interrupt_no_raise(controller, operation)
             raise
 
-        fatal = controller.fatal_base_exception
-        if fatal is not None:
-            _interrupt_no_raise(controller, operation)
-            raise fatal
-
-        try:
-            context_snapshot = controller.freeze()
-        except Exception:
-            context_snapshot = _MemoryObserveContextSnapshot(
-                failure_state="provider_failed",
-                retention_inference_attempt_count=0,
-                document_embedding_attempt_count=0,
-                embedding_generation_state=(
-                    materialized.pin_state.value if materialized is not None else None
-                ),
-                document_embedding_succeeded=False,
-                generation_confirmed_after_embedding=False,
-            )
-            with suppress(BaseException):
-                controller.interrupt()
-        except BaseException:
-            _interrupt_no_raise(controller, operation)
-            raise
-
-        try:
-            database_snapshot = operation.freeze_and_revoke()
-        except Exception:
-            _interrupt_no_raise(controller, operation)
-            _close_escaped_callable_result(raw_response)
-            return _record_terminal_result(intent=intent, state="outcome_unknown")
-        except BaseException:
-            _interrupt_no_raise(controller, operation)
-            raise
-
-        database_evidence = _classify_memory_observe_database_snapshot(database_snapshot)
-        state = _provider_attempt_state(
+        return _settle_observe_attempt(
+            controller=controller,
+            operation=operation,
+            materialized=materialized,
+            intent=intent,
             handler_failed=handler_failed,
             raw_response=raw_response,
-            context_snapshot=context_snapshot,
-            database_state=database_evidence.state,
-        )
-        if state is not None:
-            _close_escaped_callable_result(raw_response)
-            return _record_terminal_result(intent=intent, state=state)
-
-        try:
-            response = _validated_response(raw_response)
-        except Exception:
-            return _record_terminal_result(
-                intent=intent,
-                state=(
-                    "outcome_unknown"
-                    if database_evidence.state is _MemoryObserveDatabaseEvidenceState.READY
-                    else "response_invalid"
-                ),
-            )
-        generation_state = _embedding_generation_completion_state(
-            response=response,
-            context_snapshot=context_snapshot,
-            database_state=database_evidence.state,
-        )
-        if generation_state is not None:
-            return _record_terminal_result(intent=intent, state=generation_state)
-        if database_evidence.state is not _MemoryObserveDatabaseEvidenceState.READY:
-            return _record_terminal_result(intent=intent, state="response_invalid")
-        return _record_terminal_result(
-            intent=intent,
-            state="succeeded",
-            response=response,
         )
     except Exception:
         _interrupt_no_raise(controller, operation)
@@ -846,3 +729,81 @@ def _run_memory_observe_participant(
     except BaseException:
         _interrupt_no_raise(controller, operation)
         raise
+
+
+def _settle_observe_attempt(
+    *,
+    controller: _MemoryObserveContextController,
+    operation: _MemoryOperationDatabaseFacetOperation
+    | _MemoryProfileOperationDatabaseFacetOperation,
+    materialized: _MaterializedMemoryObserveParticipant | None,
+    intent: _ProvenMemoryOperationIntent,
+    handler_failed: bool,
+    raw_response: object,
+) -> _MemoryObserveParticipantInvocationResult:
+    fatal = controller.fatal_base_exception
+    if fatal is not None:
+        _interrupt_no_raise(controller, operation)
+        raise fatal
+
+    try:
+        context_snapshot = controller.freeze()
+    except Exception:
+        context_snapshot = _MemoryObserveContextSnapshot(
+            failure_state="provider_failed",
+            retention_inference_attempt_count=0,
+            document_embedding_attempt_count=0,
+            embedding_generation_state=(
+                materialized.pin_state.value if materialized is not None else None
+            ),
+            document_embedding_succeeded=False,
+            generation_confirmed_after_embedding=False,
+        )
+        with suppress(BaseException):
+            controller.interrupt()
+    except BaseException:
+        _interrupt_no_raise(controller, operation)
+        raise
+
+    try:
+        database_snapshot = operation.freeze_and_revoke()
+    except Exception:
+        _interrupt_no_raise(controller, operation)
+        _close_escaped_callable_result(raw_response)
+        return _record_terminal_result(intent=intent, state="outcome_unknown")
+    except BaseException:
+        _interrupt_no_raise(controller, operation)
+        raise
+
+    database_evidence = _classify_memory_observe_database_snapshot(database_snapshot)
+    state = _provider_attempt_state(
+        handler_failed=handler_failed,
+        raw_response=raw_response,
+        context_snapshot=context_snapshot,
+        database_state=database_evidence.state,
+    )
+    if state is not None:
+        _close_escaped_callable_result(raw_response)
+        return _record_terminal_result(intent=intent, state=state)
+
+    try:
+        response = _validated_response(raw_response)
+    except Exception:
+        return _record_terminal_result(
+            intent=intent,
+            state=(
+                "outcome_unknown"
+                if database_evidence.state is _MemoryObserveDatabaseEvidenceState.READY
+                else "response_invalid"
+            ),
+        )
+    generation_state = _embedding_generation_completion_state(
+        response=response,
+        context_snapshot=context_snapshot,
+        database_state=database_evidence.state,
+    )
+    if generation_state is not None:
+        return _record_terminal_result(intent=intent, state=generation_state)
+    if database_evidence.state is not _MemoryObserveDatabaseEvidenceState.READY:
+        return _record_terminal_result(intent=intent, state="response_invalid")
+    return _record_terminal_result(intent=intent, state="succeeded", response=response)

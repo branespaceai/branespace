@@ -45,6 +45,9 @@ from branespace.app.services.memory.operation_databases.database_facets import (
     _MemoryObserveDatabaseEvidenceState,
     _MemoryOperationDatabaseFacetOperation,
 )
+from branespace.app.services.memory.operation_databases.profile_database_facets import (
+    _MemoryProfileOperationDatabaseFacetOperation,
+)
 from branespace.app.services.memory.operation_invocations.observe_context_values import (
     _COMMAND_ORIGINS,
     _OBSERVE_UNAVAILABLE_REASON,
@@ -423,7 +426,10 @@ def _revoke_admitted_observe_no_raise(
             claim._revoke()
 
 
-def _freeze_database_after_gate(operation: _MemoryOperationDatabaseFacetOperation) -> None:
+def _freeze_database_after_gate(
+    operation: _MemoryOperationDatabaseFacetOperation
+    | _MemoryProfileOperationDatabaseFacetOperation,
+) -> None:
     try:
         operation.freeze_and_revoke()
     except Exception:
@@ -432,7 +438,8 @@ def _freeze_database_after_gate(operation: _MemoryOperationDatabaseFacetOperatio
 
 def _interrupt_no_raise(
     controller: _MemoryObserveContextController | None,
-    operation: _MemoryOperationDatabaseFacetOperation,
+    operation: _MemoryOperationDatabaseFacetOperation
+    | _MemoryProfileOperationDatabaseFacetOperation,
 ) -> None:
     if controller is not None:
         with suppress(BaseException):
