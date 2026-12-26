@@ -41,8 +41,8 @@ from tests.support.agents.runs.session_service import TEST_COMPUTER_SELECTION_ID
 class NativeRoutingDestinationTests(unittest.TestCase):
     def setUp(self):
         self.f = routing_fixture.RoutingSubmissionTests()
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
         self.target = create_sequential_agent_run_composition_preset_v5(
             home=self.f.service.app_home,
             display_name="Weather and illustration Agent",
