@@ -3,6 +3,7 @@
 from branespace.data_layer.common.agent_custody.graph_sets.exclusions import (
     _identities,
     _participants,
+    append_exclusion_events,
     require_exclusion_custody,
     verify_exclusions,
 )
@@ -15,20 +16,14 @@ from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.kernel.domain.agents.sessions.deletion import (
-    RESTORED_DELETION_BRANE,
     RESTORED_DELETION_EVENT,
     RESTORED_DELETION_RELATION,
-)
-from branespace.kernel.domain.substrate.branes import (
-    BRANE_CREATED_EVENT_TYPE,
-    BRANE_EVENT_SOURCE,
 )
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
 )
 
-_SOURCE = "kernel.storage"
 _MAX_RECORDS = 10000
 
 
@@ -148,26 +143,7 @@ def publish_exclusions(session, scope, *, transition, retention):
         return
     for value in retention.exclusions:
         brane_id, relation_id = _identities(current.history_id, value.deletion.conversation_id)
-        created = session.events.append(
-            event_type=BRANE_CREATED_EVENT_TYPE,
-            source=BRANE_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload={"brane_id": brane_id, "brane_type": RESTORED_DELETION_BRANE},
-        )
-        session.branes.create_brane(
-            brane_id=brane_id, brane_type=RESTORED_DELETION_BRANE, source_event_id=created.id
-        )
-        event = session.events.append(
-            event_type=RESTORED_DELETION_EVENT,
-            source=_SOURCE,
-            actor_id="local.node.operator",
-            payload={
-                "schema_version": 1,
-                "history_id": current.history_id,
-                "transition_event_id": current.transition_event_id,
-                "exclusion": value.payload(),
-            },
-        )
+        event = append_exclusion_events(session, current, value, brane_id)
         session.relations.create_relation(
             relation_id=relation_id,
             relation_type=RESTORED_DELETION_RELATION,

@@ -4,6 +4,7 @@ from uuid import UUID, uuid5
 
 from branespace.kernel.domain.agents.sessions.deletion import (
     RESTORED_DELETION_BRANE,
+    RESTORED_DELETION_EVENT,
     RESTORED_DELETION_RELATION,
     PermanentDeletionExclusion,
     permanent_exclusions_digest,
@@ -119,3 +120,27 @@ def require_exclusion_custody(session, scope, *, transition, retention):
     ):
         raise CoreStorageUnavailable("Permanent exclusions differ from retained restore custody.")
     return current
+
+
+def append_exclusion_events(session, current, value, brane_id):
+    """Create the exclusion brane and its receipt before the relation and native index."""
+    created = session.events.append(
+        event_type=BRANE_CREATED_EVENT_TYPE,
+        source=BRANE_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload={"brane_id": brane_id, "brane_type": RESTORED_DELETION_BRANE},
+    )
+    session.branes.create_brane(
+        brane_id=brane_id, brane_type=RESTORED_DELETION_BRANE, source_event_id=created.id
+    )
+    return session.events.append(
+        event_type=RESTORED_DELETION_EVENT,
+        source=_SOURCE,
+        actor_id="local.node.operator",
+        payload={
+            "schema_version": 1,
+            "history_id": current.history_id,
+            "transition_event_id": current.transition_event_id,
+            "exclusion": value.payload(),
+        },
+    )
