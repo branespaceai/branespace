@@ -16,10 +16,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
     FunctionToolAuthorityToolsChanged,
 )
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
@@ -105,14 +102,30 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
     def row(self, review):
         return next(entry for entry in review["entries"] if entry["owner_key"] == self.key)
 
-    def receipts(self, previous, saved):
-        return [
-            dict(
-                profile_id=saved.preset_id,
-                previous_revision=previous.revision,
-                revision=saved.revision,
-            )
-        ]
+    def inspect_router(self):
+        surface = {
+            name: self.web.request[name]
+            for name in ("authority_scope", "shell_origin", "presenter_session_id")
+        }
+        return self.owner.inspect(
+            profile_id=self.router.profile_id, expected_revision=self.router.revision, **surface
+        )
+
+    def review_with_changed_tools(self):
+        with patch.object(
+            self.web.grants,
+            "inspect_status",
+            side_effect=FunctionToolAuthorityToolsChanged("changed"),
+        ):
+            return self.web.review()
+
+    def authorize_renewal(self, review, owner, previous, saved):
+        receipt = dict(
+            profile_id=saved.preset_id,
+            previous_revision=previous.revision,
+            revision=saved.revision,
+        )
+        return self.web.authorize(review, owner, renewed_destinations=[receipt])
 
     def assert_available(self, destination):
         current = self.profiles.get(self.router.profile_id)
@@ -189,13 +202,7 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         self.assertEqual(state, "destination_tools_changed")
         self.assertEqual(affected.display_name, self.leaf.document.display_name)
         self.assertEqual(affected.repair_plugin_id, saved["provider_plugin_id"])
-        surface = {
-            name: self.web.request[name]
-            for name in ("authority_scope", "shell_origin", "presenter_session_id")
-        }
-        review = self.owner.inspect(
-            profile_id=self.router.profile_id, expected_revision=self.router.revision, **surface
-        )
+        review = self.inspect_router()
         (destination,) = review.destinations
         self.assertEqual(destination.reason, "routing_destination_tools_changed")
         self.assertEqual(destination.resolved.record, self.leaf)
@@ -234,12 +241,8 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         install_enable_activate_plugin(
             harness.home, plugin_id, harness.root, require_activated=True
         )
-        harness.mounted = mount_plugin_runtime(
-            home=harness.home,
-            source_roots=(harness.root,),
-            loading_result=load_plugin_runtime_providers(
-                home=harness.home, plugin_source_roots=(harness.root,)
-            ),
+        harness.mounted = load_and_mount_plugin_runtime(
+            home=harness.home, plugin_source_roots=(harness.root,)
         )
         web.open_shell()
         web.context["updated_plugin_ids"] = [plugin_id]
@@ -349,12 +352,7 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
     def test_current_router_can_follow_a_confirmed_save_in_same_review(self):
         first = self.web.review()
         self.assertEqual(self.web.authorize(first, self.key).status_code, 200)
-        with patch.object(
-            self.web.grants,
-            "inspect_status",
-            side_effect=FunctionToolAuthorityToolsChanged("changed"),
-        ):
-            review = self.web.review()
+        review = self.review_with_changed_tools()
         row = self.row(review)
         self.assertEqual(row["state"], "ready")
         self.assertEqual(
@@ -368,25 +366,16 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
             ],
         )
         saved = self.renew_leaf(self.leaf)
-        response = self.web.authorize(
-            review, self.key, renewed_destinations=self.receipts(self.leaf, saved)
-        )
+        response = self.authorize_renewal(review, self.key, self.leaf, saved)
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_available(saved)
 
     def test_prior_and_same_review_revisions_can_be_renewed_together(self):
         intermediate = self.renew_leaf(self.leaf)
-        with patch.object(
-            self.web.grants,
-            "inspect_status",
-            side_effect=FunctionToolAuthorityToolsChanged("changed"),
-        ):
-            review = self.web.review()
+        review = self.review_with_changed_tools()
         self.assertEqual(self.row(review)["reason_code"], "routing_profile_renewal")
         saved = self.renew_leaf(intermediate)
-        response = self.web.authorize(
-            review, self.key, renewed_destinations=self.receipts(intermediate, saved)
-        )
+        response = self.authorize_renewal(review, self.key, intermediate, saved)
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_available(saved)
 
@@ -400,18 +389,11 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
             candidates=(self.candidate,),
             fallback_alias=None,
         )
-        with patch.object(
-            self.web.grants,
-            "inspect_status",
-            side_effect=FunctionToolAuthorityToolsChanged("changed"),
-        ):
-            review = self.web.review()
+        review = self.review_with_changed_tools()
         saved = self.renew_leaf(self.leaf)
         for record in (self.router, other):
-            response = self.web.authorize(
-                review,
-                f"routing_profile:{record.profile_id}",
-                renewed_destinations=self.receipts(self.leaf, saved),
+            response = self.authorize_renewal(
+                review, f"routing_profile:{record.profile_id}", self.leaf, saved
             )
             self.assertEqual(response.status_code, 200, response.text)
             current = self.profiles.get(record.profile_id)
@@ -424,20 +406,11 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         self.web.assert_no_effects()
 
     def test_changed_model_unreviewed_or_unconfirmed_version_cannot_be_substituted(self):
-        with patch.object(
-            self.web.grants,
-            "inspect_status",
-            side_effect=FunctionToolAuthorityToolsChanged("changed"),
-        ):
-            review = self.web.review()
+        review = self.review_with_changed_tools()
         saved = self.renew_leaf(self.leaf, model_id="different-model")
         before = self.web.digest()
-        self.assertEqual(
-            self.web.authorize(
-                review, self.key, renewed_destinations=self.receipts(self.leaf, saved)
-            ).status_code,
-            409,
-        )
+        response = self.authorize_renewal(review, self.key, self.leaf, saved)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(self.web.digest(), before)
         # A second, otherwise valid edit after a fresh review is also outside that review.
         review = self.web.review()
@@ -489,19 +462,8 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
 
     def test_revoking_old_routing_access_stops_a_same_batch_replacement(self):
         self.assertEqual(self.web.authorize(self.web.review(), self.key).status_code, 200)
-        with patch.object(
-            self.web.grants,
-            "inspect_status",
-            side_effect=FunctionToolAuthorityToolsChanged("changed"),
-        ):
-            review = self.web.review()
-        surface = {
-            name: self.web.request[name]
-            for name in ("authority_scope", "shell_origin", "presenter_session_id")
-        }
-        prior = self.owner.inspect(
-            profile_id=self.router.profile_id, expected_revision=self.router.revision, **surface
-        )
+        review = self.review_with_changed_tools()
+        prior = self.inspect_router()
         grant = next(
             request.grant for role, request, _, _ in prior.requests if role == "routing_disclosure"
         )
@@ -513,9 +475,7 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
                 transactions=session.transactions,
             ).revoke(**asdict(grant), actor_id="fixture")
         before = self.web.digest()
-        response = self.web.authorize(
-            review, self.key, renewed_destinations=self.receipts(self.leaf, saved)
-        )
+        response = self.authorize_renewal(review, self.key, self.leaf, saved)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(self.web.digest(), before)
         self.assertEqual(self.profiles.get(self.router.profile_id), self.router)
@@ -577,17 +537,10 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
             context_strategy="recent",
             **compaction,
         )
-        with patch.object(
-            self.web.grants,
-            "inspect_status",
-            side_effect=FunctionToolAuthorityToolsChanged("changed"),
-        ):
-            review = self.web.review()
+        review = self.review_with_changed_tools()
         initial = self.row(review)["requirements"]
         saved = self.renew_leaf(self.leaf)
-        response = self.web.authorize(
-            review, self.key, renewed_destinations=self.receipts(self.leaf, saved)
-        )
+        response = self.authorize_renewal(review, self.key, self.leaf, saved)
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_available(saved)
         current = self.row(self.web.review())["requirements"]
