@@ -8,6 +8,7 @@ from itertools import groupby
 
 from pymysql import Connection
 
+from branespace.data_layer.common.domain_record_fields import semantic
 from branespace.data_layer.common.domain_record_fields.current_set import require_owned_ids
 from branespace.data_layer.common.domain_record_fields.layout import RecordFieldsIntegrityError
 from branespace.data_layer.common.domain_record_fields.rows import (
@@ -41,7 +42,6 @@ from branespace.kernel.domain.domain_records.storage import (
     RecordVersionKey,
 )
 from branespace.kernel.domain.extensions.domain_records import (
-    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
     validate_domain_record_document,
     validate_domain_record_revision,
     validate_domain_record_uuid,
@@ -405,21 +405,7 @@ class MySQLDomainRecordProjectionStore:
     ) -> tuple[DomainRecordCurrentRow, ...]:
         """Read one plugin's bounded active lane for authority-fair admission."""
         declaring_plugin_id = _require_unpadded("declaring_plugin_id", declaring_plugin_id)
-        if not isinstance(declaration_identities, tuple) or not declaration_identities:
-            raise ValueError("semantic snapshot declarations must be a non-empty tuple.")
-        normalized_identities: list[tuple[str, str]] = []
-        for identity in declaration_identities:
-            if not isinstance(identity, tuple) or len(identity) != 2:
-                raise ValueError("semantic snapshot declaration identity is invalid.")
-            record_type_id = _require_unpadded("record_type_id", identity[0])
-            declaration_digest = identity[1]
-            if _SHA256_DIGEST_PATTERN.fullmatch(declaration_digest) is None:
-                raise ValueError("declaration_digest must be a sha256 digest.")
-            normalized_identities.append((record_type_id, declaration_digest))
-        if len(set(normalized_identities)) != len(normalized_identities):
-            raise ValueError("semantic snapshot declaration identities must be unique.")
-        if type(limit) is not int or not 1 <= limit <= 257:
-            raise ValueError("semantic snapshot limit must be between one and 257.")
+        normalized_identities = semantic.snapshot_declarations(declaration_identities, limit)
         predicate = (
             " AND STRCMP(declaring_plugin_id,%(plugin)s)=0 AND EXISTS (SELECT 1 FROM "
             "JSON_TABLE(%(declarations)s, '$[*]' COLUMNS (record_type LONGTEXT PATH '$[0]', "
@@ -446,27 +432,7 @@ class MySQLDomainRecordProjectionStore:
     ) -> tuple[int, ...]:
         """Count exact active declaration lanes at one corpus revision snapshot."""
         declaring_plugin_id = _require_unpadded("declaring_plugin_id", declaring_plugin_id)
-        if (
-            type(declaration_identities) is not tuple
-            or not 1 <= len(declaration_identities) <= MAX_ACTIVATED_DOMAIN_RECORD_TYPES
-            or type(expected_corpus_revision) is not int
-            or (expected_corpus_revision < 0)
-        ):
-            raise ValueError("active declaration count inputs are invalid.")
-        normalized: list[tuple[str, str]] = []
-        for identity in declaration_identities:
-            if type(identity) is not tuple or len(identity) != 2:
-                raise ValueError("active declaration count identity is invalid.")
-            record_type_id = _require_unpadded("record_type_id", identity[0])
-            declaration_digest = identity[1]
-            if (
-                type(declaration_digest) is not str
-                or _SHA256_DIGEST_PATTERN.fullmatch(declaration_digest) is None
-            ):
-                raise ValueError("declaration_digest must be a sha256 digest.")
-            normalized.append((record_type_id, declaration_digest))
-        if len(set(normalized)) != len(normalized):
-            raise ValueError("active declaration count identities must be unique.")
+        normalized = semantic.count_declarations(declaration_identities, expected_corpus_revision)
         with self._transactions.coherent_read():
             revision = self.corpus_revision()[0]
             if revision != expected_corpus_revision:
