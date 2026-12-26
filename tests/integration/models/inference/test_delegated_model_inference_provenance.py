@@ -114,90 +114,20 @@ class DelegatedModelInferenceProvenanceTests(unittest.TestCase):
             parent = parent_result.model_invocation_event
             assert parent.invocation_id is not None
 
-            cases = (
-                (
-                    "wrong-caller",
-                    "ai.branespace.fixture.unrelated_caller",
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    "wrong-caller-child-invocation",
-                    MODEL_INFER_CAPABILITY_NAME,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    "child trace caller does not match parent selected provider plugin",
-                ),
-                (
-                    "same-provider",
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    MODEL_PROVIDER_ID,
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    "same-provider-child-invocation",
-                    MODEL_INFER_CAPABILITY_NAME,
-                    MODEL_PROVIDER_ID,
-                    "child trace provider matches parent selected provider",
-                ),
-                (
-                    "missing-child-invocation",
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    None,
-                    MODEL_INFER_CAPABILITY_NAME,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    "child trace invocation id missing",
-                ),
-                (
-                    "same-invocation",
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    parent.invocation_id,
-                    MODEL_INFER_CAPABILITY_NAME,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    "parent and child invocation ids must be distinct",
-                ),
-                (
-                    "wrong-selected-capability",
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    "wrong-selected-capability-child-invocation",
-                    "device.control",
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    "child trace selected capability unsupported",
-                ),
-                (
-                    "wrong-requested-provider",
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    "wrong-requested-provider-child-invocation",
-                    MODEL_INFER_CAPABILITY_NAME,
-                    "ai.branespace.fixture.unrelated_provider",
-                    "child trace requested provider does not match selected provider",
-                ),
-                (
-                    "late-child",
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    "late-child-invocation",
-                    MODEL_INFER_CAPABILITY_NAME,
-                    DOWNSTREAM_MODEL_PROVIDER_ID,
-                    "child trace event must precede parent terminal event",
-                ),
-            )
             expected_errors = {}
             child_trace_event_ids = {}
-            for (
+
+            def append_case(
                 case_name,
-                child_caller_plugin_id,
-                child_provider_id,
-                child_provider_plugin_id,
                 child_invocation_id,
-                child_selected_capability_name,
-                child_requested_provider_id,
                 expected_error,
-            ) in cases:
+                *,
+                child_caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                child_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                child_provider_plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                child_selected_capability_name=MODEL_INFER_CAPABILITY_NAME,
+                child_requested_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+            ):
                 child_trace_event_ids[case_name] = append_child_trace_relation(
                     app_home=app_home,
                     relation_id=f"{case_name}-delegated-relation",
@@ -210,6 +140,44 @@ class DelegatedModelInferenceProvenanceTests(unittest.TestCase):
                     child_requested_provider_id=child_requested_provider_id,
                 )
                 expected_errors[case_name] = expected_error
+
+            append_case(
+                "wrong-caller",
+                "wrong-caller-child-invocation",
+                "child trace caller does not match parent selected provider plugin",
+                child_caller_plugin_id="ai.branespace.fixture.unrelated_caller",
+            )
+            append_case(
+                "same-provider",
+                "same-provider-child-invocation",
+                "child trace provider matches parent selected provider",
+                child_provider_id=MODEL_PROVIDER_ID,
+                child_provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                child_requested_provider_id=MODEL_PROVIDER_ID,
+            )
+            append_case("missing-child-invocation", None, "child trace invocation id missing")
+            append_case(
+                "same-invocation",
+                parent.invocation_id,
+                "parent and child invocation ids must be distinct",
+            )
+            append_case(
+                "wrong-selected-capability",
+                "wrong-selected-capability-child-invocation",
+                "child trace selected capability unsupported",
+                child_selected_capability_name="device.control",
+            )
+            append_case(
+                "wrong-requested-provider",
+                "wrong-requested-provider-child-invocation",
+                "child trace requested provider does not match selected provider",
+                child_requested_provider_id="ai.branespace.fixture.unrelated_provider",
+            )
+            append_case(
+                "late-child",
+                "late-child-invocation",
+                "child trace event must precede parent terminal event",
+            )
 
             inspected_parent = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
