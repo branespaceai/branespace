@@ -16,18 +16,12 @@ from branespace.app.services.agents.runs.sequential.preparation.initial import (
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
-    apply_cli_sequential_run_challenge_decision,
-)
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody import (
     live_challenge_owners as live_owner_registry,
 )
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
-    reconcile_live_computer_challenge_owner,
-    register_sequential_live_computer_challenge_owner,
-    revoke_live_computer_challenge_owner,
 )
 from branespace.app.services.computer_executions.direct.commands import (
     DirectSupervisedComputerExecutionService,
@@ -44,7 +38,6 @@ from branespace.data_layer.common.memory_corpus.coordination import (
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
-    sequential_run_cli_approval_phrase,
 )
 from branespace.kernel.domain.computer.executions.supervision_plans import (
     ComputerExecutionPrepareResult,
@@ -61,8 +54,12 @@ from tests.integration.agents.runs.sequential.admission.test_initial_live_custod
     _present,
 )
 from tests.integration.agents.runs.sequential.admission.test_live_challenge_owner_registry import (
+    _approve,
     _direct_command,
     _prepare_sequential,
+    _reconcile,
+    _register_sequential,
+    _revoke,
     _sequential_replacement,
 )
 
@@ -129,6 +126,12 @@ class _ControlledTimerFactory:
         self.timers.append(timer)
         return timer
 
+    def for_owner(self, arranged) -> tuple[_ControlledTimer, ...]:
+        # Other owners can arm or rearm timers during setup. Select by home.
+        return tuple(
+            timer for timer in self.timers if timer.args[0][0] == arranged.base.app_home.resolve()
+        )
+
 
 class _ControlledUtcClock:
     def __init__(self, value: datetime | None = None) -> None:
@@ -175,25 +178,30 @@ def _expiring_owner():
         yield arranged, clock, timers
 
 
+def _claim_owner(arranged, challenge):
+    return claim_live_computer_challenge_owner_transition(
+        app_home=arranged.base.app_home,
+        authority_scope=challenge.payload["authority_scope"],
+        physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
+        challenge_id=challenge.challenge_id,
+        profile="sequential",
+    )
+
+
 class LiveChallengeOwnerExpiryTests(unittest.TestCase):
+    def _prepare_replacement(self, arranged, original):
+        replacement = _sequential_replacement(original)
+        persistence = _prepare_sequential(arranged.base.app_home, replacement)
+        self.assertIs(persistence.state, SequentialRunChallengePreparationState.PREPARED)
+        _reconcile(arranged.base.app_home, replacement)
+        return replacement
+
     def test_stalled_prepared_or_approved_owner_releases_exact_memory_fence(self) -> None:
         for approved in (False, True):
             with self.subTest(approved=approved), _expiring_owner() as (arranged, clock, timers):
                 challenge = arranged.prepared.challenge
                 if approved:
-                    with patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
-                        return_value=arranged.accessed_at,
-                    ):
-                        decision = apply_cli_sequential_run_challenge_decision(
-                            app_home=arranged.base.app_home,
-                            expected=challenge,
-                            prepare_result=arranged.prepare_result,
-                            approval_phrase=sequential_run_cli_approval_phrase(
-                                arranged.prepare_result.plan_commitment
-                            ),
-                            transitioned_at=arranged.accessed_at,
-                        )
+                    decision = _approve(arranged, challenge)
                     self.assertIs(
                         decision.state,
                         SequentialRunSupervisedChallengeState.APPROVED,
@@ -227,23 +235,14 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
         ):
             challenge = arranged.prepared.challenge
 
-            # Another live owner can arm or rearm a timer while this fixture
-            # is being prepared. Select this owner's timer, not its list position.
-            def owned_timers():
-                return tuple(
-                    timer
-                    for timer in timers.timers
-                    if timer.args[0][0] == arranged.base.app_home.resolve()
-                )
-
-            (timer,) = owned_timers()
+            (timer,) = timers.for_owner(arranged)
             self.assertEqual(timer.interval, 30.0)
             clock.value = _parse_timestamp(challenge.payload["expires_at"]) + timedelta(seconds=60)
             _fire_timer_in_worker(timer)
 
             self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
             self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-            self.assertEqual(owned_timers(), (timer,))
+            self.assertEqual(timers.for_owner(arranged), (timer,))
             self.assertEqual(unrelated.currentness._state, "ready")
             self.assertEqual(unrelated.memory_owner._state, "ready")
 
@@ -270,113 +269,51 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                 _fire_timer_in_worker(timers.timers[0])
             self.assertEqual(arranged.currentness._state, "ready")  # noqa: SLF001
             self.assertEqual(arranged.memory_owner._state, "ready")  # noqa: SLF001
-            custody = claim_live_computer_challenge_owner_transition(
-                app_home=arranged.base.app_home,
-                authority_scope=challenge.payload["authority_scope"],
-                physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
-                challenge_id=challenge.challenge_id,
-                profile="sequential",
-            )
-            with (
-                patch.object(
-                    live_owner_registry.os,
-                    "getpid",
-                    return_value=live_owner_registry._REGISTRY_PID + 1,  # noqa: SLF001
-                ),
-                self.assertRaisesRegex(RuntimeError, "custody is unavailable"),
-            ):
+            custody = _claim_owner(arranged, challenge)
+            try:
+                with (
+                    patch.object(
+                        live_owner_registry.os,
+                        "getpid",
+                        return_value=live_owner_registry._REGISTRY_PID + 1,  # noqa: SLF001
+                    ),
+                    self.assertRaisesRegex(RuntimeError, "custody is unavailable"),
+                ):
+                    custody.release()
+            finally:
                 custody.release()
-            custody.release()
-            revoke_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=challenge.payload["authority_scope"],
-                physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
-                challenge_id=challenge.challenge_id,
-                profile="sequential",
-            )
+            _revoke(arranged.base.app_home, challenge, profile="sequential")
 
     def test_initial_start_and_revoke_failure_remains_reconcilable(self) -> None:
         with _expiring_owner() as (arranged, clock, timers):
             original = arranged.prepared.challenge
-            replacement = _sequential_replacement(original)
-            persistence = _prepare_sequential(arranged.base.app_home, replacement)
-            self.assertIs(persistence.state, SequentialRunChallengePreparationState.PREPARED)
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-            )
+            replacement = self._prepare_replacement(arranged, original)
             flaky = _FlakyLiveOwner()
             clock.value = _parse_timestamp(replacement.payload["issued_at"])
             timers.fail_next_start = True
             with self.assertRaisesRegex(RuntimeError, "expiry is unavailable"):
-                register_sequential_live_computer_challenge_owner(
-                    app_home=arranged.base.app_home,
-                    authority_scope=replacement.payload["authority_scope"],
-                    physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                    challenge_id=replacement.challenge_id,
-                    expires_at=replacement.payload["expires_at"],
-                    owner=flaky,
-                    utc_clock=clock,
-                )
+                _register_sequential(arranged.base.app_home, replacement, flaky, utc_clock=clock)
             self.assertEqual(flaky.attempts, 1)
             self.assertFalse(timers.timers[-2].started)
             self.assertTrue(timers.timers[-1].started)
             self.assertEqual(timers.timers[-1].interval, 1.0)
             with self.assertRaisesRegex(RuntimeError, "owner is unavailable"):
-                claim_live_computer_challenge_owner_transition(
-                    app_home=arranged.base.app_home,
-                    authority_scope=replacement.payload["authority_scope"],
-                    physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                    challenge_id=replacement.challenge_id,
-                    profile="sequential",
-                )
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-            )
+                _claim_owner(arranged, replacement)
+            _reconcile(arranged.base.app_home, replacement)
             self.assertEqual(flaky.attempts, 2)
             self.assertEqual(flaky.revoke_count, 1)
             with self.assertRaises(RuntimeError):
-                claim_live_computer_challenge_owner_transition(
-                    app_home=arranged.base.app_home,
-                    authority_scope=replacement.payload["authority_scope"],
-                    physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                    challenge_id=replacement.challenge_id,
-                    profile="sequential",
-                )
+                _claim_owner(arranged, replacement)
 
     def test_preexpiry_revoke_failure_retries_without_restoring_deadline_wait(self) -> None:
         with _expiring_owner() as (arranged, clock, timers):
             original = arranged.prepared.challenge
-            replacement = _sequential_replacement(original)
-            persistence = _prepare_sequential(arranged.base.app_home, replacement)
-            self.assertIs(persistence.state, SequentialRunChallengePreparationState.PREPARED)
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-            )
+            replacement = self._prepare_replacement(arranged, original)
             flaky = _FlakyLiveOwner()
             clock.value = _parse_timestamp(replacement.payload["issued_at"])
-            register_sequential_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                challenge_id=replacement.challenge_id,
-                expires_at=replacement.payload["expires_at"],
-                owner=flaky,
-                utc_clock=clock,
-            )
+            _register_sequential(arranged.base.app_home, replacement, flaky, utc_clock=clock)
             with self.assertRaisesRegex(RuntimeError, "forced first revocation failure"):
-                revoke_live_computer_challenge_owner(
-                    app_home=arranged.base.app_home,
-                    authority_scope=replacement.payload["authority_scope"],
-                    physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                    challenge_id=replacement.challenge_id,
-                    profile="sequential",
-                )
+                _revoke(arranged.base.app_home, replacement, profile="sequential")
             retry = timers.timers[-1]
             self.assertEqual(retry.interval, 1.0)
             self.assertEqual(
@@ -416,13 +353,17 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                     raise AssertionError("expiry timer crossed the held tuple gate")
                 return initialized
 
-            with patch.object(
-                challenge_service,
-                "_consume_approved_challenge_and_initialize_sequential_agent_session",
-                side_effect=after_commit,
-            ):
-                initialized = _present(arranged)
-            worker.join(timeout=5)
+            try:
+                with patch.object(
+                    challenge_service,
+                    "_consume_approved_challenge_and_initialize_sequential_agent_session",
+                    side_effect=after_commit,
+                ):
+                    initialized = _present(arranged)
+            finally:
+                if worker.ident is not None:
+                    worker.join(timeout=5)
+            self.assertIsNotNone(worker.ident)
             self.assertFalse(worker.is_alive())
             if failures:
                 raise failures[0]
@@ -461,17 +402,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             def claim_owner() -> None:
                 claim_attempted.set()
                 try:
-                    claim_results.append(
-                        claim_live_computer_challenge_owner_transition(
-                            app_home=arranged.base.app_home,
-                            authority_scope=challenge.payload["authority_scope"],
-                            physical_resource_lock_id=challenge.payload[
-                                "physical_resource_lock_id"
-                            ],
-                            challenge_id=challenge.challenge_id,
-                            profile="sequential",
-                        )
-                    )
+                    claim_results.append(_claim_owner(arranged, challenge))
                 except BaseException as error:
                     claim_results.append(error)
                 finally:
@@ -486,13 +417,16 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
                 new=blocking_revoke,
             ):
                 timer_worker.start()
-                self.assertTrue(revoke_entered.wait(timeout=2))
-                claim_worker.start()
-                self.assertTrue(claim_attempted.wait(timeout=2))
-                self.assertFalse(claim_finished.wait(timeout=0.1))
-                allow_revoke.set()
-                timer_worker.join(timeout=5)
-                claim_worker.join(timeout=5)
+                try:
+                    self.assertTrue(revoke_entered.wait(timeout=2))
+                    claim_worker.start()
+                    self.assertTrue(claim_attempted.wait(timeout=2))
+                    self.assertFalse(claim_finished.wait(timeout=0.1))
+                finally:
+                    allow_revoke.set()
+                    timer_worker.join(timeout=5)
+                    if claim_worker.ident is not None:
+                        claim_worker.join(timeout=5)
             self.assertFalse(timer_worker.is_alive())
             self.assertFalse(claim_worker.is_alive())
             if timer_failures:
@@ -534,47 +468,24 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             _arranged_live_bound(root / "unrelated") as unrelated,
             _arranged_live_bound(root / "selected") as arranged,
         ):
-
-            def owned_timers():
-                return tuple(
-                    timer
-                    for timer in timers.timers
-                    if timer.args[0][0] == arranged.base.app_home.resolve()
-                )
-
             self.assertNotEqual(unrelated.base.app_home, arranged.base.app_home)
             original = arranged.prepared.challenge
-            (first_timer,) = owned_timers()
+            (first_timer,) = timers.for_owner(arranged)
             expiry = _parse_timestamp(original.payload["expires_at"])
             clock.value = expiry - timedelta(seconds=10)
             _fire_timer_in_worker(first_timer)
             self.assertEqual(arranged.currentness._state, "ready")  # noqa: SLF001
-            self.assertEqual(len(owned_timers()), 2)
-            rearmed = owned_timers()[1]
+            self.assertEqual(len(timers.for_owner(arranged)), 2)
+            rearmed = timers.for_owner(arranged)[1]
             self.assertEqual(rearmed.interval, 10.0)
 
-            replacement = _sequential_replacement(original)
-            persistence = _prepare_sequential(arranged.base.app_home, replacement)
-            self.assertIs(persistence.state, SequentialRunChallengePreparationState.PREPARED)
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-            )
+            replacement = self._prepare_replacement(arranged, original)
             successor = _FlakyLiveOwner()
             successor.attempts = 1
             clock.value = _parse_timestamp(replacement.payload["issued_at"])
-            register_sequential_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                challenge_id=replacement.challenge_id,
-                expires_at=replacement.payload["expires_at"],
-                owner=successor,
-                utc_clock=clock,
-            )
-            self.assertEqual(len(owned_timers()), 3)
-            successor_timer = owned_timers()[2]
+            _register_sequential(arranged.base.app_home, replacement, successor, utc_clock=clock)
+            self.assertEqual(len(timers.for_owner(arranged)), 3)
+            successor_timer = timers.for_owner(arranged)[2]
             self.assertTrue(rearmed.cancelled)
 
             _fire_timer_in_worker(rearmed, despite_cancellation=True)
@@ -592,25 +503,10 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
 
         with _expiring_owner() as (arranged, clock, timers):
             original = arranged.prepared.challenge
-            replacement = _sequential_replacement(original)
-            persistence = _prepare_sequential(arranged.base.app_home, replacement)
-            self.assertIs(persistence.state, SequentialRunChallengePreparationState.PREPARED)
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-            )
+            replacement = self._prepare_replacement(arranged, original)
             flaky = _FlakyLiveOwner()
             clock.value = _parse_timestamp(replacement.payload["issued_at"])
-            register_sequential_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                challenge_id=replacement.challenge_id,
-                expires_at=replacement.payload["expires_at"],
-                owner=flaky,
-                utc_clock=clock,
-            )
+            _register_sequential(arranged.base.app_home, replacement, flaky, utc_clock=clock)
             clock.set_timestamp(replacement.payload["expires_at"])
             _fire_timer_in_worker(timers.timers[1])
             self.assertEqual(flaky.attempts, 1)
@@ -618,13 +514,7 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             retry = timers.timers[2]
             self.assertEqual(retry.interval, 1.0)
             with self.assertRaisesRegex(RuntimeError, "owner is unavailable"):
-                claim_live_computer_challenge_owner_transition(
-                    app_home=arranged.base.app_home,
-                    authority_scope=replacement.payload["authority_scope"],
-                    physical_resource_lock_id=replacement.payload["physical_resource_lock_id"],
-                    challenge_id=replacement.challenge_id,
-                    profile="sequential",
-                )
+                _claim_owner(arranged, replacement)
             _fire_timer_in_worker(retry)
             self.assertEqual(flaky.attempts, 2)
             self.assertEqual(flaky.revoke_count, 1)

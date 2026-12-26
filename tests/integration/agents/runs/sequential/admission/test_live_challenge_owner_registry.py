@@ -4,7 +4,7 @@ import base64
 import tempfile
 import unittest
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
@@ -105,10 +105,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
         from tests.support.agents.performance.timer import StageTimer
 
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             challenge = arranged.prepared.challenge
             publication = arranged.base.mounted_runtime.loading_result._publication_metadata
             key = live_challenge_owners._key(
@@ -160,8 +157,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
 
     def test_abandoned_live_challenge_revokes_and_unregisters_exact_owner(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
+            _live_owner() as arranged,
             patch(
                 "branespace.app.services.agents.runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
@@ -174,33 +170,23 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
 
             challenge = arranged.prepared.challenge
             replacement_owner = _RecordingLiveOwner()
-            register_sequential_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=challenge.payload["authority_scope"],
-                physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
-                challenge_id=challenge.challenge_id,
-                expires_at=challenge.payload["expires_at"],
-                owner=replacement_owner,
+            _register_sequential(
+                arranged.base.app_home,
+                challenge,
+                replacement_owner,
                 utc_clock=_fixed_utc_clock(challenge.payload["issued_at"]),
             )
             _revoke(arranged.base.app_home, challenge, profile="sequential")
             self.assertEqual(replacement_owner.revoke_count, 1)
 
     def test_confirmed_sequential_replacement_revokes_exact_prior_live_owner(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             first = arranged.prepared.challenge
             replacement = _sequential_replacement(first)
 
             result = _prepare_sequential(arranged.base.app_home, replacement)
             self.assertIs(result.state, SequentialRunChallengePreparationState.PREPARED)
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=first.payload["authority_scope"],
-                physical_resource_lock_id=first.payload["physical_resource_lock_id"],
-            )
+            _reconcile(arranged.base.app_home, first)
 
             replaced = read_durable_sequential_run_challenge(
                 app_home=arranged.base.app_home,
@@ -217,23 +203,17 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             self.assertTrue(arranged.base.computer_resource._used)  # noqa: SLF001
 
             owner = _RecordingLiveOwner()
-            register_sequential_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=(replacement.payload["physical_resource_lock_id"]),
-                challenge_id=replacement.challenge_id,
-                expires_at=replacement.payload["expires_at"],
-                owner=owner,
+            _register_sequential(
+                arranged.base.app_home,
+                replacement,
+                owner,
                 utc_clock=_fixed_utc_clock(replacement.payload["issued_at"]),
             )
             _revoke(arranged.base.app_home, replacement, profile="sequential")
             self.assertEqual(owner.revoke_count, 1)
 
     def test_cross_profile_replacements_revoke_both_live_owner_shapes(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             sequential = arranged.prepared.challenge
             direct = _direct_candidate(
                 sequential,
@@ -242,11 +222,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             )
             direct_result = _prepare_direct(arranged.base.app_home, direct)
             self.assertIs(direct_result.state, ComputerChallengePreparationState.PREPARED)
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=sequential.payload["authority_scope"],
-                physical_resource_lock_id=(sequential.payload["physical_resource_lock_id"]),
-            )
+            _reconcile(arranged.base.app_home, sequential)
             self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
 
             catalog = arranged.base.mounted_runtime.computer_resources
@@ -281,48 +257,26 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                 sequential_result.state,
                 SequentialRunChallengePreparationState.PREPARED,
             )
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=(replacement.payload["physical_resource_lock_id"]),
-            )
+            _reconcile(arranged.base.app_home, replacement)
             self.assertEqual(
                 object.__getattribute__(direct_preparation, "_state"),
                 "invalidated",
             )
 
             owner = _RecordingLiveOwner()
-            register_sequential_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=replacement.payload["authority_scope"],
-                physical_resource_lock_id=(replacement.payload["physical_resource_lock_id"]),
-                challenge_id=replacement.challenge_id,
-                expires_at=replacement.payload["expires_at"],
-                owner=owner,
+            _register_sequential(
+                arranged.base.app_home,
+                replacement,
+                owner,
                 utc_clock=_fixed_utc_clock(replacement.payload["issued_at"]),
             )
             _revoke(arranged.base.app_home, replacement, profile="sequential")
             self.assertEqual(owner.revoke_count, 1)
 
     def test_approved_owner_survives_refused_replacement(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             original = arranged.prepared.challenge
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
-                return_value=arranged.accessed_at,
-            ):
-                approved = apply_cli_sequential_run_challenge_decision(
-                    app_home=arranged.base.app_home,
-                    expected=original,
-                    prepare_result=arranged.prepare_result,
-                    approval_phrase=sequential_run_cli_approval_phrase(
-                        arranged.prepare_result.plan_commitment
-                    ),
-                    transitioned_at=arranged.accessed_at,
-                )
+            approved = _approve(arranged, original)
             candidate = _sequential_replacement(original)
             result = _prepare_sequential(
                 arranged.base.app_home,
@@ -333,11 +287,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                 result.state,
                 SequentialRunChallengePreparationState.APPROVED_EXISTS,
             )
-            reconcile_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=original.payload["authority_scope"],
-                physical_resource_lock_id=original.payload["physical_resource_lock_id"],
-            )
+            _reconcile(arranged.base.app_home, original)
             self.assertEqual(arranged.currentness._state, "ready")  # noqa: SLF001
             self.assertEqual(arranged.memory_owner._state, "ready")  # noqa: SLF001
             self.assertFalse(arranged.base.computer_resource._used)  # noqa: SLF001
@@ -351,24 +301,9 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             _revoke(arranged.base.app_home, original, profile="sequential")
 
     def test_real_direct_refusal_preserves_approved_sequential_owner(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             original = arranged.prepared.challenge
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
-                return_value=arranged.accessed_at,
-            ):
-                approved = apply_cli_sequential_run_challenge_decision(
-                    app_home=arranged.base.app_home,
-                    expected=original,
-                    prepare_result=arranged.prepare_result,
-                    approval_phrase=sequential_run_cli_approval_phrase(
-                        arranged.prepare_result.plan_commitment
-                    ),
-                    transitioned_at=arranged.accessed_at,
-                )
+            approved = _approve(arranged, original)
             result = _direct_service(arranged).prepare_supervised(_direct_command(arranged))
 
             self.assertIs(result.state, PrepareSupervisedComputerCommandState.APPROVED_EXISTS)
@@ -392,10 +327,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             _revoke(arranged.base.app_home, original, profile="sequential")
 
     def test_real_sequential_refusal_preserves_approved_direct_owner(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             sequential = arranged.prepared.challenge
             release_live_computer_challenge_owner(
                 app_home=arranged.base.app_home,
@@ -488,10 +420,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             )
 
     def test_consumption_transfers_before_postcommit_direct_contender(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             contender_results: list[object] = []
 
             def contend() -> None:
@@ -518,10 +447,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             )
 
     def test_consumption_transfers_before_postcommit_sequential_contender(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             original = arranged.prepared.challenge
             replacement = _sequential_replacement(
                 original,
@@ -540,23 +466,12 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                         arranged.base.app_home,
                         replacement,
                     )
-                    reconcile_live_computer_challenge_owner(
-                        app_home=arranged.base.app_home,
-                        authority_scope=replacement.payload["authority_scope"],
-                        physical_resource_lock_id=(
-                            replacement.payload["physical_resource_lock_id"]
-                        ),
-                    )
+                    _reconcile(arranged.base.app_home, replacement)
                     if persistence.state is SequentialRunChallengePreparationState.PREPARED:
-                        register_sequential_live_computer_challenge_owner(
-                            app_home=arranged.base.app_home,
-                            authority_scope=replacement.payload["authority_scope"],
-                            physical_resource_lock_id=(
-                                replacement.payload["physical_resource_lock_id"]
-                            ),
-                            challenge_id=replacement.challenge_id,
-                            expires_at=replacement.payload["expires_at"],
-                            owner=replacement_owner,
+                        _register_sequential(
+                            arranged.base.app_home,
+                            replacement,
+                            replacement_owner,
                             utc_clock=_fixed_utc_clock(replacement.payload["issued_at"]),
                         )
                     contender_results.append(persistence)
@@ -574,10 +489,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             self.assertEqual(replacement_owner.revoke_count, 1)
 
     def test_failed_consumption_releases_transition_for_refused_contender(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             attempted = Event()
             finished = Event()
             contender_results: list[object] = []
@@ -606,13 +518,17 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                     consumed_challenge=None,
                 )
 
-            with patch.object(
-                challenge_service,
-                "_consume_approved_challenge_and_initialize_sequential_agent_session",
-                side_effect=refuse,
-            ):
-                refused = _present(arranged)
-            worker.join(timeout=5)
+            try:
+                with patch.object(
+                    challenge_service,
+                    "_consume_approved_challenge_and_initialize_sequential_agent_session",
+                    side_effect=refuse,
+                ):
+                    refused = _present(arranged)
+            finally:
+                if worker.ident is not None:
+                    worker.join(timeout=5)
+            self.assertIsNotNone(worker.ident)
             self.assertFalse(worker.is_alive())
             self.assertIs(refused.state, SequentialRunInitialChallengeState.UNAVAILABLE)
             self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
@@ -624,10 +540,7 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             )
 
     def test_expiry_then_refused_prepare_still_revokes_stale_live_owner(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
+        with _live_owner() as arranged:
             original = arranged.prepared.challenge
             candidate = _sequential_replacement(
                 original,
@@ -662,6 +575,53 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
             self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
             self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
             self.assertTrue(arranged.base.computer_resource._used)  # noqa: SLF001
+
+
+@contextmanager
+def _live_owner():
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        _arranged_live_bound(Path(temporary)) as arranged,
+    ):
+        yield arranged
+
+
+def _approve(arranged, challenge):
+    with patch(
+        "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
+        return_value=arranged.accessed_at,
+    ):
+        return apply_cli_sequential_run_challenge_decision(
+            app_home=arranged.base.app_home,
+            expected=challenge,
+            prepare_result=arranged.prepare_result,
+            approval_phrase=sequential_run_cli_approval_phrase(
+                arranged.prepare_result.plan_commitment
+            ),
+            transitioned_at=arranged.accessed_at,
+        )
+
+
+def _register_sequential(
+    app_home: Path, challenge, owner, *, utc_clock: Callable[[], datetime]
+) -> None:
+    register_sequential_live_computer_challenge_owner(
+        app_home=app_home,
+        authority_scope=challenge.payload["authority_scope"],
+        physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
+        challenge_id=challenge.challenge_id,
+        expires_at=challenge.payload["expires_at"],
+        owner=owner,
+        utc_clock=utc_clock,
+    )
+
+
+def _reconcile(app_home: Path, challenge) -> None:
+    reconcile_live_computer_challenge_owner(
+        app_home=app_home,
+        authority_scope=challenge.payload["authority_scope"],
+        physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
+    )
 
 
 def _fixed_utc_clock(timestamp: str) -> Callable[[], datetime]:
@@ -740,13 +700,15 @@ def _present_with_postcommit_contender(
 
     worker = Thread(target=run_contender, daemon=True)
     worker.start()
-    with patch.object(
-        challenge_service,
-        "_consume_approved_challenge_and_initialize_sequential_agent_session",
-        side_effect=after_commit,
-    ):
-        result = _present(arranged)
-    worker.join(timeout=5)
+    try:
+        with patch.object(
+            challenge_service,
+            "_consume_approved_challenge_and_initialize_sequential_agent_session",
+            side_effect=after_commit,
+        ):
+            result = _present(arranged)
+    finally:
+        worker.join(timeout=5)
     if worker.is_alive():
         raise AssertionError("contender did not finish after ownership transfer")
     if failures:
