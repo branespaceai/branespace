@@ -3,20 +3,13 @@
 from branespace.data_layer.common.agent_custody.turns import run_binding
 from branespace.data_layer.common.agent_custody.turns.function_reads import read_function_turn
 from branespace.data_layer.common.agent_custody.turns.run_binding import read_run_turn_id
-from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
 )
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-    AgentSessionTurnState,
-    AgentSessionTurnValidationError,
-    validate_timestamp,
     validate_uuid,
-)
-from branespace.kernel.domain.tools.agent.authority.initial_consent import (
-    validate_function_tool_turn_run_bound,
 )
 
 
@@ -87,39 +80,4 @@ class SQLServerFunctionToolTurnStore:
             raise ValueError
         return identity_facts(self._connection, types, field, identity, first=True, limit=limit)
 
-    def mark_run_bound(self, *, scope, expected, payload, event_id, event_sequence, timestamp):
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
-        self._require_participants()
-        value = validate_function_tool_turn_run_bound(payload)
-        event_id = validate_uuid("event_id", event_id)
-        timestamp = validate_timestamp(timestamp)
-        if (
-            value["turn_id"] != expected.turn_id
-            or value["previous_revision"] != expected.revision
-            or value["generation_id"] != expected.claimed_generation_id
-            or (value["execution_profile"] != expected.execution_profile)
-            or (type(event_sequence) is not int)
-            or (event_sequence <= expected.latest_event_sequence)
-            or (self._turns._projection(expected.turn_id) != expected)
-            or any(
-                getattr(expected, key) is not None
-                for key in ("agent_run_invocation_id", "job_id", "run_id", "move_id")
-            )
-        ):
-            raise AgentSessionTurnValidationError("function-tool turn binding is not current.")
-        with repository_write(
-            self, scope, history_unchanged=expected.state is AgentSessionTurnState.RUNNING
-        ):
-            return self._turns._change(
-                expected.turn_id,
-                expected.revision,
-                AgentSessionTurnState.RUNNING,
-                agent_run_invocation_id=value["agent_run_invocation_id"],
-                job_id=value["job_id"],
-                run_id=value["run_id"],
-                latest_event_id=event_id,
-                latest_event_sequence=event_sequence,
-                updated_at=timestamp,
-                reason_code="agent_run_bound",
-                reason="Core bound the approved Agent Run.",
-            )
+    mark_run_bound = run_binding.mark_run_bound
