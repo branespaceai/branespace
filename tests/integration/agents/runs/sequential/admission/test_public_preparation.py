@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import pickle
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -77,13 +76,13 @@ from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from tests.support.agents.sequential.public_preparation import (
     prepare_bound_fixture,
     prepare_disabled_fixture,
+    public_runtime_fixture,
 )
 from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     AGENT_VERSION,
     SequentialRuntimeFixture,
-    sequential_runtime_fixture,
 )
 from tests.support.agents.storage_inspection.runs import (
     SQLiteSequentialInspectionSnapshotReader,
@@ -94,11 +93,6 @@ from tests.support.memory.operations.operation_plan_dependencies import (
 )
 
 _PRIVATE_GOAL = "public-preparation-private-goal-860d1cf2"
-_HANDLER_SOURCE = (
-    "def handle(request, context):\n"
-    "    return {'schema_version': 1, 'output': "
-    "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
-)
 
 
 class _DecisionTerminal:
@@ -122,6 +116,13 @@ class _DecisionTerminal:
         return self._approved
 
 
+def _decision(*, approved: bool):
+    return patch(
+        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
+        return_value=_DecisionTerminal(approved=approved),
+    )
+
+
 class _BoundDenialTerminal(_DecisionTerminal):
     def present_and_confirm_prepared(
         self,
@@ -138,14 +139,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
     def test_preparation_seals_explicit_disabled_profile_and_denial_consumes_owner(
         self,
     ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             result = _prepare(fixture)
 
             self.assertIs(result.state, SequentialRunInitialChallengePreparationState.PREPARED)
@@ -179,10 +173,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     wrong_thread.result()
 
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                return_value=_DecisionTerminal(approved=False),
-            ):
+            with _decision(approved=False):
                 denied = present_and_initialize_memory_disabled_local_cli_sequential_run(
                     prepared=result.prepared
                 )
@@ -194,71 +185,59 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 )
 
     def test_approved_preparation_initializes_exact_memory_disabled_job(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                return_value=_DecisionTerminal(approved=True),
-            ):
+            with _decision(approved=True):
                 initialized = present_and_initialize_memory_disabled_local_cli_sequential_run(
                     prepared=prepared
                 )
-            self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
-            self.assertIsNotNone(initialized.live_custody)
-            self.assertIsNotNone(initialized.challenge)
-            assert initialized.challenge is not None
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                job = SQLiteRuntimeStore(connection).get_job(
-                    initialized.challenge.payload["job_id"]
-                )
-            self.assertIsNotNone(job)
-            assert job is not None
-            metadata = validate_sequential_agent_run_job_metadata(job.payload)
-            binding = metadata["binding"]
-            self.assertEqual(binding["memory_mode"], "disabled")
-            self.assertTrue(
-                all(
-                    binding[field_name] is None
-                    for field_name in (
-                        "memory_plugin_id",
-                        "memory_scope_id",
-                        "memory_scope_digest",
-                        "memory_recall_provider_id",
-                        "memory_recall_binding_digest",
-                        "memory_recall_authority_scope_digest",
-                        "memory_observe_provider_id",
-                        "memory_observe_binding_digest",
-                        "memory_observe_authority_scope_digest",
-                        "memory_recipient_id",
-                        "memory_downstream_flow_id",
-                        "memory_policy_id",
-                        "memory_limits_id",
-                        "memory_recall_dependency_id",
-                        "memory_observe_dependency_id",
+            try:
+                self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
+                self.assertIsNotNone(initialized.live_custody)
+                self.assertIsNotNone(initialized.challenge)
+                assert initialized.challenge is not None
+                with closing(
+                    connect_existing_database(database_path(fixture.app_home))
+                ) as connection:
+                    job = SQLiteRuntimeStore(connection).get_job(
+                        initialized.challenge.payload["job_id"]
+                    )
+                self.assertIsNotNone(job)
+                assert job is not None
+                metadata = validate_sequential_agent_run_job_metadata(job.payload)
+                binding = metadata["binding"]
+                self.assertEqual(binding["memory_mode"], "disabled")
+                self.assertTrue(
+                    all(
+                        binding[field_name] is None
+                        for field_name in (
+                            "memory_plugin_id",
+                            "memory_scope_id",
+                            "memory_scope_digest",
+                            "memory_recall_provider_id",
+                            "memory_recall_binding_digest",
+                            "memory_recall_authority_scope_digest",
+                            "memory_observe_provider_id",
+                            "memory_observe_binding_digest",
+                            "memory_observe_authority_scope_digest",
+                            "memory_recipient_id",
+                            "memory_downstream_flow_id",
+                            "memory_policy_id",
+                            "memory_limits_id",
+                            "memory_recall_dependency_id",
+                            "memory_observe_dependency_id",
+                        )
                     )
                 )
-            )
-            self.assertNotIn(_PRIVATE_GOAL, repr(job.payload))
-            assert initialized.live_custody is not None
-            initialized.live_custody._revoke_before_worker_launch()
+                self.assertNotIn(_PRIVATE_GOAL, repr(job.payload))
+                assert initialized.live_custody is not None
+            finally:
+                if initialized.live_custody is not None:
+                    initialized.live_custody._revoke_before_worker_launch()
 
     def test_settings_drift_is_denied_before_session_initialization(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
@@ -270,10 +249,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                     settings={"mode": "changed"},
                 )
                 connection.commit()
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                return_value=_DecisionTerminal(approved=True),
-            ):
+            with _decision(approved=True):
                 denied = present_and_initialize_memory_disabled_local_cli_sequential_run(
                     prepared=prepared
                 )
@@ -281,14 +257,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             self.assertIsNone(denied.live_custody)
 
     def test_unknown_agent_selection_returns_only_sanitized_unavailable(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             result = _prepare(fixture, agent_provider_id="agent.provider.missing")
             self.assertIs(
                 result.state,
@@ -304,14 +273,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
     def test_public_foreground_facade_executes_once_and_leaves_gates_caller_owned(
         self,
     ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             gates = ComputerExecutionProcessGates()
@@ -328,10 +290,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             before = _lifecycle_counts(fixture.app_home)
             try:
                 with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                        return_value=_DecisionTerminal(approved=True),
-                    ),
+                    _decision(approved=True),
                     patch.object(gates, "begin_shutdown", wraps=gates.begin_shutdown) as begin,
                     patch.object(gates, "finish_shutdown", wraps=gates.finish_shutdown) as finish,
                 ):
@@ -393,14 +352,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 self.assertIs(shutdown.state, ComputerExecutionProcessGateShutdownState.COMPLETE)
 
     def test_public_foreground_strips_private_continuation_and_nested_output(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             gates = ComputerExecutionProcessGates()
@@ -449,10 +401,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
 
             try:
                 with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                        return_value=_DecisionTerminal(approved=True),
-                    ),
+                    _decision(approved=True),
                     patch.object(
                         foreground_module,
                         "_launch_and_prepare_sequential_agent_run_execution",
@@ -543,14 +492,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
         )
 
     def test_public_foreground_denial_is_sanitized_and_creates_no_lifecycle(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             before = _lifecycle_counts(fixture.app_home)
@@ -569,10 +511,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                         wrong_thread.result()
                 self.assertEqual(_lifecycle_counts(fixture.app_home), before)
                 with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                        return_value=_DecisionTerminal(approved=False),
-                    ),
+                    _decision(approved=False),
                     patch.object(
                         production,
                         "launch_agent_run_sequential_worker",
@@ -597,15 +536,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
     def test_memory_disabled_foreground_rejects_bound_preparation_before_claim(
         self,
     ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL, memory_mode="bound") as fixture:
             prepared = _prepare_bound(fixture).prepared
             assert prepared is not None
             before = _lifecycle_counts(fixture.app_home)
@@ -647,24 +578,14 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_public_foreground_maps_known_launch_failure_without_relaunch(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             failure = _proven_worker_launch_failure(fixture)
             gates = ComputerExecutionProcessGates()
             try:
                 with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                        return_value=_DecisionTerminal(approved=True),
-                    ),
+                    _decision(approved=True),
                     patch.object(
                         production,
                         "launch_agent_run_sequential_worker",
@@ -697,23 +618,13 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
     def test_public_foreground_maps_prelaunch_uncertainty_without_worker_or_retry(
         self,
     ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             gates = ComputerExecutionProcessGates()
             try:
                 with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                        return_value=_DecisionTerminal(approved=True),
-                    ),
+                    _decision(approved=True),
                     patch.object(
                         production,
                         "capture_sequential_agent_prelaunch_failure_currentness_custody",
@@ -754,14 +665,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'must-not-return'}]}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(handler_source=source, goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare(fixture).prepared
             assert prepared is not None
             gates = ComputerExecutionProcessGates()
@@ -800,10 +704,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             canceller.start()
             try:
                 with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                        return_value=_DecisionTerminal(approved=True),
-                    ),
+                    _decision(approved=True),
                     patch.object(
                         SequentialAgentWorkerHostSession,
                         "seal_base_blocks",
@@ -839,14 +740,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_invalid_allowance_revokes_raw_catalog_preparation(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             catalog = fixture.mounted_runtime.computer_resources
             live_before = len(catalog._preparations)  # noqa: SLF001
 

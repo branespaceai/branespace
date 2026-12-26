@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import hmac
-import tempfile
 import unittest
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
@@ -68,10 +67,10 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from tests.support.agents.sequential.public_preparation import public_runtime_fixture
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     SequentialRuntimeFixture,
-    sequential_runtime_fixture,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -80,11 +79,6 @@ from tests.support.memory.operations.operation_plan_dependencies import (
 from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
-_HANDLER_SOURCE = (
-    "def handle(request, context):\n"
-    "    return {'schema_version': 1, 'output': "
-    "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
-)
 _PRIVATE_GOAL = "http-preparation-private-goal-59bde03d"
 _SHELL_ORIGIN = "http://127.0.0.1:8766"
 _OTHER_SHELL_ORIGIN = "http://127.0.0.1:8767"
@@ -93,18 +87,8 @@ _MEMORY_RECALL_PROVIDER_ID = _provider_id(1, "recall")
 _MEMORY_OBSERVE_PROVIDER_ID = _provider_id(1, "observe")
 
 
-@contextmanager
 def _http_fixture(subdirectory: str = "", **options):
-    with (
-        tempfile.TemporaryDirectory() as temporary,
-        sequential_runtime_fixture(
-            Path(temporary) / subdirectory,
-            handler_source=_HANDLER_SOURCE,
-            goal_text=_PRIVATE_GOAL,
-            **options,
-        ) as fixture,
-    ):
-        yield fixture
+    return public_runtime_fixture(subdirectory=subdirectory, goal_text=_PRIVATE_GOAL, **options)
 
 
 def _abandon_on_exit(cleanup: ExitStack, result: LocalHttpSequentialRunPreparationResult) -> None:

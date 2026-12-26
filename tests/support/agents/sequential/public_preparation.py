@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
 from branespace.app.services.agents.runs.sequential.preparation.initial.preparation import (
     prepare_memory_bound_local_cli_sequential_run,
     prepare_memory_disabled_local_cli_sequential_run,
@@ -7,6 +12,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.preparat
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     SequentialRuntimeFixture,
+    sequential_runtime_fixture,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -17,6 +23,24 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 MEMORY_RECALL_PROVIDER_ID = "ai.branespace.fixture.memory_plan_1.recall"
 MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.fixture.memory_plan_1.observe"
 MEMORY_SCOPE_ID = "fixture.memory.scope.sequential.v1"
+_HANDLER_SOURCE = (
+    "def handle(request, context):\n"
+    "    return {'schema_version': 1, 'output': "
+    "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
+)
+
+
+@contextmanager
+def public_runtime_fixture(
+    *, handler_source: str = _HANDLER_SOURCE, subdirectory: str = "", **options
+) -> Iterator[SequentialRuntimeFixture]:
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        sequential_runtime_fixture(
+            Path(temporary) / subdirectory, handler_source=handler_source, **options
+        ) as fixture,
+    ):
+        yield fixture
 
 
 class _BoundDecisionTerminal:

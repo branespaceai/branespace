@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import threading
 import unittest
 from contextlib import closing, nullcontext
@@ -52,10 +51,10 @@ from tests.support.agents.sequential.public_preparation import (
     _LiveCustodyHookFailure,
     prepare_bound_fixture,
     prepare_disabled_fixture,
+    public_runtime_fixture,
 )
 from tests.support.agents.sequential.runtime import (
     SequentialRuntimeFixture,
-    sequential_runtime_fixture,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -72,11 +71,6 @@ _RECALLED_CONTEXT = "public-bound-recalled-context-05e569aa"
 _MEMORY_SCOPE_ID = "fixture.memory.scope.sequential.v1"
 _MEMORY_RECALL_PROVIDER_ID = _provider_id(1, "recall")
 _MEMORY_OBSERVE_PROVIDER_ID = _provider_id(1, "observe")
-_HANDLER_SOURCE = (
-    "def handle(request, context):\n"
-    "    return {'schema_version': 1, 'output': "
-    "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
-)
 
 
 class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
@@ -90,10 +84,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             return finalize(preparation, **(inputs | {"mounted_runtime": foreign_mount}))
 
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary), handler_source=_HANDLER_SOURCE, memory_mode="bound"
-            ) as fixture,
+            public_runtime_fixture(memory_mode="bound") as fixture,
             patch.object(
                 preparation_type,
                 "finalize_initial_owner",
@@ -124,18 +115,14 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             "layout=base + memory, generation={})\n"
             "    return {'schema_version': 1, 'output': list(model['output'])}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_GOAL,
-                memory_mode="bound",
-                memory_recall_items=(_RECALLED_CONTEXT,),
-                memory_observe_calls_retention=True,
-                model_echo_last_input=True,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(
+            handler_source=source,
+            goal_text=_PRIVATE_GOAL,
+            memory_mode="bound",
+            memory_recall_items=(_RECALLED_CONTEXT,),
+            memory_observe_calls_retention=True,
+            model_echo_last_input=True,
+        ) as fixture:
             vault = RecordingReadWriteVault()
             prepared = _prepare_bound(fixture, vault=vault).prepared
             self.assertIsNotNone(prepared)
@@ -252,15 +239,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_exact_pair_initializes_bound_custody_and_revokes_before_launch(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL, memory_mode="bound") as fixture:
             result = _prepare_bound(fixture)
             self.assertIs(result.state, SequentialRunInitialChallengePreparationState.PREPARED)
             prepared = result.prepared
@@ -295,36 +274,33 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 initialized = present_and_initialize_memory_bound_local_cli_sequential_run(
                     prepared=prepared
                 )
-            self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
-            self.assertIsNotNone(initialized.challenge)
-            self.assertIsNotNone(initialized.live_custody)
-            assert initialized.challenge is not None
-            assert initialized.live_custody is not None
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                job = SQLiteRuntimeStore(connection).get_job(
-                    initialized.challenge.payload["job_id"]
+            try:
+                self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
+                self.assertIsNotNone(initialized.challenge)
+                self.assertIsNotNone(initialized.live_custody)
+                assert initialized.challenge is not None
+                assert initialized.live_custody is not None
+                with closing(
+                    connect_existing_database(database_path(fixture.app_home))
+                ) as connection:
+                    job = SQLiteRuntimeStore(connection).get_job(
+                        initialized.challenge.payload["job_id"]
+                    )
+                self.assertIsNotNone(job)
+                assert job is not None
+                binding = validate_sequential_agent_run_job_metadata(job.payload)["binding"]
+                self.assertEqual(binding["memory_mode"], "bound")
+                self.assertEqual(binding["memory_plugin_id"], PROVIDER_ONE_PLUGIN_ID)
+                self.assertTrue(
+                    all(binding[field_name] is not None for field_name in _BOUND_MEMORY_FIELDS)
                 )
-            self.assertIsNotNone(job)
-            assert job is not None
-            binding = validate_sequential_agent_run_job_metadata(job.payload)["binding"]
-            self.assertEqual(binding["memory_mode"], "bound")
-            self.assertEqual(binding["memory_plugin_id"], PROVIDER_ONE_PLUGIN_ID)
-            self.assertTrue(
-                all(binding[field_name] is not None for field_name in _BOUND_MEMORY_FIELDS)
-            )
-
-            initialized.live_custody._revoke_before_worker_launch()
+            finally:
+                if initialized.live_custody is not None:
+                    initialized.live_custody._revoke_before_worker_launch()
             _assert_memory_fence_released(self, fixture)
 
     def test_bound_foreground_rejects_disabled_custody_before_claim(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare_disabled(fixture).prepared
             self.assertIsNotNone(prepared)
             assert prepared is not None
@@ -367,14 +343,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'must-not-return'}]}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(handler_source=source, goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare_disabled(fixture).prepared
             self.assertIsNotNone(prepared)
             assert prepared is not None
@@ -459,14 +428,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                 gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_cancellation_waiter_settles_when_presentation_denies(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
             prepared = _prepare_disabled(fixture).prepared
             self.assertIsNotNone(prepared)
             assert prepared is not None
@@ -522,14 +484,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             "    context.seal_base_blocks(tuple(request['goal']))\n"
             "    return {'schema_version': 1, 'output': []}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_GOAL,
-            ) as fixture,
-        ):
+        with public_runtime_fixture(handler_source=source, goal_text=_PRIVATE_GOAL) as fixture:
             lifecycle_before = _lifecycle_counts(fixture.app_home)
             prepared = _prepare_disabled(fixture).prepared
             self.assertIsNotNone(prepared)
@@ -608,12 +563,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
         for failure_kind in ("hook", "consume"):
             with (
                 self.subTest(failure_kind=failure_kind),
-                tempfile.TemporaryDirectory() as temporary,
-                sequential_runtime_fixture(
-                    Path(temporary),
-                    handler_source=_HANDLER_SOURCE,
-                    goal_text=_PRIVATE_GOAL,
-                ) as fixture,
+                public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture,
             ):
                 lifecycle_before = _lifecycle_counts(fixture.app_home)
                 prepared = _prepare_disabled(fixture).prepared
@@ -705,15 +655,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
                     gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_keyboard_interrupt_abandons_tty_challenge_and_live_owners(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(goal_text=_PRIVATE_GOAL, memory_mode="bound") as fixture:
             catalog = fixture.mounted_runtime.computer_resources
             lifecycle_before = _lifecycle_counts(fixture.app_home)
             preparations_before = len(catalog._preparations)  # noqa: SLF001
@@ -761,14 +703,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             _assert_memory_fence_released(self, fixture)
 
     def test_half_pair_and_cross_plugin_pair_fail_before_computer_publication(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(memory_mode="bound") as fixture:
             catalog = fixture.mounted_runtime.computer_resources
             live_before = len(catalog._preparations)  # noqa: SLF001
             cases = (
@@ -822,14 +757,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             _assert_memory_fence_released(self, fixture)
 
     def test_both_public_preparations_reject_a_non_vault_before_publication(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(memory_mode="bound") as fixture:
             catalog = fixture.mounted_runtime.computer_resources
             live_before = len(catalog._preparations)  # noqa: SLF001
             results = (
@@ -846,14 +774,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             self.assertEqual(len(catalog._preparations), live_before)  # noqa: SLF001
 
     def test_revoked_bound_memory_owner_is_currentness_drift_before_lifecycle(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(memory_mode="bound") as fixture:
             prepared = _prepare_bound(fixture).prepared
             self.assertIsNotNone(prepared)
             assert prepared is not None
@@ -884,14 +805,7 @@ class SequentialAgentPublicBoundPreparationTests(unittest.TestCase):
             _assert_memory_fence_released(self, fixture)
 
     def test_failure_after_memory_preflight_revokes_memory_and_computer_owners(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                memory_mode="bound",
-            ) as fixture,
-        ):
+        with public_runtime_fixture(memory_mode="bound") as fixture:
             catalog = fixture.mounted_runtime.computer_resources
             live_before = len(catalog._preparations)  # noqa: SLF001
 
