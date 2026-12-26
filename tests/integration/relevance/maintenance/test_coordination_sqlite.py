@@ -194,18 +194,11 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
         record = self._create(_metadata(1), target=2)
         acquired = self._acquire(record)
         operation_id = "00000000-0000-4000-8000-000000000162"
-        opened = self.store.begin_operation(
-            job_id=acquired.job_id,
-            authorization_digest=acquired.authorization_digest,
-            expected_acquisition_generation=1,
-            expected_checkpoint_revision=0,
-            expected_target_revision=0,
+        opened = self._begin_first_apply(
+            acquired,
             operation_id=operation_id,
-            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-            from_revision=1,
-            through_revision=2,
-            batch_digest=_digest("e"),
-            now=NOW,
+            through=2,
+            batch=_digest("e"),
         )
         coalesced = self.store.coalesce_target(
             job_id=opened.job_id,
@@ -235,71 +228,49 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             now=NOW,
         )
         self.assertEqual(reacquired.inflight_operation, opened.inflight_operation)
+
+        def advance(record, *, indexed: int, coverage: RelevanceHostProjectionCoverageState):
+            return self.store.advance_checkpoint(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_acquisition_generation=2,
+                expected_checkpoint_revision=0,
+                expected_target_revision=1,
+                operation_id=operation_id,
+                operation_kind=RelevanceHostProjectionOperationKind.APPLY,
+                batch_digest=_digest("e"),
+                indexed_through_revision=indexed,
+                coverage=coverage,
+                ranking_descriptor=record.ranking_descriptor,
+                provider_receipt_digest=_digest("f"),
+                now=NOW,
+            )
+
         with self.assertRaisesRegex(
             RelevanceHostProjectionValidationError,
             "entire sealed batch",
         ):
-            self.store.advance_checkpoint(
-                job_id=reacquired.job_id,
-                authorization_digest=reacquired.authorization_digest,
-                expected_acquisition_generation=2,
-                expected_checkpoint_revision=0,
-                expected_target_revision=1,
-                operation_id=operation_id,
-                operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-                batch_digest=_digest("e"),
-                indexed_through_revision=1,
+            advance(
+                reacquired,
+                indexed=1,
                 coverage=RelevanceHostProjectionCoverageState.LAGGING,
-                ranking_descriptor=reacquired.ranking_descriptor,
-                provider_receipt_digest=_digest("f"),
-                now=NOW,
             )
-        settled = self.store.advance_checkpoint(
-            job_id=reacquired.job_id,
-            authorization_digest=reacquired.authorization_digest,
-            expected_acquisition_generation=2,
-            expected_checkpoint_revision=0,
-            expected_target_revision=1,
-            operation_id=operation_id,
-            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-            batch_digest=_digest("e"),
-            indexed_through_revision=2,
+        settled = advance(
+            reacquired,
+            indexed=2,
             coverage=RelevanceHostProjectionCoverageState.LAGGING,
-            ranking_descriptor=reacquired.ranking_descriptor,
-            provider_receipt_digest=_digest("f"),
-            now=NOW,
         )
-        replay = self.store.advance_checkpoint(
-            job_id=settled.job_id,
-            authorization_digest=settled.authorization_digest,
-            expected_acquisition_generation=2,
-            expected_checkpoint_revision=0,
-            expected_target_revision=1,
-            operation_id=operation_id,
-            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-            batch_digest=_digest("e"),
-            indexed_through_revision=2,
+        replay = advance(
+            settled,
+            indexed=2,
             coverage=RelevanceHostProjectionCoverageState.LAGGING,
-            ranking_descriptor=settled.ranking_descriptor,
-            provider_receipt_digest=_digest("f"),
-            now=NOW,
         )
         self.assertEqual(replay, settled)
         with self.assertRaises(RelevanceHostProjectionValidationError):
-            self.store.advance_checkpoint(
-                job_id=settled.job_id,
-                authorization_digest=settled.authorization_digest,
-                expected_acquisition_generation=2,
-                expected_checkpoint_revision=0,
-                expected_target_revision=1,
-                operation_id=operation_id,
-                operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-                batch_digest=_digest("e"),
-                indexed_through_revision=2,
+            advance(
+                settled,
+                indexed=2,
                 coverage=RelevanceHostProjectionCoverageState.PARTIAL,
-                ranking_descriptor=settled.ranking_descriptor,
-                provider_receipt_digest=_digest("f"),
-                now=NOW,
             )
 
     def test_checkpoint_and_promotion_keep_enclosing_transaction_rollback(self) -> None:
@@ -308,15 +279,10 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "outer rollback"),
             self.transactions.transaction(),
         ):
-            finalized = self._operate(
+            finalized = self._finalize(
                 record,
                 operation_id="00000000-0000-4000-8000-000000000192",
-                kind=RelevanceHostProjectionOperationKind.FINALIZE,
-                start=0,
-                through=0,
-                batch=None,
-                indexed=0,
-                coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+                revision=0,
             )
             promoted = self._promote(finalized)
             self.assertEqual(
@@ -345,15 +311,10 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
 
         self.store._connection = LostCheckpointCommit()
         with self.assertRaises(TransactionCommitOutcomeUnknownError):
-            self._operate(
+            self._finalize(
                 record,
                 operation_id="00000000-0000-4000-8000-000000000193",
-                kind=RelevanceHostProjectionOperationKind.FINALIZE,
-                start=0,
-                through=0,
-                batch=None,
-                indexed=0,
-                coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+                revision=0,
             )
         self.store._connection = self.connection
         settled = self.store.get(record.job_id)
@@ -377,15 +338,10 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
                 expected_target_revision=0,
                 now=NOW,
             )
-        finalized = self._operate(
+        finalized = self._finalize(
             record,
             operation_id="00000000-0000-4000-8000-000000000163",
-            kind=RelevanceHostProjectionOperationKind.FINALIZE,
-            start=0,
-            through=0,
-            batch=None,
-            indexed=0,
-            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            revision=0,
         )
         promoted = self._promote(finalized)
         self.assertEqual(
@@ -463,29 +419,19 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             indexed=3,
             coverage=RelevanceHostProjectionCoverageState.COMPLETE,
         )
-        lagging = self._operate(
+        lagging = self._finalize(
             lagging,
             operation_id="00000000-0000-4000-8000-000000000178",
-            kind=RelevanceHostProjectionOperationKind.FINALIZE,
-            start=3,
-            through=3,
-            batch=None,
-            indexed=3,
-            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            revision=3,
         )
         self.assertEqual(self._promote(lagging).checkpoint.target_corpus_revision, 3)
 
     def test_zero_watermark_base_still_seeds_before_successor_finalization(self) -> None:
         first = self._acquire(self._create(_metadata(1), target=0))
-        first = self._operate(
+        first = self._finalize(
             first,
             operation_id="00000000-0000-4000-8000-000000000171",
-            kind=RelevanceHostProjectionOperationKind.FINALIZE,
-            start=0,
-            through=0,
-            batch=None,
-            indexed=0,
-            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            revision=0,
         )
         first = self._promote(first)
         second = self._acquire(
@@ -504,33 +450,21 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             indexed=0,
             coverage=RelevanceHostProjectionCoverageState.COMPLETE,
         )
-        second = self._operate(
+        second = self._finalize(
             second,
             operation_id="00000000-0000-4000-8000-000000000173",
-            kind=RelevanceHostProjectionOperationKind.FINALIZE,
-            start=0,
-            through=0,
-            batch=None,
-            indexed=0,
-            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            revision=0,
         )
         self.assertEqual(self._promote(second).checkpoint.target_corpus_revision, 0)
 
     def test_invalidation_blocks_pending_replay_and_generation_reuse(self) -> None:
         record = self._acquire(self._create(_metadata(1), target=1))
         operation_id = "00000000-0000-4000-8000-000000000174"
-        opened = self.store.begin_operation(
-            job_id=record.job_id,
-            authorization_digest=record.authorization_digest,
-            expected_acquisition_generation=1,
-            expected_checkpoint_revision=0,
-            expected_target_revision=0,
+        opened = self._begin_first_apply(
+            record,
             operation_id=operation_id,
-            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-            from_revision=1,
-            through_revision=1,
-            batch_digest=_digest("4"),
-            now=NOW,
+            through=1,
+            batch=_digest("4"),
         )
         operation = opened.inflight_operation
         assert operation is not None
@@ -548,18 +482,11 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
         )
         self.assertIsNotNone(invalidated.inflight_operation)
         with self.assertRaisesRegex(RelevanceHostProjectionValidationError, "active"):
-            self.store.begin_operation(
-                job_id=invalidated.job_id,
-                authorization_digest=invalidated.authorization_digest,
-                expected_acquisition_generation=1,
-                expected_checkpoint_revision=0,
-                expected_target_revision=0,
+            self._begin_first_apply(
+                invalidated,
                 operation_id=operation_id,
-                operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-                from_revision=1,
-                through_revision=1,
-                batch_digest=_digest("4"),
-                now=NOW,
+                through=1,
+                batch=_digest("4"),
             )
         self.runtime.update_job_state(
             job_id=invalidated.job_id,
@@ -593,18 +520,11 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
         self,
     ) -> None:
         record = self._acquire(self._create(_metadata(1), target=1))
-        opened = self.store.begin_operation(
-            job_id=record.job_id,
-            authorization_digest=record.authorization_digest,
-            expected_acquisition_generation=1,
-            expected_checkpoint_revision=0,
-            expected_target_revision=0,
+        opened = self._begin_first_apply(
+            record,
             operation_id="00000000-0000-4000-8000-000000000184",
-            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-            from_revision=1,
-            through_revision=1,
-            batch_digest=_digest("4"),
-            now=NOW,
+            through=1,
+            batch=_digest("4"),
         )
         operation = opened.inflight_operation
         assert operation is not None
@@ -718,33 +638,29 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
 
     def test_unknown_effect_freeze_blocks_successor_but_not_another_route(self) -> None:
         record = self._acquire(self._create(_metadata(1), target=1))
-        opened = self.store.begin_operation(
-            job_id=record.job_id,
-            authorization_digest=record.authorization_digest,
-            expected_acquisition_generation=1,
-            expected_checkpoint_revision=0,
-            expected_target_revision=0,
+        opened = self._begin_first_apply(
+            record,
             operation_id="00000000-0000-4000-8000-000000000186",
-            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-            from_revision=1,
-            through_revision=1,
-            batch_digest=_digest("4"),
-            now=NOW,
+            through=1,
+            batch=_digest("4"),
         )
         operation = opened.inflight_operation
         assert operation is not None
 
-        frozen = self.store.freeze_after_unknown_provider_effect(
-            job_id=opened.job_id,
-            authorization_digest=opened.authorization_digest,
-            expected_lifecycle_state=RelevanceHostProjectionLifecycleState.ACTIVE,
-            expected_acquisition_generation=1,
-            expected_checkpoint_revision=0,
-            expected_target_revision=0,
-            expected_inflight_operation=operation,
-            terminal_provider_outcome_digest=_digest("6"),
-            now=NOW,
-        )
+        def freeze():
+            return self.store.freeze_after_unknown_provider_effect(
+                job_id=opened.job_id,
+                authorization_digest=opened.authorization_digest,
+                expected_lifecycle_state=RelevanceHostProjectionLifecycleState.ACTIVE,
+                expected_acquisition_generation=1,
+                expected_checkpoint_revision=0,
+                expected_target_revision=0,
+                expected_inflight_operation=operation,
+                terminal_provider_outcome_digest=_digest("6"),
+                now=NOW,
+            )
+
+        frozen = freeze()
 
         self.assertIs(
             frozen.lifecycle_state,
@@ -755,20 +671,7 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
         self.assertIsNone(frozen.invalidated_at)
         self.assertEqual(frozen.checkpoint.revision, 0)
         self.assertIsNone(frozen.checkpoint.provider_receipt_digest)
-        self.assertEqual(
-            self.store.freeze_after_unknown_provider_effect(
-                job_id=opened.job_id,
-                authorization_digest=opened.authorization_digest,
-                expected_lifecycle_state=RelevanceHostProjectionLifecycleState.ACTIVE,
-                expected_acquisition_generation=1,
-                expected_checkpoint_revision=0,
-                expected_target_revision=0,
-                expected_inflight_operation=operation,
-                terminal_provider_outcome_digest=_digest("6"),
-                now=NOW,
-            ),
-            frozen,
-        )
+        self.assertEqual(freeze(), frozen)
         self.assertEqual(self.store.get_build_for_route(frozen.maintenance_route_digest), frozen)
         self.assertEqual(
             self.store.get_build_for_source(
@@ -809,32 +712,20 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             indexed=2,
             coverage=RelevanceHostProjectionCoverageState.COMPLETE,
         )
-        first = self._operate(
+        first = self._finalize(
             first,
             operation_id="00000000-0000-4000-8000-000000000165",
-            kind=RelevanceHostProjectionOperationKind.FINALIZE,
-            start=2,
-            through=2,
-            batch=None,
-            indexed=2,
-            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            revision=2,
         )
         first = self._promote(first)
         base = first.as_promoted_base_generation()
         second = self._acquire(self._create(_metadata(2, base=base), target=3))
         with self.assertRaisesRegex(RelevanceHostProjectionValidationError, "seed"):
-            self.store.begin_operation(
-                job_id=second.job_id,
-                authorization_digest=second.authorization_digest,
-                expected_acquisition_generation=1,
-                expected_checkpoint_revision=0,
-                expected_target_revision=0,
+            self._begin_first_apply(
+                second,
                 operation_id="00000000-0000-4000-8000-000000000166",
-                operation_kind=RelevanceHostProjectionOperationKind.APPLY,
-                from_revision=1,
-                through_revision=3,
-                batch_digest=_digest("2"),
-                now=NOW,
+                through=3,
+                batch=_digest("2"),
             )
         second = self._operate(
             second,
@@ -856,15 +747,10 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             indexed=3,
             coverage=RelevanceHostProjectionCoverageState.COMPLETE,
         )
-        second = self._operate(
+        second = self._finalize(
             second,
             operation_id="00000000-0000-4000-8000-000000000169",
-            kind=RelevanceHostProjectionOperationKind.FINALIZE,
-            start=3,
-            through=3,
-            batch=None,
-            indexed=3,
-            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+            revision=3,
         )
         second = self._promote(second)
         self.assertEqual(
@@ -917,6 +803,33 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
             expected_lifecycle_state=RelevanceHostProjectionLifecycleState.ACTIVE,
             expected_acquisition_generation=0,
             now=NOW,
+        )
+
+    def _begin_first_apply(self, record, *, operation_id: str, through: int, batch: str):
+        return self.store.begin_operation(
+            job_id=record.job_id,
+            authorization_digest=record.authorization_digest,
+            expected_acquisition_generation=1,
+            expected_checkpoint_revision=0,
+            expected_target_revision=0,
+            operation_id=operation_id,
+            operation_kind=RelevanceHostProjectionOperationKind.APPLY,
+            from_revision=1,
+            through_revision=through,
+            batch_digest=batch,
+            now=NOW,
+        )
+
+    def _finalize(self, record, *, operation_id: str, revision: int):
+        return self._operate(
+            record,
+            operation_id=operation_id,
+            kind=RelevanceHostProjectionOperationKind.FINALIZE,
+            start=revision,
+            through=revision,
+            batch=None,
+            indexed=revision,
+            coverage=RelevanceHostProjectionCoverageState.COMPLETE,
         )
 
     def _operate(
