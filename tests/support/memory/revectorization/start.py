@@ -459,6 +459,39 @@ def _stage_ready_rebuild(fixture: _Fixture, job_id: str) -> None:
             raise AssertionError("Rebuild did not reach ready state")
 
 
+def _confirm_active(context: Any, *, target: bool, pin: str = GENERATION_PIN) -> None:
+    vector_space = context.target_vector_space if target else context.source_vector_space
+    context.active_generation.confirm_current(
+        generation_pin=pin,
+        embedding_provider_id=vector_space.provider_id,
+        embedding_model_id=vector_space.model_id,
+        vector_space_schema_id=vector_space.schema_id,
+        vector_space_digest=vector_space.digest,
+    )
+
+
+def _promote_source_to_target(database: Any, context: Any) -> None:
+    generation = database.snapshot().generation
+    _confirm_active(context, target=False, pin=generation.generation_pin)
+    database.promote()
+
+
+def _run_promotion_phase(context: Any):
+    if context.phase == "build":
+        context.promote(lambda database: _promote_source_to_target(database, context))
+        return {"schema_version": 1, "outcome": "activated"}
+    if context.phase == "promotion_reconciliation":
+
+        def confirm(database):
+            generation = database.snapshot().generation
+            _confirm_active(context, target=True, pin=generation.generation_pin)
+            database.confirm_promoted()
+
+        context.confirm_promoted(confirm)
+        return {"schema_version": 1, "outcome": "already_active"}
+    raise AssertionError("unexpected promotion phase")
+
+
 def _grant_target(fixture: _Fixture) -> None:
     with fixture.storage_provider.session() as session:
         ScopedPermissionGrantService(

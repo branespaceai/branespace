@@ -26,9 +26,6 @@ from branespace.app.services.models.embedding.bindings import (
 )
 from branespace.app.services.substrate_inspection.work.queries import read_background_work
 from branespace.kernel.domain.extensions.runtime import JOB_STATE_CHANGED_EVENT_TYPE
-from tests.integration.memory.revectorization_execution import (
-    test_memory_revectorization_runner as runner_tests,
-)
 from tests.integration.memory.revectorization_lifecycle import (
     test_http_memory_revectorizations as http,
 )
@@ -38,8 +35,10 @@ from tests.support.memory.revectorization.start import (
     MEMORY_PROVIDER_ID,
     MEMORY_SCOPE_ID,
     _build_fixture,
+    _confirm_active,
     _insert_active_generation,
     _install_handler,
+    _run_promotion_phase,
     _stage_ready_rebuild,
 )
 
@@ -59,10 +58,6 @@ class UnavailableWake:
 
 class SelectedMemoryWorkflow:
     _client = http.HttpMemoryRevectorizationTests._client
-    _confirm_active = runner_tests.MemoryRevectorizationRunnerTests._confirm_active
-    _promote_source_to_target = (
-        runner_tests.MemoryRevectorizationRunnerTests._promote_source_to_target
-    )
 
     def setup_workflow(self, setup):
         setup(self)
@@ -184,19 +179,7 @@ class SelectedMemoryWorkflow:
         def handler(request, context):
             phases.append(context.phase)
             self.assertEqual(request.payload, {"schema_version": 1})
-            if context.phase == "build":
-                context.promote(lambda database: self._promote_source_to_target(database, context))
-                return {"schema_version": 1, "outcome": "activated"}
-            if context.phase == "promotion_reconciliation":
-
-                def confirm(database):
-                    generation = database.snapshot().generation
-                    self._confirm_active(context, target=True, pin=generation.generation_pin)
-                    database.confirm_promoted()
-
-                context.confirm_promoted(confirm)
-                return {"schema_version": 1, "outcome": "already_active"}
-            raise AssertionError("unexpected phase")
+            return _run_promotion_phase(context)
 
         driver = self.remount(handler)
         with self.target():
@@ -222,9 +205,7 @@ class SelectedMemoryWorkflow:
 
         def handler(_request, context):
             phases.append(context.phase)
-            context.complete_abandonment(
-                lambda _database: self._confirm_active(context, target=False)
-            )
+            context.complete_abandonment(lambda _database: _confirm_active(context, target=False))
             return {"schema_version": 1, "outcome": "cancelled"}
 
         driver = self.remount(handler)

@@ -43,12 +43,14 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
 from tests.support.memory.revectorization.start import (
-    GENERATION_PIN,
     SOURCE_PROVIDER_ID,
     _authorization_row,
+    _confirm_active,
     _install_handler,
     _job_state,
+    _promote_source_to_target,
     _queue_active_generation,
+    _run_promotion_phase,
     _runtime_child_counts,
     _stage_ready_rebuild,
     _temporary_fixture,
@@ -69,19 +71,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         def handler(request: object, context: Any) -> object:
             calls.append(context.phase)
             self.assertEqual(request.payload, {"schema_version": 1})
-            if context.phase == "build":
-                context.promote(lambda database: self._promote_source_to_target(database, context))
-                return {"schema_version": 1, "outcome": "activated"}
-            if context.phase == "promotion_reconciliation":
-
-                def confirm(database):
-                    generation = database.snapshot().generation
-                    self._confirm_active(context, target=True, pin=generation.generation_pin)
-                    database.confirm_promoted()
-
-                context.confirm_promoted(confirm)
-                return {"schema_version": 1, "outcome": "already_active"}
-            raise AssertionError("unexpected runner phase")
+            return _run_promotion_phase(context)
 
         _install_handler(self.fixture, handler)
         order: list[str] = []
@@ -173,7 +163,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
 
         def handler(_request: object, context: Any) -> object:
             self.assertEqual(context.phase, "cutover_reconciliation")
-            context.promote(lambda database: self._promote_source_to_target(database, context))
+            context.promote(lambda database: _promote_source_to_target(database, context))
             return {"schema_version": 1, "outcome": "activated"}
 
         _install_handler(self.fixture, handler)
@@ -192,9 +182,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self._request_cancel()
 
         def handler(_request: object, context: Any) -> object:
-            context.complete_abandonment(
-                lambda _database: self._confirm_active(context, target=False)
-            )
+            context.complete_abandonment(lambda _database: _confirm_active(context, target=False))
             raise RuntimeError("expected provider post-proof failure")
 
         _install_handler(self.fixture, handler)
@@ -215,7 +203,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self._reserve_cutover()
 
         def handler(_request: object, context: Any) -> object:
-            context.promote(lambda database: self._promote_source_to_target(database, context))
+            context.promote(lambda database: _promote_source_to_target(database, context))
             return {"schema_version": 99, "outcome": "not-authority"}
 
         _install_handler(self.fixture, handler)
@@ -527,7 +515,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
                 finally:
                     try:
                         context.promote(
-                            lambda database: self._promote_source_to_target(
+                            lambda database: _promote_source_to_target(
                                 database,
                                 context,
                             )
@@ -923,21 +911,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
                     )
                 )
             yield
-
-    def _confirm_active(self, context: Any, *, target: bool, pin: str = GENERATION_PIN) -> None:
-        vector_space = context.target_vector_space if target else context.source_vector_space
-        context.active_generation.confirm_current(
-            generation_pin=pin,
-            embedding_provider_id=vector_space.provider_id,
-            embedding_model_id=vector_space.model_id,
-            vector_space_schema_id=vector_space.schema_id,
-            vector_space_digest=vector_space.digest,
-        )
-
-    def _promote_source_to_target(self, database: Any, context: Any) -> None:
-        generation = database.snapshot().generation
-        self._confirm_active(context, target=False, pin=generation.generation_pin)
-        database.promote()
 
     def _request_cancel(self) -> None:
         with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:
