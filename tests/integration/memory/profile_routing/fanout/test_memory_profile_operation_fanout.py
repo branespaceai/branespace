@@ -738,13 +738,14 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
             )
             recall = observe = None
             release = _MemoryObserveProfileLaneExecutionCustody._release_after_invocation
+            fail_after_release = Mock(side_effect=RuntimeError("release failure"))
 
             def release_then_fail(
                 custody: _MemoryObserveProfileLaneExecutionCustody,
                 **arguments: object,
             ) -> None:
                 release(custody, **arguments)  # type: ignore[arg-type]
-                raise RuntimeError("release failure")
+                fail_after_release()
 
             try:
                 _grant_exact_authority(
@@ -767,6 +768,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
 
                 self.assertEqual(result.fanout_state, "outcome_unknown")
                 self.assertEqual(result.lanes[0].lane_state, "outcome_unknown")
+                fail_after_release.assert_called_once()
                 self.assertEqual(
                     _read_corpus_items(
                         joined,
