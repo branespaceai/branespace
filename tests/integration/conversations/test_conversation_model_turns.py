@@ -50,6 +50,21 @@ from tests.support.models.scoped_authority import (
 from tests.support.substrate.cli import LocalCliTestCase
 
 
+def _run_echo_turn(home, storage, roots, conversation_id, text, **options):
+    return run_conversation_model_turn(
+        home=home,
+        storage_provider=storage,
+        plugin_source_roots=roots,
+        conversation_id=conversation_id,
+        input_text=text,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+        provider_id=SCOPED_MODEL_PROVIDER_ID,
+        model_id="deterministic.echo",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        **options,
+    )
+
+
 class ConversationModelTurnTests(unittest.TestCase):
     def test_missing_command_origin_fails_before_home_or_runtime_work(self) -> None:
         for command_origin in (None, ""):
@@ -80,16 +95,12 @@ class ConversationModelTurnTests(unittest.TestCase):
 
     def test_successful_turn_appends_user_and_model_output_with_provenance(self) -> None:
         with model_turn_home("seed") as (app_home, storage, plugin_source_roots, seed):
-            result = run_conversation_model_turn(
-                storage_provider=storage,
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text="hello turn",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_echo_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                seed.conversation_id,
+                "hello turn",
                 reveal_output=False,
             )
 
@@ -142,16 +153,12 @@ class ConversationModelTurnTests(unittest.TestCase):
     def test_whitespace_only_turn_is_preserved_through_model_invocation(self) -> None:
         input_text = " \n\t "
         with model_turn_home("seed") as (app_home, storage, plugin_source_roots, seed):
-            result = run_conversation_model_turn(
-                storage_provider=storage,
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text=input_text,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_echo_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                seed.conversation_id,
+                input_text,
                 reveal_output=True,
             )
             window = content_window(app_home, storage, seed.conversation_id)
@@ -165,16 +172,8 @@ class ConversationModelTurnTests(unittest.TestCase):
 
     def test_authority_denial_appends_no_user_message(self) -> None:
         with model_turn_home("seed", grant=False) as (app_home, storage, plugin_source_roots, seed):
-            result = run_conversation_model_turn(
-                storage_provider=storage,
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text="blocked",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_echo_turn(
+                app_home, storage, plugin_source_roots, seed.conversation_id, "blocked"
             )
 
             window = content_window(app_home, storage, seed.conversation_id)
@@ -289,16 +288,8 @@ class ConversationModelTurnTests(unittest.TestCase):
             plugin_source_roots,
             seed,
         ):
-            result = run_conversation_model_turn(
-                storage_provider=storage,
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text="provider fails",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_echo_turn(
+                app_home, storage, plugin_source_roots, seed.conversation_id, "provider fails"
             )
 
             window = content_window(app_home, storage, seed.conversation_id)
@@ -316,16 +307,8 @@ class ConversationModelTurnTests(unittest.TestCase):
             with fail_after_link(
                 CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE
             ) as generated:
-                result = run_conversation_model_turn(
-                    storage_provider=storage,
-                    home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    conversation_id=seed.conversation_id,
-                    input_text="relation failure",
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                result = _run_echo_turn(
+                    app_home, storage, plugin_source_roots, seed.conversation_id, "relation failure"
                 )
 
             self.assertEqual(len(generated), 1)
@@ -349,16 +332,12 @@ class ConversationModelTurnTests(unittest.TestCase):
 
     def test_reveal_output_returns_text_blocks_when_explicitly_requested(self) -> None:
         with model_turn_home("seed") as (app_home, storage, plugin_source_roots, seed):
-            result = run_conversation_model_turn(
-                storage_provider=storage,
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text="hello reveal",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_echo_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                seed.conversation_id,
+                "hello reveal",
                 reveal_output=True,
             )
 

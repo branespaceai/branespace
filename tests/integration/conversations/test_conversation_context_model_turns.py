@@ -40,6 +40,25 @@ from tests.support.models.scoped_authority import (
 )
 
 
+def _run_context_turn(
+    home, storage, roots, conversation_id, text, *, text_character_budget: int = 200, **options
+):
+    return run_context_bound_conversation_model_turn(
+        home=home,
+        storage_provider=storage,
+        plugin_source_roots=roots,
+        conversation_id=conversation_id,
+        input_text=text,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+        provider_id=SCOPED_MODEL_PROVIDER_ID,
+        model_id="deterministic.echo",
+        message_limit=5,
+        text_character_budget=text_character_budget,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        **options,
+    )
+
+
 class ContextBoundConversationModelTurnTests(unittest.TestCase):
     def test_missing_command_origin_fails_before_home_or_runtime_work(self) -> None:
         for command_origin in (None, ""):
@@ -83,19 +102,13 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 storage_provider=storage,
             )
 
-            result = run_context_bound_conversation_model_turn(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=created.conversation_id,
-                input_text="current question",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                message_limit=5,
-                text_character_budget=200,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_context_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                created.conversation_id,
+                "current question",
                 reveal_output=False,
-                storage_provider=storage,
             )
 
             window = content_window(app_home, storage, created.conversation_id)
@@ -151,19 +164,13 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         history_text = " \n\t "
         current_text = "current question"
         with model_turn_home(history_text) as (app_home, storage, plugin_source_roots, created):
-            result = run_context_bound_conversation_model_turn(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=created.conversation_id,
-                input_text=current_text,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                message_limit=5,
-                text_character_budget=200,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_context_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                created.conversation_id,
+                current_text,
                 reveal_output=True,
-                storage_provider=storage,
             )
             window = content_window(app_home, storage, created.conversation_id)
 
@@ -183,18 +190,13 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
             plugin_source_roots,
             created,
         ):
-            result = run_context_bound_conversation_model_turn(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=created.conversation_id,
-                input_text="must not append",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                message_limit=5,
+            result = _run_context_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                created.conversation_id,
+                "must not append",
                 text_character_budget=1,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
             )
 
             window = content_window(app_home, storage, created.conversation_id)
@@ -215,18 +217,8 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 text="ambiguous secret",
             )
 
-            result = run_context_bound_conversation_model_turn(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=created.conversation_id,
-                input_text="must not append",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                message_limit=5,
-                text_character_budget=200,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
+            result = _run_context_turn(
+                app_home, storage, plugin_source_roots, created.conversation_id, "must not append"
             )
             window = content_window(app_home, storage, created.conversation_id)
 
@@ -250,18 +242,8 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
             plugin_source_roots,
             created,
         ):
-            result = run_context_bound_conversation_model_turn(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=created.conversation_id,
-                input_text="provider fails",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                message_limit=5,
-                text_character_budget=200,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=storage,
+            result = _run_context_turn(
+                app_home, storage, plugin_source_roots, created.conversation_id, "provider fails"
             )
 
             window = content_window(app_home, storage, created.conversation_id)
@@ -281,18 +263,12 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 "_record_input_provenance_relations",
                 side_effect=service.MessageGraphWriteError("forced input provenance failure."),
             ):
-                result = run_context_bound_conversation_model_turn(
-                    home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    conversation_id=created.conversation_id,
-                    input_text="no output should persist",
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    message_limit=5,
-                    text_character_budget=200,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=storage,
+                result = _run_context_turn(
+                    app_home,
+                    storage,
+                    plugin_source_roots,
+                    created.conversation_id,
+                    "no output should persist",
                 )
 
             window = content_window(app_home, storage, created.conversation_id)
@@ -326,18 +302,12 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 "_write_model_invocation_links",
                 side_effect=fail_after_first_link,
             ):
-                result = run_context_bound_conversation_model_turn(
-                    home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    conversation_id=created.conversation_id,
-                    input_text="rollback provenance",
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    message_limit=5,
-                    text_character_budget=200,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=storage,
+                result = _run_context_turn(
+                    app_home,
+                    storage,
+                    plugin_source_roots,
+                    created.conversation_id,
+                    "rollback provenance",
                 )
 
             invocation_relations = read_relations_for_target(
@@ -379,18 +349,12 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
             created,
         ):
             with patch.object(service, "terminal_model_fact", return_value=None):
-                result = run_context_bound_conversation_model_turn(
-                    home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    conversation_id=created.conversation_id,
-                    input_text="provider fails",
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    message_limit=5,
-                    text_character_budget=200,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=storage,
+                result = _run_context_turn(
+                    app_home,
+                    storage,
+                    plugin_source_roots,
+                    created.conversation_id,
+                    "provider fails",
                 )
 
             window = content_window(app_home, storage, created.conversation_id)
@@ -407,19 +371,13 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
 
     def test_reveal_output_returns_text_blocks_when_explicitly_requested(self) -> None:
         with model_turn_home("prior context") as (app_home, storage, plugin_source_roots, created):
-            result = run_context_bound_conversation_model_turn(
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=created.conversation_id,
-                input_text="show output",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                message_limit=5,
-                text_character_budget=200,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            result = _run_context_turn(
+                app_home,
+                storage,
+                plugin_source_roots,
+                created.conversation_id,
+                "show output",
                 reveal_output=True,
-                storage_provider=storage,
             )
 
         self.assertEqual(result.state, "succeeded")
