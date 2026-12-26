@@ -257,16 +257,13 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         )
         self.assert_released(harness)
 
-    def test_memory_callback_checks_share_one_fresh_observation_and_release_it(self):
-        from branespace.app.services.memory.operation_coordination.active_generation import (
-            binding_resolution as bindings,
-        )
+    def _review_observations(self, module, method):
         from branespace.data_layer.sqlite.transactions import fixed_reads
 
         harness, service, request, _ = self.setup_review(memory=True)
         before = harness.events.list_events()
         observations = []
-        original = bindings._validate_memory_profile_callback_host
+        original = getattr(module, method)
 
         def validate(**values):
             observation = values["runtime_observation"]
@@ -282,65 +279,49 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
                 "observe_preparation_current",
                 wraps=fixed_reads.observe_preparation_current,
             ) as reads,
-            patch.object(bindings, "_validate_memory_profile_callback_host", side_effect=validate),
+            patch.object(module, method, side_effect=validate),
         ):
             self.assertTrue(service.inspect(**request).inspection.requirements)
+        return harness, before, observations
+
+    def _assert_observations_released(self, harness, before, observations):
+        seen = set()
+        for observation in observations:
+            if id(observation) in seen:
+                self.assertIsNotNone(observation._refresh_host_changes)
+            seen.add(id(observation))
+        for observation in observations:
+            with self.assertRaises(ValueError):
+                observation.finish()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assert_released(harness, memory=True)
+
+    def test_memory_callback_checks_share_one_fresh_observation_and_release_it(self):
+        from branespace.app.services.memory.operation_coordination.active_generation import (
+            binding_resolution as bindings,
+        )
+
+        harness, before, observations = self._review_observations(
+            bindings, "_validate_memory_profile_callback_host"
+        )
         self.assertGreater(len(observations), 1)
         independent = [value for value in observations if value._refresh_host_changes is None]
         self.assertGreaterEqual(len(independent), 2)
         self.assertEqual(len({id(value) for value in independent}), len(independent))
         # Pure nested host checks share their owner's cut. Callback cuts are
         # independently acquired and must never borrow that host observation.
-        seen = set()
-        for observation in observations:
-            if id(observation) in seen:
-                self.assertIsNotNone(observation._refresh_host_changes)
-            seen.add(id(observation))
-        for observation in observations:
-            with self.assertRaises(ValueError):
-                observation.finish()
-        self.assertEqual(harness.events.list_events(), before)
-        self.assert_released(harness, memory=True)
+        self._assert_observations_released(harness, before, observations)
 
     def test_memory_final_sweep_shares_fresh_observation_and_releases_it(self):
         from branespace.app.services.memory.operation_coordination.active_generation import (
             profile_participant_admission as lanes,
         )
-        from branespace.data_layer.sqlite.transactions import fixed_reads
 
-        harness, service, request, _ = self.setup_review(memory=True)
-        before = harness.events.list_events()
-        observations = []
-        original = lanes._validate_memory_profile_admitted_lanes
-
-        def validate(**values):
-            observation = values["runtime_observation"]
-            self.assertIsNotNone(observation)
-            observations.append(observation)
-            count = reads.call_count
-            original(**values)
-            self.assertEqual(reads.call_count, count)
-
-        with (
-            patch.object(
-                fixed_reads,
-                "observe_preparation_current",
-                wraps=fixed_reads.observe_preparation_current,
-            ) as reads,
-            patch.object(lanes, "_validate_memory_profile_admitted_lanes", side_effect=validate),
-        ):
-            self.assertTrue(service.inspect(**request).inspection.requirements)
+        harness, before, observations = self._review_observations(
+            lanes, "_validate_memory_profile_admitted_lanes"
+        )
         self.assertGreaterEqual(len(observations), 2)
-        seen = set()
-        for observation in observations:
-            if id(observation) in seen:
-                self.assertIsNotNone(observation._refresh_host_changes)
-            seen.add(id(observation))
-        for observation in observations:
-            with self.assertRaises(ValueError):
-                observation.finish()
-        self.assertEqual(harness.events.list_events(), before)
-        self.assert_released(harness, memory=True)
+        self._assert_observations_released(harness, before, observations)
 
     def test_overlapping_reviews_wait_boundedly_and_prepare_independent_snapshots(self):
         harness, service, request, _ = self.setup_review()
@@ -389,14 +370,11 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         self.assertEqual(harness.events.list_events(), before)
         self.assert_released(harness)
 
-    def test_memory_callback_observation_rejects_disable_before_the_next_boundary(self):
+    def _assert_disable_rejected(self, module, method):
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-        from branespace.app.services.memory.operation_coordination.active_generation import (
-            participant_materialization as participants,
-        )
 
         harness, service, request, _ = self.setup_review(memory=True)
-        original = participants._read_prepared_memory_profile_active_generation_pin_database
+        original = getattr(module, method)
         boundaries = []
         disabled = []
 
@@ -413,11 +391,7 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             return original(**values)
 
         with (
-            patch.object(
-                participants,
-                "_read_prepared_memory_profile_active_generation_pin_database",
-                observe,
-            ),
+            patch.object(module, method, observe),
             self.assertRaises(FunctionToolAuthorityUnavailable),
         ):
             service.inspect(**request)
@@ -425,42 +399,25 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         self.assertEqual(disabled, [True])
         self.assert_released(harness, memory=True)
 
+    def test_memory_callback_observation_rejects_disable_before_the_next_boundary(self):
+        from branespace.app.services.memory.operation_coordination.active_generation import (
+            participant_materialization as participants,
+        )
+
+        self._assert_disable_rejected(
+            participants, "_read_prepared_memory_profile_active_generation_pin_database"
+        )
+
     def test_memory_final_sweep_rejects_disable_before_its_fresh_observation(self):
-        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
         from branespace.app.services.memory.operation_coordination.active_generation import (
             plan_admission as lanes,
         )
 
-        harness, service, request, _ = self.setup_review(memory=True)
-        original = lanes._seal_memory_profile_admitted_lanes_without_callbacks
-        boundaries = []
+        self._assert_disable_rejected(
+            lanes, "_seal_memory_profile_admitted_lanes_without_callbacks"
+        )
 
-        def observe(**values):
-            boundaries.append(None)
-            if len(boundaries) == 2:
-                disable_plugin(
-                    home=harness.home,
-                    plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
-                    plugin_source_roots=(harness.root,),
-                    command_origin="local.cli",
-                )
-            return original(**values)
-
-        with (
-            patch.object(lanes, "_seal_memory_profile_admitted_lanes_without_callbacks", observe),
-            self.assertRaises(FunctionToolAuthorityUnavailable),
-        ):
-            service.inspect(**request)
-        self.assertEqual(len(boundaries), 2)
-        self.assert_released(harness, memory=True)
-
-    def test_provider_upgrade_grant_review_reports_changed_profile_without_writes(self):
-        harness = self.harness()
-        registry, service, _, request = self.web_review(harness)
-        self.assertTrue(service.inspect(**request).inspection.requirements)
-        service.close()
-        registry.close()
-        upgrade_model_runtime(harness)
+    def _grant_endpoint(self, harness):
         registry, _, _, request = self.web_review(harness)
         endpoint = AppFunctionToolGrantReviews(
             home=harness.home,
@@ -471,35 +428,53 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             shell_origin=request["shell_origin"],
         )
         self.addCleanup(endpoint.close)
+        return endpoint, request
+
+    @staticmethod
+    def _grant_client(endpoint, request):
+        return TestClient(
+            create_asgi_app(
+                services=services(
+                    endpoint,
+                    verifier=FakeAuthorityVerifier(authority_scope=request["authority_scope"]),
+                )
+            )
+        )
+
+    @staticmethod
+    def _get_requirements(client, harness, request):
+        return client.get(
+            f"{PATH}/{harness.preset.preset_id}/grant-requirements",
+            headers=AUTHORIZATION
+            | {
+                "Origin": request["shell_origin"],
+                "Branespace-Presenter-Session-Id": request["presenter_session_id"],
+            },
+            params={
+                key: request[key]
+                for key in (
+                    "expected_revision",
+                    "computer_allowance",
+                    "delegation_lifetime_seconds",
+                )
+            },
+        )
+
+    def test_provider_upgrade_grant_review_reports_changed_profile_without_writes(self):
+        harness = self.harness()
+        registry, service, _, request = self.web_review(harness)
+        self.assertTrue(service.inspect(**request).inspection.requirements)
+        service.close()
+        registry.close()
+        upgrade_model_runtime(harness)
+        endpoint, request = self._grant_endpoint(harness)
         before = harness.events.list_events()
         grants = SQLiteScopedPermissionGrantStore(harness.connection).list_grants()
         with (
-            TestClient(
-                create_asgi_app(
-                    services=services(
-                        endpoint,
-                        verifier=FakeAuthorityVerifier(authority_scope=request["authority_scope"]),
-                    )
-                )
-            ) as client,
+            self._grant_client(endpoint, request) as client,
             patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected network lookup")),
         ):
-            response = client.get(
-                f"{PATH}/{harness.preset.preset_id}/grant-requirements",
-                headers=AUTHORIZATION
-                | {
-                    "Origin": request["shell_origin"],
-                    "Branespace-Presenter-Session-Id": request["presenter_session_id"],
-                },
-                params={
-                    key: request[key]
-                    for key in (
-                        "expected_revision",
-                        "computer_allowance",
-                        "delegation_lifetime_seconds",
-                    )
-                },
-            )
+            response = self._get_requirements(client, harness, request)
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json(), {"detail": "profile_tools_changed"})
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -515,26 +490,10 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
         )
 
         harness = self.harness()
-        registry, _, _, request = self.web_review(harness)
-        endpoint = AppFunctionToolGrantReviews(
-            home=harness.home,
-            plugin_source_roots=(harness.root,),
-            mounted_runtime=harness.mounted,
-            remote_catalog=None,
-            presenter_registry=registry,
-            shell_origin=request["shell_origin"],
-        )
-        self.addCleanup(endpoint.close)
+        endpoint, request = self._grant_endpoint(harness)
         before = harness.events.list_events()
         with (
-            TestClient(
-                create_asgi_app(
-                    services=services(
-                        endpoint,
-                        verifier=FakeAuthorityVerifier(authority_scope=request["authority_scope"]),
-                    )
-                )
-            ) as client,
+            self._grant_client(endpoint, request) as client,
             patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected discovery")),
         ):
             for error, status, detail in (
@@ -553,22 +512,7 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
                         side_effect=error,
                     ),
                 ):
-                    response = client.get(
-                        f"{PATH}/{harness.preset.preset_id}/grant-requirements",
-                        headers=AUTHORIZATION
-                        | {
-                            "Origin": request["shell_origin"],
-                            "Branespace-Presenter-Session-Id": request["presenter_session_id"],
-                        },
-                        params={
-                            key: request[key]
-                            for key in (
-                                "expected_revision",
-                                "computer_allowance",
-                                "delegation_lifetime_seconds",
-                            )
-                        },
-                    )
+                    response = self._get_requirements(client, harness, request)
                     self.assertEqual(response.status_code, status, response.text)
                     self.assertEqual(response.json(), {"detail": detail})
                     self.assertEqual(response.headers["cache-control"], "no-store")
