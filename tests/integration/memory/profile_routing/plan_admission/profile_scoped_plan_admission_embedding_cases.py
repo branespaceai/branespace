@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import ExitStack, closing
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
     _MemoryActiveGenerationVectorSpaceMismatch,
@@ -16,6 +17,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.ports.memory.corpus import MemoryCorpusOwner
+from tests.support.extensions.runtime_loading import mounted_fixture
 
 from .profile_scoped_plan_admission_support import (
     _BOUNDED_LIMITS_ID,
@@ -68,10 +70,7 @@ from .profile_scoped_plan_admission_support import (
 
 class MemoryProfileScopedPlanAdmissionEmbeddingCases:
     def test_real_active_generation_vector_drift_is_specialized_and_inert(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_profile_pin_fixture(root)
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             drifted_space = ModelEmbeddingVectorSpace.from_payload(
                 {
                     **fixture.pin.embedding_binding.vector_space.payload,
@@ -132,123 +131,110 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
     def test_legacy_vector_survives_scoped_release_and_repeated_profile_revalidation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            current_mounted_runtime = None
-            admitted = None
-            try:
-                pin_fixtures._insert_active_generation(fixture.pin)
-                legacy_binding = fixture.pin.embedding_binding
-                provider_state_before = _provider_corpus_state(fixture.pin.app_home)
-                pin_fixtures._replace_embedding_provider_release(
-                    fixture.pin,
-                    change_included_artifact=False,
-                )
-                current_runtime = load_plugin_runtime_providers(
-                    home=fixture.pin.app_home,
-                    plugin_source_roots=(fixture.pin.source_root,),
-                )
+        with mounted_fixture(_build_profile_pin_fixture) as fixture, ExitStack() as cleanup:
+            pin_fixtures._insert_active_generation(fixture.pin)
+            legacy_binding = fixture.pin.embedding_binding
+            provider_state_before = _provider_corpus_state(fixture.pin.app_home)
+            pin_fixtures._replace_embedding_provider_release(
+                fixture.pin,
+                change_included_artifact=False,
+            )
+            current_runtime = load_plugin_runtime_providers(
+                home=fixture.pin.app_home,
+                plugin_source_roots=(fixture.pin.source_root,),
+            )
+            with runtime_result_handoff(current_runtime, owned=True):
                 current_mounted_runtime = mount_plugin_runtime(
                     home=fixture.pin.app_home,
                     loading_result=current_runtime,
                     source_roots=(fixture.pin.source_root,),
                 )
-                current_outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
-                    home=fixture.pin.app_home,
+            cleanup.callback(lambda: asyncio.run(current_mounted_runtime.stop()))
+            current_outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
+                home=fixture.pin.app_home,
+                plugin_source_roots=(fixture.pin.source_root,),
+                mounted_runtime=current_mounted_runtime,
+                agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
+                model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
+                model_id=profile_fixtures._MODEL_ID,
+            )
+            current_agent_activation = profile_fixtures._activation(
+                current_runtime, profile_fixtures._AGENT_PLUGIN_ID
+            )
+            current_fixture = replace(
+                fixture,
+                runtime=current_runtime,
+                mounted_runtime=current_mounted_runtime,
+                outer_prebinding=current_outer_prebinding,
+                agent_activation=current_agent_activation,
+            )
+            compatibility_results: list[tuple[Any, Any]] = []
+            original_compatibility = _resolve_compatible_profile_binding
+
+            def capture_compatible_binding(**kwargs: object) -> tuple[Any, Any]:
+                result = original_compatibility(**kwargs)  # type: ignore[arg-type]
+                compatibility_results.append(result)
+                return result
+
+            with patch.object(
+                active_generation_binding_resolution,
+                "_resolve_compatible_profile_scoped_model_embedding_operation_binding",
+                side_effect=capture_compatible_binding,
+            ):
+                admitted = _admit_pin_recall(
+                    current_fixture,
+                    pin_fixtures.ACTIVE_SCOPE_ID,
+                )
+                cleanup.callback(admitted._revoke)
+
+            self.assertEqual(len(compatibility_results), 1)
+            compatible_binding, compatible_seal = compatibility_results[0]
+            query_embedding = admitted.plan.participants[0].selection.dependency.query_embedding
+            self.assertIsNotNone(query_embedding)
+            assert query_embedding is not None
+            self.assertIs(query_embedding.binding, compatible_binding)
+            self.assertEqual(
+                query_embedding.binding.vector_space,
+                legacy_binding.vector_space,
+            )
+            self.assertEqual(
+                query_embedding.binding.vector_space_digest,
+                legacy_binding.vector_space_digest,
+            )
+            self.assertNotEqual(
+                query_embedding.binding.provider_runtime_artifact_revision,
+                legacy_binding.provider_runtime_artifact_revision,
+            )
+            current_provider_activation = profile_fixtures._activation(
+                current_runtime, pin_fixtures.EMBEDDING_PROVIDER_PLUGIN_ID
+            )
+            self.assertEqual(
+                query_embedding.binding.provider_runtime_artifact_revision,
+                current_provider_activation.runtime_artifact_revision,
+            )
+            self.assertEqual(
+                query_embedding.binding.provider_activated_manifest_digest,
+                current_provider_activation.manifest_digest,
+            )
+
+            for _ in range(2):
+                active_generation_participant_materialization._revalidate_profile_scoped_model_embedding_operation_binding(
                     plugin_source_roots=(fixture.pin.source_root,),
-                    mounted_runtime=current_mounted_runtime,
-                    agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
-                    model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
-                    model_id=profile_fixtures._MODEL_ID,
-                )
-                current_agent_activation = next(
-                    activation
-                    for activation in current_runtime.activated_manifest_digests
-                    if activation.plugin_id == profile_fixtures._AGENT_PLUGIN_ID
-                )
-                current_fixture = replace(
-                    fixture,
-                    runtime=current_runtime,
-                    mounted_runtime=current_mounted_runtime,
-                    outer_prebinding=current_outer_prebinding,
-                    agent_activation=current_agent_activation,
-                )
-                compatibility_results: list[tuple[Any, Any]] = []
-                original_compatibility = _resolve_compatible_profile_binding
-
-                def capture_compatible_binding(**kwargs: object) -> tuple[Any, Any]:
-                    result = original_compatibility(**kwargs)  # type: ignore[arg-type]
-                    compatibility_results.append(result)
-                    return result
-
-                with patch.object(
-                    active_generation_binding_resolution,
-                    "_resolve_compatible_profile_scoped_model_embedding_operation_binding",
-                    side_effect=capture_compatible_binding,
-                ):
-                    admitted = _admit_pin_recall(
-                        current_fixture,
-                        pin_fixtures.ACTIVE_SCOPE_ID,
-                    )
-
-                self.assertEqual(len(compatibility_results), 1)
-                compatible_binding, compatible_seal = compatibility_results[0]
-                query_embedding = admitted.plan.participants[0].selection.dependency.query_embedding
-                self.assertIsNotNone(query_embedding)
-                assert query_embedding is not None
-                self.assertIs(query_embedding.binding, compatible_binding)
-                self.assertEqual(
-                    query_embedding.binding.vector_space,
-                    legacy_binding.vector_space,
-                )
-                self.assertEqual(
-                    query_embedding.binding.vector_space_digest,
-                    legacy_binding.vector_space_digest,
-                )
-                self.assertNotEqual(
-                    query_embedding.binding.provider_runtime_artifact_revision,
-                    legacy_binding.provider_runtime_artifact_revision,
-                )
-                current_provider_activation = next(
-                    activation
-                    for activation in current_runtime.activated_manifest_digests
-                    if activation.plugin_id == pin_fixtures.EMBEDDING_PROVIDER_PLUGIN_ID
-                )
-                self.assertEqual(
-                    query_embedding.binding.provider_runtime_artifact_revision,
-                    current_provider_activation.runtime_artifact_revision,
-                )
-                self.assertEqual(
-                    query_embedding.binding.provider_activated_manifest_digest,
-                    current_provider_activation.manifest_digest,
+                    runtime_snapshot=current_runtime,
+                    seal=compatible_seal,
                 )
 
-                for _ in range(2):
-                    active_generation_participant_materialization._revalidate_profile_scoped_model_embedding_operation_binding(
-                        plugin_source_roots=(fixture.pin.source_root,),
-                        runtime_snapshot=current_runtime,
-                        seal=compatible_seal,
-                    )
-
-                self.assertEqual(
-                    _provider_corpus_state(fixture.pin.app_home),
-                    provider_state_before,
-                )
-                self.assertFalse(fixture.pin.memory_handler_log.exists())
-                self.assertFalse(fixture.pin.model_handler_log.exists())
-            finally:
-                if admitted is not None:
-                    admitted._revoke()
-                if current_mounted_runtime is not None:
-                    asyncio.run(current_mounted_runtime.stop())
-                asyncio.run(fixture.mounted_runtime.stop())
+            self.assertEqual(
+                _provider_corpus_state(fixture.pin.app_home),
+                provider_state_before,
+            )
+            self.assertFalse(fixture.pin.memory_handler_log.exists())
+            self.assertFalse(fixture.pin.model_handler_log.exists())
 
     def test_final_embedding_revalidation_cannot_leave_provider_handler_drift(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             pin_fixtures._insert_active_generation(fixture.pin)
             embedding_handler = next(
                 reference
@@ -271,22 +257,11 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     )
                 return result
 
-            admitted = None
-            try:
-                with (
-                    patch.object(
-                        active_generation_binding_resolution,
-                        "_resolve_profile_scoped_model_embedding_operation_binding",
-                        side_effect=resolve_then_drift,
-                    ),
-                    self.assertRaises(_MemoryActiveGenerationPinUnavailable),
-                ):
-                    admitted = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
-            finally:
-                object.__setattr__(embedding_handler, "handler", original_handler)
-                if admitted is not None:
-                    admitted._revoke()
-
+            self._assert_recall_drift_denied(
+                fixture,
+                resolve_then_drift,
+                lambda: object.__setattr__(embedding_handler, "handler", original_handler),
+            )
             self.assertEqual(callback_count, 1)
 
     def test_embedding_callback_cannot_replace_exact_retention_route(self) -> None:
@@ -305,65 +280,44 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
                 root = Path(tmpdir)
-                fixture = _build_profile_pin_fixture(
-                    root,
-                    memory_requires_retention_model=True,
-                )
-                retention = _pin_retention_dependency(fixture)
-                selection = replace(
-                    pin_fixtures._observe_selection(pin_fixtures.EMPTY_SCOPE_ID),
-                    participant_ordinal=0,
-                    participant_required=True,
-                    policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                    limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                    retention_inference=retention,
-                )
-                selections = (selection,)
-                lease = _begin_pin_observe(fixture, selections)
-                drift = _equal_retention_route_reference_replacement(
-                    fixture,
-                    replacement_kind=replacement_kind,
-                )
-                options_resolver = _selected_embedding_options_resolver(fixture)
-                original_options = object.__getattribute__(options_resolver, "resolver")
-                callback_count = 0
+                with _retention_fixture(root) as fixture:
+                    retention = _pin_retention_dependency(fixture)
+                    selections = _retention_selections(retention)
+                    lease = _begin_pin_observe(fixture, selections)
+                    drift = _equal_retention_route_reference_replacement(
+                        fixture,
+                        replacement_kind=replacement_kind,
+                    )
+                    options_resolver = _selected_embedding_options_resolver(fixture)
+                    original_options = object.__getattribute__(options_resolver, "resolver")
+                    callback_count = 0
 
-                def make_drift_during_options(
-                    drift_control: _DriftControl,
-                    resolver: Callable[..., Any],
-                ) -> Callable[[object, object], object]:
-                    def drift_during_options(query: object, context: object) -> object:
-                        nonlocal callback_count
-                        callback_count += 1
-                        drift_control.mutate()
-                        return resolver(query, context)
+                    def make_drift_during_options(
+                        drift_control: _DriftControl,
+                        resolver: Callable[..., Any],
+                    ) -> Callable[[object, object], object]:
+                        def drift_during_options(query: object, context: object) -> object:
+                            nonlocal callback_count
+                            callback_count += 1
+                            drift_control.mutate()
+                            return resolver(query, context)
 
-                    return drift_during_options
+                        return drift_during_options
 
-                object.__setattr__(
-                    options_resolver,
-                    "resolver",
-                    make_drift_during_options(drift, original_options),
-                )
-                admitted = None
-                try:
-                    with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
-                        admitted = _admit_memory_observe_profile_plan(
-                            home=fixture.pin.app_home,
-                            plugin_source_roots=(fixture.pin.source_root,),
-                            mounted_runtime=fixture.mounted_runtime,
-                            prebinding_plan=_MemoryObservePrebindingPlan(
-                                caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-                                selections=selections,
-                            ),
-                            admission_lease=lease,
-                        )
-                finally:
-                    drift.restore()
-                    object.__setattr__(options_resolver, "resolver", original_options)
-                    if admitted is not None:
-                        admitted._revoke()
-                    asyncio.run(fixture.mounted_runtime.stop())
+                    object.__setattr__(
+                        options_resolver,
+                        "resolver",
+                        make_drift_during_options(drift, original_options),
+                    )
+                    admitted = None
+                    try:
+                        with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
+                            admitted = _admit_retention_observe(fixture, selections, lease)
+                    finally:
+                        drift.restore()
+                        object.__setattr__(options_resolver, "resolver", original_options)
+                        if admitted is not None:
+                            admitted._revoke()
 
                 self.assertEqual(
                     str(raised.exception),
@@ -375,21 +329,10 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 self.assertFalse((root / "profile-retention-model-calls.log").exists())
 
     def test_retention_drift_denies_before_memory_resolver_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(
-                Path(tmpdir),
-                memory_requires_retention_model=True,
-            )
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with _retention_fixture(root) as fixture:
             retention = _pin_retention_dependency(fixture)
-            selection = replace(
-                pin_fixtures._observe_selection(pin_fixtures.EMPTY_SCOPE_ID),
-                participant_ordinal=0,
-                participant_required=True,
-                policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                retention_inference=retention,
-            )
-            selections = (selection,)
+            selections = _retention_selections(retention)
             selected_resolver = _exact_resolver(fixture, pin_fixtures.OBSERVE_PROVIDER_ID)
             original_resolver = object.__getattribute__(selected_resolver, "resolver")
             resolver_calls = 0
@@ -410,6 +353,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 return original_read(**kwargs)  # type: ignore[arg-type]
 
             object.__setattr__(selected_resolver, "resolver", counting_resolver)
+            admitted = None
             try:
                 with (
                     patch.object(
@@ -419,7 +363,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     ),
                     self.assertRaises(_MemoryActiveGenerationPinUnavailable),
                 ):
-                    _admit_memory_observe_profile_plan(
+                    admitted = _admit_memory_observe_profile_plan(
                         home=fixture.pin.app_home,
                         plugin_source_roots=(fixture.pin.source_root,),
                         mounted_runtime=fixture.mounted_runtime,
@@ -432,19 +376,16 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
             finally:
                 drift.restore()
                 object.__setattr__(selected_resolver, "resolver", original_resolver)
-                asyncio.run(fixture.mounted_runtime.stop())
+                if admitted is not None:
+                    admitted._revoke()
 
-            self.assertEqual(resolver_calls, 0)
-            self.assertFalse(fixture.pin.memory_handler_log.exists())
-            self.assertFalse(fixture.pin.model_handler_log.exists())
+        self.assertEqual(resolver_calls, 0)
+        self.assertFalse(fixture.pin.memory_handler_log.exists())
+        self.assertFalse(fixture.pin.model_handler_log.exists())
 
     def test_embedding_callback_retention_binding_drift_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_profile_pin_fixture(
-                root,
-                memory_requires_retention_model=True,
-            )
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with _retention_fixture(root) as fixture:
             retention = _pin_retention_dependency(fixture)
             retention_handler = next(
                 reference
@@ -452,15 +393,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 if reference.provider_id == MODEL_INFER_PROVIDER_ID
             )
             self.assertFalse(retention_handler.accepts_context)
-            selection = replace(
-                pin_fixtures._observe_selection(pin_fixtures.EMPTY_SCOPE_ID),
-                participant_ordinal=0,
-                participant_required=True,
-                policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                retention_inference=retention,
-            )
-            selections = (selection,)
+            selections = _retention_selections(retention)
             lease = _begin_pin_observe(fixture, selections)
             original_requirements = fixture.runtime.model_inference_downstream_requirements
             options_resolver = _selected_embedding_options_resolver(fixture)
@@ -487,18 +420,10 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 return original_options(query, context)
 
             object.__setattr__(options_resolver, "resolver", drift_during_options)
+            admitted = None
             try:
                 with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                    _admit_memory_observe_profile_plan(
-                        home=fixture.pin.app_home,
-                        plugin_source_roots=(fixture.pin.source_root,),
-                        mounted_runtime=fixture.mounted_runtime,
-                        prebinding_plan=_MemoryObservePrebindingPlan(
-                            caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-                            selections=selections,
-                        ),
-                        admission_lease=lease,
-                    )
+                    admitted = _admit_retention_observe(fixture, selections, lease)
             finally:
                 object.__setattr__(
                     fixture.runtime,
@@ -506,21 +431,19 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     original_requirements,
                 )
                 object.__setattr__(options_resolver, "resolver", original_options)
-                asyncio.run(fixture.mounted_runtime.stop())
+                if admitted is not None:
+                    admitted._revoke()
 
-            self.assertEqual(callback_count, 1)
-            self.assertFalse(fixture.pin.memory_handler_log.exists())
-            self.assertFalse(fixture.pin.model_handler_log.exists())
-            self.assertFalse((root / "profile-retention-model-calls.log").exists())
+        self.assertEqual(callback_count, 1)
+        self.assertFalse(fixture.pin.memory_handler_log.exists())
+        self.assertFalse(fixture.pin.model_handler_log.exists())
+        self.assertFalse((root / "profile-retention-model-calls.log").exists())
 
     def test_wrong_type_exact_retention_requirement_denies_without_dynamic_access(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(
-                Path(tmpdir),
-                memory_requires_retention_model=True,
-            )
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with _retention_fixture(root) as fixture:
             dynamic_accesses: list[str] = []
 
             class WrongTypeExactRequirement(_LoggedRuntimeGetattributeNoise):
@@ -539,34 +462,19 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     wrong_type,
                 ),
             )
-            try:
-                with self.assertRaises(MemoryOperationPlanError):
-                    memory_plan_currentness._profile_retention_validation_runtime_snapshot(
-                        noisy_runtime,
-                        selected_provider_id=MODEL_INFER_PROVIDER_ID,
-                    )
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
+            with self.assertRaises(MemoryOperationPlanError):
+                memory_plan_currentness._profile_retention_validation_runtime_snapshot(
+                    noisy_runtime,
+                    selected_provider_id=MODEL_INFER_PROVIDER_ID,
+                )
 
-            self.assertEqual(dynamic_accesses, [])
+        self.assertEqual(dynamic_accesses, [])
 
     def test_retention_final_sweep_never_executes_wrong_type_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_profile_pin_fixture(
-                root,
-                memory_requires_retention_model=True,
-            )
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with _retention_fixture(root) as fixture:
             retention = _pin_retention_dependency(fixture)
-            selection = replace(
-                pin_fixtures._observe_selection(pin_fixtures.EMPTY_SCOPE_ID),
-                participant_ordinal=0,
-                participant_required=True,
-                policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                retention_inference=retention,
-            )
-            selections = (selection,)
+            selections = _retention_selections(retention)
             lease = _begin_pin_observe(fixture, selections)
             dynamic_accesses: list[str] = []
             noise = (
@@ -604,11 +512,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                         original_requirements,
                     )
 
-            object.__setattr__(
-                options_resolver,
-                "resolver",
-                count_options,
-            )
+            object.__setattr__(options_resolver, "resolver", count_options)
             admitted = None
             try:
                 with (
@@ -623,16 +527,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                         side_effect=revalidate_with_retention_only_noise,
                     ),
                 ):
-                    admitted = _admit_memory_observe_profile_plan(
-                        home=fixture.pin.app_home,
-                        plugin_source_roots=(fixture.pin.source_root,),
-                        mounted_runtime=fixture.mounted_runtime,
-                        prebinding_plan=_MemoryObservePrebindingPlan(
-                            caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-                            selections=selections,
-                        ),
-                        admission_lease=lease,
-                    )
+                    admitted = _admit_retention_observe(fixture, selections, lease)
             finally:
                 object.__setattr__(
                     fixture.runtime,
@@ -642,18 +537,17 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 object.__setattr__(options_resolver, "resolver", original_options)
                 if admitted is not None:
                     admitted._revoke()
-                asyncio.run(fixture.mounted_runtime.stop())
 
-            self.assertEqual(options_calls, 1)
-            self.assertGreater(retention_revalidations, 0)
-            self.assertEqual(dynamic_accesses, [])
-            self.assertFalse(fixture.pin.memory_handler_log.exists())
-            self.assertFalse(fixture.pin.model_handler_log.exists())
-            self.assertFalse((root / "profile-retention-model-calls.log").exists())
+        self.assertEqual(options_calls, 1)
+        self.assertGreater(retention_revalidations, 0)
+        self.assertEqual(dynamic_accesses, [])
+        self.assertFalse(fixture.pin.memory_handler_log.exists())
+        self.assertFalse(fixture.pin.model_handler_log.exists())
+        self.assertFalse((root / "profile-retention-model-calls.log").exists())
 
     def test_outer_agent_activation_drift_denies_before_embedding_options(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with mounted_fixture(_build_profile_pin_fixture, root=root) as fixture:
             pin_fixtures._insert_active_generation(fixture.pin)
             original_activations = fixture.runtime.activated_manifest_digests
             replacement = replace(fixture.agent_activation)
@@ -680,6 +574,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 return original_profile_resolver(**kwargs)  # type: ignore[arg-type]
 
             object.__setattr__(options_resolver, "resolver", count_options)
+            admitted = None
             try:
                 with (
                     patch.object(
@@ -689,7 +584,7 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     ),
                     self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
                 ):
-                    _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
+                    admitted = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
             finally:
                 object.__setattr__(
                     fixture.runtime,
@@ -697,15 +592,16 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     original_activations,
                 )
                 object.__setattr__(options_resolver, "resolver", original_options)
-                asyncio.run(fixture.mounted_runtime.stop())
+                if admitted is not None:
+                    admitted._revoke()
 
-            self.assertEqual(
-                str(raised.exception),
-                "Memory active-generation pin unavailable.",
-            )
-            self.assertEqual(options_calls, 0)
-            self.assertFalse(fixture.pin.memory_handler_log.exists())
-            self.assertFalse(fixture.pin.model_handler_log.exists())
+        self.assertEqual(
+            str(raised.exception),
+            "Memory active-generation pin unavailable.",
+        )
+        self.assertEqual(options_calls, 0)
+        self.assertFalse(fixture.pin.memory_handler_log.exists())
+        self.assertFalse(fixture.pin.model_handler_log.exists())
 
     def test_embedding_callback_cannot_replace_exact_memory_route_references(
         self,
@@ -721,58 +617,56 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 self.subTest(replacement_kind=replacement_kind),
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
-                fixture = _build_profile_pin_fixture(Path(tmpdir))
-                pin_fixtures._insert_active_generation(fixture.pin)
-                replacement = _equal_memory_route_reference_replacement(
-                    fixture,
-                    replacement_kind=replacement_kind,
-                )
-                original_embedding_resolver = (
-                    _resolve_profile_scoped_model_embedding_operation_binding
-                )
-                callback_count = 0
+                with mounted_fixture(_build_profile_pin_fixture, root=tmpdir) as fixture:
+                    pin_fixtures._insert_active_generation(fixture.pin)
+                    replacement = _equal_memory_route_reference_replacement(
+                        fixture,
+                        replacement_kind=replacement_kind,
+                    )
+                    original_embedding_resolver = (
+                        _resolve_profile_scoped_model_embedding_operation_binding
+                    )
+                    callback_count = 0
 
-                def resolve_then_replace(
-                    _replacement: _DriftControl = replacement,
-                    _original_embedding_resolver: Callable[..., Any] = (
-                        original_embedding_resolver
-                    ),
-                    **kwargs: object,
-                ) -> object:
-                    nonlocal callback_count
-                    result = _original_embedding_resolver(**kwargs)
-                    callback_count += 1
-                    _replacement.mutate()
-                    return result
-
-                admitted = None
-                try:
-                    with (
-                        patch.object(
-                            active_generation_binding_resolution,
-                            "_resolve_profile_scoped_model_embedding_operation_binding",
-                            side_effect=resolve_then_replace,
+                    def resolve_then_replace(
+                        _replacement: _DriftControl = replacement,
+                        _original_embedding_resolver: Callable[..., Any] = (
+                            original_embedding_resolver
                         ),
-                        self.assertRaises(_MemoryActiveGenerationPinUnavailable),
-                    ):
-                        admitted = _admit_pin_recall(
-                            fixture,
-                            pin_fixtures.ACTIVE_SCOPE_ID,
-                        )
-                finally:
-                    replacement.restore()
-                    asyncio.run(fixture.mounted_runtime.stop())
-                    if admitted is not None:
-                        admitted._revoke()
+                        **kwargs: object,
+                    ) -> object:
+                        nonlocal callback_count
+                        result = _original_embedding_resolver(**kwargs)
+                        callback_count += 1
+                        _replacement.mutate()
+                        return result
 
+                    self._assert_recall_drift_denied(
+                        fixture, resolve_then_replace, replacement.restore
+                    )
                 self.assertEqual(callback_count, 1)
+
+    def _assert_recall_drift_denied(self, fixture, resolver, restore) -> None:
+        admitted = None
+        try:
+            with (
+                patch.object(
+                    active_generation_binding_resolution,
+                    "_resolve_profile_scoped_model_embedding_operation_binding",
+                    side_effect=resolver,
+                ),
+                self.assertRaises(_MemoryActiveGenerationPinUnavailable),
+            ):
+                admitted = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
+        finally:
+            restore()
+            if admitted is not None:
+                admitted._revoke()
 
     def test_real_empty_and_active_embedding_states_need_no_semantic_handler_calls(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
             registry = fixture.runtime.active_capabilities
             self.assertEqual(
                 registry.required_by_plugin(profile_fixtures._AGENT_PLUGIN_ID),
@@ -791,41 +685,86 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                 )
             )
 
-            empty_recall = _admit_pin_recall(fixture, pin_fixtures.EMPTY_SCOPE_ID)
-            empty_observe = _admit_pin_observe(fixture, pin_fixtures.EMPTY_SCOPE_ID)
-            pin_fixtures._insert_active_generation(fixture.pin)
-            active_recall = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
-            active_observe = _admit_pin_observe(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
+            pending = []
+            try:
+                pending.append(_admit_pin_recall(fixture, pin_fixtures.EMPTY_SCOPE_ID))
+                pending.append(_admit_pin_observe(fixture, pin_fixtures.EMPTY_SCOPE_ID))
+                pin_fixtures._insert_active_generation(fixture.pin)
+                pending.append(_admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID))
+                pending.append(_admit_pin_observe(fixture, pin_fixtures.ACTIVE_SCOPE_ID))
+                empty_recall, empty_observe, active_recall, active_observe = pending
 
-            self.assertIs(empty_recall.lanes[0].pin_state, _MemoryActiveGenerationPinState.EMPTY)
-            self.assertIs(empty_observe.lanes[0].pin_state, _MemoryActiveGenerationPinState.EMPTY)
-            self.assertIs(active_recall.lanes[0].pin_state, _MemoryActiveGenerationPinState.ACTIVE)
-            self.assertIs(active_observe.lanes[0].pin_state, _MemoryActiveGenerationPinState.ACTIVE)
-            self.assertIsNone(
-                empty_recall.plan.participants[0].selection.dependency.query_embedding
-            )
-            self.assertEqual(
-                empty_observe.plan.participants[0].selection.dependency.document_embedding.binding,
-                fixture.pin.embedding_binding,
-            )
-            self.assertEqual(
-                active_recall.plan.participants[0].selection.dependency.query_embedding.binding,
-                fixture.pin.embedding_binding,
-            )
-            self.assertEqual(
-                active_observe.plan.participants[0].selection.dependency.document_embedding.binding,
-                fixture.pin.embedding_binding,
-            )
-            for admitted in (
-                empty_recall,
-                empty_observe,
-                active_recall,
-                active_observe,
-            ):
-                self.assertIs(admitted.plan.caller_activation, fixture.agent_activation)
-                admitted._revoke()
+                self.assertIs(
+                    empty_recall.lanes[0].pin_state, _MemoryActiveGenerationPinState.EMPTY
+                )
+                self.assertIs(
+                    empty_observe.lanes[0].pin_state, _MemoryActiveGenerationPinState.EMPTY
+                )
+                self.assertIs(
+                    active_recall.lanes[0].pin_state, _MemoryActiveGenerationPinState.ACTIVE
+                )
+                self.assertIs(
+                    active_observe.lanes[0].pin_state, _MemoryActiveGenerationPinState.ACTIVE
+                )
+                self.assertIsNone(
+                    empty_recall.plan.participants[0].selection.dependency.query_embedding
+                )
+                self.assertEqual(
+                    empty_observe.plan.participants[
+                        0
+                    ].selection.dependency.document_embedding.binding,
+                    fixture.pin.embedding_binding,
+                )
+                self.assertEqual(
+                    active_recall.plan.participants[0].selection.dependency.query_embedding.binding,
+                    fixture.pin.embedding_binding,
+                )
+                self.assertEqual(
+                    active_observe.plan.participants[
+                        0
+                    ].selection.dependency.document_embedding.binding,
+                    fixture.pin.embedding_binding,
+                )
+                while pending:
+                    admitted = pending[0]
+                    self.assertIs(admitted.plan.caller_activation, fixture.agent_activation)
+                    pending.pop(0)._revoke()
+            finally:
+                for admitted in pending:
+                    admitted._revoke()
             self.assertFalse(fixture.pin.memory_handler_log.exists())
             self.assertFalse(fixture.pin.model_handler_log.exists())
+
+
+def _retention_fixture(root):
+    return mounted_fixture(
+        _build_profile_pin_fixture, root=root, memory_requires_retention_model=True
+    )
+
+
+def _retention_selections(retention):
+    selection = replace(
+        pin_fixtures._observe_selection(pin_fixtures.EMPTY_SCOPE_ID),
+        participant_ordinal=0,
+        participant_required=True,
+        policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
+        limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+        retention_inference=retention,
+    )
+    return (selection,)
+
+
+def _admit_retention_observe(fixture, selections, lease):
+    return _admit_memory_observe_profile_plan(
+        home=fixture.pin.app_home,
+        plugin_source_roots=(fixture.pin.source_root,),
+        mounted_runtime=fixture.mounted_runtime,
+        prebinding_plan=_MemoryObservePrebindingPlan(
+            caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
+            selections=selections,
+        ),
+        admission_lease=lease,
+    )
 
 
 def _durable_effect_counts(app_home: Path) -> tuple[int, ...]:
@@ -848,8 +787,11 @@ def _provider_corpus_state(app_home: Path):
     if (app_home / "data" / "plugins").exists():
         raise AssertionError("Generation fixture created a private database")
     owner = MemoryCorpusOwner(pin_fixtures.MEMORY_PLUGIN_ID, pin_fixtures.ACTIVE_SCOPE_ID)
-    provider = select_core_storage(app_home).conversation_storage()
-    with provider.session(readonly=True) as session, session.read_snapshot():
+    with (
+        conversation_storage_scope(app_home) as provider,
+        provider.session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
         snapshot = session.memory_corpus.snapshot(owner=owner)
         rows = session.memory_corpus.read_page(
             owner=owner,
