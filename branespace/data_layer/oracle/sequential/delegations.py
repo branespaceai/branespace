@@ -5,10 +5,12 @@ from __future__ import annotations
 from oracledb import Connection, Error
 
 from branespace.data_layer.common.sequential.delegations import (
+    _move_prefix_from_row,
     _record_from_required_row,
     _record_from_row,
     _record_values,
     _require_exact_replacement,
+    _require_initial_record,
     _require_uuid,
     _revalidate_delegation,
 )
@@ -20,7 +22,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SequentialRunDelegation,
     SequentialRunDelegationState,
 )
-from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationPersistenceError,
@@ -42,19 +43,7 @@ class OracleSequentialRunDelegationStore:
         self._require_write_scope(scope)
         exact = _revalidate_delegation(delegation)
         exact = SequentialRunDelegation.from_payload(exact.to_payload())
-        if (
-            exact.state is not SequentialRunDelegationState.ACTIVE
-            or exact.revision != 1
-            or exact.allowance_reserved != 0
-            or (exact.next_allowance_ordinal != 1)
-            or (exact.active_operation_id is not None)
-            or (exact.terminal_at is not None)
-            or (exact.terminal_reason is not None)
-            or (exact.state_changed_at != exact.scope.consumed_at)
-        ):
-            raise SequentialRunDelegationPersistenceError(
-                "new delegation must be the exact active initial record."
-            )
+        _require_initial_record(exact)
         values = _record_values(exact)
         with repository_write(
             self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
@@ -120,21 +109,7 @@ class OracleSequentialRunDelegationStore:
             raise SequentialRunDelegationPersistenceError(
                 "sequential Move prefix could not be read."
             ) from exc
-        if row is None:
-            return None
-        try:
-            state = None if row["last_move_state"] is None else MoveState(row["last_move_state"])
-            return SequentialRunMovePrefixSummary(
-                delegation_id=row["delegation_id"],
-                run_id=row["run_id"],
-                move_count=row["move_count"],
-                last_move_id=row["last_move_id"],
-                last_move_state=state,
-            )
-        except (TypeError, ValueError) as exc:
-            raise SequentialRunDelegationPersistenceError(
-                "durable sequential Move prefix is invalid."
-            ) from exc
+        return _move_prefix_from_row(row)
 
     def compare_and_set(
         self,

@@ -9,16 +9,19 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_ID,
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_VERSION,
     SequentialRunDelegation,
+    SequentialRunDelegationState,
     SequentialRunDelegationValidationError,
     require_sequential_run_delegation_replacement,
     validate_sequential_run_delegation_payload,
 )
+from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
     to_json_compatible,
 )
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationPersistenceError,
+    SequentialRunMovePrefixSummary,
 )
 
 
@@ -137,3 +140,37 @@ def _require_uuid(field_name: str, value: object) -> str:
             f"{field_name} must be a canonical RFC 4122 UUID."
         )
     return value
+
+
+def _move_prefix_from_row(row: dict | None) -> SequentialRunMovePrefixSummary | None:
+    if row is None:
+        return None
+    try:
+        state = None if row["last_move_state"] is None else MoveState(row["last_move_state"])
+        return SequentialRunMovePrefixSummary(
+            delegation_id=row["delegation_id"],
+            run_id=row["run_id"],
+            move_count=row["move_count"],
+            last_move_id=row["last_move_id"],
+            last_move_state=state,
+        )
+    except (TypeError, ValueError) as exc:
+        raise SequentialRunDelegationPersistenceError(
+            "durable sequential Move prefix is invalid."
+        ) from exc
+
+
+def _require_initial_record(exact: SequentialRunDelegation) -> None:
+    if (
+        exact.state is not SequentialRunDelegationState.ACTIVE
+        or exact.revision != 1
+        or exact.allowance_reserved != 0
+        or exact.next_allowance_ordinal != 1
+        or exact.active_operation_id is not None
+        or exact.terminal_at is not None
+        or exact.terminal_reason is not None
+        or exact.state_changed_at != exact.scope.consumed_at
+    ):
+        raise SequentialRunDelegationPersistenceError(
+            "new delegation must be the exact active initial record."
+        )
