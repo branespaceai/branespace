@@ -47,19 +47,26 @@ class AuthorityContract(fixture.ProfileFixture):
             resource_reference=profile.computer_resource_reference,
             durable_quarantined_physical_resource_lock_ids=(),
         )
-        computer = prepare_sequential_run_computer_resource(
-            app_home=self.home,
-            storage_provider=self.provider if computer_provider is None else computer_provider,
-            catalog=catalog,
-            prepared_resource=resource,
-            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-            predicate_count=1,
-            computer_allowance=1,
-            delegation_lifetime_seconds=600,
-            challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
-        )
-        self.addCleanup(computer._revoke_initial_challenge_preparation)
+        try:
+            computer = prepare_sequential_run_computer_resource(
+                app_home=self.home,
+                storage_provider=self.provider if computer_provider is None else computer_provider,
+                catalog=catalog,
+                prepared_resource=resource,
+                presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+                approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+                predicate_count=1,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+                challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
+            )
+            self.addCleanup(computer._revoke_initial_challenge_preparation)
+        except BaseException as error:
+            try:
+                catalog.revoke_prepared_resource_for_challenge(resource)
+            except BaseException:
+                error.add_note("Could not revoke the fixture computer preparation.")
+            raise
         authority = FunctionToolProfileAuthority(profile=profile, computer=computer)
         self.addCleanup(authority.close)
         return authority
@@ -196,10 +203,20 @@ class AuthorityContract(fixture.ProfileFixture):
                 with self.assertRaises(refused):
                     owner._read_states(store, requirements)
 
-    def test_receipt_failure_rolls_back_all_grants_and_same_command_can_be_retried(self):
+    def review_command(self):
         owner = self.authority()
         review = owner.inspect()
         command = self.command(review)
+        return owner, review, command
+
+    def active_review(self):
+        owner = self.authority()
+        owner.authorize_all(**self.command(owner.inspect()))
+        active = owner.inspect()
+        return owner, active
+
+    def test_receipt_failure_rolls_back_all_grants_and_same_command_can_be_retried(self):
+        owner, review, command = self.review_command()
         before = self.events()
         with self.provider.session() as session:
             receipts = type(session.idempotency)
@@ -213,9 +230,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertFalse(owner.authorize_all(**command).duplicate)
 
     def test_currentness_validation_cannot_add_events_to_the_grant_writer(self):
-        owner = self.authority()
-        review = owner.inspect()
-        command = self.command(review)
+        owner, review, command = self.review_command()
         before = self.events()
         original = owner._require_current
 
@@ -239,9 +254,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertFalse(owner.authorize_all(**command).duplicate)
 
     def test_completed_authorization_replay_never_renews_a_revoked_grant(self):
-        owner = self.authority()
-        review = owner.inspect()
-        command = self.command(review)
+        owner, _, command = self.review_command()
         owner.authorize_all(**command)
         active = owner.inspect()
         owner.revoke(**self.revoke_command(active))
@@ -251,9 +264,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertEqual(self.states(active)[0][0].status.value, "revoked")
 
     def test_detached_review_can_revoke_after_runtime_stops_using_its_captured_store(self):
-        owner = self.authority()
-        owner.authorize_all(**self.command(owner.inspect()))
-        active = owner.inspect()
+        owner, active = self.active_review()
         review = owner._detach_review(active.grant_requirements_snapshot_id)
         asyncio.run(self.mounted.stop())
         detached = FunctionToolProfileAuthority._from_detached_review(
@@ -267,9 +278,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertEqual(self.events(), before)
 
     def test_foreign_store_cannot_use_detached_review_to_revoke_matching_keys(self):
-        owner = self.authority()
-        owner.authorize_all(**self.command(owner.inspect()))
-        active = owner.inspect()
+        owner, active = self.active_review()
         review = owner._detach_review(active.grant_requirements_snapshot_id)
         foreign = self.enterContext(select_core_storage(self.source.home)).conversation_storage()
         substituted = replace(review, storage_provider=foreign)
@@ -282,9 +291,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertTrue(all(record.status.value == "active" for record, _ in self.states(active)))
 
     def test_changed_grant_revision_rejects_stale_review(self):
-        owner = self.authority()
-        owner.authorize_all(**self.command(owner.inspect()))
-        active = owner.inspect()
+        owner, active = self.active_review()
         with self.reopen().session() as session:
             ScopedPermissionGrantService(
                 grants=session.scoped_permissions, events=session.events, transactions=session
@@ -305,9 +312,7 @@ class AuthorityContract(fixture.ProfileFixture):
         self.assertTrue(all(record is None for record, _ in self.states(review)))
 
     def test_lost_post_commit_acknowledgement_reconciles_receipt_without_new_grants(self):
-        owner = self.authority()
-        review = owner.inspect()
-        command = self.command(review)
+        owner, review, command = self.review_command()
         cleanup = function_tool_grant_storage._require_cleanup
         calls = []
 
@@ -336,7 +341,7 @@ class AuthorityContract(fixture.ProfileFixture):
 
     def test_threaded_web_review_authorize_and_revoke_preserve_selected_storage(self):
         case = test_preparation.FunctionToolProfilePreparationTests()
-        self.addCleanup(case.doCleanups)
+        case.addCleanup = self.addCleanup
         _, service, _, request = case.web_review(self)
         resources = self.mounted.computer_resources
         before = set(resources._preparations)
