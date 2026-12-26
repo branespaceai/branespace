@@ -20,6 +20,10 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
 
+INERT_CALLER_SOURCE = (
+    "from __future__ import annotations\n\n\ndef register(context):\n    return None\n"
+)
+
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
@@ -250,16 +254,7 @@ def write_caller_fixture(source_root: Path) -> Path:
         requires=[HIGH_CAPABILITY_NAME],
     )
     (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
+        INERT_CALLER_SOURCE,
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
@@ -319,16 +314,7 @@ def write_low_risk_handlerless_caller_fixture(source_root: Path) -> Path:
         requires=[LOW_HANDLERLESS_CAPABILITY_NAME],
     )
     (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
+        INERT_CALLER_SOURCE,
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
@@ -380,16 +366,7 @@ def write_raising_handler_caller_fixture(source_root: Path) -> Path:
         requires=[RAISING_HANDLER_CAPABILITY_NAME],
     )
     (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
+        INERT_CALLER_SOURCE,
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"

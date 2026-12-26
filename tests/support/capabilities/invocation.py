@@ -11,6 +11,7 @@ from branespace.kernel.domain.substrate.secrets import SecretValue
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
+    INERT_CALLER_SOURCE,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
@@ -617,16 +618,7 @@ def write_caller_fixture_for_capability(
         requires=[capability_name],
     )
     (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
+        INERT_CALLER_SOURCE,
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
