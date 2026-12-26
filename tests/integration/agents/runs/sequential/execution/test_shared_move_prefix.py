@@ -2,7 +2,7 @@
 
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from sqlite3 import ProgrammingError
 from unittest.mock import patch
@@ -23,6 +23,7 @@ from tests.integration.agents.runs.sequential.execution.test_move_lifecycle impo
     _lifecycle_harness,
     _move_metadata,
     _RoleFacts,
+    _temporary_harness,
 )
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
@@ -48,7 +49,7 @@ def invoke(owner, facts, effect=None):
 
 class SharedMovePrefixTests(unittest.TestCase):
     def test_two_owners_extend_the_same_acknowledged_serial_history(self):
-        with tempfile.TemporaryDirectory() as tmp, _lifecycle_harness(Path(tmp)) as harness:
+        with _temporary_harness() as harness:
             first = harness.owner
             second = sharing_owner(first, lambda **_: tuple(first._records))
             invoke(first, harness.facts)
@@ -67,11 +68,7 @@ class SharedMovePrefixTests(unittest.TestCase):
 
     def test_unacknowledged_or_duplicate_prefix_never_enters_effect(self):
         for defect in ("missing", "duplicate", "wrong_type"):
-            with (
-                self.subTest(defect=defect),
-                tempfile.TemporaryDirectory() as tmp,
-                _lifecycle_harness(Path(tmp)) as harness,
-            ):
+            with self.subTest(defect=defect), _temporary_harness() as harness:
                 first = harness.owner
 
                 def read_prefix(first=first, defect=defect, **_):
@@ -92,7 +89,7 @@ class SharedMovePrefixTests(unittest.TestCase):
                 self.assertTrue(second.freeze().poisoned)
 
     def test_previously_consumed_prefix_cannot_be_removed(self):
-        with tempfile.TemporaryDirectory() as tmp, _lifecycle_harness(Path(tmp)) as harness:
+        with _temporary_harness() as harness:
             first = harness.owner
             second = sharing_owner(first, lambda **_: tuple(first._records))
             invoke(first, harness.facts)
@@ -103,7 +100,7 @@ class SharedMovePrefixTests(unittest.TestCase):
             self.assertTrue(second.freeze().poisoned)
 
     def test_cancellation_does_not_consult_prefix_or_enter_another_effect(self):
-        with tempfile.TemporaryDirectory() as tmp, _lifecycle_harness(Path(tmp)) as harness:
+        with _temporary_harness() as harness:
             reads = []
             second = sharing_owner(harness.owner, lambda: reads.append(True))
             second.revoke_for_cancellation()
@@ -168,31 +165,30 @@ class _PhaseFacts(_RoleFacts):
 
 
 @contextmanager
-def logical_owner(root):
-    initialized_home(root)
-    with _lifecycle_harness(root) as harness:
+def logical_owner():
+    with ExitStack() as cleanup:
+        root = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
+        initialized_home(root)
+        harness = cleanup.enter_context(_lifecycle_harness(root))
         history = harness.owner._storage.history
         provider = _ObservedProvider(
             sqlite_storage_provider(root / ".branespace", expected_history=history)
         )
-        storage = RunStorage(provider, history)
+        storage = cleanup.enter_context(closing(RunStorage(provider, history)))
         predicate = _PhasePredicate(storage)
-        try:
-            owner = SequentialAgentMoveLifecycleOwner(
-                job=harness.owner._job,
-                run=harness.owner._run,
-                actor_id=harness.owner._actor_id,
-                storage=storage,
-                session=predicate,
-            )
-            yield harness, owner, storage, provider, predicate
-        finally:
-            storage.close()
+        owner = SequentialAgentMoveLifecycleOwner(
+            job=harness.owner._job,
+            run=harness.owner._run,
+            actor_id=harness.owner._actor_id,
+            storage=storage,
+            session=predicate,
+        )
+        yield harness, owner, storage, provider, predicate
 
 
 class LogicalMoveStorageTests(unittest.TestCase):
     def test_lifecycle_rejects_session_participants_as_its_storage_owner(self):
-        with tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
+        with logical_owner() as values:
             _, owner, storage, _, predicate = values
             with storage.read("test.owner_contract") as phase:
                 for participant in (
@@ -220,7 +216,7 @@ class LogicalMoveStorageTests(unittest.TestCase):
                 connection.execute("SELECT 1")
 
     def test_receipts_share_their_writer_and_sessions_close_before_effect(self):
-        with tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
+        with logical_owner() as values:
             harness, owner, storage, provider, predicate = values
             self.assertEqual(provider.connections, [], "Constructing a lifecycle is inert")
             facts, effects, prefixes = _PhaseFacts(storage), [], []
@@ -251,7 +247,7 @@ class LogicalMoveStorageTests(unittest.TestCase):
             self.assertEqual(harness.runtime_store.get_move(result.move.id), result.move)
 
     def test_proved_t1_rollback_rejects_without_effect_or_uncertainty(self):
-        with tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
+        with logical_owner() as values:
             harness, owner, storage, provider, _ = values
             effects = []
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
@@ -266,7 +262,7 @@ class LogicalMoveStorageTests(unittest.TestCase):
             self.assert_released(storage, provider)
 
     def test_missing_rollback_receipt_preserves_uncertainty(self):
-        with tempfile.TemporaryDirectory() as tmp, logical_owner(Path(tmp)) as values:
+        with logical_owner() as values:
             _, owner, storage, provider, _ = values
             with (
                 patch.object(SQLiteUnitOfWork, "require_rolled_back", side_effect=RuntimeError),
@@ -278,11 +274,7 @@ class LogicalMoveStorageTests(unittest.TestCase):
 
     def test_failed_receipt_validation_never_replays_or_returns_effect(self):
         for failure, effect_count in (("intent_readback", 0), ("terminal_readback", 1)):
-            with (
-                self.subTest(failure=failure),
-                tempfile.TemporaryDirectory() as tmp,
-                logical_owner(Path(tmp)) as values,
-            ):
+            with self.subTest(failure=failure), logical_owner() as values:
                 harness, owner, storage, provider, _ = values
                 effects = []
 
@@ -309,11 +301,7 @@ class LogicalMoveStorageTests(unittest.TestCase):
             ("require_model_inference_intent_readback", False),
             ("require_model_inference_terminal_readback", True),
         ):
-            with (
-                self.subTest(method=method),
-                tempfile.TemporaryDirectory() as tmp,
-                logical_owner(Path(tmp)) as values,
-            ):
+            with self.subTest(method=method), logical_owner() as values:
                 harness, owner, storage, provider, _ = values
                 facts, effects = _PhaseFacts(storage), []
                 original = getattr(facts, method)
@@ -351,11 +339,7 @@ class LogicalMoveStorageTests(unittest.TestCase):
 
     def test_commit_with_failed_cleanup_does_not_acknowledge_or_replay(self):
         for fail_close in (1, 2):
-            with (
-                self.subTest(fail_close=fail_close),
-                tempfile.TemporaryDirectory() as tmp,
-                logical_owner(Path(tmp)) as values,
-            ):
+            with self.subTest(fail_close=fail_close), logical_owner() as values:
                 harness, owner, storage, provider, _ = values
                 facts, acknowledgements, effects, closed = _PhaseFacts(storage), [], [], []
                 original = provider.phase_session

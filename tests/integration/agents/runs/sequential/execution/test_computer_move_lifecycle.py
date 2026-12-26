@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveEffect,
@@ -12,14 +10,14 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.kernel.domain.extensions.runtime import MoveState
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _completed_effect,
-    _lifecycle_harness,
     _move_metadata,
+    _temporary_harness,
 )
 
 
 class SequentialAgentComputerMoveLifecycleTests(unittest.TestCase):
     def test_completes_known_negative_with_exact_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             known_negative = {
                 "terminal_state": "denied",
                 "reason": "approval_not_granted",
@@ -45,7 +43,7 @@ class SequentialAgentComputerMoveLifecycleTests(unittest.TestCase):
             self.assertIsNone(snapshot.failed_tail)
 
     def test_never_terminalizes_a_failed_move(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             with self.assertRaises(SequentialMoveOutcomeUnknown):
                 harness.owner.invoke_computer_execution(
                     move_metadata=_move_metadata(SequentialMoveRole.COMPUTER_EXECUTION),
