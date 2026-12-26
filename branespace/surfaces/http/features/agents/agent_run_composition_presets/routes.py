@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -134,6 +136,24 @@ async def get_agent_run_composition_presets(
     )
 
 
+@contextmanager
+def _mutation_errors(
+    operation: Literal["default", "create", "replace", "delete"],
+) -> Iterator[None]:
+    subject = "Composition preset default" if operation == "default" else "Composition preset"
+    try:
+        yield
+    except AgentRunCompositionPresetEndpointConflict:
+        conflict = "identity" if operation == "create" else "revision"
+        raise_http_error(409, f"{subject} {conflict} conflict.")
+    except AgentRunCompositionPresetEndpointRejected:
+        raise_http_error(422, f"{subject} command was rejected.")
+    except AgentRunCompositionPresetEndpointOutcomeUnknown:
+        raise_http_error(503, f"{subject} outcome is unknown; refetch before another command.")
+    except AgentRunCompositionPresetEndpointUnavailable:
+        raise_http_error(503, "Composition preset service is temporarily unavailable.")
+
+
 @router.put(
     "/default",
     response_model=AgentRunCompositionPresetDefaultMutationResponse,
@@ -147,23 +167,12 @@ async def put_agent_run_composition_preset_default(
     require_no_idempotency_key(request)
     body = await parse_request(request, AgentRunCompositionPresetDefaultSetRequest)
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("default"):
         projection = await run_in_threadpool(
             endpoint.set_default,
             preset_id=body.preset_id,
             expected_revision=body.expected_revision,
         )
-    except AgentRunCompositionPresetEndpointConflict:
-        raise_http_error(409, "Composition preset default revision conflict.")
-    except AgentRunCompositionPresetEndpointRejected:
-        raise_http_error(422, "Composition preset default command was rejected.")
-    except AgentRunCompositionPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Composition preset default outcome is unknown; refetch before another command.",
-        )
-    except AgentRunCompositionPresetEndpointUnavailable:
-        raise_http_error(503, "Composition preset service is temporarily unavailable.")
     return no_store_model(
         AgentRunCompositionPresetDefaultMutationResponse.from_projection(projection)
     )
@@ -184,23 +193,12 @@ async def delete_agent_run_composition_preset_default(
     if (body.expected_preset_id is None) != (body.expected_preset_revision is None):
         raise_http_error(422, "Default preset identity must be supplied together.")
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("default"):
         projection = await run_in_threadpool(
             endpoint.clear_default,
             expected_preset_id=body.expected_preset_id,
             expected_preset_revision=body.expected_preset_revision,
         )
-    except AgentRunCompositionPresetEndpointConflict:
-        raise_http_error(409, "Composition preset default revision conflict.")
-    except AgentRunCompositionPresetEndpointRejected:
-        raise_http_error(422, "Composition preset default command was rejected.")
-    except AgentRunCompositionPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Composition preset default outcome is unknown; refetch before another command.",
-        )
-    except AgentRunCompositionPresetEndpointUnavailable:
-        raise_http_error(503, "Composition preset service is temporarily unavailable.")
     return no_store_model(
         AgentRunCompositionPresetDefaultMutationResponse.from_projection(projection)
     )
@@ -216,19 +214,8 @@ async def post_agent_run_composition_preset(
     require_no_idempotency_key(request)
     body = await parse_request(request, AgentRunCompositionPresetDocumentRequest)
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("create"):
         projection = await run_in_threadpool(endpoint.create_preset, **body.model_dump())
-    except AgentRunCompositionPresetEndpointConflict:
-        raise_http_error(409, "Composition preset identity conflict.")
-    except AgentRunCompositionPresetEndpointRejected:
-        raise_http_error(422, "Composition preset command was rejected.")
-    except AgentRunCompositionPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Composition preset outcome is unknown; refetch before another command.",
-        )
-    except AgentRunCompositionPresetEndpointUnavailable:
-        raise_http_error(503, "Composition preset service is temporarily unavailable.")
     return no_store_model(AgentRunCompositionPresetMutationResponse.from_projection(projection))
 
 
@@ -263,23 +250,12 @@ async def put_agent_run_composition_preset(
     body = await parse_request(request, AgentRunCompositionPresetReplaceRequest)
     endpoint = require_endpoint(services)
     values = body.model_dump()
-    try:
+    with _mutation_errors("replace"):
         projection = await run_in_threadpool(
             endpoint.replace_preset,
             preset_id=preset_id,
             **values,
         )
-    except AgentRunCompositionPresetEndpointConflict:
-        raise_http_error(409, "Composition preset revision conflict.")
-    except AgentRunCompositionPresetEndpointRejected:
-        raise_http_error(422, "Composition preset command was rejected.")
-    except AgentRunCompositionPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Composition preset outcome is unknown; refetch before another command.",
-        )
-    except AgentRunCompositionPresetEndpointUnavailable:
-        raise_http_error(503, "Composition preset service is temporarily unavailable.")
     return no_store_model(AgentRunCompositionPresetMutationResponse.from_projection(projection))
 
 
@@ -295,23 +271,12 @@ async def delete_agent_run_composition_preset(
     preset_id = require_preset_id(preset_id)
     body = await parse_request(request, AgentRunCompositionPresetDeleteRequest)
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("delete"):
         projection = await run_in_threadpool(
             endpoint.delete_preset,
             preset_id=preset_id,
             expected_revision=body.expected_revision,
         )
-    except AgentRunCompositionPresetEndpointConflict:
-        raise_http_error(409, "Composition preset revision conflict.")
-    except AgentRunCompositionPresetEndpointRejected:
-        raise_http_error(422, "Composition preset command was rejected.")
-    except AgentRunCompositionPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Composition preset outcome is unknown; refetch before another command.",
-        )
-    except AgentRunCompositionPresetEndpointUnavailable:
-        raise_http_error(503, "Composition preset service is temporarily unavailable.")
     return no_store_model(AgentRunCompositionPresetMutationResponse.from_projection(projection))
 
 
