@@ -56,7 +56,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _completed_discovery()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with patch.object(
             _MemoryRevectorizationDriver,
             "discover_startup_job_ids",
@@ -104,13 +103,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker(queue_capacity=2)
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(*job_ids),
-            ),
+            _patch_startup_jobs(*job_ids),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
         ):
             await asyncio.wait_for(worker.start(), timeout=1.0)
@@ -141,13 +135,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(),
-            ),
+            _patch_startup_jobs(),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
         ):
             await worker.start()
@@ -173,13 +162,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker(queue_capacity=1)
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(*job_ids),
-            ),
+            _patch_startup_jobs(*job_ids),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
             self.assertRaisesRegex(
                 MemoryRevectorizationWakeWorkerUnavailable,
@@ -213,13 +197,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(),
-            ),
+            _patch_startup_jobs(),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
         ):
             await worker.start()
@@ -268,13 +247,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker(queue_capacity=1)
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(),
-            ),
+            _patch_startup_jobs(),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
         ):
             await worker.start()
@@ -314,13 +288,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(),
-            ),
+            _patch_startup_jobs(),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
         ):
             await worker.start()
@@ -368,13 +337,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             raise _FatalDriverSignal
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                lambda _driver, *, limit: _completed_discovery(),
-            ),
+            _patch_startup_jobs(),
             patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
         ):
             await worker.start()
@@ -411,7 +375,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_discovery()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with patch.object(
             _MemoryRevectorizationDriver,
             "discover_startup_job_ids",
@@ -441,15 +404,10 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.mounted_runtime.start()
         job_id = str(uuid4())
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         before_start = worker.submit_wake(job_id=job_id)
         invalid = worker.submit_wake(job_id="not-a-job-id")
 
-        with patch.object(
-            _MemoryRevectorizationDriver,
-            "discover_startup_job_ids",
-            lambda _driver, *, limit: _completed_discovery(),
-        ):
+        with _patch_startup_jobs():
             await worker.start()
             cross_thread = await asyncio.to_thread(worker.submit_wake, job_id=job_id)
             await worker.stop()
@@ -488,7 +446,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_results_repr_and_surface_remain_content_free_and_event_driven(self) -> None:
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         job_id = str(uuid4())
         result = worker.submit_wake(job_id=job_id)
 
@@ -526,7 +483,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _unavailable_drive()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with (
             patch.object(
                 _MemoryRevectorizationDriver,
@@ -590,7 +546,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
                     return _unavailable_drive()
 
                 worker = self._worker()
-                self.addAsyncCleanup(worker.stop)
                 with (
                     patch.object(
                         _MemoryRevectorizationDriver, "discover_startup_job_ids", discover
@@ -633,7 +588,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(discovery=type(discovery).__name__):
                 worker = self._worker()
-                self.addAsyncCleanup(worker.stop)
                 with (
                     patch.object(
                         _MemoryRevectorizationDriver,
@@ -672,7 +626,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             return _completed_discovery()
 
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with patch.object(_MemoryRevectorizationDriver, "discover_startup_job_ids", discover):
             await worker.start()
             probe = asyncio.create_task(worker.try_pause_for_update())
@@ -692,7 +645,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_handles_and_owner_are_exact_and_stop_stays_irreversible(self):
         await self.mounted_runtime.start()
         worker = self._worker()
-        self.addAsyncCleanup(worker.stop)
         with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
             await worker.try_pause_for_update()
         with (
@@ -731,12 +683,22 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             wake.assert_not_called()
 
     def _worker(self, *, queue_capacity: int = 64) -> MemoryRevectorizationWakeWorker:
-        return MemoryRevectorizationWakeWorker(
+        worker = MemoryRevectorizationWakeWorker(
             app_home=self.home,
             plugin_source_roots=(self.source_root,),
             mounted_runtime=self.mounted_runtime,
             queue_capacity=queue_capacity,
         )
+        self.addAsyncCleanup(worker.stop)
+        return worker
+
+
+def _patch_startup_jobs(*job_ids: str):
+    return patch.object(
+        _MemoryRevectorizationDriver,
+        "discover_startup_job_ids",
+        lambda _driver, *, limit: _completed_discovery(*job_ids),
+    )
 
 
 def _completed_discovery(
