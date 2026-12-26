@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 
+from branespace.data_layer.common.authorization_journal.source.client_setup import (
+    read_setup_revision,
+    require_setup_successor,
+)
 from branespace.data_layer.common.authorization_journal.source.current_slot import (
     read_current_slot,
     slot_pointer,
@@ -590,19 +594,9 @@ class MySQLOAuthClientSetupStore:
             (SETUP_EVENT, operation_id),
         ):
             event = _event(row)
-            if (
-                event.source != SETUP_SOURCE
-                or event.actor_id != "local.node.operator"
-                or set(event.payload) != {"record", "record_digest"}
-            ):
-                raise ValueError("client_setup_journal_invalid")
-            value = OAuthClientSetup(event.payload["record"])
-            if value.digest != event.payload["record_digest"]:
-                raise ValueError("client_setup_journal_invalid")
-            if previous:
-                previous.require_successor(value)
-            elif value.payload["revision"] != 1 or value.payload["state"] != "metadata_review":
-                raise ValueError("client_setup_journal_invalid")
+            value = read_setup_revision(
+                event, previous, source=SETUP_SOURCE, parse=OAuthClientSetup
+            )
             previous, first = (value, first or event)
         if previous:
             brane = MySQLBraneStore(self._db, self._transactions).get_brane(operation_id)
@@ -635,17 +629,7 @@ class MySQLOAuthClientSetupStore:
         self._transactions.require_active_for_connection(scope, connection=self._db)
         if self.current(value.payload["parents"]["connection_id"]) != expected:
             raise ValueError("client_setup_conflict")
-        if expected and value.payload["id"] == expected.payload["id"]:
-            expected.require_successor(value)
-        elif (
-            value.payload["revision"] != 1
-            or value.payload["state"] != "metadata_review"
-            or (
-                expected
-                and expected.payload["state"] not in ("ready", "declined", "failed_no_effect")
-            )
-        ):
-            raise ValueError("client_setup_conflict")
+        require_setup_successor(expected, value)
         event = MySQLEventStore(self._db, self._transactions).append(
             event_type=SETUP_EVENT,
             source=SETUP_SOURCE,
