@@ -631,21 +631,7 @@ def validate_model_provider_options_resolver(
         raise TypeError("model provider options resolver must be callable.")
     if inspect.iscoroutinefunction(resolver):
         raise TypeError("model provider options resolver must be synchronous.")
-    try:
-        signature = inspect.signature(resolver)
-    except (TypeError, ValueError) as exc:
-        raise TypeError("model provider options resolver signature must be inspectable.") from exc
-    parameters = tuple(signature.parameters.values())
-    if len(parameters) != 2 or any(
-        parameter.kind
-        not in {
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        }
-        or parameter.default is not inspect.Parameter.empty
-        for parameter in parameters
-    ):
-        raise TypeError("model provider options resolver must accept exactly query and context.")
+    _validate_resolver_signature(resolver, "model provider options resolver")
 
 
 def validate_model_provider_account_catalog_resolver(
@@ -655,25 +641,7 @@ def validate_model_provider_account_catalog_resolver(
         raise TypeError("model provider account catalog resolver must be callable.")
     if inspect.iscoroutinefunction(resolver):
         raise TypeError("model provider account catalog resolver must be synchronous.")
-    try:
-        signature = inspect.signature(resolver)
-    except (TypeError, ValueError) as exc:
-        raise TypeError(
-            "model provider account catalog resolver signature must be inspectable."
-        ) from exc
-    parameters = tuple(signature.parameters.values())
-    if len(parameters) != 2 or any(
-        parameter.kind
-        not in {
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        }
-        or parameter.default is not inspect.Parameter.empty
-        for parameter in parameters
-    ):
-        raise TypeError(
-            "model provider account catalog resolver must accept exactly query and context."
-        )
+    _validate_resolver_signature(resolver, "model provider account catalog resolver")
 
 
 def validate_memory_active_generation_pin_resolver(
@@ -684,12 +652,14 @@ def validate_memory_active_generation_pin_resolver(
     declared_call = inspect.getattr_static(type(resolver), "__call__", None)
     if inspect.iscoroutinefunction(resolver) or inspect.iscoroutinefunction(declared_call):
         raise TypeError("Memory active-generation pin resolver must be synchronous.")
+    _validate_resolver_signature(resolver, "Memory active-generation pin resolver")
+
+
+def _validate_resolver_signature(resolver: Callable[[Any, Any], Any], label: str) -> None:
     try:
         signature = inspect.signature(resolver)
     except (TypeError, ValueError) as exc:
-        raise TypeError(
-            "Memory active-generation pin resolver signature must be inspectable."
-        ) from exc
+        raise TypeError(f"{label} signature must be inspectable.") from exc
     parameters = tuple(signature.parameters.values())
     if len(parameters) != 2 or any(
         parameter.kind
@@ -700,9 +670,7 @@ def validate_memory_active_generation_pin_resolver(
         or parameter.default is not inspect.Parameter.empty
         for parameter in parameters
     ):
-        raise TypeError(
-            "Memory active-generation pin resolver must accept exactly query and context."
-        )
+        raise TypeError(f"{label} must accept exactly query and context.")
 
 
 def provider_handler_accepts_context(handler: ProviderHandler) -> bool:
