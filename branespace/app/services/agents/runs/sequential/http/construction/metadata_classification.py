@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import Enum, auto
-from typing import Any
 
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
@@ -18,15 +17,19 @@ from branespace.app.services.agents.runs.sequential.http.commands.metadata impor
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
+from branespace.app.services.agents.runs.sequential.http.commands.metadata_classification import (
+    SEQUENTIAL_HTTP_METADATA_PAGE_LIMIT as SEQUENTIAL_HTTP_METADATA_PAGE_LIMIT,
+)
+from branespace.app.services.agents.runs.sequential.http.commands.metadata_classification import (
+    _classified_lifecycle,
+    _record,
+)
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
-    SequentialAgentRunInspector,
-    SequentialInspectionSnapshot,
     SequentialInspectionStructuralInvalid,
     SequentialInspectionUnavailable,
 )
 from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
-    sequential_inspection_snapshot_from_rows,
     validate_sequential_inspection_move_chunk,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
@@ -55,14 +58,12 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 )
 from branespace.kernel.ports.tools.inspection import (
     SequentialHttpStartMetadataRows,
-    SequentialInspectionRows,
 )
 
 from .metadata import (
     SequentialHttpResponseConstructionMetadataEvidence,
 )
 
-SEQUENTIAL_HTTP_METADATA_PAGE_LIMIT = 1
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -260,27 +261,6 @@ class SequentialHttpResponseConstructionMetadataAdapter:
         return "<SequentialHttpResponseConstructionMetadataAdapter content-free>"
 
 
-class _SingleSnapshotReader:
-    __slots__ = ("_snapshot", "_used")
-
-    def __init__(self, snapshot: SequentialInspectionSnapshot) -> None:
-        self._snapshot = snapshot
-        self._used = False
-
-    def read_sequential_inspection_snapshot(
-        self,
-        *,
-        job_id: str,
-        after_sequence: int,
-        page_limit: int,
-    ) -> SequentialInspectionSnapshot:
-        del job_id, after_sequence, page_limit
-        if self._used:
-            raise RuntimeError("sequential metadata snapshot was already consumed.")
-        self._used = True
-        return self._snapshot
-
-
 def _preflight_construction_start_attempt(
     *,
     reader,
@@ -425,22 +405,6 @@ def _reconstruct_prepare_result(
     )
 
 
-def _classified_lifecycle(
-    rows: SequentialInspectionRows | None,
-) -> SequentialAgentRunInspection | None:
-    if rows is None:
-        return None
-    snapshot = sequential_inspection_snapshot_from_rows(rows)
-    result = SequentialAgentRunInspector(_SingleSnapshotReader(snapshot)).inspect(
-        job_id=rows.job.id,
-        after_sequence=0,
-        page_limit=SEQUENTIAL_HTTP_METADATA_PAGE_LIMIT,
-    )
-    if result.classification in {"invalid", "unavailable"} or result.record is None:
-        return None
-    return result
-
-
 def _challenge_correlates(
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
     *,
@@ -522,12 +486,6 @@ def _lifecycle_state(
         "cancelled": SequentialHttpDurableMetadataState.CANCELLED,
         "outcome_unknown": SequentialHttpDurableMetadataState.OUTCOME_UNKNOWN,
     }.get(classified.classification)
-
-
-def _record(classified: SequentialAgentRunInspection) -> Mapping[str, Any]:
-    if classified.record is None:
-        raise ValueError("sequential lifecycle record is unavailable.")
-    return classified.record
 
 
 def _absent(
