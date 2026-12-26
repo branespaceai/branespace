@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import tempfile
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import patch
-
-from fastapi.testclient import TestClient
 
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.sessions import AgentSessionService
@@ -31,6 +27,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable, PrincipalScope
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.substrate.cli import LocalCliTestCase
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -42,13 +39,18 @@ def _clock():
     return datetime(2026, 10, 5, 12, tzinfo=UTC)
 
 
-class PersonalConversationOwnershipTests(LocalCliTestCase):
+class PersonalConversationOwnershipTests(LocalCliTestCase, LocalHttpTestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name) / "personal"
-        self.assertEqual(self.run_cli(["init", "--home", str(self.home)])[0], 0)
+        self.home = self.new_root() / "personal"
+        self.init_cli_home(self.home)
         self.provider = SQLiteConversationStorageProvider(database_path(self.home))
+
+    def _new_client(self):
+        return self.client(
+            create_server_app(
+                app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
+            )
+        )
 
     def test_real_cli_init_http_creation_and_reload_preserve_private_owner_and_local_actor(self):
         identity = read_local_identity(self.home)
@@ -59,12 +61,7 @@ class PersonalConversationOwnershipTests(LocalCliTestCase):
                 return_value=_TOKEN,
             ),
         ):
-            client = TestClient(
-                create_server_app(
-                    app_home=self.home,
-                    plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-                )
-            )
+            client = self._new_client()
             response = client.post(
                 "/api/v1/agent-sessions",
                 headers={**_HEADERS, "Idempotency-Key": "personal-create"},
@@ -82,12 +79,7 @@ class PersonalConversationOwnershipTests(LocalCliTestCase):
                 self.assertEqual(
                     session.events.get_event(brane.source_event_id).actor_id, "local.node.operator"
                 )
-            client = TestClient(
-                create_server_app(
-                    app_home=self.home,
-                    plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
-                )
-            )
+            client = self._new_client()
             listed = client.get("/api/v1/agent-sessions", headers=_HEADERS)
             self.assertEqual(listed.status_code, 200, listed.text)
             self.assertIn(conversation_id, listed.text)
