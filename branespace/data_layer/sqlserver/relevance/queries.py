@@ -4,6 +4,10 @@ from functools import wraps
 
 from pyodbc import IntegrityError
 
+from branespace.data_layer.common.relevance.query.operations import (
+    terminal_replay,
+    terminal_states,
+)
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.sqlserver.database.statements import row as native_row
@@ -253,34 +257,9 @@ class SQLServerRelevanceQueryOperationStore:
         now: str,
         availability_proven: bool = False,
     ) -> RelevanceQueryOperationRecord:
-        expected = RelevanceQueryOperationState(expected_state)
-        terminal = RelevanceQueryOperationState(terminal_state)
-        if type(availability_proven) is not bool or (
-            availability_proven and terminal is not RelevanceQueryOperationState.SUCCEEDED
-        ):
-            raise RelevanceQueryOperationValidationError(
-                "availability proof requires a successful query operation."
-            )
-        if terminal is RelevanceQueryOperationState.SUCCEEDED:
-            if expected is not RelevanceQueryOperationState.IN_FLIGHT or failure_code is not None:
-                raise RelevanceQueryOperationValidationError(
-                    "successful relevance terminalization is invalid."
-                )
-        elif terminal is RelevanceQueryOperationState.FAILED:
-            if expected is not RelevanceQueryOperationState.PREPARED or failure_code is None:
-                raise RelevanceQueryOperationValidationError(
-                    "failed relevance terminalization is invalid."
-                )
-        elif terminal in {
-            RelevanceQueryOperationState.OUTCOME_UNKNOWN,
-            RelevanceQueryOperationState.RESPONSE_REJECTED,
-        }:
-            if expected is not RelevanceQueryOperationState.IN_FLIGHT or failure_code is None:
-                raise RelevanceQueryOperationValidationError(
-                    "dispatched unsuccessful relevance terminalization is invalid."
-                )
-        else:
-            raise RelevanceQueryOperationValidationError("terminal_state must be terminal.")
+        expected, terminal = terminal_states(
+            expected_state, terminal_state, failure_code, availability_proven
+        )
         row = mutate_returning(
             self._connection,
             self._transactions,
@@ -313,15 +292,7 @@ class SQLServerRelevanceQueryOperationStore:
         )
         if row is None:
             replay = self.get(operation_id)
-            if replay is not None and (
-                replay.state is terminal
-                and replay.failure_code == failure_code
-                and (replay.availability_proven is availability_proven)
-            ):
-                return replay
-            raise RelevanceQueryOperationConflict(
-                "relevance query terminalization lost its operation fence."
-            )
+            return terminal_replay(replay, terminal, failure_code, availability_proven)
         return _required_record(row)
 
     def recover_prior_runtime(self, *, runtime_generation: str, now: str) -> tuple[int, int]:
