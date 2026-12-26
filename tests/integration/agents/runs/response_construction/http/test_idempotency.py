@@ -134,8 +134,30 @@ def read_record(
 
 
 class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
+    @contextmanager
+    def _check_live_traceback(self):
+        # Inspect the exception before assertRaises clears its frames.
+        try:
+            yield
+        except (
+            SequentialHttpIdempotencyValidationError,
+            SequentialHttpIdempotencyUnavailableError,
+        ) as error:
+            traceback = error.__traceback__
+            found = False
+            while traceback is not None:
+                if traceback.tb_frame.f_globals.get("__name__") == _CONSTRUCTION_MODULE:
+                    found = True
+                self.assertNotIn("PRIVATE_PATH_CANARY", repr(traceback.tb_frame.f_locals))
+                traceback = traceback.tb_next
+            self.assertTrue(found, "missing construction frame")
+            raise
+
     def test_invalid_timestamp_drops_inner_context_and_traceback_value(self) -> None:
-        with self.assertRaises(SequentialHttpIdempotencyValidationError) as captured:
+        with (
+            self.assertRaises(SequentialHttpIdempotencyValidationError) as captured,
+            self._check_live_traceback(),
+        ):
             _canonical_timestamp(
                 "now",
                 "PRIVATE_PATH_CANARY /private/database.sqlite3",
@@ -143,13 +165,6 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
 
         self.assertIsNone(captured.exception.__cause__)
         self.assertIsNone(captured.exception.__context__)
-        traceback = captured.exception.__traceback__
-        while traceback is not None:
-            if traceback.tb_frame.f_globals.get("__name__", "").endswith(
-                "http_response_construction_idempotency"
-            ):
-                self.assertNotIn("PRIVATE_PATH_CANARY", repr(traceback.tb_frame.f_locals))
-            traceback = traceback.tb_next
 
     def test_v2_reservation_error_is_fixed_and_has_no_retained_inner_context(self) -> None:
         with selected_storage() as (home, storage_provider):
@@ -183,6 +198,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             with (
                 patch(_RESERVE_COMMAND, return_value=object()),
                 self.assertRaises(SequentialHttpIdempotencyUnavailableError) as captured,
+                self._check_live_traceback(),
             ):
                 coordinator.reserve_construction_start(
                     value=construction_input(authority_scope="app_home:/tmp/PRIVATE_PATH_CANARY"),
@@ -192,10 +208,6 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
 
         self.assertIsNone(captured.exception.__cause__)
         self.assertIsNone(captured.exception.__context__)
-        traceback = captured.exception.__traceback__
-        while traceback is not None:
-            self.assertNotIn("PRIVATE_PATH_CANARY", repr(traceback.tb_frame.f_locals))
-            traceback = traceback.tb_next
 
     def test_exact_v2_reservation_digest_scope_duplicates_and_conflict(self) -> None:
         with selected_storage() as (home, storage_provider):
@@ -498,16 +510,13 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                     SequentialHttpIdempotencyValidationError,
                     "cannot be reconstructed",
                 ) as captured,
+                self._check_live_traceback(),
             ):
                 coordinator.claim_construction_start_release(reservation=reservation, now=LATER)
 
         complete.assert_not_called()
         self.assertIsNone(captured.exception.__cause__)
         self.assertIsNone(captured.exception.__context__)
-        traceback = captured.exception.__traceback__
-        while traceback is not None:
-            self.assertNotIn("PRIVATE_PATH_CANARY", repr(traceback.tb_frame.f_locals))
-            traceback = traceback.tb_next
 
     def test_uninitialized_exact_type_is_fixed_error_before_any_write(self) -> None:
         with selected_storage() as (home, storage_provider):
