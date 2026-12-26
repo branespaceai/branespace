@@ -351,22 +351,16 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             create_conversation_message_relation(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
+                with capture_query(connection) as captured_connection:
+                    read_relation_results_by_types(
+                        database_path(app_home),
+                        relation_types=(CONVERSATION_MESSAGE_RELATION,),
+                        limit=10,
+                    )
+                assert captured_connection.sql is not None
                 plan_rows = connection.execute(
-                    """
-                    EXPLAIN QUERY PLAN
-                    SELECT
-                        r.id,
-                        r.relation_type,
-                        r.source_event_id,
-                        r.created_at,
-                        r.weight,
-                        r.schema_version
-                    FROM relations AS r
-                    WHERE r.relation_type IN (?)
-                    ORDER BY r.created_at, r.id
-                    LIMIT ?
-                    """,
-                    (CONVERSATION_MESSAGE_RELATION, 10),
+                    f"EXPLAIN QUERY PLAN {captured_connection.sql}",
+                    captured_connection.parameters,
                 ).fetchall()
 
             plan_detail = " ".join(row["detail"] for row in plan_rows)
