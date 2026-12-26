@@ -58,9 +58,6 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     ComputerExecutionLimits,
 )
-from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-)
 from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
     _DIGEST_1,
     _TOKEN,
@@ -68,6 +65,7 @@ from tests.integration.agents.runs.sequential.computer.operation_approval_fixtur
     approval_delegation,
     insert_run_root,
 )
+from tests.support.computer.resources.descriptors import _limits
 
 _PRIVATE_EXECUTABLE = "/private/t0-live-executable"
 _PRIVATE_ARGUMENT = "operation-private-argument-sentinel"
@@ -203,18 +201,7 @@ class _UnavailablePresenter:
 class _Preparation:
     def __init__(self, operation_id: str) -> None:
         self._operation_id = operation_id
-        self._limits = ComputerExecutionLimits(
-            schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-            deadline_milliseconds=120_000,
-            stdout_bytes=786_432,
-            stderr_bytes=786_432,
-            argument_count=128,
-            argument_bytes=8_192,
-            aggregate_argument_bytes=65_536,
-            command_line_limit=None,
-            command_line_unit="none",
-            concurrency=1,
-        )
+        self._limits = _limits()
 
     @property
     def binding(self):

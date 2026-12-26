@@ -46,9 +46,6 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     ComputerExecutionLimits,
 )
-from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-)
 from tests.integration.agents.runs.sequential.computer.operation_approval_fixtures import (
     _DIGEST_1,
     _SCOPE,
@@ -56,6 +53,7 @@ from tests.integration.agents.runs.sequential.computer.operation_approval_fixtur
     _id,
     approval_delegation,
 )
+from tests.support.computer.resources.descriptors import _limits
 from tests.support.computer.service.fixtures import _resource_values
 
 _HANDOFF = base64.urlsafe_b64encode(bytes(range(32))).rstrip(b"=").decode("ascii")
@@ -110,18 +108,7 @@ class _WebPreparation:
     ) -> None:
         self._operation_id = operation_id
         self._context = context
-        self._limits = limits or ComputerExecutionLimits(
-            schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-            deadline_milliseconds=120_000,
-            stdout_bytes=786_432,
-            stderr_bytes=786_432,
-            argument_count=128,
-            argument_bytes=8_192,
-            aggregate_argument_bytes=65_536,
-            command_line_limit=None,
-            command_line_unit="none",
-            concurrency=1,
-        )
+        self._limits = limits or _limits()
 
     @property
     def binding(self):
