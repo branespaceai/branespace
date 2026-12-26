@@ -5,9 +5,6 @@ import os
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
-    execute_function_tool_cli_turn,
-)
 from branespace.app.services.agents.tools.authority.leaf import typed_read_leaf_scope
 from branespace.app.services.agents.tools.execution.local import LocalFunctionToolExecutor
 from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
@@ -19,6 +16,8 @@ from tests.integration.agents.function_tool_approval.worker import test_remote_w
 from tests.integration.agents.function_tools.remote_storage.oauth_fixture import TOKEN
 from tests.integration.agents.function_tools.remote_storage.test_oauth_launch import (
     OAuthLaunchContract,
+    _assert_custody_spent,
+    _assert_denied,
 )
 from tests.integration.agents.function_tools.remote_storage.typed_oauth_fixture import (
     TypedOAuthWorkerFixture,
@@ -57,16 +56,7 @@ class TypedOAuthLaunchContract(TypedOAuthWorkerFixture):
     def test_denial_completes_without_credential_release_or_http_dispatch(self):
         with self.ready_profile(), patch.object(self.vault, "read_secret") as secret:
             result, seen = self.launch_typed(approve=False)
-            self.assertEqual(result.state.value, "completed", result.reason_code)
-            self.assertEqual(seen, [])
-            secret.assert_not_called()
-            requests = self.model_fixture.requests()
-            self.assertEqual(len(requests), 2)
-            self.assertEqual(
-                requests[-1]["tool_exchange"][-1]["diagnostic_code"], "approval_denied"
-            )
-            run, moves, records = self.read_run(result)
-            self.assertIs(run.state, RunState.COMPLETED)
+            moves, records = _assert_denied(self, result, seen, secret)
             self.assertEqual(len(moves), 2)
             self.assertEqual(records, ())
 
@@ -191,10 +181,7 @@ class TypedOAuthLaunchContract(TypedOAuthWorkerFixture):
             _, _, (record,) = self.read_run(result)
             self.assertIsNotNone(record.dispatch)
             self.assertIsNone(record.settlement)
-            before = self.read_run(result)
-            with self.assertRaises(RuntimeError):
-                execute_function_tool_cli_turn(self.launch_custody)
-            self.assertEqual(self.read_run(result), before)
+            _assert_custody_spent(self, result)
             self.assertEqual(len(self.model_fixture.requests()), 1)
 
     def test_revocation_after_settlement_withholds_next_model_result(self):
