@@ -6,6 +6,9 @@ from contextlib import contextmanager
 
 from pyodbc import Error
 
+from branespace.data_layer.common.agent_custody.computer.columns import (
+    _APPROVAL_FIELDS,
+)
 from branespace.data_layer.sqlserver.computer.records import (
     _RUN_OPERATION_COLUMNS,
     _require_uuid,
@@ -30,35 +33,6 @@ from branespace.kernel.ports.agents.sequential_computer_operation_approvals impo
 )
 from branespace.kernel.ports.computer.computer_executions import ComputerExecutionPersistenceError
 
-_APPROVAL_FIELDS = (
-    "schema_id",
-    "schema_version",
-    "approval_id",
-    "invocation_id",
-    "job_id",
-    "run_id",
-    "delegation_id",
-    "worker_generation_id",
-    "callback_ordinal",
-    "predicate_ordinal",
-    "expected_delegation_revision",
-    "operation_id",
-    "prospective_allowance_ordinal",
-    "operation_request_commitment",
-    "approval_plan_commitment",
-    "fingerprint",
-    "presenter_session_id",
-    "presenter_nonce",
-    "presenter_id",
-    "approval_method",
-    "state",
-    "issued_at",
-    "expires_at",
-    "state_changed_at",
-    "approved_at",
-    "consumed_at",
-    "invalidation_code",
-)
 _APPROVAL_COLUMNS = ", ".join(
     (*_APPROVAL_FIELDS, "remote_channel_json", "presenter_decision_proof_digest")
 )

@@ -6,6 +6,9 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
+from branespace.data_layer.common.agent_custody.computer.columns import (
+    _APPROVAL_FIELDS as _PAYLOAD_COLUMNS,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
@@ -41,35 +44,6 @@ from branespace.kernel.ports.computer.computer_executions import (
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _TABLE = "agent_run_sequential_computer_operation_approvals"
-_PAYLOAD_COLUMNS = (
-    "schema_id",
-    "schema_version",
-    "approval_id",
-    "invocation_id",
-    "job_id",
-    "run_id",
-    "delegation_id",
-    "worker_generation_id",
-    "callback_ordinal",
-    "predicate_ordinal",
-    "expected_delegation_revision",
-    "operation_id",
-    "prospective_allowance_ordinal",
-    "operation_request_commitment",
-    "approval_plan_commitment",
-    "fingerprint",
-    "presenter_session_id",
-    "presenter_nonce",
-    "presenter_id",
-    "approval_method",
-    "state",
-    "issued_at",
-    "expires_at",
-    "state_changed_at",
-    "approved_at",
-    "consumed_at",
-    "invalidation_code",
-)
 _COLUMNS = (*_PAYLOAD_COLUMNS, "remote_channel_json", "presenter_decision_proof_digest")
 _COLUMNS_SQL = ",\n                ".join(_COLUMNS)
 _EXPECTED_WHERE_SQL = "\n                  AND ".join(f"{column} IS ?" for column in _COLUMNS)
