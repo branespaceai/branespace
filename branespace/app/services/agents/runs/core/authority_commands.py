@@ -41,7 +41,6 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
-from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageError,
@@ -512,6 +511,7 @@ def derived_from_prepared(
         LEAF_MODEL_GRANT_KIND,
         PROFILE_BINDING_REJECTED_REASON,
         AgentRunModelAuthorityRejected,
+        _model_requirement,
     )
 
     selection = _AuthoritySelection(
@@ -528,20 +528,8 @@ def derived_from_prepared(
         binding_digest=prepared.binding.digest,
     )
     requirements = [
-        _AuthorityRequirement(
-            kind=LEAF_MODEL_GRANT_KIND,
-            caller_plugin_id=prepared.agent_provider_plugin_id,
-            scope_schema_id=prepared.model_authority_scope.schema_id,
-            scope=prepared.model_authority_scope.payload,
-            scope_digest=prepared.model_authority_scope.digest,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            risk_class=prepared.model_provider.risk_class,
-            provider_id=prepared.model_provider_id,
-            provider_plugin_id=prepared.model_provider_plugin_id,
-            model_id=prepared.selected_model_id,
-            provider_class=prepared.model_authority.provider_class,
-            data_egress_class=prepared.model_authority.data_egress_class,
-            connection_type_id=prepared.model_authority.connection_type_id,
+        _model_requirement(
+            kind=LEAF_MODEL_GRANT_KIND, scope=prepared.model_authority_scope, selection=selection
         )
     ]
     if agent_run_execution_profile_uses_conversation_history(prepared.execution_profile):
@@ -556,20 +544,8 @@ def derived_from_prepared(
         except ConversationHistoryEgressAuthorityValidationError as exc:
             raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
         requirements.append(
-            _AuthorityRequirement(
-                kind=CONVERSATION_HISTORY_GRANT_KIND,
-                caller_plugin_id=prepared.agent_provider_plugin_id,
-                scope_schema_id=history_scope.schema_id,
-                scope=history_scope.payload,
-                scope_digest=history_scope.digest,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class=prepared.model_provider.risk_class,
-                provider_id=prepared.model_provider_id,
-                provider_plugin_id=prepared.model_provider_plugin_id,
-                model_id=prepared.selected_model_id,
-                provider_class=prepared.model_authority.provider_class,
-                data_egress_class=prepared.model_authority.data_egress_class,
-                connection_type_id=prepared.model_authority.connection_type_id,
+            _model_requirement(
+                kind=CONVERSATION_HISTORY_GRANT_KIND, scope=history_scope, selection=selection
             )
         )
     return _DerivedAgentRunModelAuthority(
