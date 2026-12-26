@@ -122,11 +122,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             classifier=classifier,
             settlement=settlement,
         )
-        command = SequentialHttpCancellationCommand(
-            job_id=_id(3),
-            run_id=_id(4),
-            expected_delegation_revision=7,
-        )
+        command = _cancellation_command()
         with patch.object(
             _SequentialAgentRunLiveCancellationControl,
             "cancel",
@@ -172,11 +168,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             classifier=classifier,
             settlement=settlement,
         )
-        command = SequentialHttpCancellationCommand(
-            job_id=_id(3),
-            run_id=_id(4),
-            expected_delegation_revision=7,
-        )
+        command = _cancellation_command()
         with patch.object(
             _SequentialAgentRunLiveCancellationControl,
             "cancel",
@@ -197,11 +189,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             control=control,
             classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
         )
-        command = SequentialHttpCancellationCommand(
-            job_id=_id(3),
-            run_id=_id(4),
-            expected_delegation_revision=7,
-        )
+        command = _cancellation_command()
         with patch.object(
             _SequentialAgentRunLiveCancellationControl,
             "cancel",
@@ -279,11 +267,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             classifier=_BlockingClassifier(SequentialHttpDurableMetadataState.REVISION_CONFLICT),
             settlement=settlement,
         )
-        command = SequentialHttpCancellationCommand(
-            job_id=_id(3),
-            run_id=_id(4),
-            expected_delegation_revision=7,
-        )
+        command = _cancellation_command()
         calls: list[str] = []
 
         def cancel_effect(**kwargs):
@@ -324,15 +308,20 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             operator = Thread(target=operator_cancel)
             shutdown = Thread(target=host_shutdown)
             operator.start()
-            self.assertTrue(projection_entered.wait(timeout=2))
-            shutdown.start()
-            self.assertTrue(shutdown_entered.wait(timeout=2))
-            self.assertTrue(shutdown_returned.wait(timeout=0.5))
-            self.assertEqual(calls, ["operator_cancelled"])
-            release_projection.set()
-            operator.join(timeout=2)
-            composite.request_host_shutdown()
-            shutdown.join(timeout=2)
+            try:
+                try:
+                    self.assertTrue(projection_entered.wait(timeout=2))
+                    shutdown.start()
+                    self.assertTrue(shutdown_entered.wait(timeout=2))
+                    self.assertTrue(shutdown_returned.wait(timeout=0.5))
+                    self.assertEqual(calls, ["operator_cancelled"])
+                finally:
+                    release_projection.set()
+                    operator.join(timeout=2)
+                composite.request_host_shutdown()
+            finally:
+                if shutdown.ident is not None:
+                    shutdown.join(timeout=2)
 
         self.assertFalse(operator.is_alive())
         self.assertFalse(shutdown.is_alive())
@@ -360,13 +349,8 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             published.append(control)
             events.append("published")
 
-        executor = ProductionSequentialHttpConsumedRunExecutor(
-            storage_provider=MagicMock(),
-            app_home=app_home,
-            verified_authority_scope=alias_scope,
-            computer_process_gates=ComputerExecutionProcessGates(),
-            metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
-            generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
+        executor = _executor(
+            app_home, authority_scope=alias_scope, handoff=SequentialGeneratedArtifactHandoff()
         )
         with (
             patch(
@@ -408,7 +392,19 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
 
     def test_executor_hands_success_artifacts_outside_the_exact_http_wire_result(self) -> None:
         identity = _identity()
-        result = _successful_start_result()
+        result = _start_result(
+            state="succeeded",
+            reason_code=None,
+            response={
+                "schema_id": "agent.run.sequential.response.v1",
+                "schema_version": 1,
+                "job_id": _id(3),
+                "run_id": _id(4),
+                "move_count": 1,
+                "final_move_id": _id(8),
+                "output": [{"type": "text", "text": "Done."}],
+            },
+        )
         slot = _Slot()
         handoff = SequentialGeneratedArtifactHandoff()
         draft = AgentRunArtifactDraft(
@@ -437,14 +433,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
                     generated_artifacts=AgentRunNativeImageArtifactDrafts((draft,)),
                 )
 
-            executor = ProductionSequentialHttpConsumedRunExecutor(
-                storage_provider=MagicMock(),
-                app_home=app_home,
-                verified_authority_scope=f"app_home:{app_home}",
-                computer_process_gates=ComputerExecutionProcessGates(),
-                metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
-                generated_artifact_handoff=handoff,
-            )
+            executor = _executor(app_home, authority_scope=f"app_home:{app_home}", handoff=handoff)
             with (
                 patch(
                     "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
@@ -505,13 +494,10 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             )
             return SimpleNamespace(job_id=_id(99), run_id=identity.run_id)
 
-        executor = ProductionSequentialHttpConsumedRunExecutor(
-            storage_provider=MagicMock(),
-            app_home=app_home,
-            verified_authority_scope=("app_home:/private/tmp/brane-http-live-test"),
-            computer_process_gates=ComputerExecutionProcessGates(),
-            metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
-            generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
+        executor = _executor(
+            app_home,
+            authority_scope="app_home:/private/tmp/brane-http-live-test",
+            handoff=SequentialGeneratedArtifactHandoff(),
         )
         with (
             patch(
@@ -559,6 +545,27 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
                 approval_presenter_factory=lambda *_args: None,
                 live_control_ready=None,
             )
+
+
+def _cancellation_command() -> SequentialHttpCancellationCommand:
+    return SequentialHttpCancellationCommand(
+        job_id=_id(3),
+        run_id=_id(4),
+        expected_delegation_revision=7,
+    )
+
+
+def _executor(
+    app_home: Path, *, authority_scope: str, handoff: SequentialGeneratedArtifactHandoff
+) -> ProductionSequentialHttpConsumedRunExecutor:
+    return ProductionSequentialHttpConsumedRunExecutor(
+        storage_provider=MagicMock(),
+        app_home=app_home,
+        verified_authority_scope=authority_scope,
+        computer_process_gates=ComputerExecutionProcessGates(),
+        metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
+        generated_artifact_handoff=handoff,
+    )
 
 
 def _identity() -> SequentialHttpConsumedRunIdentity:
@@ -619,13 +626,15 @@ def _bind_bare_control(
 
 def _start_result(
     *,
-    reason_code: str = "operator_cancelled",
+    state: str = "cancelled",
+    reason_code: str | None = "operator_cancelled",
+    response: dict[str, object] | None = None,
 ) -> AgentRunSequentialCommandResult:
     return parse_agent_run_sequential_command_result(
         {
             "schema_id": AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
             "schema_version": AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
-            "state": "cancelled",
+            "state": state,
             "lifecycle_present": True,
             "challenge_id": _id(1),
             "invocation_id": _id(2),
@@ -635,37 +644,7 @@ def _start_result(
             "reason_code": reason_code,
             "duplicate_state": None,
             "resource_quarantined": False,
-            "response": None,
-            "observation_lane_state": "disabled",
-        },
-        command_namespace=AgentRunSequentialCommandNamespace.START,
-    )
-
-
-def _successful_start_result() -> AgentRunSequentialCommandResult:
-    return parse_agent_run_sequential_command_result(
-        {
-            "schema_id": AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
-            "schema_version": AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
-            "state": "succeeded",
-            "lifecycle_present": True,
-            "challenge_id": _id(1),
-            "invocation_id": _id(2),
-            "job_id": _id(3),
-            "run_id": _id(4),
-            "delegation_id": _id(5),
-            "reason_code": None,
-            "duplicate_state": None,
-            "resource_quarantined": False,
-            "response": {
-                "schema_id": "agent.run.sequential.response.v1",
-                "schema_version": 1,
-                "job_id": _id(3),
-                "run_id": _id(4),
-                "move_count": 1,
-                "final_move_id": _id(8),
-                "output": [{"type": "text", "text": "Done."}],
-            },
+            "response": response,
             "observation_lane_state": "disabled",
         },
         command_namespace=AgentRunSequentialCommandNamespace.START,

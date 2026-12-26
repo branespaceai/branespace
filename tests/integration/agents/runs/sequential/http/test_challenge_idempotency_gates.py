@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
@@ -177,13 +178,29 @@ def _reserve_cancellation(
     )
 
 
+def _coordinator(tmpdir: str) -> SequentialHttpIdempotencyCoordinator:
+    return SequentialHttpIdempotencyCoordinator(
+        storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
+    )
+
+
+def _cancellation_command() -> SequentialHttpCancellationCommand:
+    return SequentialHttpCancellationCommand(
+        job_id=custody._id(3),
+        run_id=custody._id(4),
+        expected_delegation_revision=1,
+    )
+
+
 class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
-    def test_direct_start_and_token_shaped_keys_never_reach_owner_preflight(self) -> None:
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation)
+    def _approved_challenge(self, behavior: custody._Behavior):
         manager = custody._manager(behavior)
         self.addCleanup(custody._safe_close, manager)
-        result = _prepare_and_approve(manager, preparation)
+        return manager, _prepare_and_approve(manager, behavior.preparation)
+
+    def test_direct_start_and_token_shaped_keys_never_reach_owner_preflight(self) -> None:
+        behavior = custody._Behavior(custody._preparation(web=True))
+        manager, result = self._approved_challenge(behavior)
         command = SequentialHttpStartCommand(result.challenge_packet)
 
         with self.assertRaises(TypeError):
@@ -207,11 +224,8 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         self.assertEqual(behavior.start_count, 0)
 
     def test_duplicate_and_mismatched_start_evidence_leave_fresh_ticket_usable(self) -> None:
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation)
-        manager = custody._manager(behavior)
-        self.addCleanup(custody._safe_close, manager)
-        result = _prepare_and_approve(manager, preparation)
+        behavior = custody._Behavior(custody._preparation(web=True))
+        manager, result = self._approved_challenge(behavior)
         command = SequentialHttpStartCommand(result.challenge_packet)
         first = manager.preflight_start(
             command=command,
@@ -225,9 +239,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
-            )
+            coordinator = _coordinator(tmpdir)
             fresh_first = _reserve_start(
                 first.idempotency_input,
                 key="start-gate-first",
@@ -258,12 +270,8 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         self.assertEqual(behavior.start_count, 1)
 
     def test_two_fresh_start_keys_race_and_only_one_claims(self) -> None:
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation, block_start=True)
-        manager = custody._manager(behavior)
-        self.addCleanup(custody._safe_close, manager)
-        self.addCleanup(behavior.finish_start.set)
-        result = _prepare_and_approve(manager, preparation)
+        behavior = custody._Behavior(custody._preparation(web=True), block_start=True)
+        manager, result = self._approved_challenge(behavior)
         command = SequentialHttpStartCommand(result.challenge_packet)
         preflights = [
             manager.preflight_start(
@@ -274,9 +282,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             for ordinal in range(2)
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
-            coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
-            )
+            coordinator = _coordinator(tmpdir)
             reservations = [
                 _reserve_start(
                     preflight.idempotency_input,
@@ -295,7 +301,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
                 reservation=reservations[ordinal],
             )
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool, ExitStack() as release:
+            release.callback(behavior.finish_start.set)
+            release.callback(barrier.abort)
             futures = [pool.submit(launch, ordinal) for ordinal in range(2)]
             barrier.wait()
             self.assertTrue(behavior.start_entered.wait(1.0))
@@ -325,11 +333,11 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         behavior.finish_preflight = threading.Event()
         manager = _manager_with_owner(behavior, _BlockingPreflightOwner)
         self.addCleanup(custody._safe_close, manager)
-        self.addCleanup(behavior.finish_preflight.set)
         result = _prepare_and_approve(manager, preparation)
         command = SequentialHttpStartCommand(result.challenge_packet)
 
-        with ThreadPoolExecutor(max_workers=16) as pool:
+        with ThreadPoolExecutor(max_workers=16) as pool, ExitStack() as release:
+            release.callback(behavior.finish_preflight.set)
             futures = [
                 pool.submit(
                     manager.preflight_start,
@@ -395,12 +403,8 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
 
     def test_cancellation_requires_exact_fresh_evidence_before_one_signal(self) -> None:
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation, block_start=True)
-        manager = custody._manager(behavior)
-        self.addCleanup(custody._safe_close, manager)
-        self.addCleanup(behavior.finish_start.set)
-        result = _prepare_and_approve(manager, preparation)
+        behavior = custody._Behavior(custody._preparation(web=True), block_start=True)
+        manager, result = self._approved_challenge(behavior)
         start_preflight, start_reservation = custody._start_preflight_and_reservation(
             manager,
             result,
@@ -409,21 +413,16 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
 
         # Database setup must finish before the bounded live-owner interval.
         tmpdir = self.enterContext(tempfile.TemporaryDirectory())
-        coordinator = SequentialHttpIdempotencyCoordinator(
-            storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
-        )
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        coordinator = _coordinator(tmpdir)
+        with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as release:
+            release.callback(behavior.finish_start.set)
             start = pool.submit(
                 manager.start_run,
                 preflight=start_preflight,
                 reservation=start_reservation,
             )
             self.assertTrue(behavior.start_entered.wait(1.0))
-            command = SequentialHttpCancellationCommand(
-                job_id=custody._id(3),
-                run_id=custody._id(4),
-                expected_delegation_revision=1,
-            )
+            command = _cancellation_command()
             first = manager.preflight_cancellation(
                 command=command,
                 verified_authority_scope="app_home:/tmp/brane",
@@ -476,11 +475,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
         manager = custody._manager(behavior, cancellation_preflight_reader=reader)
         self.addCleanup(custody._safe_close, manager)
-        command = SequentialHttpCancellationCommand(
-            job_id=custody._id(3),
-            run_id=custody._id(4),
-            expected_delegation_revision=1,
-        )
+        command = _cancellation_command()
         preflight = manager.preflight_cancellation(
             command=command,
             verified_authority_scope="app_home:/tmp/brane",
@@ -490,9 +485,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             reservation = _reserve_cancellation(
                 preflight.idempotency_input,
                 key="terminal-without-owner",
-                coordinator=SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
-                ),
+                coordinator=_coordinator(tmpdir),
             )
 
         with self.assertRaises(SequentialHttpChallengeCancellationError) as raised:
@@ -513,11 +506,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
         manager = custody._manager(behavior, cancellation_preflight_reader=reader)
         self.addCleanup(custody._safe_close, manager)
-        command = SequentialHttpCancellationCommand(
-            job_id=custody._id(3),
-            run_id=custody._id(4),
-            expected_delegation_revision=1,
-        )
+        command = _cancellation_command()
         preflight = manager.preflight_cancellation(
             command=command,
             verified_authority_scope="app_home:/tmp/brane",
@@ -531,9 +520,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             reservation = _reserve_cancellation(
                 preflight.idempotency_input,
                 key="lost-owner-cancel",
-                coordinator=SequentialHttpIdempotencyCoordinator(
-                    storage_provider=sqlite_storage_provider(initialized_home(Path(tmpdir)))
-                ),
+                coordinator=_coordinator(tmpdir),
             )
 
         with self.assertRaises(SequentialHttpChallengeCancellationError) as raised:
@@ -547,11 +534,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
     def test_unavailable_or_mismatched_durable_read_cannot_mint_preflight(self) -> None:
         preparation = custody._preparation(web=True)
         behavior = custody._Behavior(preparation)
-        command = SequentialHttpCancellationCommand(
-            job_id=custody._id(3),
-            run_id=custody._id(4),
-            expected_delegation_revision=1,
-        )
+        command = _cancellation_command()
         unavailable = custody._manager(
             behavior,
             cancellation_preflight_reader=FakeSequentialHttpCancellationPreflightReader(
@@ -559,6 +542,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
                 state=SequentialHttpCancellationDurablePreflightState.UNAVAILABLE,
             ),
         )
+        self.addCleanup(custody._safe_close, unavailable)
         mismatched = SequentialHttpChallengeCustodyManager(
             owner_factory=custody._FakeOwnerFactory(behavior),
             cancellation_preflight_reader=_MismatchedCancellationReader(),
@@ -567,7 +551,6 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             abandon_retry_seconds=0.001,
             shutdown_wait_seconds=0.5,
         )
-        self.addCleanup(custody._safe_close, unavailable)
         self.addCleanup(custody._safe_close, mismatched)
 
         for manager in (unavailable, mismatched):

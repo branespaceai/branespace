@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime
 
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
@@ -52,12 +53,19 @@ from tests.support.agents.sequential.http_cancellation import (
 
 
 class SequentialHttpChallengeCustodyTests(unittest.TestCase):
+    def _prepare(self, behavior: _Behavior, **manager_options):
+        manager = _manager(behavior, **manager_options)
+        self.addCleanup(_safe_close, manager)
+        result = behavior.preparation.prepare_result
+        assert result is not None
+        manager.prepare(result.challenge_packet.prepare_request)
+        return manager, result
+
     def test_web_prepare_decide_start_and_live_controls_preserve_owner_affinity(self) -> None:
         preparation = _preparation(web=True)
         behavior = _Behavior(preparation, block_start=True)
         manager = _manager(behavior)
         self.addCleanup(_safe_close, manager)
-        self.addCleanup(behavior.finish_start.set)
         result = preparation.prepare_result
         assert result is not None
 
@@ -73,7 +81,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
             idempotency_key="web-start-one",
         )
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as release:
+            release.callback(behavior.finish_start.set)
             start = pool.submit(
                 manager.start_run,
                 preflight=start_preflight,
@@ -125,14 +134,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertNotIn(threading.get_ident(), owner_thread_ids)
 
     def test_null_presenter_cli_cas_is_classified_before_one_use_start(self) -> None:
-        preparation = _preparation(web=False)
-        behavior = _Behavior(preparation)
-        manager = _manager(behavior)
-        self.addCleanup(_safe_close, manager)
-        result = preparation.prepare_result
-        assert result is not None
-
-        manager.prepare(result.challenge_packet.prepare_request)
+        behavior = _Behavior(_preparation(web=False))
+        manager, result = self._prepare(behavior)
         decision = manager.classify_initial_approval(challenge_id=_id(1))
         self.assertIs(decision.state, SequentialRunApprovalDecisionResultState.APPROVED)
         preflight, reservation = _start_preflight_and_reservation(
@@ -149,13 +152,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertTrue(manager.close().complete)
 
     def test_start_lane_forwards_process_local_activity_sink_without_invoking_it(self) -> None:
-        preparation = _preparation(web=False)
-        behavior = _Behavior(preparation)
-        manager = _manager(behavior)
-        self.addCleanup(_safe_close, manager)
-        result = preparation.prepare_result
-        assert result is not None
-        manager.prepare(result.challenge_packet.prepare_request)
+        behavior = _Behavior(_preparation(web=False))
+        manager, result = self._prepare(behavior)
         manager.classify_initial_approval(challenge_id=_id(1))
         preflight, reservation = _start_preflight_and_reservation(
             manager,
@@ -188,11 +186,7 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
                     preparation,
                     start_error=SequentialHttpChallengeStartError(disposition),
                 )
-                manager = _manager(behavior)
-                self.addCleanup(_safe_close, manager)
-                result = preparation.prepare_result
-                assert result is not None
-                manager.prepare(result.challenge_packet.prepare_request)
+                manager, result = self._prepare(behavior)
                 manager.decide_initial_approval(
                     challenge_id=result.challenge_packet.challenge_id,
                     command=_initial_command(result),
@@ -216,14 +210,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
 
     def test_expiry_retries_destructive_abandon_then_closes_and_forgets(self) -> None:
         clock = _UtcClock(datetime(2026, 8, 2, 10, 0, 1, tzinfo=UTC))
-        preparation = _preparation(web=True)
-        behavior = _Behavior(preparation, abandon_failures=1)
-        manager = _manager(behavior, clock=clock)
-        self.addCleanup(_safe_close, manager)
-        result = preparation.prepare_result
-        assert result is not None
-
-        manager.prepare(result.challenge_packet.prepare_request)
+        behavior = _Behavior(_preparation(web=True), abandon_failures=1)
+        manager, _ = self._prepare(behavior, clock=clock)
         clock.set(datetime(2026, 8, 2, 10, 5, 0, tzinfo=UTC))
         self.assertTrue(behavior.owner_closed.wait(1.0))
         with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
@@ -242,13 +230,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertEqual(behavior.close_count, 1)
 
     def test_split_shutdown_fences_admission_then_settles_prepared_lane(self) -> None:
-        preparation = _preparation(web=True)
-        behavior = _Behavior(preparation)
-        manager = _manager(behavior)
-        self.addCleanup(_safe_close, manager)
-        result = preparation.prepare_result
-        assert result is not None
-        manager.prepare(result.challenge_packet.prepare_request)
+        behavior = _Behavior(_preparation(web=True))
+        manager, result = self._prepare(behavior)
 
         manager.begin_shutdown()
         with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
@@ -265,14 +248,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertTrue(manager.close().complete)
 
     def test_shutdown_of_claimed_lane_uses_published_control_and_joins(self) -> None:
-        preparation = _preparation(web=True)
-        behavior = _Behavior(preparation, block_start=True, host_shutdown_failures=1)
-        manager = _manager(behavior)
-        self.addCleanup(_safe_close, manager)
-        self.addCleanup(behavior.finish_start.set)
-        result = preparation.prepare_result
-        assert result is not None
-        manager.prepare(result.challenge_packet.prepare_request)
+        behavior = _Behavior(_preparation(web=True), block_start=True, host_shutdown_failures=1)
+        manager, result = self._prepare(behavior)
         manager.decide_initial_approval(
             challenge_id=_id(1),
             command=_initial_command(result),
@@ -283,7 +260,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
             idempotency_key="shutdown-live-start",
         )
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as release:
+            release.callback(behavior.finish_start.set)
             start = pool.submit(
                 manager.start_run,
                 preflight=preflight,
@@ -305,12 +283,7 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
             block_start=True,
             ignore_host_shutdown=True,
         )
-        manager = _manager(behavior, shutdown_wait_seconds=0.05)
-        self.addCleanup(_safe_close, manager)
-        self.addCleanup(behavior.finish_start.set)
-        result = preparation.prepare_result
-        assert result is not None
-        manager.prepare(result.challenge_packet.prepare_request)
+        manager, result = self._prepare(behavior, shutdown_wait_seconds=0.05)
         manager.decide_initial_approval(
             challenge_id=_id(1),
             command=_initial_command(result),
@@ -321,7 +294,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
             idempotency_key="stubborn-owner-start",
         )
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as release:
+            release.callback(behavior.finish_start.set)
             start = pool.submit(
                 manager.start_run,
                 preflight=preflight,
@@ -348,28 +322,23 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         behavior = _Behavior(preparation)
         factory = _FakeOwnerFactory(behavior)
         clock = _UtcClock(datetime(2026, 8, 2, 10, 0, 1, tzinfo=UTC))
-        first = SequentialHttpChallengeCustodyManager(
-            owner_factory=factory,
-            cancellation_preflight_reader=FakeSequentialHttpCancellationPreflightReader(
-                delegation_id=_id(5)
-            ),
-            utc_now=clock,
-            max_wake_seconds=0.01,
-            abandon_retry_seconds=0.001,
-            shutdown_wait_seconds=0.5,
-        )
-        second = SequentialHttpChallengeCustodyManager(
-            owner_factory=factory,
-            cancellation_preflight_reader=FakeSequentialHttpCancellationPreflightReader(
-                delegation_id=_id(5)
-            ),
-            utc_now=clock,
-            max_wake_seconds=0.01,
-            abandon_retry_seconds=0.001,
-            shutdown_wait_seconds=0.5,
-        )
-        self.addCleanup(_safe_close, first)
-        self.addCleanup(_safe_close, second)
+
+        def new_manager():
+            manager = SequentialHttpChallengeCustodyManager(
+                owner_factory=factory,
+                cancellation_preflight_reader=FakeSequentialHttpCancellationPreflightReader(
+                    delegation_id=_id(5)
+                ),
+                utc_now=clock,
+                max_wake_seconds=0.01,
+                abandon_retry_seconds=0.001,
+                shutdown_wait_seconds=0.5,
+            )
+            self.addCleanup(_safe_close, manager)
+            return manager
+
+        first = new_manager()
+        second = new_manager()
         result = preparation.prepare_result
         assert result is not None
         returned = first.prepare(result.challenge_packet.prepare_request)
@@ -394,13 +363,8 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertTrue(second.close().complete)
 
     def test_permanent_abandon_failure_is_bounded_and_returns_fail_closed_evidence(self) -> None:
-        preparation = _preparation(web=True)
-        behavior = _Behavior(preparation, abandon_always_fails=True)
-        manager = _manager(behavior, settlement_max_attempts=2)
-        self.addCleanup(_safe_close, manager)
-        result = preparation.prepare_result
-        assert result is not None
-        manager.prepare(result.challenge_packet.prepare_request)
+        behavior = _Behavior(_preparation(web=True), abandon_always_fails=True)
+        manager, _ = self._prepare(behavior, settlement_max_attempts=2)
 
         started_at = time.monotonic()
         manager.begin_shutdown()
