@@ -4,11 +4,13 @@ from contextlib import closing
 from importlib import import_module
 
 from branespace.data_layer.common.agent_custody.turns.consent_reads import read_turn_consent
+from branespace.data_layer.common.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.personal_turns import TURN_EVENT_TYPES
 from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
     validate_uuid,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 def input_run_turn_query(dialect):
@@ -152,3 +154,32 @@ def observed_context_selection(self, turn_id, *, caller_session):
     from .consent_reads import observed_context_selection as read_selection
 
     return read_selection(self, caller_session, turn_id)
+
+
+def _require_participants(self):
+    for participant in (
+        self._turns,
+        self._events,
+        self._branes,
+        self._relations,
+        self._challenges,
+    ):
+        if (
+            participant._connection is not self._connection
+            or participant._transactions is not self._transactions
+        ):
+            raise TransactionScopeError(
+                "Function-tool turn participant belongs to another session."
+            )
+    return self._turns._current_history()
+
+
+def for_run(self, *, job_id, run_id):
+    job_id, run_id = validate_uuid("job_id", job_id), validate_uuid("run_id", run_id)
+    self._require_participants()
+    return read_observed_record(
+        self,
+        participant="function_tool_turns",
+        key=("for_run", job_id, run_id),
+        read=lambda: self._for_run(job_id=job_id, run_id=run_id),
+    )
