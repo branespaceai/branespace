@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -35,10 +36,12 @@ _NONCE = "30d195ae-dd59-4a6a-a3ae-a35bd1699617"
 
 class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
     def test_real_plan_evidence_is_rematerialized_into_exact_runtime_references(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_plan_evidence")
-            mounted, runtime_route = _mount_with_unrelated_sidecar(fixture, provider)
+        with _profile_route("profile_plan_evidence", unrelated_sidecar=True) as (
+            fixture,
+            mounted,
+            provider,
+            runtime_route,
+        ):
             source = plans._source_evidence(
                 home=fixture.app_home,
                 source_roots=plans._source_roots(fixture.source_roots),
@@ -63,16 +66,11 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
             self.assertIs(evidence.handler.handler, runtime_route[4].handler)
 
             prepared = _prepare_profile(
-                fixture,
-                mounted,
-                provider,
-                runtime_route,
-                provider_evidence=evidence,
+                fixture, mounted, provider, runtime_route, provider_evidence=evidence
             )
             self.assertEqual(
-                _read_prepared_memory_profile_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
+                _read_pin(
+                    prepared,
                     work=lambda database: database.snapshot().generation,
                     revalidate=lambda: None,
                 ),
@@ -80,11 +78,12 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
             )
 
     def test_selected_contract_ignores_unrelated_sidecar_and_reads_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_exact")
-            mounted, route = _mount_with_unrelated_sidecar(fixture, provider)
-
+        with _profile_route("profile_exact", unrelated_sidecar=True) as (
+            fixture,
+            mounted,
+            provider,
+            route,
+        ):
             with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
                 _prepare_memory_active_generation_pin_database(
                     home=fixture.app_home,
@@ -107,11 +106,10 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
             prepared = _prepare_profile(fixture, mounted, provider, route)
             self.assertEqual(prepared.binding.contract_id, route[2].contract_id)
             self.assertEqual(prepared.binding.contract_digest, route[2].contract_digest)
-            self.assertNotIn(tmpdir, repr(prepared))
+            self.assertNotIn(str(fixture.root), repr(prepared))
             self.assertEqual(
-                _read_prepared_memory_profile_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
+                _read_pin(
+                    prepared,
                     work=lambda database: database.snapshot().generation,
                     revalidate=lambda: None,
                 ),
@@ -119,18 +117,9 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
             )
 
     def test_selected_contract_must_be_present_exactly_once_and_well_formed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_membership")
-            mounted = fixture.mount()
-            route = _exact_route(mounted, provider)
+        with _profile_route("profile_membership") as (fixture, mounted, provider, route):
             unrelated = _unrelated_sidecar(route[2])
-            provider_currentness = _profile_currentness(
-                fixture,
-                mounted,
-                provider,
-                route,
-            )
+            provider_currentness = _profile_currentness(fixture, mounted, provider, route)
 
             for label, sidecars in (
                 ("missing", (unrelated,)),
@@ -163,11 +152,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
                 )
 
     def test_handler_or_binding_drift_denies_before_database_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_drift")
-            mounted = fixture.mount()
-            route = _exact_route(mounted, provider)
+        with _profile_route("profile_drift") as (fixture, mounted, provider, route):
             prepared = _prepare_profile(fixture, mounted, provider, route)
             callback_called = False
 
@@ -180,19 +165,10 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
             object.__setattr__(route[4], "handler", replacement_handler)
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_profile_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=forbidden,
-                    revalidate=lambda: None,
-                )
+                _read_pin(prepared, work=forbidden, revalidate=lambda: None)
             self.assertFalse(callback_called)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_binding_drift")
-            mounted = fixture.mount()
-            route = _exact_route(mounted, provider)
+        with _profile_route("profile_binding_drift") as (fixture, mounted, provider, route):
             prepared = _prepare_profile(fixture, mounted, provider, route)
             object.__setattr__(
                 prepared.binding,
@@ -206,20 +182,12 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
                 callback_called = True
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_profile_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=forbidden_after_binding_change,
-                    revalidate=lambda: None,
-                )
+                _read_pin(prepared, work=forbidden_after_binding_change, revalidate=lambda: None)
             self.assertFalse(callback_called)
 
     def test_profile_pin_validates_before_callback_and_after_read(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_bounded_currentness")
-            mounted = fixture.mount()
-            prepared = _prepare_profile(fixture, mounted, provider, _exact_route(mounted, provider))
+        with _profile_route("profile_bounded_currentness") as (fixture, mounted, provider, route):
+            prepared = _prepare_profile(fixture, mounted, provider, route)
             order = []
 
             def revalidate():
@@ -229,12 +197,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
                 order.append("read")
                 return database.snapshot().generation
 
-            result = _read_prepared_memory_profile_active_generation_pin_database(
-                prepared=prepared,
-                memory_scope_id="fixture.memory.scope.v1",
-                work=read,
-                revalidate=revalidate,
-            )
+            result = _read_pin(prepared, work=read, revalidate=revalidate)
             self.assertIsNone(result)
             self.assertEqual(order.count("read"), 1)
             self.assertEqual(order[0], "validate")
@@ -243,11 +206,8 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
             self.assertLess(order.index("read"), len(order) - 1)
 
     def test_profile_pin_suppresses_result_when_currentness_drifts_after_read(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("profile_post_read_drift")
-            mounted = fixture.mount()
-            prepared = _prepare_profile(fixture, mounted, provider, _exact_route(mounted, provider))
+        with _profile_route("profile_post_read_drift") as (fixture, mounted, provider, route):
+            prepared = _prepare_profile(fixture, mounted, provider, route)
             callback_calls = 0
             refused_after_read = False
 
@@ -264,14 +224,33 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
                 return "must not escape"
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_profile_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=read,
-                    revalidate=revalidate,
-                )
+                _read_pin(prepared, work=read, revalidate=revalidate)
             self.assertEqual(callback_calls, 1)
             self.assertTrue(refused_after_read)
+
+
+@contextmanager
+def _profile_route(suffix: str, *, unrelated_sidecar: bool = False):
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+    ):
+        provider = fixture.add_provider(suffix)
+        if unrelated_sidecar:
+            mounted, route = _mount_with_unrelated_sidecar(fixture, provider)
+        else:
+            mounted = fixture.mount()
+            route = _exact_route(mounted, provider)
+        yield fixture, mounted, provider, route
+
+
+def _read_pin(prepared, *, work, revalidate):
+    return _read_prepared_memory_profile_active_generation_pin_database(
+        prepared=prepared,
+        memory_scope_id="fixture.memory.scope.v1",
+        work=work,
+        revalidate=revalidate,
+    )
 
 
 def _prepare_profile(
