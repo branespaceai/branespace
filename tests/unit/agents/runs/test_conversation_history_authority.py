@@ -67,13 +67,7 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
         )
 
-        scope = ConversationHistoryEgressAuthorityScope.from_parts(
-            execution_profile=binding.payload["execution_profile"],
-            agent_provider_id=AGENT_PROVIDER_ID,
-            agent_provider_plugin_id=AGENT_PLUGIN_ID,
-            model_authority_scope=model_scope,
-            agent_run_binding=binding,
-        )
+        scope = _history_scope(binding.payload["execution_profile"], model_scope, binding)
 
         self.assertEqual(
             scope.schema_id,
@@ -128,50 +122,28 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
         ):
             model_scope, binding = exact_parts(profile)
             with self.subTest(profile=profile):
-                scope = ConversationHistoryEgressAuthorityScope.from_parts(
-                    execution_profile=profile,
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    agent_provider_plugin_id=AGENT_PLUGIN_ID,
-                    model_authority_scope=model_scope,
-                    agent_run_binding=binding,
-                )
+                scope = _history_scope(profile, model_scope, binding)
                 self.assertEqual(scope.payload["execution_profile"], profile)
 
         model_scope, binding = exact_parts(AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE)
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_parts(
-                execution_profile=AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
-                agent_provider_id=AGENT_PROVIDER_ID,
-                agent_provider_plugin_id=AGENT_PLUGIN_ID,
-                model_authority_scope=model_scope,
-                agent_run_binding=binding,
-            )
+            _history_scope(AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE, model_scope, binding)
 
         model_scope, binding = exact_parts(
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
         )
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_parts(
-                execution_profile=(
-                    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
-                ),
-                agent_provider_id=AGENT_PROVIDER_ID,
-                agent_provider_plugin_id=AGENT_PLUGIN_ID,
-                model_authority_scope=model_scope,
-                agent_run_binding=binding,
+            _history_scope(
+                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+                model_scope,
+                binding,
             )
 
     def test_pre_cutover_grant_cannot_authorize_complete_context(self):
         model, binding = exact_parts(
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
         )
-        current = ConversationHistoryEgressAuthorityScope.from_parts(
-            execution_profile=binding.payload["execution_profile"],
-            agent_provider_id=AGENT_PROVIDER_ID,
-            agent_provider_plugin_id=AGENT_PLUGIN_ID,
-            model_authority_scope=model,
-            agent_run_binding=binding,
-        )
+        current = _history_scope(binding.payload["execution_profile"], model, binding)
         payload = to_json_compatible(current.payload)
         payload["history_disclosure"] = {
             "class": "completed_conversation_text_and_selected_artifacts"
@@ -190,13 +162,7 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
         model_scope, binding = exact_parts(
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
         )
-        scope = ConversationHistoryEgressAuthorityScope.from_parts(
-            execution_profile=binding.payload["execution_profile"],
-            agent_provider_id=AGENT_PROVIDER_ID,
-            agent_provider_plugin_id=AGENT_PLUGIN_ID,
-            model_authority_scope=model_scope,
-            agent_run_binding=binding,
-        )
+        scope = _history_scope(binding.payload["execution_profile"], model_scope, binding)
         with_unknown = to_json_compatible(scope.payload)
         with_unknown["ambient_context"] = True
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
@@ -226,30 +192,11 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
     def test_binding_or_nested_model_scope_mismatch_is_rejected(self) -> None:
         profile = AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
         model_scope, binding = exact_parts(profile)
-        different_model_scope = ModelInferenceAuthorityScope.from_parts(
-            provider_id=MODEL_PROVIDER_ID,
-            provider_plugin_id=MODEL_PLUGIN_ID,
-            provider_class=PROVIDER_CLASS_CLOUD_API,
-            model_id="different-model",
-            data_egress_class=DATA_EGRESS_CLASS_EXTERNAL_PROVIDER,
-            connection_type_id=None,
-        )
+        different_model_scope = _model_scope("different-model")
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_parts(
-                execution_profile=profile,
-                agent_provider_id=AGENT_PROVIDER_ID,
-                agent_provider_plugin_id=AGENT_PLUGIN_ID,
-                model_authority_scope=different_model_scope,
-                agent_run_binding=binding,
-            )
+            _history_scope(profile, different_model_scope, binding)
 
-        scope = ConversationHistoryEgressAuthorityScope.from_parts(
-            execution_profile=profile,
-            agent_provider_id=AGENT_PROVIDER_ID,
-            agent_provider_plugin_id=AGENT_PLUGIN_ID,
-            model_authority_scope=model_scope,
-            agent_run_binding=binding,
-        )
+        scope = _history_scope(profile, model_scope, binding)
         drifted = to_json_compatible(scope.payload)
         drifted["model_authority_scope"]["digest"] = "sha256:" + ("e" * 64)
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
@@ -283,15 +230,31 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
             SequentialAgentRunAuthoritySelection(role_drift)
 
 
-def exact_parts(profile: str) -> tuple[ModelInferenceAuthorityScope, AgentRunBinding]:
-    model_scope = ModelInferenceAuthorityScope.from_parts(
+def _history_scope(
+    profile: str, model_scope: ModelInferenceAuthorityScope, binding: AgentRunBinding
+) -> ConversationHistoryEgressAuthorityScope:
+    return ConversationHistoryEgressAuthorityScope.from_parts(
+        execution_profile=profile,
+        agent_provider_id=AGENT_PROVIDER_ID,
+        agent_provider_plugin_id=AGENT_PLUGIN_ID,
+        model_authority_scope=model_scope,
+        agent_run_binding=binding,
+    )
+
+
+def _model_scope(model_id: str) -> ModelInferenceAuthorityScope:
+    return ModelInferenceAuthorityScope.from_parts(
         provider_id=MODEL_PROVIDER_ID,
         provider_plugin_id=MODEL_PLUGIN_ID,
         provider_class=PROVIDER_CLASS_CLOUD_API,
-        model_id=MODEL_ID,
+        model_id=model_id,
         data_egress_class=DATA_EGRESS_CLASS_EXTERNAL_PROVIDER,
         connection_type_id=None,
     )
+
+
+def exact_parts(profile: str) -> tuple[ModelInferenceAuthorityScope, AgentRunBinding]:
+    model_scope = _model_scope(MODEL_ID)
     requirement = AgentRunModelRequirementDescriptor(
         provider_id=AGENT_PROVIDER_ID,
         provider_plugin_id=AGENT_PLUGIN_ID,
@@ -316,14 +279,7 @@ def exact_parts(profile: str) -> tuple[ModelInferenceAuthorityScope, AgentRunBin
 
 
 def exact_sequential_selection() -> SequentialAgentRunAuthoritySelection:
-    model_scope = ModelInferenceAuthorityScope.from_parts(
-        provider_id=MODEL_PROVIDER_ID,
-        provider_plugin_id=MODEL_PLUGIN_ID,
-        provider_class=PROVIDER_CLASS_CLOUD_API,
-        model_id=MODEL_ID,
-        data_egress_class=DATA_EGRESS_CLASS_EXTERNAL_PROVIDER,
-        connection_type_id=None,
-    )
+    model_scope = _model_scope(MODEL_ID)
     web_scope = WebSearchAuthorityScope.from_parts(
         provider_id="ai.example.web.default",
         provider_plugin_id="ai.example.web",
