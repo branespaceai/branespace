@@ -110,7 +110,7 @@ class FunctionToolProposalDeliveryTests(unittest.TestCase):
         self.assertEqual(len(moves), 3)
         self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
         self.assertTrue(all(move.move_type == "agent.run.model_inference.v1" for move in moves))
-        events = self.f.callbacks._rejections._store.list_for_run(self.f.h.run.id)
+        events = self.f.h.storage.tool_rejections.list_for_run(self.f.h.run.id)
         self.assertEqual(
             [event.payload["source_model_move_id"] for event in events],
             [move.id for move in moves[:2]],
@@ -132,10 +132,10 @@ class FunctionToolProposalDeliveryTests(unittest.TestCase):
         moves = self.f.h.store.list_moves_for_run(self.f.h.run.id)
         self.assertEqual(len(moves), 4)
         self.assertEqual(sum(move.move_type == "agent.run.tool_invocation.v1" for move in moves), 1)
-        record = self.f.journal._store.get(moves[1].payload["invocation_id"])
+        record = self.f.h.storage.tool_invocations.get(moves[1].payload["invocation_id"])
         self.assertEqual(record.reservation.payload["limits"]["maximum_calls"], 1)
         self.assertIsNotNone(record.settlement)
-        events = self.f.callbacks._rejections._store.list_for_run(self.f.h.run.id)
+        events = self.f.h.storage.tool_rejections.list_for_run(self.f.h.run.id)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].payload["source_model_move_id"], moves[2].id)
         self.assertEqual(events[0].payload["diagnostic_code"], "budget_exhausted")
@@ -155,7 +155,7 @@ class FunctionToolProposalDeliveryTests(unittest.TestCase):
             self.assertIsNotNone(self.f.callbacks._model_result)
             with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
                 custody.materialize_for_callback_delivery()
-            forged = type(custody)(self.host, values["operation_ordinal"])
+            forged = type(custody)(self.host, values["operation_ordinal"], "tool_model_inference")
             with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
                 forged.materialize_for_callback_delivery()
             for operation in (copy.copy, copy.deepcopy, pickle.dumps):
@@ -213,7 +213,7 @@ class FunctionToolProposalDeliveryTests(unittest.TestCase):
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.run_worker()
-        events = self.f.callbacks._rejections._store.list_for_run(self.f.h.run.id)
+        events = self.f.h.storage.tool_rejections.list_for_run(self.f.h.run.id)
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].payload["diagnostic_code"], "tool_unavailable")
         self.assertEqual(self.h.deliveries, ["seal_base"])
@@ -228,16 +228,17 @@ class FunctionToolProposalDeliveryTests(unittest.TestCase):
     def test_unconfirmed_tool_history_cannot_be_downgraded_to_a_proposal_refusal(self):
         with (
             patch.object(
-                self.f.journal._store,
+                type(self.f.h.storage.tool_invocations),
                 "available_call_ordinal",
                 side_effect=ToolInvocationPersistenceError("tool_run_move_prefix_unconfirmed"),
-            ),
+            ) as history,
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.run_worker()
         self.assertEqual(self.h.deliveries, ["seal_base"])
         self.assertEqual(self.h.frames, [])
-        self.assertFalse(self.f.callbacks._rejections._store.list_for_run(self.f.h.run.id))
+        history.assert_called_once()
+        self.assertFalse(self.f.h.storage.tool_rejections.list_for_run(self.f.h.run.id))
         self.assertFalse(self.host.relevant_effect_outcomes_are_known())
         self.assertEqual(self.f.callbacks.failure_kind, "transaction_outcome_unknown")
         self.assertEqual(len(self.f.h.store.list_moves_for_run(self.f.h.run.id)), 1)

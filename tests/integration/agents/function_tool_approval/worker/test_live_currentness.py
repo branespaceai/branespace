@@ -151,14 +151,13 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
     def test_context_grant_revocation_blocks_model_before_any_move(self):
         h = self.f.h
         authority = h.admission.context_egress_scope
-        with h.run_storage.write("fixture_revoke") as phase:
+        with h.run_storage.provider.session() as session:
             service = ScopedPermissionGrantService(
-                grants=phase.session.scoped_permissions,
-                events=phase.session.events,
-                transactions=phase.session.transactions,
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             )
-            service.revoke_in_current_transaction(
-                scope=phase.scope,
+            revoked = service.revoke(
                 caller_plugin_id=h.identity.agent_provider_plugin_id,
                 capability_name="model.infer",
                 risk_class=RiskClass.HIGH,
@@ -166,6 +165,7 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
                 authority_scope_digest=authority.digest,
                 actor_id="local.node.operator",
             )
+        self.assertTrue(revoked.grant_found)
         with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
             self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
         self.assertEqual(h.store.list_moves_for_run(h.run.id), ())
@@ -181,14 +181,13 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
         authority = h.admission.context_egress_scope
 
         def deliver(moves):
-            with h.run_storage.write("fixture_revoke_delivery") as phase:
+            with h.run_storage.provider.session() as session:
                 service = ScopedPermissionGrantService(
-                    grants=phase.session.scoped_permissions,
-                    events=phase.session.events,
-                    transactions=phase.session.transactions,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
-                service.revoke_in_current_transaction(
-                    scope=phase.scope,
+                revoked = service.revoke(
                     caller_plugin_id=h.identity.agent_provider_plugin_id,
                     capability_name="model.infer",
                     risk_class=RiskClass.HIGH,
@@ -196,6 +195,7 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
                     authority_scope_digest=authority.digest,
                     actor_id="local.node.operator",
                 )
+            self.assertTrue(revoked.grant_found)
             return original(moves)
 
         with (

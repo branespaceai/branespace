@@ -102,7 +102,7 @@ class FunctionToolRejectionReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ToolInvocationPersistenceError, "tool_proposal_already_rejected"
         ):
-            self.f.journal._store.available_call_ordinal(
+            h.storage.tool_invocations.available_call_ordinal(
                 job_id=h.job.id,
                 run_id=h.run.id,
                 worker_generation=h.worker,
@@ -121,7 +121,7 @@ class FunctionToolRejectionReceiptTests(unittest.TestCase):
                 payload=events[0].payload,
             )
         with self.assertRaises(ToolProposalRejectionPersistenceError):
-            self.f.callbacks._rejections._store.list_for_run(h.run.id)
+            h.storage.tool_rejections.list_for_run(h.run.id)
 
     def test_lost_rejection_acknowledgement_stops_without_a_tool_move_or_refusal_frame(self):
         with (
@@ -156,7 +156,7 @@ class FunctionToolRejectionReceiptTests(unittest.TestCase):
         self.assertEqual(h.events.list_events_by_type(event_types=(EVENT,)), ())
         moves = h.store.list_moves_for_run(h.run.id)
         self.assertEqual(len(moves), 3)
-        record = self.f.journal._store.get(moves[1].payload["invocation_id"])
+        record = h.storage.tool_invocations.get(moves[1].payload["invocation_id"])
         self.assertIsNone(record.dispatch)
         self.assertEqual(record.settlement["effect_certainty"], "no_effect")
         self.f.worker.close()
@@ -178,11 +178,10 @@ class FunctionToolRejectionReceiptTests(unittest.TestCase):
                 },
             )
         with self.assertRaises(ToolProposalRejectionPersistenceError):
-            self.f.callbacks._rejections._store.list_for_run(h.run.id)
+            h.storage.tool_rejections.list_for_run(h.run.id)
 
     def test_pending_approval_cannot_be_reported_as_a_rejection(self):
         original = self.f.owner.decide
-        store = self.f.callbacks._rejections._store
         h = self.f.h
 
         def decide(proof):
@@ -191,7 +190,7 @@ class FunctionToolRejectionReceiptTests(unittest.TestCase):
                 h.transactions.transaction() as scope,
                 self.assertRaises(ToolProposalRejectionPersistenceError),
             ):
-                store.append(
+                h.storage.tool_rejections.append(
                     scope=scope,
                     expected_job_id=h.job.id,
                     expected_binding_digest=h.binding.digest,

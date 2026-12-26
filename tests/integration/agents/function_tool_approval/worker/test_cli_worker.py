@@ -83,7 +83,7 @@ class FunctionToolCliWorkerTests(unittest.TestCase):
         self.assertEqual(len(moves), 3)
         self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
         self.assertNotIn("private CLI worker result", repr(host.frames))
-        approvals = host.f.owner._store.list_for_run(host.f.h.run.id)
+        approvals = host.f.h.storage.tool_approvals.list_for_run(host.f.h.run.id)
         self.assertEqual(len(approvals), 1)
         self.assertEqual(approvals[0].payload["state"], "consumed")
         self.assertEqual(approvals[0].payload["presenter_origin"], "local.cli")

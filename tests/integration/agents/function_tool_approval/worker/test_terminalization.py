@@ -93,7 +93,7 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         )
 
     def require_facts(self, terminalizer, snapshot):
-        with terminalizer._terminal_writer() as (phase, fence):
+        with terminalizer._terminal_writer("completed") as (phase, fence):
             self.require_facts_in_transaction(phase, fence, snapshot)
 
     def require_facts_in_transaction(self, phase, fence, snapshot):
@@ -245,7 +245,7 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         values = self.terminal_values()
         terminalizer, snapshot = self.terminalizer(), self.host.freeze()
-        with terminalizer._terminal_writer() as (phase, fence):
+        with terminalizer._terminal_writer("completed") as (phase, fence):
             store = fence._function_tools._rejections
             receipts = store.list_for_run(self.f.h.run.id)
             self.assertEqual(len(receipts), 1)
@@ -344,7 +344,7 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                     != invocation.reservation.payload["invocation_id"],
                 ),
                 self.assertRaises(SequentialTerminalIntegrityError),
-                terminalizer._terminal_writer() as (phase, fence),
+                terminalizer._terminal_writer("completed") as (phase, fence),
             ):
                 # Inject historical corruption past the current append guard;
                 # the terminal fence must independently reject canonical facts.
@@ -373,7 +373,7 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         )
         with (
             self.assertRaises(SequentialTerminalIntegrityError),
-            terminalizer._terminal_writer() as (phase, fence),
+            terminalizer._terminal_writer("completed") as (phase, fence),
         ):
             fence._function_tools._approvals.create_prepared(scope=phase.scope, approval=pending)
             self.require_facts_in_transaction(phase, fence, snapshot)
