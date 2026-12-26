@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -11,6 +10,11 @@ from pyodbc import Connection
 
 from branespace.data_layer.common.agent_custody.graph_sets.selections import (
     job_type_key as _type_key,
+)
+from branespace.data_layer.common.runtime import runtime_rows
+from branespace.data_layer.common.runtime.runtime_rows import (
+    _decode_payload,
+    _encode_payload,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
@@ -27,11 +31,6 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
     RuntimeValidationError,
     require_non_empty,
-    validate_payload,
-)
-from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
-    to_json_compatible,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeReadError
 
@@ -350,32 +349,6 @@ class SQLServerRuntimeStore:
         )
 
 
-def _encode_payload(payload: Mapping[str, Any]) -> str:
-    validate_payload(payload)
-    try:
-        return json.dumps(
-            to_json_compatible(payload),
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        )
-    except (TypeError, ValueError, RecursionError) as exc:
-        raise RuntimeValidationError("runtime payload must be JSON-serializable.") from exc
-
-
-def _decode_payload(payload_json: str) -> Mapping[str, Any]:
-    try:
-        payload = to_json_compatible(
-            json.loads(payload_json, object_pairs_hook=json_object_without_duplicate_keys)
-        )
-        validate_payload(payload)
-        return payload
-    except TypeError, ValueError, RecursionError:
-        pass
-    raise RuntimeValidationError("runtime payload must decode from valid JSON.")
-
-
 def _require_inspection_limit(limit):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise RuntimeValidationError("limit must be between 1 and 100.")
@@ -423,7 +396,10 @@ def _move(record) -> Move:
     )
 
 
-_INITIAL_RUNTIME_IMPLEMENTATIONS = SQLServerRuntimeStore, capture_command_implementations(globals())
+_INITIAL_RUNTIME_IMPLEMENTATIONS = (
+    SQLServerRuntimeStore,
+    capture_command_implementations(globals(), vars(runtime_rows)),
+)
 _MOVE_RECEIPT_READERS = tuple(
     (name, getattr(SQLServerRuntimeStore, name))
     for name in (

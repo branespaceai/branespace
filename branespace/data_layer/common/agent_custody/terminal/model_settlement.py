@@ -15,6 +15,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.write import Relation
 from branespace.data_layer.common.agent_custody.terminal.model_move_completion import (
     ModelMoveCompletion,
 )
+from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.transactions.canonical_commands import (
     ObservedBraneCommands,
     ObservedRuntimeCommands,
@@ -297,6 +298,8 @@ class ModelSettlementAdapter:
                 import_module("branespace.data_layer.common.agent_custody.graph_sets.read"),
             )
         )
+        if dialect != "sqlite":
+            modules.add(runtime_rows)
         if dialect in ("mysql", "oracle", "sqlserver"):
             modules.add(import_module(f"branespace.data_layer.{dialect}.database.statements"))
         object.__setattr__(

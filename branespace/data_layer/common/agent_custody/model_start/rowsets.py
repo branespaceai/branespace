@@ -13,6 +13,7 @@ from branespace.data_layer.common.agent_custody.currentness.parents import _read
 from branespace.data_layer.common.agent_custody.graph_sets import events as event_rows
 from branespace.data_layer.common.agent_custody.graph_sets import rowsets, run_policy
 from branespace.data_layer.common.agent_custody.turns.graph import _Native
+from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
@@ -234,6 +235,8 @@ class ModelStartRows:
         if dialect == "sqlite":
             namespaces.add(import_module(root + ".serialization.json_codec"))
             namespaces.add(import_module(root + ".substrate.settings.canonical_setting"))
+        else:
+            namespaces.add(runtime_rows)
         if dialect not in ("sqlite", "postgresql"):
             namespaces.add(import_module(root + ".database.statements"))
             namespaces.add(import_module(root + ".database.event_queries"))

@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from sys import modules as loaded_modules
 from types import FunctionType
 
+from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -114,6 +115,7 @@ class TerminalCommandAdapter:
         classes = runtime, events, delegations, transactions
         object.__setattr__(self, "participants", graph_reader_implementations(*classes))
         modules = {loaded_modules[cls.__module__] for cls in (*classes, RuntimeService)}
+        modules.add(runtime_rows)
         modules.update(native_helpers)
         object.__setattr__(
             self,
