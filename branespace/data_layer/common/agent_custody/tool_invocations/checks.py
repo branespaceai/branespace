@@ -64,6 +64,23 @@ def _require_new_move_prefix(self, reservation: ToolInvocationReservation) -> No
         raise ToolInvocationPersistenceError("tool_invocation_prefix_invalid")
 
 
+def reservation_call_ordinal(store, reservation, approval, inputs) -> int:
+    return store._available_call_ordinal(
+        job_id=approval["job_id"],
+        run_id=approval["run_id"],
+        worker_generation=approval["worker_generation"],
+        source_model_move_id=approval["source_model_move_id"],
+        proposal_id=approval["proposal_id"],
+        binding_digest=approval["saved_profile_tool_binding_digest"],
+        limits=RunToolLimits(reservation.payload["limits"]),
+        argument_bytes=reservation.payload["argument_bytes"],
+        result_limit_bytes=reservation.payload["result_limit_bytes"],
+        pending_move_id=reservation.payload["move_id"],
+        nonce=reservation.payload["nonce"],
+        **({} if inputs is None else {"_history_inputs": inputs}),
+    )
+
+
 def checked_run_limits(limits, argument_bytes, result_limit_bytes):
     if (
         type(limits) is not RunToolLimits

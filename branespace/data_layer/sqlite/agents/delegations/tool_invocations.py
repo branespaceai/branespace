@@ -17,6 +17,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     expected_tool_moves,
     next_call_ordinal,
     require_live_prefix,
+    reservation_call_ordinal,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
     capture_history_readers,
@@ -435,20 +436,7 @@ class SQLiteToolInvocationStore:
             implementations=_PENDING_HISTORY_READERS,
             reservations_query=_PENDING_RESERVATIONS_QUERY,
         ) as inputs:
-            ordinal = self._available_call_ordinal(
-                job_id=approval["job_id"],
-                run_id=approval["run_id"],
-                worker_generation=approval["worker_generation"],
-                source_model_move_id=approval["source_model_move_id"],
-                proposal_id=approval["proposal_id"],
-                binding_digest=approval["saved_profile_tool_binding_digest"],
-                limits=RunToolLimits(reservation.payload["limits"]),
-                argument_bytes=reservation.payload["argument_bytes"],
-                result_limit_bytes=reservation.payload["result_limit_bytes"],
-                pending_move_id=reservation.payload["move_id"],
-                nonce=reservation.payload["nonce"],
-                **({} if inputs is None else {"_history_inputs": inputs}),
-            )
+            ordinal = reservation_call_ordinal(self, reservation, approval, inputs)
         if approval["call_ordinal"] != ordinal:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
 
