@@ -54,7 +54,7 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
         self.network.start()
         self.addCleanup(self.network.stop)
         self.fixture = review_fixture.FunctionToolGrantReviewResourceTests()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.addCleanup = self.addCleanup
         self.harness, self.service, self.request, _ = self.fixture.setup_review(memory=True)
         self.review = self.service.inspect(**self.request)
 
