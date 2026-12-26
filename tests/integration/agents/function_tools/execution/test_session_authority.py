@@ -88,7 +88,7 @@ def initialize_session(*, home, binding, storage_provider, computer=None, now=No
 class FunctionToolSessionAuthorityTests(unittest.TestCase):
     def harness(self):
         harness = fixture.FunctionToolModelMoveTests()
-        self.addCleanup(harness.doCleanups)
+        harness.addCleanup = self.addCleanup
         harness.setUp(session_initializer=initialize_session)
         return harness
 

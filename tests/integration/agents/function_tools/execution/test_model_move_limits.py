@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from datetime import timedelta
 from unittest.mock import patch
@@ -50,7 +51,7 @@ from tests.integration.agents.function_tools.execution import (
 class FunctionToolModelMoveLimitTests(unittest.TestCase):
     def harness(self, **values):
         harness = fixture.FunctionToolModelMoveTests()
-        self.addCleanup(harness.doCleanups)
+        harness.addCleanup = self.addCleanup
         harness.setUp(**values)
         return harness
 
@@ -321,24 +322,20 @@ class OptionalAttachmentModelMoveTests(unittest.TestCase):
             "data": "eA==",
         }
         for artifacts in ((), (artifact,)):
-            with self.subTest(attachments=len(artifacts)):
+            with self.subTest(attachments=len(artifacts)), ExitStack() as cleanup:
                 harness = fixture.FunctionToolModelMoveTests()
-                try:
-                    harness.setUp(
-                        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, artifacts=artifacts
-                    )
-                    harness.invoke()
-                    requests = harness.requests()
-                    self.assertEqual(len(requests), 1)
-                    self.assertEqual(requests[0]["schema_version"], 2)
-                    self.assertEqual(
-                        requests[0]["input"][0], {"type": "text", "text": fixture.PRIVATE_INPUT}
-                    )
-                    self.assertEqual(requests[0]["input"][1:], list(artifacts))
-                    self.assertEqual(harness.scope.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
-                    self.assertIs(
-                        harness.store.list_moves_for_run(harness.run.id)[0].state,
-                        MoveState.COMPLETED,
-                    )
-                finally:
-                    harness.doCleanups()
+                harness.addCleanup = cleanup.callback
+                harness.setUp(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, artifacts=artifacts)
+                harness.invoke()
+                requests = harness.requests()
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(requests[0]["schema_version"], 2)
+                self.assertEqual(
+                    requests[0]["input"][0], {"type": "text", "text": fixture.PRIVATE_INPUT}
+                )
+                self.assertEqual(requests[0]["input"][1:], list(artifacts))
+                self.assertEqual(harness.scope.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
+                self.assertIs(
+                    harness.store.list_moves_for_run(harness.run.id)[0].state,
+                    MoveState.COMPLETED,
+                )

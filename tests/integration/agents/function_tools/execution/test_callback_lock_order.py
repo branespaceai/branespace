@@ -20,7 +20,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 class FunctionToolCallbackLockOrderTests(unittest.TestCase):
     def journal_fixture(self):
         journal = fixture.ToolInvocationJournalTests()
-        self.addCleanup(journal.doCleanups)
+        journal.addCleanup = self.addCleanup
         journal.setUp()
         return journal
 
