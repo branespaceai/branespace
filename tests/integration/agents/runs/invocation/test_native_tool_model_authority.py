@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -142,17 +142,11 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                         agent_provider_id=COMPANION_AGENT_PROVIDER_ID,
                         execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
                     )
-                for name, value in (
-                    ("prepare_sequential_agent_run_authority_selection", _prepared_selection()),
-                    ("prepare_agent_run_surface_binding", _prepared_companion()),
-                    ("current_runtime_loading_result", runtime.loading_result),
-                ):
-                    stack.enter_context(
-                        patch(
-                            "branespace.app.services.agents.runs.core.model_authority." + name,
-                            return_value=value,
-                        )
+                stack.enter_context(
+                    _prepared_authority(
+                        _prepared_selection(), _prepared_companion(), runtime.loading_result
                     )
+                )
                 command = {**selection, "actor_id": "local.node.operator"}
                 missing = inspect_agent_run_model_authority(**selection).review
                 self.assertIsNotNone(missing)
@@ -262,23 +256,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             body = _http_selection()
             companion = _prepared_companion()
             loading_result = runtime.loading_result
-            with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_sequential_agent_run_authority_selection",
-                    return_value=_prepared_selection(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_agent_run_surface_binding",
-                    return_value=companion,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "current_runtime_loading_result",
-                    return_value=loading_result,
-                ),
-            ):
+            with _prepared_authority(_prepared_selection(), companion, loading_result):
                 granted = client.put(
                     "/api/v1/agent-runs/model-authority",
                     headers={"Authorization": "Bearer local-secret"},
@@ -382,32 +360,16 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             prepared = _prepared_selection()
             runtime = _mount_runtime(stack, app_home)
-            with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_sequential_agent_run_authority_selection",
-                    return_value=prepared,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_agent_run_surface_binding",
-                    return_value=_prepared_companion(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "current_runtime_loading_result",
-                    return_value=runtime.loading_result,
-                ),
-            ):
+            with _prepared_authority(prepared, _prepared_companion(), runtime.loading_result):
                 granted = grant_agent_run_model_authority(
-                    **_command(app_home=app_home, runtime=runtime),
+                    **_selection(app_home=app_home, runtime=runtime),
                     actor_id="local.node.operator",
                 )
                 inspected = inspect_agent_run_model_authority(
                     **_selection(app_home=app_home, runtime=runtime)
                 )
                 revoked = revoke_agent_run_model_authority(
-                    **_command(app_home=app_home, runtime=runtime),
+                    **_selection(app_home=app_home, runtime=runtime),
                     actor_id="local.node.operator",
                     grant_kind="image_generation",
                 )
@@ -448,23 +410,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                     "memory_scope_id": "fixture.memory.scope",
                 }
             )
-            with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_sequential_agent_run_authority_selection",
-                    return_value=prepared,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_agent_run_surface_binding",
-                    return_value=_prepared_companion(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "current_runtime_loading_result",
-                    return_value=runtime.loading_result,
-                ),
-            ):
+            with _prepared_authority(prepared, _prepared_companion(), runtime.loading_result):
                 granted = grant_agent_run_model_authority(
                     **selection,
                     actor_id="local.node.operator",
@@ -506,22 +452,8 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))
             runtime = _mount_runtime(stack, app_home)
-            with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_sequential_agent_run_authority_selection",
-                    return_value=_prepared_selection(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_agent_run_surface_binding",
-                    return_value=_prepared_companion(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "current_runtime_loading_result",
-                    return_value=runtime.loading_result,
-                ),
+            with _prepared_authority(
+                _prepared_selection(), _prepared_companion(), runtime.loading_result
             ):
                 for grant_kind in (None, "unknown"):
                     with (
@@ -529,7 +461,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                         self.assertRaises(AgentRunModelAuthorityRejected),
                     ):
                         revoke_agent_run_model_authority(
-                            **_command(app_home=app_home, runtime=runtime),
+                            **_selection(app_home=app_home, runtime=runtime),
                             actor_id="local.node.operator",
                             grant_kind=grant_kind,
                         )
@@ -561,44 +493,33 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             drifted = _selection(app_home=app_home, runtime=runtime)
             drifted["expected_model_provider_plugin_id"] = "ai.fixture.replaced"
             with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_sequential_agent_run_authority_selection",
-                    return_value=_prepared_selection(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_agent_run_surface_binding",
-                    return_value=_prepared_companion(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "current_runtime_loading_result",
-                    return_value=runtime.loading_result,
+                _prepared_authority(
+                    _prepared_selection(), _prepared_companion(), runtime.loading_result
                 ),
                 self.assertRaises(AgentRunModelAuthorityRejected),
             ):
                 inspect_agent_run_model_authority(**drifted)
 
             with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_sequential_agent_run_authority_selection",
-                    return_value=_prepared_selection(),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "prepare_agent_run_surface_binding",
-                    return_value=_prepared_companion(agent_provider_id=AGENT_PROVIDER_ID),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
-                    "current_runtime_loading_result",
-                    return_value=runtime.loading_result,
+                _prepared_authority(
+                    _prepared_selection(),
+                    _prepared_companion(agent_provider_id=AGENT_PROVIDER_ID),
+                    runtime.loading_result,
                 ),
                 self.assertRaises(AgentRunModelAuthorityRejected),
             ):
                 inspect_agent_run_model_authority(**_selection(app_home=app_home, runtime=runtime))
+
+
+@contextmanager
+def _prepared_authority(prepared, companion, loading_result):
+    target = "branespace.app.services.agents.runs.core.model_authority."
+    with (
+        patch(target + "prepare_sequential_agent_run_authority_selection", return_value=prepared),
+        patch(target + "prepare_agent_run_surface_binding", return_value=companion),
+        patch(target + "current_runtime_loading_result", return_value=loading_result),
+    ):
+        yield
 
 
 def _mount_runtime(stack: ExitStack, home: Path) -> MountedPluginRuntime:
@@ -623,29 +544,8 @@ def _selection(
         "storage_provider": runtime.loading_result._publication_metadata.storage_provider,
         "plugin_source_roots": (),
         "command_origin": LOCAL_HTTP_COMMAND_ORIGIN,
-        "agent_provider_id": AGENT_PROVIDER_ID,
-        "expected_agent_provider_plugin_id": AGENT_PLUGIN_ID,
-        "model_provider_id": MODEL_PROVIDER_ID,
-        "expected_model_provider_plugin_id": MODEL_PLUGIN_ID,
-        "model_id": MODEL_ID,
-        "execution_profile": PROFILE,
-        "conversation_authority_agent_provider_id": COMPANION_AGENT_PROVIDER_ID,
-        "expected_conversation_authority_agent_provider_plugin_id": AGENT_PLUGIN_ID,
-        "image_generation_provider_id": "fixture.image",
-        "image_generation_provider_plugin_id": TOOL_PLUGIN_ID,
-        "image_generation_model_id": TOOL_MODEL_ID,
-        "web_search_provider_id": "fixture.web",
-        "web_search_provider_plugin_id": TOOL_PLUGIN_ID,
-        "web_search_model_id": TOOL_MODEL_ID,
+        **_http_selection(),
     }
-
-
-def _command(
-    *,
-    app_home: Path,
-    runtime: MountedPluginRuntime,
-) -> dict[str, object]:
-    return _selection(app_home=app_home, runtime=runtime)
 
 
 def _http_selection() -> dict[str, str]:
