@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
@@ -375,6 +376,33 @@ def _canonical_intent_evidence(self) -> tuple[tuple[Event, ComputerExecutionInte
     ):
         evidence.append((event, self._intent_fact_from_event(event)))
     return tuple(evidence)
+
+
+def _canonical_run_quarantining_locks(
+    self, *, excluded_operation: SequentialRunComputerOperationRecord | None = None
+) -> tuple[tuple[int, str], ...]:
+    """Return unresolved run locks from the append-only event ledger.
+
+    A run-delegated intent is cleared only by exactly one later terminal
+    event from the same ledger actor whose complete domain value validates
+    against that exact intent. Operation and reservation tables are useful
+    projections, but neither is authority for releasing the resource.
+    """
+    terminals = tuple(
+        self._canonical_events_in_fixed_pages(
+            event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE
+        )
+    )
+    quarantining: list[tuple[int, str]] = []
+    for intent_event in self._canonical_events_in_fixed_pages(
+        event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
+    ):
+        lock = self._unresolved_run_lock(
+            intent_event, terminals=terminals, excluded_operation=excluded_operation
+        )
+        if lock is not None:
+            quarantining.append(lock)
+    return tuple(quarantining)
 
 
 def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list[str]:

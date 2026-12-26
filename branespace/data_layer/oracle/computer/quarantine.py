@@ -39,7 +39,6 @@ from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
-    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
     SequentialRunComputerOperationRecord,
     SequentialRunComputerOperationState,
@@ -141,41 +140,20 @@ class OracleComputerQuarantineReader:
 
     _canonical_intent_evidence = execution_records._canonical_intent_evidence
 
-    def _canonical_run_quarantining_locks(
-        self, *, excluded_operation: SequentialRunComputerOperationRecord | None = None
-    ) -> tuple[tuple[int, str], ...]:
-        """Return unresolved run locks from the append-only event ledger.
+    _canonical_run_quarantining_locks = execution_records._canonical_run_quarantining_locks
 
-        A run-delegated intent is cleared only by exactly one later terminal
-        event from the same ledger actor whose complete domain value validates
-        against that exact intent. Operation and reservation tables are useful
-        projections, but neither is authority for releasing the resource.
-        """
-        terminals = tuple(
-            self._canonical_events_in_fixed_pages(
-                event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE
-            )
-        )
-        quarantining: list[tuple[int, str]] = []
-        for intent_event in self._canonical_events_in_fixed_pages(
-            event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
+    def _unresolved_run_lock(self, intent_event, *, terminals, excluded_operation):
+        intent = _run_intent_from_event(intent_event)
+        actor = self._run_intent_actor_from_job(intent, intent_event=intent_event)
+        if _run_terminal_clears_intent(
+            terminals, intent_event=intent_event, intent=intent, expected_actor_id=actor
         ):
-            intent = _run_intent_from_event(intent_event)
-            expected_actor_id = self._run_intent_actor_from_job(intent, intent_event=intent_event)
-            if not _run_terminal_clears_intent(
-                terminals,
-                intent_event=intent_event,
-                intent=intent,
-                expected_actor_id=expected_actor_id,
-            ):
-                if excluded_operation is not None and _run_intent_matches_operation(
-                    intent_event, intent=intent, operation=excluded_operation
-                ):
-                    continue
-                quarantining.append(
-                    (intent_event.sequence, intent.payload["physical_resource_lock_id"])
-                )
-        return tuple(quarantining)
+            return None
+        if excluded_operation is not None and _run_intent_matches_operation(
+            intent_event, intent=intent, operation=excluded_operation
+        ):
+            return None
+        return intent_event.sequence, intent.payload["physical_resource_lock_id"]
 
     def _run_intent_recorded_projection_locks(
         self, *, excluded_operation: SequentialRunComputerOperationRecord | None = None
