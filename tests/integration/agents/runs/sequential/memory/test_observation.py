@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from typing import Any
+from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
@@ -189,96 +190,63 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
             )
 
     def test_real_sqlite_terminal_owner_claims_and_invokes_exact_adr121_observe(self) -> None:
-        with _observation_fixture() as (joined, participant, observe, connection):
-            events = SQLiteEventStore(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=events,
-                transactions=transactions,
+        with _terminal_observation() as (observation, events, _):
+            result = observation.observe_known_terminal(agent_terminal_state="completed")
+
+            memory_facts = events.list_events_by_type(
+                event_types=(
+                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                )
             )
-            actor_id = participant.binding.caller_plugin_id
-            with transactions.transaction() as scope:
-                job = runtime.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=AGENT_RUN_JOB_TYPE,
-                    payload={
-                        "schema_version": 1,
-                        "payload_persisted": False,
-                        "response_data_persisted": False,
-                    },
-                    actor_id="local.node.operator",
+            observation_facts = events.list_events_by_type(
+                event_types=(
+                    SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
+                    SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
                 )
-                job = runtime.transition_job_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    state=JobState.RUNNING,
-                    actor_id="local.node.operator",
-                )
-                run = runtime.create_run_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    actor_id=actor_id,
-                )
-                run = runtime.transition_run_in_current_transaction(
-                    scope=scope,
-                    run_id=run.id,
-                    state=RunState.RUNNING,
-                    actor_id=actor_id,
-                )
-                run = runtime.transition_run_in_current_transaction(
-                    scope=scope,
-                    run_id=run.id,
-                    state=RunState.COMPLETED,
-                    actor_id=actor_id,
-                )
-                job = runtime.transition_job_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    state=JobState.COMPLETED,
-                    actor_id="local.node.operator",
-                )
-            identity = _participant_identity(
-                participant, actor_id=actor_id, job_id=job.id, run_id=run.id
             )
-            original_input = ("real Observe original input",)
-            owner = _observe_owner(joined, observe, original_input, identity)
-            publication = joined.fixture.mounted_runtime.loading_result._publication_metadata
-            with closing(RunStorage(publication.storage_provider, publication.history)) as storage:
-                observation = SequentialMemoryObservation(
-                    memory_mode="bound",
-                    identity=identity,
-                    original_input=original_input,
-                    owner=owner,
-                    ledger=SequentialMemoryObservationLedger(
-                        storage=storage,
-                        expected_history=storage.history,
-                        owner=owner,
+            self.assertEqual(result.agent_terminal_state, "completed")
+            self.assertEqual(result.observation_lane_state, "succeeded")
+            self.assertEqual(result.coordination_state, "recorded")
+            self.assertEqual(len(memory_facts), 2)
+            self.assertEqual(len(observation_facts), 2)
+            self.assertNotIn("real Observe original input", repr(events.list_events()))
+
+    def test_committed_observation_claim_rejects_substituted_event_and_revalidator(self) -> None:
+        invoke = SequentialADR121MemoryObserveOwner.invoke_once
+        for field in ("claim_event", "revalidate"):
+            with self.subTest(field=field), _terminal_observation() as (observation, events, logs):
+                rejected = []
+
+                def substitute(owner, *, field=field, rejected=rejected, **values):
+                    if field == "claim_event":
+                        values[field] = replace(values[field])
+                    else:
+                        values[field] = lambda: None
+                    try:
+                        return invoke(owner, **values)
+                    except SequentialMemoryObservationUnavailable:
+                        rejected.append(owner._intent is not None)
+                        raise
+
+                with patch.object(SequentialADR121MemoryObserveOwner, "invoke_once", substitute):
+                    result = observation.observe_known_terminal(agent_terminal_state="completed")
+
+                self.assertEqual(rejected, [True])
+                self.assertEqual(result.observation_lane_state, "outcome_unknown")
+                self.assertTrue(all(not path.exists() for path in logs))
+                self.assertEqual(
+                    tuple(
+                        event.event_type
+                        for event in events.list_events_by_type(
+                            event_types=(
+                                MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                                MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                            )
+                        )
                     ),
-                    clock=lambda: _NOW,
+                    (MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,),
                 )
-
-                result = observation.observe_known_terminal(agent_terminal_state="completed")
-
-                memory_facts = events.list_events_by_type(
-                    event_types=(
-                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    )
-                )
-                observation_facts = events.list_events_by_type(
-                    event_types=(
-                        SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                        SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
-                    )
-                )
-                self.assertEqual(result.agent_terminal_state, "completed")
-                self.assertEqual(result.observation_lane_state, "succeeded")
-                self.assertEqual(result.coordination_state, "recorded")
-                self.assertEqual(len(memory_facts), 2)
-                self.assertEqual(len(observation_facts), 2)
-                self.assertNotIn("real Observe original input", repr(events.list_events()))
 
     def test_disabled_mode_has_no_owner_ledger_fact_effect_or_delay(self) -> None:
         observation = SequentialMemoryObservation(
@@ -416,6 +384,80 @@ def _observation_fixture():
             closing(connect_existing_database(database_path(joined.fixture.memory.app_home)))
         )
         yield joined, participant, observe, connection
+
+
+@contextmanager
+def _terminal_observation():
+    with _observation_fixture() as (joined, participant, observe, connection):
+        events = SQLiteEventStore(connection)
+        runtime_store = SQLiteRuntimeStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        runtime = RuntimeService(
+            runtime=runtime_store,
+            events=events,
+            transactions=transactions,
+        )
+        actor_id = participant.binding.caller_plugin_id
+        with transactions.transaction() as scope:
+            job = runtime.create_job_in_current_transaction(
+                scope=scope,
+                job_type=AGENT_RUN_JOB_TYPE,
+                payload={
+                    "schema_version": 1,
+                    "payload_persisted": False,
+                    "response_data_persisted": False,
+                },
+                actor_id="local.node.operator",
+            )
+            job = runtime.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                state=JobState.RUNNING,
+                actor_id="local.node.operator",
+            )
+            run = runtime.create_run_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                actor_id=actor_id,
+            )
+            run = runtime.transition_run_in_current_transaction(
+                scope=scope,
+                run_id=run.id,
+                state=RunState.RUNNING,
+                actor_id=actor_id,
+            )
+            run = runtime.transition_run_in_current_transaction(
+                scope=scope,
+                run_id=run.id,
+                state=RunState.COMPLETED,
+                actor_id=actor_id,
+            )
+            job = runtime.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                state=JobState.COMPLETED,
+                actor_id="local.node.operator",
+            )
+        identity = _participant_identity(
+            participant, actor_id=actor_id, job_id=job.id, run_id=run.id
+        )
+        original_input = ("real Observe original input",)
+        owner = _observe_owner(joined, observe, original_input, identity)
+        publication = joined.fixture.mounted_runtime.loading_result._publication_metadata
+        with closing(RunStorage(publication.storage_provider, publication.history)) as storage:
+            observation = SequentialMemoryObservation(
+                memory_mode="bound",
+                identity=identity,
+                original_input=original_input,
+                owner=owner,
+                ledger=SequentialMemoryObservationLedger(
+                    storage=storage,
+                    expected_history=storage.history,
+                    owner=owner,
+                ),
+                clock=lambda: _NOW,
+            )
+            yield observation, events, joined.fixture.memory.call_logs
 
 
 def _participant_identity(participant, *, actor_id: str, job_id: str, run_id: str):
