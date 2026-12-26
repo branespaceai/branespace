@@ -8,6 +8,7 @@ from uuid import UUID, uuid5
 from branespace.data_layer.common.authorization_journal.source.current_slot import (
     read_current_slot,
     read_current_slot_pair,
+    slot_pointer,
 )
 from branespace.data_layer.common.authorization_journal.source.provenance import (
     provenance_dependencies,
@@ -612,13 +613,7 @@ class SQLiteAuthorizationRegistrationSelectionStore:
 
     @staticmethod
     def _pointer(slot, event_id):
-        return (
-            slot.slot_digest,
-            slot.revision,
-            None if slot.current is None else slot.current.registration_id,
-            None if slot.current is None else slot.current.record_digest,
-            event_id,
-        )
+        return slot_pointer(slot, event_id)
 
     def _write_pointer(self, slot, event_id):
         self._connection.execute(

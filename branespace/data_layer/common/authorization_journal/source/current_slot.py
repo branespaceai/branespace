@@ -28,6 +28,16 @@ from .selection_history import _bind, _rows
 _EVENT = ("id", "sequence", "event_type", "actor_id", "source", "payload_json", "created_at")
 
 
+def slot_pointer(slot, event_id):
+    return (
+        slot.slot_digest,
+        slot.revision,
+        None if slot.current is None else slot.current.registration_id,
+        None if slot.current is None else slot.current.record_digest,
+        event_id,
+    )
+
+
 def _definition(kind):
     if kind == "registration":
         table, identity = "external_authorization_registration_slots", "registration_id"

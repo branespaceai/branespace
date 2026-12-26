@@ -10,7 +10,10 @@ from __future__ import annotations
 import uuid
 from contextlib import closing, contextmanager
 
-from branespace.data_layer.common.authorization_journal.source.current_slot import read_current_slot
+from branespace.data_layer.common.authorization_journal.source.current_slot import (
+    read_current_slot,
+    slot_pointer,
+)
 from branespace.data_layer.common.authorization_journal.source.provenance import (
     provenance_dependencies,
     provenance_readers_match,
@@ -519,13 +522,7 @@ class MySQLAuthorizationRegistrationStore:
 
     @staticmethod
     def _pointer(slot, event_id):
-        return (
-            slot.slot_digest,
-            slot.revision,
-            None if slot.current is None else slot.current.registration_id,
-            None if slot.current is None else slot.current.record_digest,
-            event_id,
-        )
+        return slot_pointer(slot, event_id)
 
     def _write_pointer(self, slot, event_id):
         project(
