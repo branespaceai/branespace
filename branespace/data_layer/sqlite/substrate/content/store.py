@@ -2,8 +2,13 @@
 
 from threading import get_ident
 
+from branespace.data_layer.common.transactions import content_batches
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
+)
+from branespace.data_layer.common.transactions.content_batches import (
+    require_aligned_rows,
+    selector_values,
 )
 from branespace.data_layer.common.transactions.phase import (
     StorageObservationPhase,
@@ -145,15 +150,7 @@ class SQLiteStructuredContentStore:
         if not requests:
             return () if eager else iter(())
         selected = ",".join(f"({index},?,?,?)" for index in range(len(requests)))
-        values = tuple(
-            value
-            for request in requests
-            for value in (
-                request.brane_id,
-                request.schema_id,
-                request.object_id.value,
-            )
-        ) + (max_bytes, max_bytes, max_bytes)
+        values = selector_values(requests) + (max_bytes, max_bytes, max_bytes)
         cursor = connection.execute(
             "WITH requested(ordinal,brane_id,schema_id,object_id) AS (VALUES " + selected + ") "
             "SELECT q.ordinal,o.object_id,o.size_bytes,"
@@ -168,10 +165,7 @@ class SQLiteStructuredContentStore:
             records = cursor.fetchall()
         finally:
             cursor.close()
-        if len(records) != len(requests) or any(
-            row[0] != index for index, row in enumerate(records)
-        ):
-            raise ObjectStoreIntegrityError("Structured content batch differs from its selectors.")
+        require_aligned_rows(requests, records, 0)
         outcomes = [
             structured_content_read_result(
                 request,
@@ -234,4 +228,4 @@ _SCALAR_READ = SQLiteStructuredContentStore.read
 _BATCH_READ = SQLiteStructuredContentStore.read_batch
 
 
-_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals())
+_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals(), vars(content_batches))

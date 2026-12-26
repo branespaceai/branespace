@@ -4,8 +4,13 @@ from threading import get_ident
 
 from oracledb import DB_TYPE_CLOB
 
+from branespace.data_layer.common.transactions import content_batches
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
+)
+from branespace.data_layer.common.transactions.content_batches import (
+    require_aligned_rows,
+    selector_values,
 )
 from branespace.data_layer.common.transactions.phase import (
     StorageObservationPhase,
@@ -179,15 +184,7 @@ class OracleStructuredContentStore:
             f":{index * 3 + 2} AS schema_id,:{index * 3 + 3} AS object_id FROM dual"
             for index in range(len(requests))
         )
-        values = tuple(
-            value
-            for request in requests
-            for value in (
-                request.brane_id,
-                request.schema_id,
-                request.object_id.value,
-            )
-        )
+        values = selector_values(requests)
         outcomes = []
         with connection.cursor() as cursor:
             cursor.outputtypehandler = _raw_json_text if eager else _clob_locator
@@ -210,12 +207,7 @@ class OracleStructuredContentStore:
                 fetch_lobs=not eager,
             )
             records = cursor.fetchall()
-            if len(records) != len(requests) or any(
-                row[0] != index for index, row in enumerate(records)
-            ):
-                raise ObjectStoreIntegrityError(
-                    "Structured content batch differs from its selectors."
-                )
+            require_aligned_rows(requests, records, 0)
             for request, (_, identity, size, locator, units, small_text) in zip(
                 requests, records, strict=True
             ):
@@ -316,4 +308,4 @@ _SCALAR_READ = OracleStructuredContentStore.read
 _BATCH_READ = OracleStructuredContentStore.read_batch
 
 
-_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals())
+_PROMPT_CONTENT_IMPLEMENTATIONS = capture_command_implementations(globals(), vars(content_batches))
