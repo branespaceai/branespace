@@ -8,6 +8,8 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
 )
 from branespace.app.services.relevance.record_neighborhoods import (
+    SpatialSemanticRecord,
+    SpatialSemanticRecordEdge,
     SpatialSemanticRecordNeighborhoodConflict,
     SpatialSemanticRecordNeighborhoodNotFound,
     SpatialSemanticRecordNeighborhoodQuery,
@@ -122,31 +124,8 @@ class AppSpatialSemanticRecordNeighborhoodEndpoint:
             provider_plugin_id=provider_plugin_id,
             provider_capability_name=result.provider.capability_name,
             truncated=result.truncated,
-            records=tuple(
-                SpatialSemanticRecordProjection(
-                    record_type_id=record.record_type_id,
-                    record_id=record.record_id,
-                    revision=record.revision,
-                    version_brane_id=record.version_brane_id,
-                    label=record.label,
-                    summary=record.summary,
-                    updated_at=record.updated_at,
-                    source_event_sequence=record.source_event_sequence,
-                )
-                for record in result.records
-            ),
-            edges=tuple(
-                SpatialSemanticRecordEdgeProjection(
-                    source_brane_id=edge.source_brane_id,
-                    target_record_type_id=edge.target_record_type_id,
-                    target_record_id=edge.target_record_id,
-                    target_revision=edge.target_revision,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in result.edges
-            ),
+            records=tuple(_project_record(record) for record in result.records),
+            edges=tuple(_project_edge(edge) for edge in result.edges),
         )
 
     def paged_query(
@@ -198,32 +177,34 @@ class AppSpatialSemanticRecordNeighborhoodEndpoint:
             provider_capability_name=result.provider.capability_name,
             candidate_snapshot_truncated=result.candidate_snapshot_truncated,
             next_cursor=result.next_cursor,
-            records=tuple(
-                SpatialSemanticRecordProjection(
-                    record_type_id=record.record_type_id,
-                    record_id=record.record_id,
-                    revision=record.revision,
-                    version_brane_id=record.version_brane_id,
-                    label=record.label,
-                    summary=record.summary,
-                    updated_at=record.updated_at,
-                    source_event_sequence=record.source_event_sequence,
-                )
-                for record in result.records
-            ),
-            edges=tuple(
-                SpatialSemanticRecordEdgeProjection(
-                    source_brane_id=edge.source_brane_id,
-                    target_record_type_id=edge.target_record_type_id,
-                    target_record_id=edge.target_record_id,
-                    target_revision=edge.target_revision,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in result.edges
-            ),
+            records=tuple(_project_record(record) for record in result.records),
+            edges=tuple(_project_edge(edge) for edge in result.edges),
         )
+
+
+def _project_record(record: SpatialSemanticRecord) -> SpatialSemanticRecordProjection:
+    return SpatialSemanticRecordProjection(
+        record_type_id=record.record_type_id,
+        record_id=record.record_id,
+        revision=record.revision,
+        version_brane_id=record.version_brane_id,
+        label=record.label,
+        summary=record.summary,
+        updated_at=record.updated_at,
+        source_event_sequence=record.source_event_sequence,
+    )
+
+
+def _project_edge(edge: SpatialSemanticRecordEdge) -> SpatialSemanticRecordEdgeProjection:
+    return SpatialSemanticRecordEdgeProjection(
+        source_brane_id=edge.source_brane_id,
+        target_record_type_id=edge.target_record_type_id,
+        target_record_id=edge.target_record_id,
+        target_revision=edge.target_revision,
+        kind=edge.kind,
+        score=edge.score,
+        rank=edge.rank,
+    )
 
 
 __all__ = ("AppSpatialSemanticRecordNeighborhoodEndpoint",)

@@ -10,6 +10,8 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialProviderInvocationLane,
     SpatialSemanticNeighborhoodConflict,
+    SpatialSemanticNeighborhoodEdge,
+    SpatialSemanticNeighborhoodNode,
     SpatialSemanticNeighborhoodNotFound,
     SpatialSemanticNeighborhoodQuery,
     SpatialSemanticNeighborhoodService,
@@ -121,30 +123,8 @@ class AppSpatialSemanticNeighborhoodEndpoint:
             provider_plugin_id=provider_plugin_id,
             provider_capability_name=result.provider.capability_name,
             truncated=result.truncated,
-            nodes=tuple(
-                SpatialSemanticNeighborhoodNodeProjection(
-                    brane_id=node.brane_id,
-                    session_id=node.session_id,
-                    turn_id=node.turn_id,
-                    role=node.role,
-                    title=node.title,
-                    summary=node.summary,
-                    created_at=node.created_at,
-                    source_event_sequence=node.source_event_sequence,
-                    is_focus=node.is_focus,
-                )
-                for node in result.nodes
-            ),
-            edges=tuple(
-                SpatialSemanticNeighborhoodEdgeProjection(
-                    source_brane_id=edge.source_brane_id,
-                    target_brane_id=edge.target_brane_id,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in result.edges
-            ),
+            nodes=tuple(_project_node(node) for node in result.nodes),
+            edges=tuple(_project_edge(edge) for edge in result.edges),
         )
 
     def paged_query(
@@ -195,31 +175,37 @@ class AppSpatialSemanticNeighborhoodEndpoint:
             provider_capability_name=result.provider.capability_name,
             candidate_snapshot_truncated=result.candidate_snapshot_truncated,
             next_cursor=result.next_cursor,
-            nodes=tuple(
-                SpatialSemanticNeighborhoodNodeProjection(
-                    brane_id=node.brane_id,
-                    session_id=node.session_id,
-                    turn_id=node.turn_id,
-                    role=node.role,
-                    title=node.title,
-                    summary=node.summary,
-                    created_at=node.created_at,
-                    source_event_sequence=node.source_event_sequence,
-                    is_focus=node.is_focus,
-                )
-                for node in result.nodes
-            ),
-            edges=tuple(
-                SpatialSemanticNeighborhoodEdgeProjection(
-                    source_brane_id=edge.source_brane_id,
-                    target_brane_id=edge.target_brane_id,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in result.edges
-            ),
+            nodes=tuple(_project_node(node) for node in result.nodes),
+            edges=tuple(_project_edge(edge) for edge in result.edges),
         )
+
+
+def _project_node(
+    node: SpatialSemanticNeighborhoodNode,
+) -> SpatialSemanticNeighborhoodNodeProjection:
+    return SpatialSemanticNeighborhoodNodeProjection(
+        brane_id=node.brane_id,
+        session_id=node.session_id,
+        turn_id=node.turn_id,
+        role=node.role,
+        title=node.title,
+        summary=node.summary,
+        created_at=node.created_at,
+        source_event_sequence=node.source_event_sequence,
+        is_focus=node.is_focus,
+    )
+
+
+def _project_edge(
+    edge: SpatialSemanticNeighborhoodEdge,
+) -> SpatialSemanticNeighborhoodEdgeProjection:
+    return SpatialSemanticNeighborhoodEdgeProjection(
+        source_brane_id=edge.source_brane_id,
+        target_brane_id=edge.target_brane_id,
+        kind=edge.kind,
+        score=edge.score,
+        rank=edge.rank,
+    )
 
 
 __all__ = ("AppSpatialSemanticNeighborhoodEndpoint",)
