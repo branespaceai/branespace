@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 from branespace.app.services.agents.conversations import (
     ConversationCommandError,
-    append_text_message,
     create_text_message,
 )
 from branespace.app.services.agents.conversations.contracts.identities import (
@@ -19,9 +18,6 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -42,13 +38,24 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from tests.integration.conversations.fixtures import initialized_home, seed_sqlite_text
+from tests.integration.conversations.fixtures import (
+    append_sqlite_text,
+    initialized_home,
+    seed_sqlite_text,
+)
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 CANONICAL_HELLO_BYTES = (
     b'{"blocks":[{"text":"Hello graph","type":"text"}],"schema_id":"core.message.content.v1"}'
 )
+
+
+def _relations(home: Path, target_type: str, target_id: str, *, limit: int):
+    return read_relations_for_target(
+        database_path(home), target_type=target_type, target_id=target_id, limit=limit
+    )
 
 
 class ConversationCommandTests(unittest.TestCase):
@@ -64,7 +71,7 @@ class ConversationCommandTests(unittest.TestCase):
             )
 
             relation_id = record_message_model_invocation_relation(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 message_id=created.message_id,
                 terminal_event_id=terminal_event.id,
@@ -72,12 +79,7 @@ class ConversationCommandTests(unittest.TestCase):
                 actor_id="ai.branespace.core.local_model_caller",
             )
 
-            message_relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="brane",
-                target_id=created.message_id,
-                limit=10,
-            )
+            message_relations = _relations(app_home, "brane", created.message_id, limit=10)
 
         self.assertIn(relation_id, {relation.id for relation in message_relations})
 
@@ -86,21 +88,11 @@ class ConversationCommandTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
 
             created = seed_sqlite_text(app_home, "First message")
-            appended = append_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                conversation_id=created.conversation_id,
-                text="Second message",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            appended = append_sqlite_text(app_home, created.conversation_id, "Second message")
 
             branes = read_branes(database_path(app_home), limit=10)
-            conversation_relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="brane",
-                target_id=created.conversation_id,
-                limit=10,
+            conversation_relations = _relations(
+                app_home, "brane", created.conversation_id, limit=10
             )
 
         self.assertEqual(
@@ -136,14 +128,7 @@ class ConversationCommandTests(unittest.TestCase):
                 ConversationCommandError,
                 "Conversation graph could not be recorded.",
             ):
-                append_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    conversation_id="missing-conversation",
-                    text="must not be stored",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                append_sqlite_text(app_home, "missing-conversation", "must not be stored")
 
             object_file_count = len(
                 [path for path in (app_home / "objects").rglob("*") if path.is_file()]
@@ -162,14 +147,7 @@ class ConversationCommandTests(unittest.TestCase):
                 ConversationCommandError,
                 "Conversation graph could not be recorded.",
             ):
-                append_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    conversation_id=created.message_id,
-                    text="must not be stored",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                append_sqlite_text(app_home, created.message_id, "must not be stored")
 
             object_file_count = len(
                 [path for path in (app_home / "objects").rglob("*") if path.is_file()]
@@ -190,30 +168,15 @@ class ConversationCommandTests(unittest.TestCase):
                 text="Hello graph",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="local-user",
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             content_bytes = read_content(app_home, result)
             self.assertFalse(any(p.is_file() for p in (app_home / "objects").rglob("*")))
             branes = read_branes(database_path(app_home), limit=10)
-            conversation_relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="brane",
-                target_id=result.conversation_id,
-                limit=10,
-            )
-            message_relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="brane",
-                target_id=result.message_id,
-                limit=10,
-            )
-            object_relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="object",
-                target_id=result.content_object_id,
-                limit=10,
-            )
+            conversation_relations = _relations(app_home, "brane", result.conversation_id, limit=10)
+            message_relations = _relations(app_home, "brane", result.message_id, limit=10)
+            object_relations = _relations(app_home, "object", result.content_object_id, limit=10)
             events = read_events_after(
                 database_path(app_home), after_sequence=before_sequence, limit=100
             )
@@ -309,7 +272,7 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=(),
                     text="Hello graph",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=sqlite_storage_provider(app_home),
                 )
 
             branes = read_branes(database_path(app_home), limit=10)
@@ -331,13 +294,7 @@ class ConversationCommandTests(unittest.TestCase):
                 ConversationCommandError,
                 "Conversation graph could not be recorded.",
             ):
-                create_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    text="Hello graph",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                seed_sqlite_text(app_home, "Hello graph")
 
             object_files = tuple((app_home / "objects").rglob("*"))
 
@@ -374,13 +331,7 @@ class ConversationCommandTests(unittest.TestCase):
                     "Conversation graph could not be recorded.",
                 ) as raised,
             ):
-                create_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    text=text,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                seed_sqlite_text(app_home, text)
 
             branes = read_branes(database_path(app_home), limit=10)
             events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
@@ -426,13 +377,7 @@ class ConversationCommandTests(unittest.TestCase):
                     "Conversation graph could not be recorded.",
                 ),
             ):
-                create_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    text=text,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                seed_sqlite_text(app_home, text)
 
             still_stored = object_store.get(content_object_id)
             branes = read_branes(database_path(app_home), limit=10)
@@ -446,13 +391,7 @@ class ConversationCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
 
-            result = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text=" \n\t ",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = seed_sqlite_text(app_home, " \n\t ")
 
             content_bytes = read_content(app_home, result)
 
@@ -474,7 +413,7 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text="",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=sqlite_storage_provider(app_home),
                 )
 
             self.assertFalse(app_home.exists())
@@ -493,7 +432,7 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text="Hello graph",
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    storage_provider=sqlite_storage_provider(app_home),
                 )
 
             self.assertFalse(app_home.exists())
@@ -516,7 +455,7 @@ if __name__ == "__main__":
 def read_content(home, result):
     from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 
-    provider = SQLiteConversationStorageProvider(database_path(home))
+    provider = sqlite_storage_provider(home)
     with provider.session(readonly=True) as session, session.read_snapshot():
         return MessageContentReader(session.structured_content, result.message_id).get(
             ObjectId(result.content_object_id)

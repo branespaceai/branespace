@@ -14,9 +14,6 @@ from branespace.app.services.agents.conversations import (
 )
 from branespace.app.services.agents.conversations.messages.commands import create_text_message
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_after
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -25,9 +22,28 @@ from tests.integration.conversations.fixtures import (
     initialized_home,
     seed_sqlite_text,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+
+
+def _inspect_message(home: Path, message_id: str, *, include_content: bool):
+    return inspect_message(
+        home=home,
+        message_id=message_id,
+        include_content=include_content,
+        storage_provider=sqlite_storage_provider(home),
+    )
+
+
+def _window(home: Path, conversation_id: str, **options):
+    return window_conversation_messages(
+        home=home,
+        conversation_id=conversation_id,
+        **options,
+        storage_provider=sqlite_storage_provider(home),
+    )
 
 
 class ConversationQueryTests(unittest.TestCase):
@@ -40,12 +56,12 @@ class ConversationQueryTests(unittest.TestCase):
                 text="list query secret text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="local-user",
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             result = list_conversations(
                 home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
         self.assertIsNone(result.database_error)
@@ -62,7 +78,7 @@ class ConversationQueryTests(unittest.TestCase):
             result = inspect_conversation(
                 home=app_home,
                 conversation_id=created.conversation_id,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
         self.assertIsNone(result.database_error)
@@ -100,7 +116,7 @@ class ConversationQueryTests(unittest.TestCase):
             result = inspect_conversation(
                 home=app_home,
                 conversation_id=created.conversation_id,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
         self.assertEqual(result.message_count, 1)
@@ -126,7 +142,7 @@ class ConversationQueryTests(unittest.TestCase):
             result = inspect_conversation(
                 home=app_home,
                 conversation_id=first.conversation_id,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
         messages_by_relation = {message.relation_id: message for message in result.messages}
@@ -150,12 +166,7 @@ class ConversationQueryTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             created = seed_sqlite_text(app_home, "metadata should not echo")
 
-            result = inspect_message(
-                home=app_home,
-                message_id=created.message_id,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_message(app_home, created.message_id, include_content=False)
 
         self.assertIsNone(result.database_error)
         self.assertTrue(result.found)
@@ -173,12 +184,7 @@ class ConversationQueryTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             created = seed_sqlite_text(app_home, "explicit reveal text")
 
-            result = inspect_message(
-                home=app_home,
-                message_id=created.message_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_message(app_home, created.message_id, include_content=True)
 
         self.assertTrue(result.include_content)
         content = result.content_objects[0]
@@ -204,12 +210,7 @@ class ConversationQueryTests(unittest.TestCase):
                 role="content",
             )
 
-            result = inspect_message(
-                home=app_home,
-                message_id=first.message_id,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_message(app_home, first.message_id, include_content=False)
 
         content_by_relation = {content.relation_id: content for content in result.content_objects}
         self.assertIsNone(result.database_error)
@@ -231,21 +232,15 @@ class ConversationQueryTests(unittest.TestCase):
             second = append_sqlite_text(app_home, first.conversation_id, "second window text")
             third = append_sqlite_text(app_home, first.conversation_id, "third window text")
 
-            first_page = window_conversation_messages(
-                home=app_home,
-                conversation_id=first.conversation_id,
-                limit=2,
-                after_cursor=None,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            first_page = _window(
+                app_home, first.conversation_id, limit=2, after_cursor=None, include_content=False
             )
-            second_page = window_conversation_messages(
-                home=app_home,
-                conversation_id=first.conversation_id,
+            second_page = _window(
+                app_home,
+                first.conversation_id,
                 limit=2,
                 after_cursor=first_page.next_cursor,
                 include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(
@@ -271,13 +266,7 @@ class ConversationQueryTests(unittest.TestCase):
             for message_number in range(1, 150):
                 append_sqlite_text(app_home, created.conversation_id, f"message {message_number}")
 
-            result = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                limit=25,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _window(app_home, created.conversation_id, limit=25, include_content=False)
 
         self.assertEqual(result.returned_count, 25)
         self.assertTrue(result.has_more)
@@ -288,18 +277,8 @@ class ConversationQueryTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             created = seed_sqlite_text(app_home, "explicit window reveal text")
 
-            metadata_only = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            with_content = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            metadata_only = _window(app_home, created.conversation_id, include_content=False)
+            with_content = _window(app_home, created.conversation_id, include_content=True)
 
         self.assertEqual(metadata_only.messages[0].content_objects[0].text_blocks, ())
         self.assertEqual(
@@ -321,12 +300,7 @@ class ConversationQueryTests(unittest.TestCase):
                 peer_target_id=other.message_id,
             )
 
-            result = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _window(app_home, created.conversation_id, include_content=True)
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.returned_count, 0)
@@ -345,12 +319,7 @@ class ConversationQueryTests(unittest.TestCase):
                 role="message",
             )
 
-            result = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _window(app_home, created.conversation_id, include_content=True)
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.returned_count, 0)
@@ -369,12 +338,7 @@ class ConversationQueryTests(unittest.TestCase):
                 role="content",
             )
 
-            result = window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _window(app_home, created.conversation_id, include_content=True)
 
         self.assertEqual(result.returned_count, 1)
         self.assertEqual(result.messages[0].message_id, created.message_id)
@@ -391,19 +355,9 @@ class ConversationQueryTests(unittest.TestCase):
             created = seed_sqlite_text(app_home, "invalid window cursor text")
 
             with self.assertRaisesRegex(ValueError, "limit must be positive."):
-                window_conversation_messages(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
-                    limit=0,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                _window(app_home, created.conversation_id, limit=0)
             with self.assertRaisesRegex(ValueError, "after_cursor must not be negative."):
-                window_conversation_messages(
-                    home=app_home,
-                    conversation_id=created.conversation_id,
-                    after_cursor=-1,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
+                _window(app_home, created.conversation_id, after_cursor=-1)
 
     def test_inspect_message_does_not_reveal_content_for_wrong_anchor_relation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -425,12 +379,7 @@ class ConversationQueryTests(unittest.TestCase):
                 target_id=created.message_id,
             )
 
-            result = inspect_message(
-                home=app_home,
-                message_id=created.message_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_message(app_home, created.message_id, include_content=True)
 
         self.assertEqual(result.content_object_count, 0)
         self.assertEqual(result.content_objects, ())
@@ -445,25 +394,15 @@ class ConversationQueryTests(unittest.TestCase):
 
             list_conversations(
                 home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
             inspect_conversation(
                 home=app_home,
                 conversation_id=created.conversation_id,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
-            inspect_message(
-                home=app_home,
-                message_id=created.message_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            window_conversation_messages(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            _inspect_message(app_home, created.message_id, include_content=True)
+            _window(app_home, created.conversation_id, include_content=True)
             after = read_events_after(database_path(app_home), after_sequence=0, limit=20)
 
         self.assertEqual(after, before)
@@ -474,7 +413,7 @@ class ConversationQueryTests(unittest.TestCase):
 
             result = list_conversations(
                 home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertFalse(app_home.exists())
@@ -494,18 +433,13 @@ class ConversationQueryTests(unittest.TestCase):
             LocalObjectStore(root=app_home / "objects").put(
                 message_content_bytes_from_text("missing object text")
             )
-            provider = SQLiteConversationStorageProvider(database_path(app_home))
+            provider = sqlite_storage_provider(app_home)
             with provider.session() as session, session.transaction() as scope:
                 session.structured_content.remove_references(
                     brane_id=created.message_id, scope=scope
                 )
 
-            result = inspect_message(
-                home=app_home,
-                message_id=created.message_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_message(app_home, created.message_id, include_content=True)
 
         content = result.content_objects[0]
         self.assertEqual(content.content_state, "unavailable")
@@ -524,7 +458,7 @@ class ConversationQueryTests(unittest.TestCase):
             )
             from branespace.app.services.agents.conversations.messages.storage import registry_for
 
-            provider = SQLiteConversationStorageProvider(database_path(app_home))
+            provider = sqlite_storage_provider(app_home)
             with provider.session() as session, session.transaction() as scope:
                 invalid_message = _record_message_graph_in_current_transaction(
                     registry=registry_for(session),
@@ -541,12 +475,7 @@ class ConversationQueryTests(unittest.TestCase):
                     scope=scope,
                 )
 
-            result = inspect_message(
-                home=app_home,
-                message_id=invalid_message.message_id,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_message(app_home, invalid_message.message_id, include_content=True)
 
         content = result.content_objects[0]
         self.assertEqual(content.content_state, "invalid")
