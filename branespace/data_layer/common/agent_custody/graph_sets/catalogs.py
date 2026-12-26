@@ -128,7 +128,14 @@ def saved_binding_implementations(catalog, selection, connection, events, branes
     # Adapters bind the helpers directly. Pin the globals those helpers read too.
     shared = vars(connections)
     dependencies += tuple(
-        (shared, key, shared[key]) for key in ("_SNAPSHOT_FIELDS", "ConnectionValidationError")
+        (shared, key, shared[key])
+        for key in (
+            "_SNAPSHOT_FIELDS",
+            "ConnectionValidationError",
+            "ConnectionDefaultRecord",
+            "ConnectionStatus",
+            "hashlib",
+        )
     )
     return graph_reader_implementations(*classes), dependencies
 

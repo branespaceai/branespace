@@ -1,13 +1,17 @@
 """Native connection projections; credential values remain in the host vault."""
 
-import hashlib
 import json
 
 from branespace.data_layer.common.runtime.connections import (
     _EVENT_FIELDS,
     _SNAPSHOT_FIELDS,
+    _require_changed,
+    _type_key,
     checked_revision,
+    indexed_default,
     joined_connection,
+    require_default_connection,
+    required_connection,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -22,7 +26,6 @@ from branespace.kernel.domain.substrate.connections import (
     CONNECTION_DISABLED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
     CONNECTION_UPDATED_EVENT_TYPE,
-    ConnectionDefaultRecord,
     ConnectionRecord,
     ConnectionStatus,
     ConnectionValidationError,
@@ -37,8 +40,6 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 
 _UTC_NOW = "TO_CHAR(SYSTIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.FF3\"Z\"')"
-
-
 _LATEST_EVENT = (
     "SELECT * FROM events WHERE source=:source AND event_type IN (:created, :updated, "
     ":disabled, :deleted) AND JSON_VALUE(payload_json, '$.connection_id.stringOnly()' "
@@ -225,11 +226,7 @@ class OracleConnectionStore:
         self._transactions.require_writable(self._connection)
         connection_type_id = validate_connection_type_id(connection_type_id)
         connection_id = validate_connection_id(connection_id)
-        record = self._required(connection_id)
-        if record.status is not ConnectionStatus.ACTIVE:
-            raise ConnectionValidationError("default connection must be active.")
-        if record.connection_type_id != connection_type_id:
-            raise ConnectionValidationError("default connection type does not match.")
+        require_default_connection(self._required(connection_id), connection_type_id)
         # Check the original type even when a physical digest index collides.
         current = self.get_global_default(connection_type_id)
         parameters = {"type_key": _type_key(connection_type_id), "connection_id": connection_id}
@@ -260,26 +257,9 @@ class OracleConnectionStore:
             "WHERE type_key=:type_key",
             {"type_key": _type_key(connection_type_id)},
         )
-        if record is None:
-            return None
-        if record["connection_type_id"] != connection_type_id:
-            raise ConnectionValidationError("connection default index is inconsistent.")
-        return ConnectionDefaultRecord(**record)
+        return indexed_default(record, connection_type_id)
 
-    def _required(self, connection_id):
-        record = self.get(connection_id)
-        if record is None:
-            raise ConnectionValidationError("connection was not persisted.")
-        return record
-
-
-def _type_key(connection_type_id):
-    return hashlib.sha256(connection_type_id.encode("utf-8")).digest()
-
-
-def _require_changed(count):
-    if count != 1:
-        raise ConnectionValidationError("connection revision is no longer current.")
+    _required = required_connection
 
 
 def _snapshot(

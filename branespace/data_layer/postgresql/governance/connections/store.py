@@ -4,6 +4,8 @@ from branespace.data_layer.common.runtime.connections import (
     _EVENT_FIELDS,
     checked_revision,
     joined_connection,
+    require_default_connection,
+    required_connection,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -162,11 +164,7 @@ class PostgreSQLConnectionStore:
         self._transactions.require_writable(self._connection)
         connection_type_id = validate_connection_type_id(connection_type_id)
         connection_id = validate_connection_id(connection_id)
-        record = self._required(connection_id)
-        if record.status is not ConnectionStatus.ACTIVE:
-            raise ConnectionValidationError("default connection must be active.")
-        if record.connection_type_id != connection_type_id:
-            raise ConnectionValidationError("default connection type does not match.")
+        require_default_connection(self._required(connection_id), connection_type_id)
         self._connection.execute(
             f"""INSERT INTO connection_defaults (connection_type_id, connection_id, set_at)
                 VALUES (%s, %s, {UTC_NOW}) ON CONFLICT (connection_type_id) DO UPDATE SET
@@ -183,11 +181,7 @@ class PostgreSQLConnectionStore:
         ).fetchone()
         return None if row is None else ConnectionDefaultRecord(**row)
 
-    def _required(self, connection_id):
-        record = self.get(connection_id)
-        if record is None:
-            raise ConnectionValidationError("connection was not persisted.")
-        return record
+    _required = required_connection
 
 
 def _require_changed(result):

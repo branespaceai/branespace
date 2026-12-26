@@ -1,6 +1,12 @@
 """Connection projections and their canonical lifecycle evidence."""
 
-from branespace.kernel.domain.substrate.connections import ConnectionValidationError
+import hashlib
+
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionDefaultRecord,
+    ConnectionStatus,
+    ConnectionValidationError,
+)
 
 _SNAPSHOT_FIELDS = (
     "connection_id",
@@ -30,3 +36,34 @@ def checked_revision(record, event, payload):
     ):
         raise ConnectionValidationError("connection projection does not match its current event.")
     return record, event.sequence
+
+
+def required_connection(self, connection_id):
+    record = self.get(connection_id)
+    if record is None:
+        raise ConnectionValidationError("connection was not persisted.")
+    return record
+
+
+def require_default_connection(record, connection_type_id):
+    if record.status is not ConnectionStatus.ACTIVE:
+        raise ConnectionValidationError("default connection must be active.")
+    if record.connection_type_id != connection_type_id:
+        raise ConnectionValidationError("default connection type does not match.")
+
+
+def indexed_default(record, connection_type_id):
+    if record is None:
+        return None
+    if record["connection_type_id"] != connection_type_id:
+        raise ConnectionValidationError("connection default index is inconsistent.")
+    return ConnectionDefaultRecord(**record)
+
+
+def _type_key(connection_type_id):
+    return hashlib.sha256(connection_type_id.encode("utf-8")).digest()
+
+
+def _require_changed(count):
+    if count != 1:
+        raise ConnectionValidationError("connection revision is no longer current.")

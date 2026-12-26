@@ -10,6 +10,7 @@ from branespace.data_layer.common.runtime.connections import (
     _EVENT_FIELDS,
     checked_revision,
     joined_connection,
+    require_default_connection,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -321,10 +322,7 @@ class SQLiteConnectionStore:
         record = self.get(normalized_connection_id)
         if record is None:
             raise ConnectionValidationError(f"connection not found: {normalized_connection_id}.")
-        if record.status is not ConnectionStatus.ACTIVE:
-            raise ConnectionValidationError("default connection must be active.")
-        if record.connection_type_id != normalized_connection_type_id:
-            raise ConnectionValidationError("default connection type does not match.")
+        require_default_connection(record, normalized_connection_type_id)
 
         self._connection.execute(
             """
