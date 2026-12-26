@@ -18,7 +18,6 @@ class PresenterReadAdmissionTests(TestCase):
         self.fixture = fixtures.SequentialWebComputerOperationApprovalTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
-        self.addCleanup(self.fixture.tearDown)
         self.presenter = self.fixture._presenter()
         self.addCleanup(self.presenter.close)
 

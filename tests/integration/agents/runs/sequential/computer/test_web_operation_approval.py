@@ -90,10 +90,12 @@ from tests.integration.agents.runs.sequential.computer.web_operation_fixtures im
 class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
     def setUp(self) -> None:
         self.operation_limits = None
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.app_home = ensure_home(Path(directory) / ".branespace")
         initialize_selected_core(self.app_home)
-        self.connection = connect_existing_database(database_path(self.app_home))
+        self.connection = self.enterContext(
+            closing(connect_existing_database(database_path(self.app_home)))
+        )
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.delegations = SQLiteSequentialRunDelegationStore(
             self.connection,
@@ -122,6 +124,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             random_bytes=lambda count: bytes((77,)) * count,
             new_uuid=lambda: next(presenter_session_ids),
         )
+        self.addCleanup(self.registry.close)
         self.session = self.registry.redeem(
             bootstrap=WebShellPresenterBootstrap(handoff_code=_HANDOFF),
             shell_origin=_ORIGIN,
@@ -143,11 +146,6 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             shell_origin=_ORIGIN,
         )
         self.utc.set("2026-07-26T12:01:00Z")
-
-    def tearDown(self) -> None:
-        self.registry.close()
-        self.connection.close()
-        self._tmpdir.cleanup()
 
     def test_other_live_presenter_reports_no_approval_when_nothing_is_pending(self) -> None:
         presenter = self._presenter()

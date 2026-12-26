@@ -32,7 +32,6 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.web = web.SequentialWebComputerOperationApprovalTests()
         self.addCleanup(self.web.doCleanups)
         self.web.setUp()
-        self.addCleanup(self.web.tearDown)
         self.request = self.command()
         self.presenter = self.web._presenter(
             computer_plan=_operation_computer_plan(self.request),

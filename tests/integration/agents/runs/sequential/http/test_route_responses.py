@@ -94,7 +94,6 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
         fixture = presenter_tests.SequentialWebComputerOperationApprovalTests()
         self.addCleanup(fixture.doCleanups)
         fixture.setUp()
-        self.addCleanup(fixture.tearDown)
         presenter = fixture._presenter()
         self.addCleanup(presenter.close)
         other = fixture.registry.redeem(

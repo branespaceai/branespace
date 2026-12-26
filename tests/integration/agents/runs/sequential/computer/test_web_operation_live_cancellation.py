@@ -47,7 +47,6 @@ from tests.integration.agents.runs.sequential.computer import (
 
 class SequentialWebComputerOperationLiveCancellationTests(unittest.TestCase):
     setUp = approval_cases.SequentialWebComputerOperationApprovalTests.setUp
-    tearDown = approval_cases.SequentialWebComputerOperationApprovalTests.tearDown
     _cancel_pending_operation = (
         approval_cases.SequentialWebComputerOperationApprovalTests._cancel_pending_operation
     )
