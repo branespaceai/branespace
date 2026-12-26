@@ -284,26 +284,19 @@ def grant_dynamic_agent_operation_authorities(
                 events=SQLiteEventStore(connection),
                 transactions=SQLiteUnitOfWork(connection),
             )
-            service.grant(
-                caller_plugin_id=requirements.caller_operation_grant.caller_plugin_id,
-                capability_name=requirements.caller_operation_grant.capability_name,
-                risk_class=requirements.caller_operation_grant.risk_class,
-                authority_scope_schema_id=(
-                    requirements.caller_operation_grant.authority_scope_schema_id
-                ),
-                authority_scope=requirements.caller_operation_scope,
-                authority_scope_digest=(requirements.caller_operation_grant.authority_scope_digest),
-                actor_id="test-host",
-            )
-            service.grant(
-                caller_plugin_id=requirements.agent_model_grant.caller_plugin_id,
-                capability_name=requirements.agent_model_grant.capability_name,
-                risk_class=requirements.agent_model_grant.risk_class,
-                authority_scope_schema_id=requirements.agent_model_grant.authority_scope_schema_id,
-                authority_scope=requirements.agent_model_scope,
-                authority_scope_digest=requirements.agent_model_grant.authority_scope_digest,
-                actor_id="test-host",
-            )
+            for grant, scope in (
+                (requirements.caller_operation_grant, requirements.caller_operation_scope),
+                (requirements.agent_model_grant, requirements.agent_model_scope),
+            ):
+                service.grant(
+                    caller_plugin_id=grant.caller_plugin_id,
+                    capability_name=grant.capability_name,
+                    risk_class=grant.risk_class,
+                    authority_scope_schema_id=grant.authority_scope_schema_id,
+                    authority_scope=scope,
+                    authority_scope_digest=grant.authority_scope_digest,
+                    actor_id="test-host",
+                )
         return requirements
     except DynamicAgentOperationPreparationDenied:
         raise
