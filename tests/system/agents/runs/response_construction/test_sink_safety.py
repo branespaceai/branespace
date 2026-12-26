@@ -3,8 +3,9 @@ from __future__ import annotations
 import inspect
 import unittest
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from traceback import walk_tb
 from unittest.mock import patch
 
 from branespace.app.cli.sequential import sequential_response_construction_sink as sink_module
@@ -39,7 +40,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from tests.system.agents.runs.response_construction.test_operation import (
     PRIVATE_CANARY,
     PROVIDER_ID,
-    _assert_fixed_private_failure,
+    _assert_private_error,
     _AttemptStream,
     _CanaryError,
     _OperationFixture,
@@ -108,13 +109,12 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 LocalCliSequentialResponseConstructionCompletionState.RELEASED,
             )
 
-            with self.assertRaises(SequentialResponseConstructionOperationUnavailable) as replay:
-                fixture.operation(live_custody=custody)
-            _assert_fixed_private_failure(
+            with _assert_private_error(
                 self,
-                replay.exception,
+                SequentialResponseConstructionOperationUnavailable,
                 module_name=operation_module.__name__,
-            )
+            ):
+                fixture.operation(live_custody=custody)
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
 
     def test_consumed_operation_never_attempts_a_second_terminal_output(self) -> None:
@@ -152,13 +152,14 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
             closed_stream = _AttemptStream()
             direct = fixture.operation()
             custody = direct._source.adapter._custody
-            with self.assertRaises(SequentialResponseConstructionOperationUnavailable) as raised:
+            with _assert_private_error(
+                self,
+                SequentialResponseConstructionOperationUnavailable,
+                module_name=operation_module.__name__,
+            ):
                 direct._evaluate_with_sink(object())
             self.assertFalse(custody.available())
             self.assertIsNone(custody._response)
-            _assert_fixed_private_failure(
-                self, raised.exception, module_name=operation_module.__name__
-            )
 
             withheld = fixture.operation()
 
@@ -216,39 +217,39 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 binding=fixture.binding,
                 plan_commitment=fixture.valid_v1_plan_commitment(),
             )
-            with self.assertRaises(SequentialResponseConstructionOperationUnavailable) as factory:
-                fixture.operation(authority_scope=v1_scope)
-            _assert_no_path_or_callable(
+            with _assert_no_path_or_callable(
                 self,
-                factory.exception,
+                SequentialResponseConstructionOperationUnavailable,
                 module_name=operation_module.__name__,
                 forbidden_callable=forbidden_callable,
-            )
+            ):
+                fixture.operation(authority_scope=v1_scope)
 
             operation = fixture.operation()
-            with self.assertRaises(SequentialResponseConstructionCliSinkUnavailable) as invalid:
+            with _assert_no_path_or_callable(
+                self,
+                SequentialResponseConstructionCliSinkUnavailable,
+                module_name=sink_module.__name__,
+                forbidden_callable=forbidden_callable,
+            ):
                 _execute_local_cli_sequential_response_construction(
                     operation=operation,
                     output=object(),  # type: ignore[arg-type]
                 )
-            _assert_no_path_or_callable(
+            with _assert_no_path_or_callable(
                 self,
-                invalid.exception,
-                module_name=sink_module.__name__,
-                forbidden_callable=forbidden_callable,
-            )
-            with self.assertRaises(
-                SequentialResponseConstructionOperationUnavailable
-            ) as evaluation:
-                operation._evaluate_with_sink(object())
-            _assert_no_path_or_callable(
-                self,
-                evaluation.exception,
+                SequentialResponseConstructionOperationUnavailable,
                 module_name=operation_module.__name__,
                 forbidden_callable=forbidden_callable,
-            )
+            ):
+                operation._evaluate_with_sink(object())
 
-            with self.assertRaises(SequentialResponseConstructionSourceUnavailable) as source:
+            with _assert_no_path_or_callable(
+                self,
+                SequentialResponseConstructionSourceUnavailable,
+                module_name=source_module.__name__,
+                forbidden_callable=forbidden_callable,
+            ):
                 source_module._claim_strict_successful_sequential_response_construction_source(
                     inspection_reader=fixture.live_custody()._operation._facts.inspection_reader,
                     invocation_id="00000000-0000-4000-8000-000000000099",
@@ -256,12 +257,6 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                     consumed_challenge=fixture.challenge,
                     execution=fixture.execution,
                 )
-            _assert_no_path_or_callable(
-                self,
-                source.exception,
-                module_name=source_module.__name__,
-                forbidden_callable=forbidden_callable,
-            )
 
     def _assert_withheld(self, completion, result) -> None:
         self.assertIs(
@@ -274,22 +269,29 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
         self.assertIsNone(result.disclosure)
 
 
+@contextmanager
 def _assert_no_path_or_callable(
     case: unittest.TestCase,
-    error: BaseException,
+    expected: type[BaseException],
     *,
     module_name: str,
     forbidden_callable: object,
-) -> None:
-    traceback = error.__traceback__
-    while traceback is not None:
-        frame = traceback.tb_frame
-        if frame.f_globals.get("__name__") == module_name:
-            for value in frame.f_locals.values():
-                case.assertFalse(
-                    _reaches_path_or_callable(value, forbidden_callable=forbidden_callable)
-                )
-        traceback = traceback.tb_next
+):
+    # Inspect the original frames before unittest can clear the traceback.
+    try:
+        yield
+    except expected as error:
+        inspected = False
+        for frame, _ in walk_tb(error.__traceback__):
+            if frame.f_globals.get("__name__") == module_name:
+                inspected = True
+                for value in frame.f_locals.values():
+                    case.assertFalse(
+                        _reaches_path_or_callable(value, forbidden_callable=forbidden_callable)
+                    )
+        case.assertTrue(inspected, module_name)
+    else:
+        case.fail(f"{expected.__name__} not raised")
 
 
 def _reaches_path_or_callable(

@@ -6,9 +6,10 @@ import json
 import tempfile
 import unittest
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from threading import RLock, get_ident
+from traceback import walk_tb
 from unittest.mock import patch
 
 from branespace.app.cli.sequential.sequential_response_construction_output import (
@@ -455,32 +456,26 @@ class _OperationFixture:
 
 class SequentialResponseConstructionOperationTests(unittest.TestCase):
     def test_valid_v1_scope_is_rejected_before_strict_source_claim(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        v1_scope = sequential_agent_run_authority_scope(
-            initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
-            binding=fixture.binding,
-            plan_commitment=fixture.valid_v1_plan_commitment(),
-        )
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
+            v1_scope = sequential_agent_run_authority_scope(
+                initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
+                binding=fixture.binding,
+                plan_commitment=fixture.valid_v1_plan_commitment(),
+            )
             with (
                 patch.object(
                     source_module,
                     "_strictly_read_sequential_execution_evidence",
                 ) as strict_readback,
-                self.assertRaisesRegex(
+                _assert_private_error(
+                    self,
                     SequentialResponseConstructionOperationUnavailable,
-                    "^sequential_response_construction_operation_unavailable$",
-                ) as raised,
+                    module_name=operation_module.__name__,
+                    pattern="^sequential_response_construction_operation_unavailable$",
+                ),
             ):
                 fixture.operation(authority_scope=v1_scope)
             strict_readback.assert_not_called()
-            _assert_fixed_private_failure(
-                self,
-                raised.exception,
-                module_name=operation_module.__name__,
-            )
-        finally:
-            fixture.close()
 
     def test_claimed_cli_short_and_unknown_handoffs_are_never_replaced(self) -> None:
         for mode, expected, flush_calls in (
@@ -495,24 +490,26 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
                 0,
             ),
         ):
-            with self.subTest(mode=mode):
-                fixture = _OperationFixture()
+            with self.subTest(mode=mode), closing(_OperationFixture()) as fixture:
                 stream = _AttemptStream(mode=mode)
-                try:
-                    completion = _execute_local_cli_sequential_response_construction(
-                        operation=fixture.operation(),
-                        output=LocalCliSequentialResponseConstructionOutput(stream),
-                    )
+                operation = fixture.operation()
+                completion = _execute_local_cli_sequential_response_construction(
+                    operation=operation,
+                    output=LocalCliSequentialResponseConstructionOutput(stream),
+                )
 
-                    self.assertIs(completion.state, expected)
-                    self.assertEqual(stream.write_calls, 1)
-                    self.assertEqual(stream.flush_calls, flush_calls)
-                finally:
-                    fixture.close()
+                with _assert_private_error(
+                    self,
+                    operation_module.SequentialResponseConstructionOperationConsumed,
+                    module_name=operation_module.__name__,
+                ):
+                    operation._evaluate_with_sink(PRIVATE_CANARY)
+                self.assertIs(completion.state, expected)
+                self.assertEqual(stream.write_calls, 1)
+                self.assertEqual(stream.flush_calls, flush_calls)
 
     def test_source_and_codec_failures_have_no_private_exception_reachability(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
             operation = fixture.operation()
 
             def explode(value: object) -> object:
@@ -524,32 +521,27 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
                     "agent_run_sequential_response_source_result_commitment",
                     new=explode,
                 ),
-                self.assertRaises(SequentialResponseConstructionSourceUnavailable) as raised,
+                _assert_private_error(
+                    self,
+                    SequentialResponseConstructionSourceUnavailable,
+                    module_name=source_module.__name__,
+                ),
             ):
                 operation._source.adapter.capture()
-            _assert_fixed_private_failure(
-                self,
-                raised.exception,
-                module_name=source_module.__name__,
-            )
 
             invalid = _ConstructionSubjectSnapshot(
                 subject_contract=operation._sink_codec.subject_contract,
                 payload=json.dumps({"private": PRIVATE_CANARY}).encode(),
             )
-            with self.assertRaises(Exception) as codec_raised:
-                operation._sink_codec.validate_snapshot(invalid)
-            _assert_fixed_private_failure(
+            with _assert_private_error(
                 self,
-                codec_raised.exception,
+                source_module.ConstructionFlowValidationError,
                 module_name=source_module.__name__,
-            )
-        finally:
-            fixture.close()
+            ):
+                operation._sink_codec.validate_snapshot(invalid)
 
     def test_execution_id_failure_clears_response_before_fixed_error(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
             operation = fixture.operation()
 
             def explode(*args: object, **kwargs: object) -> object:
@@ -561,16 +553,13 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
                     "agent_run_sequential_response_construction_execution_id",
                     new=explode,
                 ),
-                self.assertRaises(SequentialResponseConstructionSourceUnavailable) as raised,
+                _assert_private_error(
+                    self,
+                    SequentialResponseConstructionSourceUnavailable,
+                    module_name=source_module.__name__,
+                ),
             ):
                 operation._source.adapter._custody.construction_execution_id()
-            _assert_fixed_private_failure(
-                self,
-                raised.exception,
-                module_name=source_module.__name__,
-            )
-        finally:
-            fixture.close()
 
     def test_selected_real_provider_transforms_before_the_same_gate_and_sink(self) -> None:
         fixture = _OperationFixture(
@@ -713,23 +702,27 @@ def _result_from_stream(stream: _AttemptStream):
     return parse_agent_run_sequential_response_construction_command_result(payload)
 
 
-def _assert_fixed_private_failure(
-    case: unittest.TestCase,
-    error: BaseException,
-    *,
-    module_name: str,
-) -> None:
-    case.assertIsNone(error.__cause__)
-    case.assertIsNone(error.__context__)
-    case.assertNotIn(PRIVATE_CANARY, str(error))
-    case.assertNotIn(PRIVATE_CANARY, repr(error))
-    traceback = error.__traceback__
-    while traceback is not None:
-        frame = traceback.tb_frame
-        if frame.f_globals.get("__name__") == module_name:
-            for value in frame.f_locals.values():
-                case.assertFalse(_reachable_canary(value))
-        traceback = traceback.tb_next
+@contextmanager
+def _assert_private_error(case, expected, *, module_name, pattern=None):
+    # unittest clears the traceback when assertRaises exits.
+    try:
+        yield
+    except expected as error:
+        if pattern is not None:
+            case.assertRegex(str(error), pattern)
+        case.assertIsNone(error.__cause__)
+        case.assertIsNone(error.__context__)
+        case.assertNotIn(PRIVATE_CANARY, str(error))
+        case.assertNotIn(PRIVATE_CANARY, repr(error))
+        inspected = False
+        for frame, _ in walk_tb(error.__traceback__):
+            if frame.f_globals.get("__name__") == module_name:
+                inspected = True
+                for value in frame.f_locals.values():
+                    case.assertFalse(_reachable_canary(value))
+        case.assertTrue(inspected, module_name)
+    else:
+        case.fail(f"{expected.__name__} not raised")
 
 
 def _reachable_canary(value: object, *, depth: int = 0, seen: set[int] | None = None) -> bool:
