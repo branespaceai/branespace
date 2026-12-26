@@ -7,11 +7,93 @@ As in personal_operations, bind methods directly for native reader checks.
 import json
 
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+    AGENT_SESSION_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+)
+
+_FUNCTION_TOOL_PROFILES = (
+    FUNCTION_TOOLS_PROFILE,
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+)
+
+_STANDARD_AGENT_PROFILES = (
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+)
+
+
+def require_initial_turn(record, attachment_relation_ids):
+    if (
+        record.state is not AgentSessionTurnState.QUEUED
+        or record.revision != 1
+        or record.execution_profile
+        not in {
+            AGENT_SESSION_EXECUTION_PROFILE,
+            AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
+            AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+            AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+            *_FUNCTION_TOOL_PROFILES,
+            *_STANDARD_AGENT_PROFILES,
+        }
+        or (
+            record.web_presenter_session_id is not None
+            and record.execution_profile
+            not in (*_FUNCTION_TOOL_PROFILES, *_STANDARD_AGENT_PROFILES)
+        )
+        or (
+            record.execution_profile
+            == AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
+            and record.command_origin not in {"local.cli", "local.http"}
+        )
+        or (
+            record.execution_profile in _STANDARD_AGENT_PROFILES
+            and record.command_origin not in {"local.cli", "local.http"}
+        )
+        or (
+            record.execution_profile in _FUNCTION_TOOL_PROFILES
+            and record.command_origin not in {"local.cli", "local.http", "remote.channel"}
+        )
+        or (
+            record.command_origin == "remote.channel"
+            and (
+                record.execution_profile not in _FUNCTION_TOOL_PROFILES
+                or record.web_presenter_session_id is not None
+                or record.attachments
+                or attachment_relation_ids
+            )
+        )
+        or (
+            record.command_origin == "managed.http"
+            and (
+                record.execution_profile
+                not in (
+                    AGENT_SESSION_EXECUTION_PROFILE,
+                    AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
+                )
+            )
+        )
+    ):
+        raise AgentSessionTurnValidationError(
+            "Only an initial admitted direct, personal or remote Agent turn is supported."
+        )
 
 
 def mark_running(

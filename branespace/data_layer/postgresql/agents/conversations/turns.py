@@ -5,6 +5,10 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.turns import store_operations
+from branespace.data_layer.common.agent_custody.turns.store_operations import (
+    _FUNCTION_TOOL_PROFILES,
+    require_initial_turn,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.agents.conversations.attachments import (
     insert_attachments,
@@ -16,12 +20,6 @@ from branespace.data_layer.postgresql.runtime.history import (
     history_snapshot,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
-    AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-    AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-    AGENT_SESSION_EXECUTION_PROFILE,
-    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
@@ -30,27 +28,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_uuid,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.tools.agent.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    UNIFIED_FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-_FUNCTION_TOOL_PROFILES = (
-    FUNCTION_TOOLS_PROFILE,
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    UNIFIED_FUNCTION_TOOLS_PROFILE,
-)
-
-_STANDARD_AGENT_PROFILES = (
-    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-)
 
 _SELECTION = (
     "preset_id",
@@ -129,59 +107,7 @@ class PostgreSQLAgentSessionTurnStore:
 
     def insert_queued(self, record, *, attachment_relation_ids=()):
         self._transactions.require_writable(self._connection)
-        if (
-            record.state is not AgentSessionTurnState.QUEUED
-            or record.revision != 1
-            or record.execution_profile
-            not in {
-                AGENT_SESSION_EXECUTION_PROFILE,
-                AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
-                AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-                AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-                *_FUNCTION_TOOL_PROFILES,
-                *_STANDARD_AGENT_PROFILES,
-            }
-            or (
-                record.web_presenter_session_id is not None
-                and record.execution_profile
-                not in (*_FUNCTION_TOOL_PROFILES, *_STANDARD_AGENT_PROFILES)
-            )
-            or (
-                record.execution_profile
-                == AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
-                and record.command_origin not in {"local.cli", "local.http"}
-            )
-            or (
-                record.execution_profile in _STANDARD_AGENT_PROFILES
-                and record.command_origin not in {"local.cli", "local.http"}
-            )
-            or (
-                record.execution_profile in _FUNCTION_TOOL_PROFILES
-                and record.command_origin not in {"local.cli", "local.http", "remote.channel"}
-            )
-            or (
-                record.command_origin == "remote.channel"
-                and (
-                    record.execution_profile not in _FUNCTION_TOOL_PROFILES
-                    or record.web_presenter_session_id is not None
-                    or record.attachments
-                    or attachment_relation_ids
-                )
-            )
-            or (
-                record.command_origin == "managed.http"
-                and (
-                    record.execution_profile
-                    not in (
-                        AGENT_SESSION_EXECUTION_PROFILE,
-                        AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
-                    )
-                )
-            )
-        ):
-            raise AgentSessionTurnValidationError(
-                "Only an initial admitted direct, personal or remote Agent turn is supported."
-            )
+        require_initial_turn(record, attachment_relation_ids)
         history = self._current_history()
         accepted = self._accepted(record.turn_id)
         history_id = self._accepted_history(record, accepted, history)
