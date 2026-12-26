@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,9 +20,7 @@ from branespace.kernel.domain.models.embedding_presets import (
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.composition_presets.embedding_target import (
-    ModelEmbeddingTargetPresetDeleted,
     ModelEmbeddingTargetPresetError,
-    ModelEmbeddingTargetPresetNotFound,
     ModelEmbeddingTargetPresetRevisionConflict,
 )
 
@@ -102,34 +101,15 @@ def create_model_embedding_target_preset(
         embedding_provider_plugin_id=embedding_provider_plugin_id,
         embedding_model_id=embedding_model_id,
     )
-    try:
-        with _composition(home, storage_provider) as service:
-            result = service.create(
-                preset_id=preset_id_factory(),
-                document=document,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except ModelEmbeddingTargetPresetRevisionConflict as exc:
-        raise ModelEmbeddingTargetPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise ModelEmbeddingTargetPresetCommandOutcomeUnknown(
-            "embedding preset outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        ModelEmbeddingTargetPresetError,
-        ModelEmbeddingTargetPresetValidationError,
-    ) as exc:
-        raise ModelEmbeddingTargetPresetCommandError(str(exc)) from exc
-    except EMBEDDING_PRESET_STORAGE_ERRORS as exc:
-        raise ModelEmbeddingTargetPresetCommandUnavailable(
-            "embedding preset service is unavailable."
-        ) from exc
-    return ModelEmbeddingTargetPresetMutationResult(
-        preset=preset_result(result.record),
-        changed=result.changed,
-    )
+    with _write(home, storage_provider) as service:
+        result = service.create(
+            preset_id=preset_id_factory(),
+            document=document,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return _mutation_result(result)
 
 
 def replace_model_embedding_target_preset(
@@ -157,18 +137,16 @@ def replace_model_embedding_target_preset(
         embedding_provider_plugin_id=embedding_provider_plugin_id,
         embedding_model_id=embedding_model_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace(
+    with _write(home, storage_provider) as service:
+        result = service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def delete_model_embedding_target_preset(
@@ -186,17 +164,15 @@ def delete_model_embedding_target_preset(
         command_origin,
         actor_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.delete(
+    with _write(home, storage_provider) as service:
+        result = service.delete(
             preset_id=preset_id,
             expected_revision=expected_revision,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def set_default_model_embedding_target_preset(
@@ -214,36 +190,15 @@ def set_default_model_embedding_target_preset(
         command_origin,
         actor_id,
     )
-    try:
-        with _composition(home, storage_provider) as service:
-            result = service.set_default(
-                preset_id=preset_id,
-                expected_revision=expected_revision,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except ModelEmbeddingTargetPresetRevisionConflict as exc:
-        raise ModelEmbeddingTargetPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise ModelEmbeddingTargetPresetCommandOutcomeUnknown(
-            "embedding preset default outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        ModelEmbeddingTargetPresetDeleted,
-        ModelEmbeddingTargetPresetError,
-        ModelEmbeddingTargetPresetNotFound,
-        ModelEmbeddingTargetPresetValidationError,
-    ) as exc:
-        raise ModelEmbeddingTargetPresetCommandError(str(exc)) from exc
-    except EMBEDDING_PRESET_STORAGE_ERRORS as exc:
-        raise ModelEmbeddingTargetPresetCommandUnavailable(
-            "embedding preset service is unavailable."
-        ) from exc
-    return ModelEmbeddingTargetPresetDefaultMutationResult(
-        default=None if result.default is None else default_result(result.default),
-        changed=result.changed,
-    )
+    with _write(home, storage_provider, changing_default=True) as service:
+        result = service.set_default(
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return _default_mutation_result(result)
 
 
 def clear_default_model_embedding_target_preset(
@@ -261,20 +216,28 @@ def clear_default_model_embedding_target_preset(
         command_origin,
         actor_id,
     )
+    with _write(home, storage_provider, changing_default=True) as service:
+        result = service.clear_default(
+            expected_preset_id=expected_preset_id,
+            expected_preset_revision=expected_preset_revision,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return _default_mutation_result(result)
+
+
+@contextmanager
+def _write(home, storage_provider, *, changing_default=False):
     try:
         with _composition(home, storage_provider) as service:
-            result = service.clear_default(
-                expected_preset_id=expected_preset_id,
-                expected_preset_revision=expected_preset_revision,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
+            yield service
     except ModelEmbeddingTargetPresetRevisionConflict as exc:
         raise ModelEmbeddingTargetPresetCommandConflict(str(exc)) from exc
     except TransactionOutcomeUnknownError as exc:
+        subject = "embedding preset default" if changing_default else "embedding preset"
         raise ModelEmbeddingTargetPresetCommandOutcomeUnknown(
-            "embedding preset default outcome is unknown; refetch before another command."
+            f"{subject} outcome is unknown; refetch before another command."
         ) from exc
     except (
         ModelEmbeddingTargetPresetError,
@@ -285,40 +248,18 @@ def clear_default_model_embedding_target_preset(
         raise ModelEmbeddingTargetPresetCommandUnavailable(
             "embedding preset service is unavailable."
         ) from exc
-    return ModelEmbeddingTargetPresetDefaultMutationResult(
-        default=None if result.default is None else default_result(result.default),
+
+
+def _mutation_result(result) -> ModelEmbeddingTargetPresetMutationResult:
+    return ModelEmbeddingTargetPresetMutationResult(
+        preset=preset_result(result.record),
         changed=result.changed,
     )
 
 
-def _mutation(
-    *,
-    home: Path | None,
-    operation,
-    storage_provider=None,
-) -> ModelEmbeddingTargetPresetMutationResult:
-    try:
-        with _composition(home, storage_provider) as service:
-            result = operation(service)
-    except ModelEmbeddingTargetPresetRevisionConflict as exc:
-        raise ModelEmbeddingTargetPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise ModelEmbeddingTargetPresetCommandOutcomeUnknown(
-            "embedding preset outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        ModelEmbeddingTargetPresetDeleted,
-        ModelEmbeddingTargetPresetError,
-        ModelEmbeddingTargetPresetNotFound,
-        ModelEmbeddingTargetPresetValidationError,
-    ) as exc:
-        raise ModelEmbeddingTargetPresetCommandError(str(exc)) from exc
-    except EMBEDDING_PRESET_STORAGE_ERRORS as exc:
-        raise ModelEmbeddingTargetPresetCommandUnavailable(
-            "embedding preset service is unavailable."
-        ) from exc
-    return ModelEmbeddingTargetPresetMutationResult(
-        preset=preset_result(result.record),
+def _default_mutation_result(result) -> ModelEmbeddingTargetPresetDefaultMutationResult:
+    return ModelEmbeddingTargetPresetDefaultMutationResult(
+        default=None if result.default is None else default_result(result.default),
         changed=result.changed,
     )
 
