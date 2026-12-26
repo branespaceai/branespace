@@ -34,6 +34,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveRole,
 )
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
@@ -92,6 +93,11 @@ _DELEGATION_DIGEST = "sha256:" + ("3" * 64)
 _INPUT_SENTINEL = "private input must remain process-local"
 _RAW_PROVIDER_SECRET = "raw-provider-secret-must-not-persist"
 
+_MODEL_START_EVENTS = (
+    SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+)
 _MODEL_FACT_EVENT_TYPES = (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
@@ -108,7 +114,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
         from branespace.app.services.models.inference import bound_invocations
 
         inspect = model_callback_facts._inspect_current_inference_child
-        with tempfile.TemporaryDirectory() as root, _model_harness(Path(root)) as harness:
+        with _model_harness() as harness:
             phases = []
 
             def observe(**arguments):
@@ -132,7 +138,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             self.assertEqual(phases, ["move.intent", "sequential_model_effect_current"])
 
     def test_callback_refreshes_delegation_revision_before_move_admission(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
+        with _model_harness() as harness:
             harness.session.delegation_revision = 3
 
             harness.callback.invoke(layout=_layout(), generation={})
@@ -142,7 +148,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             self.assertEqual(moves[0].payload["delegation_revision_at_admission"], 3)
 
     def test_success_invokes_one_exact_leaf_and_persists_only_content_free_facts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
+        with _model_harness() as harness:
             captured_requests: list[Any] = []
             exact_sink = model_callback_facts._invoke_typed_model_inference_provider
 
@@ -150,11 +156,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                 captured_requests.append(prepared.request_envelope.payload)
                 return exact_sink(prepared, **kwargs)
 
-            with patch.object(
-                model_callback_facts,
-                "_invoke_typed_model_inference_provider",
-                side_effect=capture_sink,
-            ):
+            with _provider_effect(capture_sink):
                 result = harness.callback.invoke(
                     layout=_layout(),
                     generation={"max_output_tokens": 73},
@@ -186,7 +188,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             moves = harness.runtime_store.list_moves_for_run(harness.run_id)
             self.assertEqual(len(moves), 1)
             self.assertIs(moves[0].state, MoveState.COMPLETED)
-            facts = harness.events.list_events_by_type(event_types=_MODEL_FACT_EVENT_TYPES)
+            facts = harness.model_facts()
             self.assertEqual(
                 tuple(event.event_type for event in facts),
                 (
@@ -205,12 +207,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                     {"position": 2, "kind": "transient", "handle_ordinal": 7},
                 ],
             )
-            relation = harness.relations.list_relations_for_target_by_types(
-                target_type="move",
-                target_id=moves[0].id,
-                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                limit=2,
-            )
+            relation = harness.model_relations(moves[0])
             self.assertEqual(len(relation), 1)
             self.assertEqual(
                 tuple((part.position, part.role) for part in relation[0].participants),
@@ -228,7 +225,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             self.assertNotIn("retain", durable_repr)
 
     def test_success_callback_repeats_with_contiguous_moves_and_same_bound_leaf(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
+        with _model_harness() as harness:
             selected_leaves: list[tuple[str, str, str]] = []
             exact_sink = model_callback_facts._invoke_typed_model_inference_provider
 
@@ -243,11 +240,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                 )
                 return exact_sink(prepared, **kwargs)
 
-            with patch.object(
-                model_callback_facts,
-                "_invoke_typed_model_inference_provider",
-                side_effect=capture_leaf,
-            ):
+            with _provider_effect(capture_leaf):
                 first = harness.callback.invoke(layout=_layout(), generation={})
                 second = harness.callback.invoke(
                     layout=_layout(),
@@ -284,10 +277,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             )
 
     def test_memory_recall_linkage_rejection_precedes_move_and_private_disclosure(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _model_harness(Path(tmpdir), memory_mode="bound") as harness,
-        ):
+        with _model_harness(memory_mode="bound") as harness:
             unrelated_recall = Move(
                 id="44444444-4444-4444-8444-444444444444",
                 run_id="55555555-5555-4555-8555-555555555555",
@@ -309,19 +299,11 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
 
             self.assertEqual(harness.provider_call_count, 0)
             self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
-            self.assertEqual(
-                harness.events.list_events_by_type(event_types=_MODEL_FACT_EVENT_TYPES),
-                (),
-            )
+            self.assertEqual(harness.model_facts(), ())
 
     def test_currentness_and_grant_drift_fail_before_the_bound_leaf_effect(self) -> None:
-        scenarios = ("session", "grant")
-        for scenario in scenarios:
-            with (
-                self.subTest(scenario=scenario),
-                tempfile.TemporaryDirectory() as tmpdir,
-                _model_harness(Path(tmpdir)) as harness,
-            ):
+        for scenario in ("session", "grant"):
+            with self.subTest(scenario=scenario), _model_harness() as harness:
                 original = model_callback_facts.SequentialModelMoveFacts.execute_effect
                 child = harness.callback._custody.child
                 if scenario == "session":
@@ -369,27 +351,12 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                 moves = harness.runtime_store.list_moves_for_run(harness.run_id)
                 self.assertEqual(len(moves), 1)
                 self.assertIs(moves[0].state, MoveState.FAILED)
-                facts = harness.events.list_events_by_type(event_types=_MODEL_FACT_EVENT_TYPES)
-                self.assertEqual(
-                    tuple(event.event_type for event in facts),
-                    (
-                        SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
-                        AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                        MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                    ),
-                )
-                self.assertEqual(
-                    harness.relations.list_relations_for_target_by_types(
-                        target_type="move",
-                        target_id=moves[0].id,
-                        relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                        limit=2,
-                    ),
-                    (),
-                )
+                facts = harness.model_facts()
+                self.assertEqual(tuple(event.event_type for event in facts), _MODEL_START_EVENTS)
+                self.assertEqual(harness.model_relations(moves[0]), ())
 
     def test_known_provider_failure_forms_one_failed_tail_without_relation_or_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
+        with _model_harness() as harness:
             calls = 0
 
             def provider_failed(prepared: Any, **_kwargs: Any) -> Any:
@@ -415,11 +382,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                     response_error=None,
                 )
 
-            with patch.object(
-                model_callback_facts,
-                "_invoke_typed_model_inference_provider",
-                side_effect=provider_failed,
-            ):
+            with _provider_effect(provider_failed):
                 with self.assertRaises(SequentialAgentModelCallbackUnavailable) as raised:
                     harness.callback.invoke(layout=_layout(), generation={})
                 with self.assertRaises(SequentialAgentModelCallbackUnavailable):
@@ -431,16 +394,8 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             self.assertEqual(len(moves), 1)
             self.assertIs(moves[0].state, MoveState.FAILED)
             self.assertEqual(harness.callback.terminal_move, moves[0])
-            self.assertEqual(
-                harness.relations.list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=moves[0].id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=2,
-                ),
-                (),
-            )
-            facts = harness.events.list_events_by_type(event_types=_MODEL_FACT_EVENT_TYPES)
+            self.assertEqual(harness.model_relations(moves[0]), ())
+            facts = harness.model_facts()
             self.assertEqual(
                 tuple(event.event_type for event in facts),
                 (
@@ -456,7 +411,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
     def test_unknown_provider_outcome_leaves_running_move_and_never_guesses_t2_or_retries(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _model_harness(Path(tmpdir)) as harness:
+        with _model_harness() as harness:
             calls = 0
 
             def uncertain_provider(*_args: Any, **_kwargs: Any) -> Any:
@@ -464,11 +419,7 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
                 calls += 1
                 raise RuntimeError(_RAW_PROVIDER_SECRET)
 
-            with patch.object(
-                model_callback_facts,
-                "_invoke_typed_model_inference_provider",
-                side_effect=uncertain_provider,
-            ):
+            with _provider_effect(uncertain_provider):
                 with self.assertRaises(SequentialMoveOutcomeUnknown):
                     harness.callback.invoke(layout=_layout(), generation={})
                 self.assertIsNone(harness.callback.terminal_move)
@@ -485,25 +436,10 @@ class SequentialAgentModelCallbackTests(unittest.TestCase):
             moves = harness.runtime_store.list_moves_for_run(harness.run_id)
             self.assertEqual(len(moves), 1)
             self.assertIs(moves[0].state, MoveState.RUNNING)
-            facts = harness.events.list_events_by_type(event_types=_MODEL_FACT_EVENT_TYPES)
-            self.assertEqual(
-                tuple(event.event_type for event in facts),
-                (
-                    SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                ),
-            )
+            facts = harness.model_facts()
+            self.assertEqual(tuple(event.event_type for event in facts), _MODEL_START_EVENTS)
             self.assertNotIn(_RAW_PROVIDER_SECRET, repr(tuple(event.payload for event in facts)))
-            self.assertEqual(
-                harness.relations.list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=moves[0].id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=2,
-                ),
-                (),
-            )
+            self.assertEqual(harness.model_relations(moves[0]), ())
 
 
 class _SessionCustody:
@@ -588,6 +524,17 @@ class _Harness:
     model_call_log: Path
     connection: Any
 
+    def model_facts(self):
+        return self.events.list_events_by_type(event_types=_MODEL_FACT_EVENT_TYPES)
+
+    def model_relations(self, move: Move):
+        return self.relations.list_relations_for_target_by_types(
+            target_type="move",
+            target_id=move.id,
+            relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
+            limit=2,
+        )
+
     @property
     def provider_call_count(self) -> int:
         if not self.model_call_log.exists():
@@ -595,28 +542,36 @@ class _Harness:
         return len(self.model_call_log.read_text(encoding="utf-8").splitlines())
 
 
-@contextmanager
-def _model_harness(root: Path, *, memory_mode: str = "disabled"):
-    fixture, model_call_log = _build_dependency_fixture(root)
-    with ExitStack() as resources:
-        resources.callback(fixture.runtime.close)
-        dependency = _retention_dependency(fixture)
-        grant_scoped_model_infer(
-            fixture.app_home,
-            caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-            provider_id=MODEL_INFER_PROVIDER_ID,
-            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-            model_id=RETENTION_MODEL_ID,
-            provider_class="deterministic_test",
-            data_egress_class="none",
-            connection_type_id=None,
-        )
+def _provider_effect(side_effect):
+    return patch.object(
+        model_callback_facts, "_invoke_typed_model_inference_provider", side_effect=side_effect
+    )
 
-        mounted = mount_plugin_runtime(
-            home=fixture.app_home,
-            loading_result=fixture.runtime,
-            source_roots=(fixture.source_root,),
-        )
+
+@contextmanager
+def _model_harness(root: Path | None = None, *, memory_mode: str = "disabled"):
+    with ExitStack() as resources:
+        if root is None:
+            root = Path(resources.enter_context(tempfile.TemporaryDirectory()))
+        fixture, model_call_log = _build_dependency_fixture(root)
+        with runtime_result_handoff(fixture.runtime, owned=True):
+            dependency = _retention_dependency(fixture)
+            grant_scoped_model_infer(
+                fixture.app_home,
+                caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+                provider_id=MODEL_INFER_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                model_id=RETENTION_MODEL_ID,
+                provider_class="deterministic_test",
+                data_egress_class="none",
+                connection_type_id=None,
+            )
+
+            mounted = mount_plugin_runtime(
+                home=fixture.app_home,
+                loading_result=fixture.runtime,
+                source_roots=(fixture.source_root,),
+            )
         resources.callback(lambda: asyncio.run(mounted.stop()))
         publication = fixture.runtime._publication_metadata
         child = _preseal_model_inference_child(
@@ -674,12 +629,7 @@ def _model_harness(root: Path, *, memory_mode: str = "disabled"):
             )
 
         storage = resources.enter_context(
-            closing(
-                RunStorage(
-                    publication.storage_provider,
-                    publication.history,
-                )
-            )
+            closing(RunStorage(publication.storage_provider, publication.history))
         )
         session = _SessionCustody(storage)
         owner = SequentialAgentMoveLifecycleOwner(
