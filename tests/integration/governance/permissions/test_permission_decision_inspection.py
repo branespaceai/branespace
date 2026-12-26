@@ -47,6 +47,7 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    active_probe_home,
     event_types,
     grant_and_revoke_permission_gate,
     lifecycle_states,
@@ -63,13 +64,6 @@ NO_PROVIDER_REASON = "capability has no registered provider."
 UNKNOWN_CALLER_REASON = "caller plugin is not registered."
 UNDECLARED_CALLER_REASON = "caller plugin did not declare required capability."
 AMBIGUOUS_PROVIDER_REASON = "capability has multiple registered providers."
-
-
-def active_probe_home(tmpdir: str) -> Path:
-    app_home = initialized_home(Path(tmpdir))
-    install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-    install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
-    return app_home
 
 
 def inspect_probe(home: Path, **changes):
