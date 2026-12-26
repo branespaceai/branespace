@@ -165,16 +165,25 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
     _SequentialRunComputerOperationSQLiteFixture,
     unittest.TestCase,
 ):
+    def _locked_run(self, digit, *, identity):
+        return self._initialize_sequential_fixture(
+            physical_resource_lock_id="sha256:" + digit * 64, identity=identity
+        )
+
+    def _completed_run(self, digit, *, identity):
+        fixture = self._locked_run(digit, identity=identity)
+        return fixture, self._terminalize_run_operation(self._record_run_intent(fixture))
+
+    def _job_for(self, fixture):
+        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
+        assert job is not None
+        return job
+
     def test_completed_historical_run_survives_current_contract_digest_drift(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("a" * 64),
-            identity=910,
-        )
-        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
-        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
-        assert job is not None
+        fixture, terminal = self._completed_run("a", identity=910)
+        job = self._job_for(fixture)
 
         with patch(
             "branespace.kernel.domain.agents.sequential.contracts.sequential_requirements."
@@ -194,12 +203,8 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
             )
 
     def test_recorded_job_parser_retains_exact_v1_through_v4_packages(self) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("b" * 64),
-            identity=920,
-        )
-        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
-        assert job is not None
+        fixture = self._locked_run("b", identity=920)
+        job = self._job_for(fixture)
 
         for (
             profile,
@@ -276,12 +281,8 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
                         self._assert_recorded_binding_rejected(payload, forged)
 
     def test_recorded_job_parser_requires_exact_computer_contract_by_platform(self) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("f" * 64),
-            identity=925,
-        )
-        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
-        assert job is not None
+        fixture = self._locked_run("f", identity=925)
+        job = self._job_for(fixture)
 
         for platform, contract_id, contract_digest in (
             (
@@ -324,12 +325,8 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
                 self._assert_recorded_binding_rejected(payload, forged)
 
     def test_recorded_job_parser_keeps_dynamic_release_pins_syntactic(self) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("9" * 64),
-            identity=927,
-        )
-        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
-        assert job is not None
+        fixture = self._locked_run("9", identity=927)
+        job = self._job_for(fixture)
         payload = dict(job.payload)
         binding = dict(payload["binding"])
         binding.update(
@@ -363,14 +360,25 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
         with self.assertRaises(SequentialAgentSessionMetadataValidationError):
             validate_recorded_sequential_agent_run_job_metadata(forged)
 
-    def test_mutated_job_row_cannot_clear_completed_run_quarantine(self) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("c" * 64),
-            identity=930,
+    def _append_job_created_copy(self, row):
+        self.events.append(
+            event_type=JOB_CREATED_EVENT_TYPE,
+            actor_id=row["actor_id"],
+            source=RUNTIME_EVENT_SOURCE,
+            payload=decode_json(row["payload_json"]),
         )
-        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
-        job = SQLiteRuntimeStore(self.connection).get_job(fixture.active.scope.job_id)
-        assert job is not None
+
+    def _assert_quarantined_after_reopen(self, terminal):
+        self._reopen_database()
+
+        self.assertIn(
+            terminal.payload["physical_resource_lock_id"],
+            self.store.list_quarantining_physical_resource_lock_ids(),
+        )
+
+    def test_mutated_job_row_cannot_clear_completed_run_quarantine(self) -> None:
+        fixture, terminal = self._completed_run("c", identity=930)
+        job = self._job_for(fixture)
         mutated = dict(job.payload)
         mutated["authority_scope_digest"] = "sha256:" + ("e" * 64)
         self.connection.execute(
@@ -378,42 +386,19 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
             (encode_canonical_json(mutated), job.id),
         )
         self.connection.commit()
-        self._reopen_database()
-
-        self.assertIn(
-            terminal.payload["physical_resource_lock_id"],
-            self.store.list_quarantining_physical_resource_lock_ids(),
-        )
+        self._assert_quarantined_after_reopen(terminal)
 
     def test_duplicate_job_created_event_cannot_clear_completed_run_quarantine(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("d" * 64),
-            identity=940,
-        )
-        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        fixture, terminal = self._completed_run("d", identity=940)
         row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
-        self.events.append(
-            event_type=JOB_CREATED_EVENT_TYPE,
-            actor_id=row["actor_id"],
-            source=RUNTIME_EVENT_SOURCE,
-            payload=decode_json(row["payload_json"]),
-        )
+        self._append_job_created_copy(row)
         self.connection.commit()
-        self._reopen_database()
-
-        self.assertIn(
-            terminal.payload["physical_resource_lock_id"],
-            self.store.list_quarantining_physical_resource_lock_ids(),
-        )
+        self._assert_quarantined_after_reopen(terminal)
 
     def test_late_job_created_event_cannot_clear_completed_run_quarantine(self) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("e" * 64),
-            identity=950,
-        )
-        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        fixture, terminal = self._completed_run("e", identity=950)
         row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
         # Deliberately corrupt an offline fixture past both append-only and
         # projection foreign-key guards, then exercise canonical inspection.
@@ -421,27 +406,13 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
         self.connection.execute("PRAGMA foreign_keys = OFF")
         self.connection.execute("DROP TRIGGER events_no_delete")
         self.connection.execute("DELETE FROM events WHERE id = ?", (row["id"],))
-        self.events.append(
-            event_type=JOB_CREATED_EVENT_TYPE,
-            actor_id=row["actor_id"],
-            source=RUNTIME_EVENT_SOURCE,
-            payload=decode_json(row["payload_json"]),
-        )
+        self._append_job_created_copy(row)
         self.connection.commit()
         self.connection.execute("PRAGMA foreign_keys = ON")
-        self._reopen_database()
-
-        self.assertIn(
-            terminal.payload["physical_resource_lock_id"],
-            self.store.list_quarantining_physical_resource_lock_ids(),
-        )
+        self._assert_quarantined_after_reopen(terminal)
 
     def test_wrong_job_created_actor_cannot_clear_completed_run_quarantine(self) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("f" * 64),
-            identity=960,
-        )
-        terminal = self._terminalize_run_operation(self._record_run_intent(fixture))
+        fixture, terminal = self._completed_run("f", identity=960)
         row = self._job_created_event_row(job_id=fixture.active.scope.job_id)
         self.connection.execute("DROP TRIGGER events_no_update")
         self.connection.execute(
@@ -449,20 +420,12 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
             ("plugin.operator.forged", row["id"]),
         )
         self.connection.commit()
-        self._reopen_database()
-
-        self.assertIn(
-            terminal.payload["physical_resource_lock_id"],
-            self.store.list_quarantining_physical_resource_lock_ids(),
-        )
+        self._assert_quarantined_after_reopen(terminal)
 
     def test_private_terminal_inspection_requires_exact_active_successor_reservation(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("6" * 64),
-            identity=865,
-        )
+        fixture = self._locked_run("6", identity=865)
         recorded = self._record_run_intent(fixture)
         terminal = self._terminalize_run_operation(recorded)
         snapshot = SQLiteSequentialRunComputerOperationInspectionSnapshotReader(
@@ -543,10 +506,7 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
     def test_private_operation_inspection_preserves_wrapped_sqlite_read_failures(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("7" * 64),
-            identity=875,
-        )
+        fixture = self._locked_run("7", identity=875)
         recorded = self._record_run_intent(fixture)
         inspector = SequentialRunComputerOperationInspector(
             SQLiteSequentialRunComputerOperationInspectionSnapshotReader(app_home=self.app_home)
@@ -780,10 +740,7 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
     def test_malformed_orphan_run_intent_projection_makes_quarantine_unavailable(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("7" * 64),
-            identity=837,
-        )
+        fixture = self._locked_run("7", identity=837)
         recorded = self._record_run_intent(fixture)
 
         self.connection.execute("PRAGMA foreign_keys = OFF")
@@ -816,10 +773,7 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
     def test_t1_reservation_timestamp_readback_mismatch_rolls_back_entire_prefix(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("8" * 64),
-            identity=839,
-        )
+        fixture = self._locked_run("8", identity=839)
         exact_get = self.run_operations.get_physical_resource_reservation
 
         def mismatched_reservation(lock_id: str):
@@ -861,10 +815,7 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
     def test_t2_requires_reservation_timestamp_identity_and_rolls_back_release(
         self,
     ) -> None:
-        fixture = self._initialize_sequential_fixture(
-            physical_resource_lock_id="sha256:" + ("9" * 64),
-            identity=841,
-        )
+        fixture = self._locked_run("9", identity=841)
         recorded = self._record_run_intent(fixture)
         self.connection.execute(
             "UPDATE computer_execution_physical_resource_reservations "
