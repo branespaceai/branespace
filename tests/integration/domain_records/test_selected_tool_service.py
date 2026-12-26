@@ -409,7 +409,7 @@ class SQLiteRecordToolTests(SelectedRecordToolContract, unittest.TestCase):
         verified = verify_node_snapshot(snapshot)
         self.assertEqual([entry.path for entry in verified.databases], ["data/branespace.sqlite3"])
         restore_node_snapshot(snapshot_path=snapshot, app_home=restored)
-        reader = authority.CoreLocalRecordStorage(restored)
+        reader = self.enterContext(authority.CoreLocalRecordStorage(restored))
         arguments.update(app_home=restored, storage=reader)
         recovered = read_domain_record(**arguments, record_id=saved.record_id)
         self.assertEqual(recovered.document, original.document)
