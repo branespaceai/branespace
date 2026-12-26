@@ -4,12 +4,19 @@ Stores pin these pure functions as static methods alongside their reader methods
 """
 
 from branespace.kernel.domain.tools.agent.authority.approvals import (
+    TOOL_APPROVAL_EVENT_SOURCE,
     ToolOperationApproval,
     replay_tool_approval_transition,
 )
+from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
+    RememberedToolApproval,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import ToolInvocationReservation
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
-from branespace.kernel.ports.tools.approvals import ToolApprovalPersistenceError
+from branespace.kernel.ports.tools.approvals import (
+    RememberedToolApprovalUnavailable,
+    ToolApprovalPersistenceError,
+)
 
 
 def replay_lineage(rows, approval_id):
@@ -60,3 +67,39 @@ def require_reservation(row, approved, reservation):
         raise ToolApprovalPersistenceError("approval_reservation_missing")
     if row[0]["parent_live"] != 1:
         raise ToolApprovalPersistenceError("approval_reservation_parent_not_live")
+
+
+def remembered_versions(rows, consent_id):
+    if len(rows) > 2:
+        raise RememberedToolApprovalUnavailable("remembered_consent_lineage_invalid")
+    versions = []
+    for index, row in enumerate(rows, 1):
+        fact = parse_bounded_json(row["payload_json"], maximum_bytes=24_576)
+        record = RememberedToolApproval(fact["record"])
+        if (
+            set(fact) != {"schema_version", "consent_id", "record_digest", "record"}
+            or type(fact["schema_version"]) is not int
+            or fact["schema_version"] != 1
+            or row["source"] != TOOL_APPROVAL_EVENT_SOURCE
+            or fact["consent_id"] != consent_id
+            or record.payload["consent_id"] != consent_id
+            or fact["record_digest"] != record.digest
+            or record.payload["revision"] != index
+            or versions
+            and versions[0].revoke(now=record.payload["updated_at"]) != record
+        ):
+            raise RememberedToolApprovalUnavailable("remembered_consent_lineage_invalid")
+        versions.append(record)
+    return versions
+
+
+def require_remembered_source(rows, source, record):
+    if len(rows) != 1 or rows[0]["source"] != TOOL_APPROVAL_EVENT_SOURCE:
+        raise RememberedToolApprovalUnavailable("remembered_consent_source_missing")
+    fact = parse_bounded_json(rows[0]["payload_json"], maximum_bytes=24_576)
+    if (
+        fact["record"] != source.payload
+        or fact["record_digest"] != source.digest
+        or fact["transitioned_at"] != record.payload["issued_at"]
+    ):
+        raise RememberedToolApprovalUnavailable("remembered_consent_source_changed")

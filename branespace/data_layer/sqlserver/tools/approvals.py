@@ -435,6 +435,9 @@ class SQLServerToolOperationApprovalStore:
 
 
 class SQLServerRememberedToolApprovalStore:
+    _remembered_versions = staticmethod(approval_evidence.remembered_versions)
+    _require_remembered_source = staticmethod(approval_evidence.require_remembered_source)
+
     def __init__(self, connection, *, transactions):
         self._db, self._transactions = (connection, transactions)
         self._events, self._branes = (
@@ -469,25 +472,7 @@ class SQLServerRememberedToolApprovalStore:
                 if self._branes.get_brane(consent_id) is not None:
                     raise RememberedToolApprovalUnavailable("remembered_consent_lineage_missing")
                 return None
-            if len(rows) > 2:
-                raise RememberedToolApprovalUnavailable("remembered_consent_lineage_invalid")
-            versions = []
-            for index, row in enumerate(rows, 1):
-                fact = parse_bounded_json(row["payload_json"], maximum_bytes=24576)
-                record = RememberedToolApproval(fact["record"])
-                if (
-                    set(fact) != {"schema_version", "consent_id", "record_digest", "record"}
-                    or type(fact["schema_version"]) is not int
-                    or fact["schema_version"] != 1
-                    or (row["source"] != TOOL_APPROVAL_EVENT_SOURCE)
-                    or (fact["consent_id"] != consent_id)
-                    or (record.payload["consent_id"] != consent_id)
-                    or (fact["record_digest"] != record.digest)
-                    or (record.payload["revision"] != index)
-                    or (versions and versions[0].revoke(now=record.payload["updated_at"]) != record)
-                ):
-                    raise RememberedToolApprovalUnavailable("remembered_consent_lineage_invalid")
-                versions.append(record)
+            versions = self._remembered_versions(rows, consent_id)
             brane = self._branes.get_brane(consent_id)
             if (
                 brane is None
@@ -701,15 +686,7 @@ class SQLServerRememberedToolApprovalStore:
             ),
             (TOOL_APPROVAL_EVENT_TYPE, source.payload["approval_id"]),
         )
-        if len(rows) != 1 or rows[0]["source"] != TOOL_APPROVAL_EVENT_SOURCE:
-            raise RememberedToolApprovalUnavailable("remembered_consent_source_missing")
-        fact = parse_bounded_json(rows[0]["payload_json"], maximum_bytes=24576)
-        if (
-            fact["record"] != source.payload
-            or fact["record_digest"] != source.digest
-            or fact["transitioned_at"] != record.payload["issued_at"]
-        ):
-            raise RememberedToolApprovalUnavailable("remembered_consent_source_changed")
+        self._require_remembered_source(rows, source, record)
 
 
 class SQLServerToolDelegationStore:
