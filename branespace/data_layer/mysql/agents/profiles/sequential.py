@@ -15,11 +15,15 @@ from branespace.data_layer.common.sequential.preset_fields import (
     preset_record,
     replacement_parameters,
 )
-from branespace.data_layer.common.sequential.preset_records import document_types
+from branespace.data_layer.common.sequential.preset_records import (
+    _active,
+    deleted_record,
+    document_types,
+    require_default_record,
+)
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
-    AgentRunCompositionPresetStatus,
     validate_preset_id,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -229,15 +233,7 @@ class MySQLSequentialAgentRunCompositionPresetStore:
     def mark_deleted(self, *, preset_id, revision, timestamp):
         with self._write():
             current = self._required(preset_id)
-            record = SequentialAgentRunCompositionPresetRecord(
-                preset_id,
-                current.document,
-                revision,
-                AgentRunCompositionPresetStatus.DELETED,
-                current.created_at,
-                timestamp,
-                timestamp,
-            )
+            record = deleted_record(preset_id, current, revision, timestamp)
             self._clear_bindings(record.preset_id)
             changed = execute(
                 self._connection,
@@ -268,13 +264,7 @@ class MySQLSequentialAgentRunCompositionPresetStore:
         self._transactions.require_writable(self._connection)
         value = AgentRunCompositionPresetDefault(preset_id, preset_revision, timestamp)
         preset = self._required(preset_id)
-        if (
-            preset.status is not AgentRunCompositionPresetStatus.ACTIVE
-            or preset.revision != preset_revision
-        ):
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Default sequential preset is not current and active."
-            )
+        require_default_record(preset, preset_revision)
         values = default_parameters(value)
         if (
             execute(
@@ -325,17 +315,6 @@ class MySQLSequentialAgentRunCompositionPresetStore:
         from .reads import get_current_default
 
         return get_current_default(self)
-
-
-def _active(preset_id, document, revision, created_at, updated_at):
-    return SequentialAgentRunCompositionPresetRecord(
-        preset_id,
-        document,
-        revision,
-        AgentRunCompositionPresetStatus.ACTIVE,
-        created_at,
-        updated_at,
-    )
 
 
 def _document_values(document):

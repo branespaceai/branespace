@@ -11,10 +11,14 @@ from branespace.data_layer.common.sequential.preset_fields import (
     document_arguments,
     preset_record,
 )
-from branespace.data_layer.common.sequential.preset_records import document_types
+from branespace.data_layer.common.sequential.preset_records import (
+    _active,
+    deleted_record,
+    document_types,
+    require_default_record,
+)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
-    AgentRunCompositionPresetStatus,
     validate_preset_id,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -207,15 +211,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
     def mark_deleted(self, *, preset_id, revision, timestamp):
         with self._write():
             current = self._required(preset_id)
-            record = SequentialAgentRunCompositionPresetRecord(
-                preset_id,
-                current.document,
-                revision,
-                AgentRunCompositionPresetStatus.DELETED,
-                current.created_at,
-                timestamp,
-                timestamp,
-            )
+            record = deleted_record(preset_id, current, revision, timestamp)
             cursor = self._connection.execute(
                 "UPDATE agent_run_sequential_composition_presets SET revision=%s,status='deleted',"
                 "updated_at=%s,deleted_at=%s "
@@ -239,13 +235,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
         self._transactions.require_writable(self._connection)
         value = AgentRunCompositionPresetDefault(preset_id, preset_revision, timestamp)
         preset = self._required(preset_id)
-        if (
-            preset.status is not AgentRunCompositionPresetStatus.ACTIVE
-            or preset.revision != preset_revision
-        ):
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Default sequential preset is not current and active."
-            )
+        require_default_record(preset, preset_revision)
         self._connection.execute(
             "INSERT INTO agent_run_sequential_composition_preset_default (singleton,preset_id,preset_revision,set_at) "
             "VALUES (1,%s,%s,%s) ON CONFLICT(singleton) DO UPDATE SET preset_id=excluded.preset_id,"
@@ -280,17 +270,6 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
         from .reads import get_current_default
 
         return get_current_default(self)
-
-
-def _active(preset_id, document, revision, created_at, updated_at):
-    return SequentialAgentRunCompositionPresetRecord(
-        preset_id,
-        document,
-        revision,
-        AgentRunCompositionPresetStatus.ACTIVE,
-        created_at,
-        updated_at,
-    )
 
 
 def _document_values(document):
