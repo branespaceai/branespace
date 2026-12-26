@@ -37,6 +37,7 @@ from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
 
 
 class SelectedOutputArtifactContract(SelectedWorkerFixture):
+    setup_worker = SelectedLaunchContract.setup_worker
     consume = SelectedLaunchContract.consume
     terminal = review.FunctionToolCliReviewTests.terminal
 
