@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 import unittest
 from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
@@ -19,8 +17,8 @@ from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     _SuccessfulAgentRunCommand,
-    configured_service,
     create_and_submit,
+    managed_session_service,
 )
 
 
@@ -38,8 +36,7 @@ class ModelTurnPublicationTests(unittest.TestCase):
         self._exercise("cancelled_failure", "cancelled")
 
     def test_disclosed_basic_text_and_cancellation_share_the_current_claim(self):
-        with tempfile.TemporaryDirectory() as directory:
-            service, preset_id, revision = configured_service(Path(directory))
+        with managed_session_service() as (service, preset_id, revision):
             create_and_submit(
                 service, preset_id=preset_id, preset_revision=revision, suffix="captured-claim"
             )
@@ -64,8 +61,7 @@ class ModelTurnPublicationTests(unittest.TestCase):
             self.assertEqual(service.settle_requested_cancellation(**options).state, "cancelled")
 
     def _exercise(self, failure, expected_state):
-        with tempfile.TemporaryDirectory() as directory:
-            service, preset_id, revision = configured_service(Path(directory))
+        with managed_session_service() as (service, preset_id, revision):
             submitted = create_and_submit(
                 service,
                 preset_id=preset_id,
