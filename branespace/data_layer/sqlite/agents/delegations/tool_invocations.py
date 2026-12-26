@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
-from dataclasses import replace
 from typing import Any
 
 from branespace.data_layer.common.agent_custody.tool_invocations import checks
@@ -13,7 +12,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
     expected_tool_moves,
     next_call_ordinal,
-    require_new_move_prefix,
+    require_live_prefix,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
     capture_history_readers,
@@ -53,7 +52,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
@@ -569,34 +568,7 @@ class SQLiteToolInvocationStore:
                 raise ToolInvocationPersistenceError("tool_settlement_readback_uncertain")
             return result
 
-    def _require_current(
-        self, expected: ToolInvocationRecord, *, check_move_state: bool = True, _acquired=None
-    ) -> ToolInvocationRecord:
-        if type(expected) is not ToolInvocationRecord:
-            raise ToolInvocationPersistenceError("tool_invocation_record_invalid")
-        current = self._read(
-            expected.reservation.payload["invocation_id"],
-            check_move_state=check_move_state,
-            **({} if _acquired is None else {"_acquired": _acquired}),
-        )
-        if current is not None and not check_move_state:
-            # T2 has just completed this exact Move in the caller's transaction.
-            # Compare every other acknowledged field; only that transition and
-            # its update timestamp can differ before the settlement fact exists.
-            if (
-                expected.move.state is not MoveState.RUNNING
-                or current.move.state is not MoveState.COMPLETED
-            ):
-                raise ToolInvocationPersistenceError("tool_invocation_compare_and_set_lost")
-            expected = replace(
-                expected,
-                move=replace(
-                    expected.move, state=MoveState.COMPLETED, updated_at=current.move.updated_at
-                ),
-            )
-        if current is None or current != expected:
-            raise ToolInvocationPersistenceError("tool_invocation_compare_and_set_lost")
-        return current
+    _require_current = checks._require_current
 
     def _require_live(
         self, reservation: ToolInvocationReservation, *, move_state: str = "running"
@@ -619,10 +591,7 @@ class SQLiteToolInvocationStore:
         if row is None:
             raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")
 
-    def _require_new_move_prefix(self, reservation: ToolInvocationReservation) -> None:
-        approved = reservation.approval
-        moves = self._runtime.list_moves_for_run(approved.payload["run_id"])
-        require_new_move_prefix(reservation, approved, moves)
+    _require_new_move_prefix = checks._require_new_move_prefix
 
     def _require_budget(self, reservation: ToolInvocationReservation) -> None:
         approval = reservation.approval.payload
@@ -768,23 +737,15 @@ class SQLiteToolInvocationStore:
             _PENDING_HISTORY_READERS,
             pending_move_id=pending_move_id,
         )
-        completed_prefix = moves if pending_move_id is None else moves[:-1]
-        if (
-            run is None
-            or job is None
-            or run.job_id != job_id
-            or run.state is not RunState.RUNNING
-            or job.state is not JobState.RUNNING
-            or not completed_prefix
-            or completed_prefix[-1].id != source_model_move_id
-            or completed_prefix[-1].move_type != "agent.run.model_inference.v1"
-            or any(move.state is not MoveState.COMPLETED for move in completed_prefix)
-            or any(move.sequence != index for index, move in enumerate(moves, 1))
-        ):
-            raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")
-        actual_moves = {move.id for move in moves if move.move_type == TOOL_INVOCATION_MOVE_TYPE}
-        if expected_moves != actual_moves:
-            raise ToolInvocationPersistenceError("tool_run_move_prefix_unconfirmed")
+        require_live_prefix(
+            moves,
+            run,
+            job,
+            expected_moves,
+            pending_move_id=pending_move_id,
+            job_id=job_id,
+            source_model_move_id=source_model_move_id,
+        )
         return next_call_ordinal(
             previous,
             binding_digest=binding_digest,

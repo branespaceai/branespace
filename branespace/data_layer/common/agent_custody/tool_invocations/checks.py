@@ -1,19 +1,54 @@
 """Validate a tool Move and settled invocation history in the caller's existing snapshot."""
 
-from branespace.kernel.domain.extensions.runtime import MoveState
+from dataclasses import replace
+
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_MOVE_TYPE,
     RunToolLimits,
+    ToolInvocationReservation,
     tool_invocation_move_metadata,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_RESULT_BYTES,
 )
-from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceError
+from branespace.kernel.ports.tools.invocations import (
+    ToolInvocationPersistenceError,
+    ToolInvocationRecord,
+)
 
 
-def require_new_move_prefix(reservation, approved, moves) -> None:
+def _require_current(
+    self, expected: ToolInvocationRecord, *, check_move_state: bool = True, _acquired=None
+) -> ToolInvocationRecord:
+    if type(expected) is not ToolInvocationRecord:
+        raise ToolInvocationPersistenceError("tool_invocation_record_invalid")
+    current = self._read(
+        expected.reservation.payload["invocation_id"],
+        check_move_state=check_move_state,
+        **({} if _acquired is None else {"_acquired": _acquired}),
+    )
+    if current is not None and (not check_move_state):
+        if (
+            expected.move.state is not MoveState.RUNNING
+            or current.move.state is not MoveState.COMPLETED
+        ):
+            raise ToolInvocationPersistenceError("tool_invocation_compare_and_set_lost")
+        expected = replace(
+            expected,
+            move=replace(
+                expected.move, state=MoveState.COMPLETED, updated_at=current.move.updated_at
+            ),
+        )
+    if current is None or current != expected:
+        raise ToolInvocationPersistenceError("tool_invocation_compare_and_set_lost")
+    return current
+
+
+def _require_new_move_prefix(self, reservation: ToolInvocationReservation) -> None:
+    approved = reservation.approval
+    moves = self._runtime.list_moves_for_run(approved.payload["run_id"])
     if (
         len(moves) < 2
         or moves[-1].id != reservation.payload["move_id"]
@@ -63,6 +98,28 @@ def expected_tool_moves(
     if pending_move_id is not None:
         expected_moves.add(pending_move_id)
     return expected_moves
+
+
+def require_live_prefix(
+    moves, run, job, expected_moves, *, pending_move_id, job_id, source_model_move_id
+) -> None:
+    completed_prefix = moves if pending_move_id is None else moves[:-1]
+    if (
+        run is None
+        or job is None
+        or run.job_id != job_id
+        or (run.state is not RunState.RUNNING)
+        or (job.state is not JobState.RUNNING)
+        or (not completed_prefix)
+        or (completed_prefix[-1].id != source_model_move_id)
+        or (completed_prefix[-1].move_type != "agent.run.model_inference.v1")
+        or any(move.state is not MoveState.COMPLETED for move in completed_prefix)
+        or any((move.sequence != index for index, move in enumerate(moves, 1)))
+    ):
+        raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")
+    actual_moves = {move.id for move in moves if move.move_type == TOOL_INVOCATION_MOVE_TYPE}
+    if expected_moves != actual_moves:
+        raise ToolInvocationPersistenceError("tool_run_move_prefix_unconfirmed")
 
 
 def next_call_ordinal(
