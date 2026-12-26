@@ -6,6 +6,7 @@ import signal
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
@@ -17,12 +18,16 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.executi
 )
 
 
+def _claimed_owner():
+    cancellation = create_sequential_agent_run_live_cancellation()
+    slot = cancellation._claim_for_invocation()
+    owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+    return cancellation, slot, owner
+
+
 class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
-    def test_claimed_exact_slot_is_closed_and_coordinator_graph_is_scrubbed(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
-        coordinator = owner._coordinator
+    @contextmanager
+    def _waiting_cancellation(self, cancellation, slot):
         claimed = threading.Event()
         claim_interrupt = type(slot)._claim_interrupt_request_from_nonowner
 
@@ -38,8 +43,19 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
             ),
             ThreadPoolExecutor(max_workers=1) as executor,
         ):
-            cancellation_result = executor.submit(cancellation.cancel)
-            self.assertTrue(claimed.wait(2))
+            try:
+                cancellation_result = executor.submit(cancellation.cancel)
+                self.assertTrue(claimed.wait(2))
+                yield cancellation_result
+            except BaseException:
+                # The worker waits for the slot indefinitely, even during executor shutdown.
+                slot._close_from_owner()
+                raise
+
+    def test_claimed_exact_slot_is_closed_and_coordinator_graph_is_scrubbed(self) -> None:
+        cancellation, slot, owner = _claimed_owner()
+        coordinator = owner._coordinator
+        with self._waiting_cancellation(cancellation, slot) as cancellation_result:
             owner._close_before_response_construction_run()
             owner._close_before_response_construction_run()
             result = cancellation_result.result(timeout=2)
@@ -57,9 +73,7 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         self.assertEqual(result.state, "unavailable")
 
     def test_slot_close_return_loss_retains_exact_graph_for_replay(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+        _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
         destination = owner._response_construction_coordinator_result_destination
         close = type(slot)._close_from_owner
@@ -92,9 +106,7 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         self.assertIsNone(owner._response_construction_live_cancellation_slot)
 
     def test_terminal_commit_precedes_scrub_and_replays_after_interruption(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+        _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
         scrub = prelaunch._scrub_local_cli_prelaunch_close
         calls = 0
@@ -129,9 +141,7 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         self.assertIsNone(owner._response_construction_live_cancellation_slot)
 
     def test_terminal_scrub_replays_after_coordinator_slot_detach_interruption(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+        _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
         scrub = prelaunch._scrub_local_cli_prelaunch_close
         calls = 0
@@ -165,26 +175,8 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         self.assertIsNone(owner._response_construction_live_cancellation_slot)
 
     def test_closed_slot_replay_notifies_waiter_after_notify_interruption(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
-        claimed = threading.Event()
-        claim_interrupt = type(slot)._claim_interrupt_request_from_nonowner
-
-        def claim_interrupt_and_signal(exact_slot) -> None:
-            claim_interrupt(exact_slot)
-            claimed.set()
-
-        with (
-            patch.object(
-                type(slot),
-                "_claim_interrupt_request_from_nonowner",
-                new=claim_interrupt_and_signal,
-            ),
-            ThreadPoolExecutor(max_workers=1) as executor,
-        ):
-            cancellation_result = executor.submit(cancellation.cancel)
-            self.assertTrue(claimed.wait(2))
+        cancellation, slot, owner = _claimed_owner()
+        with self._waiting_cancellation(cancellation, slot) as cancellation_result:
             with (
                 patch.object(slot._condition, "notify_all", side_effect=KeyboardInterrupt),
                 self.assertRaises(KeyboardInterrupt),
@@ -237,9 +229,7 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         self.assertEqual(slot._state, "closed")
 
     def test_exact_slot_close_rejects_wrong_thread_before_mutation(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+        _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
 
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -253,9 +243,7 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         owner._close_before_response_construction_run()
 
     def test_local_cli_authentication_rejects_foreign_exact_slot(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+        _cancellation, slot, owner = _claimed_owner()
         foreign = create_sequential_agent_run_live_cancellation()._claim_for_invocation()
 
         owner._coordinator._live_control_slot = foreign
@@ -270,9 +258,7 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_exact_slot_close_rejects_child_before_inherited_owner_lock(self) -> None:
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-        owner = _open_sequential_agent_foreground_execution_owner(cancellation_slot=slot)
+        _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
 
         outcome = _fork_with_held_lock(
