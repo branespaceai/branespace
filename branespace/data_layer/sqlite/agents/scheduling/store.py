@@ -9,6 +9,7 @@ from branespace.data_layer.common.agent_custody.scheduling.inventory import (
     schedule_rows,
 )
 from branespace.data_layer.common.agent_custody.scheduling.record_reads import projected_record
+from branespace.data_layer.common.agent_custody.scheduling.record_writes import REBUILD_CLEAR_ORDER
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.agents.pending_inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
@@ -263,14 +264,7 @@ class SQLiteScheduleStore:
     def _rebuild(self, *, scope=None):
         self._writer(scope)
         with repository_write(self, scope):
-            for table in (
-                "scheduled_occurrences",
-                "scheduled_tasks",
-                "scheduled_task_definitions",
-                "scheduled_definition_metadata",
-                "scheduled_turn_refs",
-                "scheduled_conversation_refs",
-            ):
+            for table in REBUILD_CLEAR_ORDER:
                 self.db.execute(f"DELETE FROM {table}")
         for row in self.db.execute(
             "SELECT id, event_type FROM events WHERE event_type IN (?, ?, ?) ORDER BY sequence",

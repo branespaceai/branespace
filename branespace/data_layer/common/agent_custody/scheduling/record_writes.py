@@ -24,6 +24,15 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.domain.substrate.objects import structured_content_identity
 
+REBUILD_CLEAR_ORDER = (
+    "scheduled_occurrences",
+    "scheduled_tasks",
+    "scheduled_task_definitions",
+    "scheduled_definition_metadata",
+    "scheduled_turn_refs",
+    "scheduled_conversation_refs",
+)
+
 
 def capture(self, object_id, metadata, command, *, scope):
     if self._commands is None:

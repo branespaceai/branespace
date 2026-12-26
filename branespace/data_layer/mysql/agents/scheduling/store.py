@@ -9,6 +9,7 @@ from branespace.data_layer.common.agent_custody.scheduling.inventory import (
     schedule_rows,
 )
 from branespace.data_layer.common.agent_custody.scheduling.record_reads import projected_record
+from branespace.data_layer.common.agent_custody.scheduling.record_writes import REBUILD_CLEAR_ORDER
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.mysql.agents.routing.attempts import MySQLRoutingAttemptStore
@@ -265,14 +266,7 @@ class MySQLScheduleStore:
         self._writer(scope)
         with self._transactions.savepoint():
             with repository_write(self, scope):
-                for table in (
-                    "scheduled_occurrences",
-                    "scheduled_tasks",
-                    "scheduled_task_definitions",
-                    "scheduled_definition_metadata",
-                    "scheduled_turn_refs",
-                    "scheduled_conversation_refs",
-                ):
+                for table in REBUILD_CLEAR_ORDER:
                     native_execute(self._connection, "DELETE FROM " + table)
             with closing(
                 iter_rows(
