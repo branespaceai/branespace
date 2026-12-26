@@ -8,8 +8,13 @@ from __future__ import annotations
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
+    TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
     ToolOperationApproval,
     tool_approval_transition_fact,
+)
+from branespace.kernel.domain.tools.agent.authority.delegation_records import (
+    TOOL_DELEGATION_PUBLISHED_EVENT,
+    ToolDelegationPublication,
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_EVENT,
@@ -202,3 +207,31 @@ def request_ordinal(self, publication, commitment, *, now):
         return publication.allowance.request_ordinal(
             commitment, now=now, consumed_call_count=consumed
         )
+
+
+def publish_allowance(self, *, scope, publication):
+    with self._mutation(scope):
+        if type(publication) is not ToolDelegationPublication:
+            raise ToolDelegationPersistenceError("tool_allowance_record_invalid")
+        value = publication.payload
+        previous = self.get(value["allowance_id"])
+        if previous is not None:
+            if previous != publication:
+                raise ToolDelegationPersistenceError("tool_allowance_identity_reused")
+            return previous
+        self._require_parent(publication)
+        self._require_live_run(value)
+        event = self._events.append(
+            event_type=TOOL_DELEGATION_PUBLISHED_EVENT,
+            source=TOOL_APPROVAL_EVENT_SOURCE,
+            actor_id="local.node.operator",
+            payload=value,
+        )
+        self._branes.create_brane(
+            brane_id=value["allowance_id"],
+            brane_type=TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
+            source_event_id=event.id,
+        )
+        if self.get(value["allowance_id"]) != publication:
+            raise ToolDelegationPersistenceError("tool_allowance_readback_unconfirmed")
+        return publication

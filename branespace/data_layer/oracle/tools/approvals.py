@@ -505,39 +505,17 @@ class OracleToolDelegationStore:
             self._require_parent(publication)
             return publication
 
-    def publish(self, *, scope, publication):
-        with self._mutation(scope):
-            if type(publication) is not ToolDelegationPublication:
-                raise ToolDelegationPersistenceError("tool_allowance_record_invalid")
-            value = publication.payload
-            previous = self.get(value["allowance_id"])
-            if previous is not None:
-                if previous != publication:
-                    raise ToolDelegationPersistenceError("tool_allowance_identity_reused")
-                return previous
-            self._require_parent(publication)
-            live = native_row(
-                self._db,
-                "SELECT r.id FROM runs r JOIN jobs j ON r.job_id = j.id WHERE r.id = :1 AND j.id = :2 AND "
-                "r.state = 'running' AND j.state = 'running'",
-                (value["run_id"], value["job_id"]),
-            )
-            if live is None:
-                raise ToolDelegationPersistenceError("tool_allowance_parent_not_live")
-            event = self._events.append(
-                event_type=TOOL_DELEGATION_PUBLISHED_EVENT,
-                source=TOOL_APPROVAL_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=value,
-            )
-            self._branes.create_brane(
-                brane_id=value["allowance_id"],
-                brane_type=TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
-                source_event_id=event.id,
-            )
-            if self.get(value["allowance_id"]) != publication:
-                raise ToolDelegationPersistenceError("tool_allowance_readback_unconfirmed")
-            return publication
+    publish = approval_operations.publish_allowance
+
+    def _require_live_run(self, value):
+        live = native_row(
+            self._db,
+            "SELECT r.id FROM runs r JOIN jobs j ON r.job_id = j.id WHERE r.id = :1 AND j.id = :2 AND "
+            "r.state = 'running' AND j.state = 'running'",
+            (value["run_id"], value["job_id"]),
+        )
+        if live is None:
+            raise ToolDelegationPersistenceError("tool_allowance_parent_not_live")
 
     require_operation = approval_operations.require_delegated_operation
     require_available = approval_operations.require_available
