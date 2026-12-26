@@ -6,9 +6,16 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadState,
+    inspect_plugin_runtime_loading,
+    load_plugin_runtime_providers,
+    runtime_inspection_from_loading_result,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -17,6 +24,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.extensions.runtime_loading import (
+    activate_plugins,
     append_activation_success,
     install_enabled,
     load_manifest,
@@ -24,6 +32,30 @@ from tests.support.extensions.runtime_loading import (
     write_manifest,
     write_runtime_module,
 )
+
+
+def _handlerless_provider_source(
+    provider_id: str, *, capability_name: str = "model.chat.infer", risk_class: str = "low"
+) -> str:
+    return dedent(
+        f"""\
+        def register(context):
+            context.provide_capability(
+                provider_id={provider_id!r},
+                capability_name={capability_name!r},
+                risk_class={risk_class!r},
+            )
+        """
+    )
+
+
+def _write_source_only_manifest(plugin_root: Path) -> None:
+    write_manifest(
+        plugin_root / "source-only" / "plugin.json",
+        plugin_id="ai.branespace.fixture.source_only",
+        entrypoint="source_only_runtime:register",
+        provides=("model.chat.infer",),
+    )
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
@@ -53,7 +85,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 connection.cursor().close()
 
     def test_remote_catalog_caller_is_inert_and_requires_current_activation(self) -> None:
-        from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
         from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
         from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -137,8 +168,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_stages_provider_handler_without_invoking_it(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
@@ -170,8 +199,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_carries_model_inference_authority_declarations(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             plugin_id="ai.branespace.fixture.scoped_model_provider",
             runtime_source="\n".join(
@@ -207,8 +234,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(result.model_inference_authorities[0].provider_class, "cloud_api")
 
     def test_runtime_loading_rejects_model_provider_without_authority(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             plugin_id="ai.branespace.fixture.unscoped_model_provider",
             runtime_source="\n".join(
@@ -241,8 +266,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_rejects_unsupported_model_authority_values(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             plugin_id="ai.branespace.fixture.invalid_model_authority",
             runtime_source="\n".join(
@@ -277,20 +300,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertIn("provider_class is unsupported", result.plugin_results[0].detail)
 
     def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
-            runtime_source="\n".join(
-                [
-                    "def register(context):",
-                    "    context.provide_capability(",
-                    "        provider_id='fixture.chat.default',",
-                    "        capability_name='model.chat.infer',",
-                    "        risk_class='low',",
-                    "    )",
-                    "",
-                ]
-            ),
+            runtime_source=_handlerless_provider_source("fixture.chat.default"),
             provides=("model.chat.infer",),
             risk_class="low",
         ) as result:
@@ -300,19 +311,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(result.plugin_results[0].provider_handler_ids, ())
 
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
-            runtime_source="\n".join(
-                [
-                    "def register(context):",
-                    "    context.provide_capability(",
-                    "        provider_id='fixture.bad.default',",
-                    "        capability_name='model.embedding.create',",
-                    "        risk_class='low',",
-                    "    )",
-                    "",
-                ]
+            runtime_source=_handlerless_provider_source(
+                "fixture.bad.default", capability_name="model.embedding.create"
             ),
             provides=("model.chat.infer",),
         ) as result:
@@ -323,20 +324,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertIn("not declared by activated plugin", result.plugin_results[0].detail)
 
     def test_runtime_loading_rejects_provider_risk_downgrade(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
-            runtime_source="\n".join(
-                [
-                    "def register(context):",
-                    "    context.provide_capability(",
-                    "        provider_id='fixture.chat.default',",
-                    "        capability_name='model.chat.infer',",
-                    "        risk_class='low',",
-                    "    )",
-                    "",
-                ]
-            ),
+            runtime_source=_handlerless_provider_source("fixture.chat.default"),
             provides=("model.chat.infer",),
             risk_class="high",
         ) as result:
@@ -349,8 +338,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_rejects_provider_for_different_plugin_id(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
@@ -385,8 +372,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_provider_handler_without_matching_provider(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
@@ -424,8 +409,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_provider_handler_capability_mismatch(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
@@ -466,8 +449,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_rejects_duplicate_provider_handlers(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
         with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
@@ -526,11 +507,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_runtime_loading_skips_source_plugin_that_is_not_activated(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -541,12 +517,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "source_only_runtime",
                 "raise AssertionError('source-only runtime imported')\n",
             )
-            write_manifest(
-                plugin_root / "source-only" / "plugin.json",
-                plugin_id="ai.branespace.fixture.source_only",
-                entrypoint="source_only_runtime:register",
-                provides=("model.chat.infer",),
-            )
+            _write_source_only_manifest(plugin_root)
 
             with load_plugin_runtime_providers(
                 home=app_home,
@@ -564,7 +535,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 )
 
     def test_runtime_loading_rejects_missing_home_without_importing_plugins(self) -> None:
-        from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -592,11 +562,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertFalse(app_home.exists())
 
     def test_runtime_loading_skips_activated_plugin_without_python_entrypoint(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -635,34 +600,18 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 )
 
     def test_runtime_loading_imports_only_currently_activated_plugin_runtime(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             activated_dir = plugin_root / "activated"
-            source_only_dir = plugin_root / "source-only"
             write_runtime_module(
                 activated_dir,
                 "activated_runtime",
-                "\n".join(
-                    [
-                        "def register(context):",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.chat.default',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                _handlerless_provider_source("fixture.chat.default"),
             )
             write_runtime_module(
-                source_only_dir,
+                plugin_root / "source-only",
                 "source_only_runtime",
                 "raise AssertionError('source-only runtime imported')\n",
             )
@@ -672,18 +621,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="activated_runtime:register",
                 provides=("model.chat.infer",),
             )
-            write_manifest(
-                source_only_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.source_only",
-                entrypoint="source_only_runtime:register",
-                provides=("model.chat.infer",),
-            )
+            _write_source_only_manifest(plugin_root)
             initialize_selected_core(app_home)
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, activated_path)
-                append_activation_success(events, activated_path, load_manifest(activated_path))
+            activate_plugins(app_home, activated_path)
 
             with load_plugin_runtime_providers(
                 home=app_home,
@@ -713,12 +653,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 )
 
     def test_host_include_set_filters_activated_plugin_before_runtime_import(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-            runtime_inspection_from_loading_result,
-        )
-
         selected_plugin_id = "ai.branespace.fixture.selected"
         outside_plugin_id = "ai.branespace.fixture.outside"
         declaration_id = "ai.branespace.fixture.declaration"
@@ -732,35 +666,14 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             write_runtime_module(
                 selected_dir,
                 "selected_runtime",
-                "\n".join(
-                    [
-                        "def register(context):",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.selected.default',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                _handlerless_provider_source("fixture.selected.default"),
             )
             write_runtime_module(
                 outside_dir,
                 "outside_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"Path({str(outside_import_marker)!r}).write_text('imported')",
-                        "",
-                        "def register(context):",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.outside.default',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                "from pathlib import Path\n"
+                f"Path({str(outside_import_marker)!r}).write_text('imported')\n\n"
+                + _handlerless_provider_source("fixture.outside.default"),
             )
             selected_path = write_manifest(
                 selected_dir / "plugin.json",
@@ -783,16 +696,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint=None,
             )
             initialize_selected_core(app_home)
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                for manifest_path in (selected_path, outside_path, declaration_path):
-                    install_enabled(lifecycle, manifest_path)
-                    append_activation_success(
-                        events,
-                        manifest_path,
-                        load_manifest(manifest_path),
-                    )
+            activate_plugins(app_home, selected_path, outside_path, declaration_path)
 
             with load_plugin_runtime_providers(
                 home=app_home,
@@ -834,26 +738,13 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 )
 
     def test_inspect_plugin_runtime_loading_loads_and_reports_active_providers(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            inspect_plugin_runtime_loading,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             plugin_dir = plugin_root / "activated"
-            runtime_source = "\n".join(
-                [
-                    "def register(context):",
-                    "    context.provide_capability(",
-                    "        provider_id='fixture.chat.default',",
-                    "        capability_name='model.chat.infer',",
-                    "        risk_class='medium',",
-                    "    )",
-                    "",
-                ]
+            runtime_source = _handlerless_provider_source(
+                "fixture.chat.default", risk_class="medium"
             )
             write_runtime_module(plugin_dir, "activated_runtime", runtime_source)
             manifest_path = write_manifest(
@@ -863,18 +754,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 provides=("model.chat.infer",),
                 risk_class="medium",
             )
-            write_manifest(
-                plugin_root / "source-only" / "plugin.json",
-                plugin_id="ai.branespace.fixture.source_only",
-                entrypoint="source_only_runtime:register",
-                provides=("model.chat.infer",),
-            )
+            _write_source_only_manifest(plugin_root)
             initialize_selected_core(app_home)
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            activate_plugins(app_home, manifest_path)
 
             inspection = inspect_plugin_runtime_loading(
                 home=app_home,
