@@ -19,7 +19,6 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     validated_selection,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
-    publication_relation_mismatch,
     publications,
     replay_selection_row,
     require_selection_lineage,
@@ -29,6 +28,7 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
 )
 from branespace.data_layer.common.authorization_journal.source.selection_operations import (
     check_pointer_before_record,
+    checked_selection_graph,
     publish_selection,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -357,25 +357,7 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         self._require_graph(selection, event)
 
     def _require_graph(self, selection, event, *, graph=None):
-        branes, relations = (self._branes, self._relations) if graph is None else (graph, graph)
-        selected_id = selection.payload["selection_id"]
-        brane = branes.get_brane(selected_id)
-        if brane is None or (brane.brane_type, brane.source_event_id) != (
-            OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
-            event.id,
-        ):
-            raise RegistrationSelectionUnavailable
-        relation_id, participants = self._relation(selection)
-        relation = relations.get_relation(relation_id)
-        related = tuple(
-            item
-            for item in relations.list_relations_for_brane(selected_id)
-            if item.relation_type == OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION
-        )
-        if publication_relation_mismatch(
-            relation, related, OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION, participants, event
-        ):
-            raise RegistrationSelectionUnavailable
+        relation_id, participants, relation = checked_selection_graph(self, selection, event, graph)
         expected = sorted(
             (
                 a.target_type.value,

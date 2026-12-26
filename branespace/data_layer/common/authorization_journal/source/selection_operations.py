@@ -11,12 +11,18 @@ from branespace.kernel.ports.external_authorizations.selections import (
     RegistrationSelectionUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.services.connections.oauth import (
+    OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
+    OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
+)
 from branespace.kernel.services.connections.oauth._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     replay_selection_event,
     selection_event,
     selection_head,
 )
+
+from .selection_history import publication_relation_mismatch
 
 
 def get_slot(self, slot_digest):
@@ -165,3 +171,26 @@ def check_record_before_pointer(store, slot_digest, heads, row, parent):
     ):
         raise RegistrationSelectionUnavailable
     return slot, records
+
+
+def checked_selection_graph(store, selection, event, graph):
+    branes, relations = (store._branes, store._relations) if graph is None else (graph, graph)
+    selected_id = selection.payload["selection_id"]
+    brane = branes.get_brane(selected_id)
+    if brane is None or (brane.brane_type, brane.source_event_id) != (
+        OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
+        event.id,
+    ):
+        raise RegistrationSelectionUnavailable
+    relation_id, participants = store._relation(selection)
+    relation = relations.get_relation(relation_id)
+    related = tuple(
+        item
+        for item in relations.list_relations_for_brane(selected_id)
+        if item.relation_type == OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION
+    )
+    if publication_relation_mismatch(
+        relation, related, OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION, participants, event
+    ):
+        raise RegistrationSelectionUnavailable
+    return relation_id, participants, relation
