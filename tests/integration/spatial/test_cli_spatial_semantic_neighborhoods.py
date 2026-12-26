@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.agents.conversations.messages.message_graph import (
     prepare_text_blocks_content,
 )
@@ -51,6 +51,7 @@ FOCUS_MESSAGE_ID = "f72d8ad6-e754-4919-bbc4-c2191225345c"
 TARGET_SESSION_ID = "97ea1dc4-0f90-4d84-a01f-962ca48debc4"
 TARGET_TURN_ID = "0f179833-8685-481f-8520-3f44ed17af99"
 TARGET_MESSAGE_ID = "72c8bf43-76c7-42fe-9455-ef75a52e3868"
+QUERY_TARGET = "branespace.app.cli.commands.common.spatial.query_spatial_semantic_neighborhood_from_local_operator"
 
 
 class SelectedSpatialCliContract:
@@ -59,7 +60,7 @@ class SelectedSpatialCliContract:
     claim = turns_fixture.DirectTurnContract.claim
 
     def prepare_spatial(self):
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(conversation_storage_scope(self.home))
         self.source_roots = (
             spatial_fixture.CORE_PLUGIN_SOURCE_ROOT,
             spatial_fixture.CONFORMANCE_PLUGIN_SOURCE_ROOT,
@@ -97,15 +98,20 @@ class SelectedSpatialCliContract:
             turn = graph.create_brane_in_current_transaction(
                 scope=scope, brane_type="core.conversation.turn", actor_id=None
             )
-            message = graph.create_brane_in_current_transaction(
-                scope=scope, brane_type="core.message", actor_id=None
-            )
-            session.structured_content.publish(
-                brane_id=message.id,
-                schema_id="core.message.content.v1",
-                content=prepared.content,
-                scope=scope,
-            )
+
+            def publish_message():
+                message = graph.create_brane_in_current_transaction(
+                    scope=scope, brane_type="core.message", actor_id=None
+                )
+                session.structured_content.publish(
+                    brane_id=message.id,
+                    schema_id="core.message.content.v1",
+                    content=prepared.content,
+                    scope=scope,
+                )
+                return message
+
+            message = publish_message()
             selection = AgentSessionTurnSelection(
                 "preset_" + "a" * 32,
                 "rev_" + "a" * 32,
@@ -174,15 +180,7 @@ class SelectedSpatialCliContract:
             move = runtime.create_move_in_current_transaction(
                 scope=scope, run_id=run.id, move_type="test", payload={}, actor_id=None
             )
-            output = graph.create_brane_in_current_transaction(
-                scope=scope, brane_type="core.message", actor_id=None
-            )
-            session.structured_content.publish(
-                brane_id=output.id,
-                schema_id="core.message.content.v1",
-                content=prepared.content,
-                scope=scope,
-            )
+            output = publish_message()
             invocation = str(uuid4())
             terminal = dict(
                 agent_run_invocation_id=invocation,
@@ -205,21 +203,26 @@ class SelectedSpatialCliContract:
                 **terminal,
             )
 
+    def completed_turns(self, count, text, *, first=None):
+        start = self.complete_conversation(text if first is None else first)
+        return [start] + [
+            self.complete_conversation(text, conversation=start.conversation_id)
+            for _ in range(count - 1)
+        ]
+
     def test_selected_cli_ranks_native_candidates_and_reopens(self):
         self.prepare_spatial()
         focus = self.complete_conversation("Mathematician John von Neumann developed game theory.")
         related = self.complete_conversation(
             "John von Neumann was a mathematician who studied game theory."
         )
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            before = session.events.head_sequence()
+        before = self.event_head()
         for _ in range(2):
             code, output, error = self.spatial_command(focus.conversation_id)
             self.assertEqual((code, error), (0, ""), output + error)
             self.assertIn("state: ready", output)
             self.assertIn(related.conversation_id, output)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.head_sequence(), before)
+        self.assertEqual(self.event_head(), before)
 
     def test_foreign_conversations_do_not_consume_candidate_limit_or_disclose(self):
         self.prepare_spatial()
@@ -239,18 +242,8 @@ class SelectedSpatialCliContract:
 
     def test_native_turn_windows_keep_order_and_exclude_archived_candidates(self):
         self.prepare_spatial()
-        focus = [self.complete_conversation("Bounded focus")]
-        for _ in range(9):
-            focus.append(
-                self.complete_conversation("Bounded focus", conversation=focus[0].conversation_id)
-            )
-        candidates = [self.complete_conversation("Bounded candidates")]
-        for _ in range(5):
-            candidates.append(
-                self.complete_conversation(
-                    "Bounded candidates", conversation=candidates[0].conversation_id
-                )
-            )
+        focus = self.completed_turns(10, "Bounded focus")
+        candidates = self.completed_turns(6, "Bounded candidates")
         access = SpatialCandidateAccess(home=self.home, provider=self.provider)
         options = dict(focus_session_id=focus[0].conversation_id, focus_turn_id=None)
         snapshot = access.read(**options)
@@ -273,11 +266,7 @@ class SelectedSpatialCliContract:
 
     def test_focus_pages_keep_native_keyset_order_and_private_scope(self):
         self.prepare_spatial()
-        turns = [self.complete_conversation("First focus page")]
-        for _ in range(9):
-            turns.append(
-                self.complete_conversation("Next turn", conversation=turns[0].conversation_id)
-            )
+        turns = self.completed_turns(10, "Next turn", first="First focus page")
         access = SpatialCandidateAccess(home=self.home, provider=self.provider)
         revision = access.revision(app_home=self.home)
         options = dict(
@@ -486,21 +475,17 @@ def _non_ready_result(
     provider_plugin_id: str | None,
 ) -> SpatialSemanticNeighborhoodResult:
     ready = _ready_result()
-    return SpatialSemanticNeighborhoodResult(
-        schema_id=ready.schema_id,
-        schema_version=ready.schema_version,
+    return replace(
+        ready,
         state=state,
         reason_code=reason_code,
         reason="Bounded transport-neutral spatial result.",
-        focus_session_id=ready.focus_session_id,
         focus_turn_id=None,
-        source_watermark=ready.source_watermark,
         provider=SpatialSemanticNeighborhoodProvider(
             provider_id="ai.branespace.spatial.local_lexical.default",
             provider_plugin_id=provider_plugin_id,
             capability_name="spatial.semantic_neighborhood.rank",
         ),
-        truncated=False,
         nodes=ready.nodes[:1],
         edges=(),
     )
@@ -512,11 +497,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
             app_home = Path(temp_dir) / "home"
             first_source = Path(temp_dir) / "plugins"
             second_source = Path(temp_dir) / "external-plugins"
-            with patch(
-                "branespace.app.cli.commands.common.spatial."
-                "query_spatial_semantic_neighborhood_from_local_operator",
-                return_value=_ready_result(),
-            ) as query_neighborhood:
+            with patch(QUERY_TARGET, return_value=_ready_result()) as query_neighborhood:
                 code, stdout, stderr = self.run_cli(
                     [
                         "spatial",
@@ -559,9 +540,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
         )
 
     def test_neighborhood_rejects_neighbor_limit_before_service_composition(self) -> None:
-        with patch(
-            "branespace.app.cli.commands.common.spatial.query_spatial_semantic_neighborhood_from_local_operator"
-        ) as query_neighborhood:
+        with patch(QUERY_TARGET) as query_neighborhood:
             code, stdout, stderr = self.run_cli(
                 [
                     "spatial",
@@ -587,25 +566,18 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
         self.assertNotIn("--provider", stdout)
 
     def test_unavailable_projection_is_printed_as_a_typed_result(self) -> None:
-        unavailable = _ready_result()
-        unavailable = SpatialSemanticNeighborhoodResult(
-            schema_id=unavailable.schema_id,
-            schema_version=unavailable.schema_version,
+        ready = _ready_result()
+        unavailable = replace(
+            ready,
             state="unavailable",
             reason_code="provider_invocation_unavailable",
             reason="The local semantic-neighborhood provider could not be invoked.",
-            focus_session_id=unavailable.focus_session_id,
             focus_turn_id=None,
-            source_watermark=unavailable.source_watermark,
-            provider=unavailable.provider,
             truncated=True,
-            nodes=unavailable.nodes[:1],
+            nodes=ready.nodes[:1],
             edges=(),
         )
-        with patch(
-            "branespace.app.cli.commands.common.spatial.query_spatial_semantic_neighborhood_from_local_operator",
-            return_value=unavailable,
-        ):
+        with patch(QUERY_TARGET, return_value=unavailable):
             code, stdout, stderr = self.run_cli(["spatial", "neighborhood", FOCUS_SESSION_ID])
 
         self.assertEqual(code, 0, stdout + stderr)
@@ -637,11 +609,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
         for result, expected in cases:
             with (
                 self.subTest(state=result.state),
-                patch(
-                    "branespace.app.cli.commands.common.spatial."
-                    "query_spatial_semantic_neighborhood_from_local_operator",
-                    return_value=result,
-                ),
+                patch(QUERY_TARGET, return_value=result),
             ):
                 code, stdout, stderr = self.run_cli(["spatial", "neighborhood", FOCUS_SESSION_ID])
 
