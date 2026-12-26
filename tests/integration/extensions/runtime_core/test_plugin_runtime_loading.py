@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from textwrap import dedent
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -23,6 +22,10 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from tests.integration.extensions.runtime_core.runtime_fixtures import (
+    handlerless_provider_source,
+    write_chat_manifest,
+)
 from tests.support.extensions.runtime_loading import (
     activate_plugins,
     append_activation_success,
@@ -34,27 +37,11 @@ from tests.support.extensions.runtime_loading import (
 )
 
 
-def _handlerless_provider_source(
-    provider_id: str, *, capability_name: str = "model.chat.infer", risk_class: str = "low"
-) -> str:
-    return dedent(
-        f"""\
-        def register(context):
-            context.provide_capability(
-                provider_id={provider_id!r},
-                capability_name={capability_name!r},
-                risk_class={risk_class!r},
-            )
-        """
-    )
-
-
 def _write_source_only_manifest(plugin_root: Path) -> None:
-    write_manifest(
-        plugin_root / "source-only" / "plugin.json",
-        plugin_id="ai.branespace.fixture.source_only",
-        entrypoint="source_only_runtime:register",
-        provides=("model.chat.infer",),
+    write_chat_manifest(
+        plugin_root / "source-only",
+        "ai.branespace.fixture.source_only",
+        "source_only_runtime:register",
     )
 
 
@@ -301,7 +288,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
     def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
         with single_activated_plugin_runtime(
-            runtime_source=_handlerless_provider_source("fixture.chat.default"),
+            runtime_source=handlerless_provider_source("fixture.chat.default"),
             provides=("model.chat.infer",),
             risk_class="low",
         ) as result:
@@ -312,7 +299,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
         with single_activated_plugin_runtime(
-            runtime_source=_handlerless_provider_source(
+            runtime_source=handlerless_provider_source(
                 "fixture.bad.default", capability_name="model.embedding.create"
             ),
             provides=("model.chat.infer",),
@@ -325,7 +312,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
     def test_runtime_loading_rejects_provider_risk_downgrade(self) -> None:
         with single_activated_plugin_runtime(
-            runtime_source=_handlerless_provider_source("fixture.chat.default"),
+            runtime_source=handlerless_provider_source("fixture.chat.default"),
             provides=("model.chat.infer",),
             risk_class="high",
         ) as result:
@@ -611,18 +598,15 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             write_runtime_module(
                 activated_dir,
                 "activated_runtime",
-                _handlerless_provider_source("fixture.chat.default"),
+                handlerless_provider_source("fixture.chat.default"),
             )
             write_runtime_module(
                 plugin_root / "source-only",
                 "source_only_runtime",
                 "raise AssertionError('source-only runtime imported')\n",
             )
-            activated_path = write_manifest(
-                activated_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.activated",
-                entrypoint="activated_runtime:register",
-                provides=("model.chat.infer",),
+            activated_path = write_chat_manifest(
+                activated_dir, "ai.branespace.fixture.activated", "activated_runtime:register"
             )
             _write_source_only_manifest(plugin_root)
             initialize_selected_core(app_home)
@@ -669,26 +653,20 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             write_runtime_module(
                 selected_dir,
                 "selected_runtime",
-                _handlerless_provider_source("fixture.selected.default"),
+                handlerless_provider_source("fixture.selected.default"),
             )
             write_runtime_module(
                 outside_dir,
                 "outside_runtime",
                 "from pathlib import Path\n"
                 f"Path({str(outside_import_marker)!r}).write_text('imported')\n\n"
-                + _handlerless_provider_source("fixture.outside.default"),
+                + handlerless_provider_source("fixture.outside.default"),
             )
-            selected_path = write_manifest(
-                selected_dir / "plugin.json",
-                plugin_id=selected_plugin_id,
-                entrypoint="selected_runtime:register",
-                provides=("model.chat.infer",),
+            selected_path = write_chat_manifest(
+                selected_dir, selected_plugin_id, "selected_runtime:register"
             )
-            outside_path = write_manifest(
-                outside_dir / "plugin.json",
-                plugin_id=outside_plugin_id,
-                entrypoint="outside_runtime:register",
-                provides=("model.chat.infer",),
+            outside_path = write_chat_manifest(
+                outside_dir, outside_plugin_id, "outside_runtime:register"
             )
             declaration_path = write_manifest(
                 plugin_root / "declaration/plugin.json", plugin_id=declaration_id, entrypoint=None
@@ -746,7 +724,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             plugin_dir = plugin_root / "activated"
-            runtime_source = _handlerless_provider_source(
+            runtime_source = handlerless_provider_source(
                 "fixture.chat.default", risk_class="medium"
             )
             write_runtime_module(plugin_dir, "activated_runtime", runtime_source)
