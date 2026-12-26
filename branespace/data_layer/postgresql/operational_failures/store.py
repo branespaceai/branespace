@@ -12,17 +12,11 @@ from branespace.data_layer.postgresql.substrate.graph import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.operational_failures import (
-    OPERATIONAL_FAILURE_EVENT_TYPES,
-    OPERATIONAL_FAILURE_SOURCE,
     OperationalFailure,
     OperationalFailureConflict,
     OperationalStatusUnavailable,
     RecoveryRequest,
     identity,
-)
-from branespace.kernel.services.status.operational import (
-    failure_from_event,
-    project_failure_links,
 )
 
 
@@ -158,19 +152,7 @@ class PostgreSQLOperationalFailureStore:
     ) -> None:
         self._transactions.require_writable(self._connection)
         previous = self.get(failure.failure_id)
-        if failure != failure_from_event(event, previous):
-            raise OperationalFailureConflict(
-                "operational projection differs from its canonical fact"
-            )
-        expected_request = event.payload["request"]
-        if (
-            request
-            != (
-                None if expected_request is None else RecoveryRequest.from_payload(expected_request)
-            )
-            or receipt_id != event.payload["receipt_id"]
-        ):
-            raise OperationalFailureConflict("operational projection receipt differs")
+        projection.require_projection_match(failure, previous, event, request, receipt_id)
         previous_request = None if request is None else self.request(request.request_id)
         payload = projection.encode_payload(failure.payload())
         changed = self._connection.execute(
@@ -240,26 +222,7 @@ class PostgreSQLOperationalFailureStore:
         self._connection.execute("INSERT INTO operational_failure_projection(singleton) VALUES(1)")
         branes = PostgreSQLBraneStore(self._connection, self._transactions)
         relations = PostgreSQLRelationStore(self._connection, self._transactions)
-        last_sequence = 0
-        for event in events:
-            if event.source != OPERATIONAL_FAILURE_SOURCE:
-                continue
-            if (
-                event.event_type not in OPERATIONAL_FAILURE_EVENT_TYPES
-                or event.sequence <= last_sequence
-            ):
-                raise ValueError("operational canonical history is invalid")
-            current = self.get(event.payload["failure_id"])
-            failure = failure_from_event(event, current)
-            project_failure_links(event, failure, branes, relations)
-            request = event.payload["request"]
-            self.put(
-                failure,
-                event=event,
-                request=None if request is None else RecoveryRequest.from_payload(request),
-                receipt_id=event.payload["receipt_id"],
-            )
-            last_sequence = event.sequence
+        projection.replay_failures(self, events, branes, relations)
         self.audit()
 
     _decode = staticmethod(projection.decode_failure)

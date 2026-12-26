@@ -9,16 +9,10 @@ from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.operational_failures import (
-    OPERATIONAL_FAILURE_EVENT_TYPES,
-    OPERATIONAL_FAILURE_SOURCE,
     OperationalFailure,
     OperationalStatusUnavailable,
     RecoveryRequest,
     identity,
-)
-from branespace.kernel.services.status.operational import (
-    failure_from_event,
-    project_failure_links,
 )
 
 
@@ -228,26 +222,7 @@ class SQLiteOperationalFailureStore:
         self._connection.execute("INSERT INTO operational_failure_projection(singleton) VALUES(1)")
         branes = SQLiteBraneStore(self._connection)
         relations = SQLiteRelationStore(self._connection)
-        last_sequence = 0
-        for event in events:
-            if event.source != OPERATIONAL_FAILURE_SOURCE:
-                continue
-            if (
-                event.event_type not in OPERATIONAL_FAILURE_EVENT_TYPES
-                or event.sequence <= last_sequence
-            ):
-                raise ValueError("operational canonical history is invalid")
-            current = self.get(event.payload["failure_id"])
-            failure = failure_from_event(event, current)
-            project_failure_links(event, failure, branes, relations)
-            request = event.payload["request"]
-            self.put(
-                failure,
-                event=event,
-                request=None if request is None else RecoveryRequest.from_payload(request),
-                receipt_id=event.payload["receipt_id"],
-            )
-            last_sequence = event.sequence
+        projection.replay_failures(self, events, branes, relations)
         self.audit()
 
     @staticmethod
