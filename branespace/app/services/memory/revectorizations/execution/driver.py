@@ -175,15 +175,7 @@ class _MemoryRevectorizationDriver:
             job_id=exact_job_id,
         )
         if decision.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
-            _resolve_terminal_operational_failure(
-                app_home=self._app_home,
-                storage_provider=self._storage_provider,
-                job_id=exact_job_id,
-            )
-            return _terminal_drive_result(
-                runner_attempt_count=0,
-                terminal_job_state=decision.terminal_job_state,
-            )
+            return self._resolve_and_project_terminal(exact_job_id, decision, attempts=0)
         if decision.state is _MemoryRevectorizationCoreDecisionState.LIVE_BUSY:
             return _drive_result(_MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
         if decision.state is _MemoryRevectorizationCoreDecisionState.OUTCOME_UNKNOWN:
@@ -213,21 +205,9 @@ class _MemoryRevectorizationDriver:
             if precheck == "unresolved":
                 return _drive_result(_MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
             if precheck == "changed":
-                refreshed = _read_memory_revectorization_core_decision(
-                    storage_provider=self._storage_provider,
-                    app_home=self._app_home,
-                    job_id=exact_job_id,
-                )
+                refreshed = self._reread_decision(exact_job_id)
                 if refreshed.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
-                    _resolve_terminal_operational_failure(
-                        app_home=self._app_home,
-                        storage_provider=self._storage_provider,
-                        job_id=exact_job_id,
-                    )
-                    return _terminal_drive_result(
-                        runner_attempt_count=0,
-                        terminal_job_state=refreshed.terminal_job_state,
-                    )
+                    return self._resolve_and_project_terminal(exact_job_id, refreshed, attempts=0)
                 if (
                     refreshed.state is _MemoryRevectorizationCoreDecisionState.LIVE
                     and type(refreshed.lane) is _MemoryRevectorizationJobAcquisitionLane
@@ -257,11 +237,7 @@ class _MemoryRevectorizationDriver:
                 )
 
             if result.state is _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED:
-                terminal = _read_memory_revectorization_core_decision(
-                    storage_provider=self._storage_provider,
-                    app_home=self._app_home,
-                    job_id=exact_job_id,
-                )
+                terminal = self._reread_decision(exact_job_id)
                 if (
                     _lane_permits_terminal_state(lane, result.terminal_job_state)
                     and terminal.state is _MemoryRevectorizationCoreDecisionState.TERMINAL
@@ -277,20 +253,10 @@ class _MemoryRevectorizationDriver:
                 )
 
             if result.state is _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE:
-                reread = _read_memory_revectorization_core_decision(
-                    storage_provider=self._storage_provider,
-                    app_home=self._app_home,
-                    job_id=exact_job_id,
-                )
+                reread = self._reread_decision(exact_job_id)
                 if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
-                    _resolve_terminal_operational_failure(
-                        app_home=self._app_home,
-                        storage_provider=self._storage_provider,
-                        job_id=exact_job_id,
-                    )
-                    return _terminal_drive_result(
-                        runner_attempt_count=attempts,
-                        terminal_job_state=reread.terminal_job_state,
+                    return self._resolve_and_project_terminal(
+                        exact_job_id, reread, attempts=attempts
                     )
                 return _drive_result(
                     _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
@@ -306,20 +272,10 @@ class _MemoryRevectorizationDriver:
                         _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
                         runner_attempt_count=attempts,
                     )
-                reread = _read_memory_revectorization_core_decision(
-                    storage_provider=self._storage_provider,
-                    app_home=self._app_home,
-                    job_id=exact_job_id,
-                )
+                reread = self._reread_decision(exact_job_id)
                 if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
-                    _resolve_terminal_operational_failure(
-                        app_home=self._app_home,
-                        storage_provider=self._storage_provider,
-                        job_id=exact_job_id,
-                    )
-                    return _terminal_drive_result(
-                        runner_attempt_count=attempts,
-                        terminal_job_state=reread.terminal_job_state,
+                    return self._resolve_and_project_terminal(
+                        exact_job_id, reread, attempts=attempts
                     )
                 if (
                     reread.state is not _MemoryRevectorizationCoreDecisionState.LIVE
@@ -340,14 +296,8 @@ class _MemoryRevectorizationDriver:
                     job_id=exact_job_id,
                 )
                 if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
-                    _resolve_terminal_operational_failure(
-                        app_home=self._app_home,
-                        storage_provider=self._storage_provider,
-                        job_id=exact_job_id,
-                    )
-                    return _terminal_drive_result(
-                        runner_attempt_count=attempts,
-                        terminal_job_state=reread.terminal_job_state,
+                    return self._resolve_and_project_terminal(
+                        exact_job_id, reread, attempts=attempts
                     )
                 if reread.state is _MemoryRevectorizationCoreDecisionState.LIVE_BUSY:
                     return _drive_result(
@@ -389,20 +339,10 @@ class _MemoryRevectorizationDriver:
                                 runner_attempt_count=attempts,
                             )
                         if reconciled == "changed":
-                            after = _read_memory_revectorization_core_decision(
-                                storage_provider=self._storage_provider,
-                                app_home=self._app_home,
-                                job_id=exact_job_id,
-                            )
+                            after = self._reread_decision(exact_job_id)
                             if after.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
-                                _resolve_terminal_operational_failure(
-                                    app_home=self._app_home,
-                                    storage_provider=self._storage_provider,
-                                    job_id=exact_job_id,
-                                )
-                                return _terminal_drive_result(
-                                    runner_attempt_count=attempts,
-                                    terminal_job_state=after.terminal_job_state,
+                                return self._resolve_and_project_terminal(
+                                    exact_job_id, after, attempts=attempts
                                 )
                             if (
                                 after.state is _MemoryRevectorizationCoreDecisionState.LIVE
@@ -435,6 +375,30 @@ class _MemoryRevectorizationDriver:
         return _drive_result(
             _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
             runner_attempt_count=attempts,
+        )
+
+    def _reread_decision(self, job_id: str) -> _MemoryRevectorizationCoreDecision:
+        return _read_memory_revectorization_core_decision(
+            storage_provider=self._storage_provider,
+            app_home=self._app_home,
+            job_id=job_id,
+        )
+
+    def _resolve_and_project_terminal(
+        self,
+        job_id: str,
+        decision: _MemoryRevectorizationCoreDecision,
+        *,
+        attempts: int,
+    ) -> _MemoryRevectorizationJobDriveResult:
+        _resolve_terminal_operational_failure(
+            app_home=self._app_home,
+            storage_provider=self._storage_provider,
+            job_id=job_id,
+        )
+        return _terminal_drive_result(
+            runner_attempt_count=attempts,
+            terminal_job_state=decision.terminal_job_state,
         )
 
     def _reconcile_outstanding_native_step(
