@@ -1,0 +1,37 @@
+"""Personal native backup receipt and custody proofs."""
+
+import hashlib
+from unittest.mock import patch
+
+from branespace.app.runtime.storage.backup_archive import read_retained_manifest
+from branespace.app.runtime.storage.backup_configuration import verify_configuration
+from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+def require_backup_receipt(case, manifest):
+    binding = read_history_binding(case.home, case.selected.binding.identity)
+    with (
+        personal_storage_maintenance(case.home) as custody,
+        exclusive_history(case.home, custody=custody, binding=binding) as anchor,
+    ):
+        case.assertEqual(read_retained_manifest(case.directory, anchor), manifest)
+    configuration = verify_configuration(case.directory, manifest.configuration, manifest.revision)
+    case.assertEqual(configuration.destination, case.target.to_bytes())
+    case.assertEqual(configuration.binding, case.selected.binding)
+    with (case.directory / "core.dump").open("rb") as stream:
+        case.assertEqual(hashlib.file_digest(stream, "sha256").hexdigest(), manifest.archive_digest)
+
+
+def require_failed_export(case, archive):
+    with (
+        patch.object(
+            archive,
+            "export_core",
+            side_effect=CoreStorageUnavailable("Synthetic export failure."),
+        ),
+        case.assertRaises(CoreStorageUnavailable),
+    ):
+        case.create()
+    case.assertFalse((case.directory / "manifest.json").exists())

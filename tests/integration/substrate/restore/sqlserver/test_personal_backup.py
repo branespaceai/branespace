@@ -1,6 +1,5 @@
 """Personal selected SQLServer backup through real native export and host archive custody."""
 
-import hashlib
 import time
 import unittest
 import zipfile
@@ -10,7 +9,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.backup_archive import read_retained_manifest
-from branespace.app.runtime.storage.backup_configuration import verify_configuration
 from branespace.app.runtime.storage.selection import (
     _initialize_admitted_core,
     admitted_provider,
@@ -37,6 +35,10 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionAdmissionBusy,
     TransactionError,
+)
+from tests.integration.substrate.restore.contracts.personal_backup import (
+    require_backup_receipt,
+    require_failed_export,
 )
 from tests.integration.substrate.restore.custody.test_personal_backup import (
     PendingCommandBackupContract,
@@ -130,21 +132,7 @@ class SQLServerPersonalBackupTests(
         )
 
     def verify_completion(self, manifest):
-        binding = read_history_binding(self.home, self.selected.binding.identity)
-        with (
-            personal_storage_maintenance(self.home) as custody,
-            exclusive_history(self.home, custody=custody, binding=binding) as anchor,
-        ):
-            self.assertEqual(read_retained_manifest(self.directory, anchor), manifest)
-        configuration = verify_configuration(
-            self.directory, manifest.configuration, manifest.revision
-        )
-        self.assertEqual(configuration.destination, self.target.to_bytes())
-        self.assertEqual(configuration.binding, self.selected.binding)
-        with (self.directory / "core.dump").open("rb") as stream:
-            self.assertEqual(
-                hashlib.file_digest(stream, "sha256").hexdigest(), manifest.archive_digest
-            )
+        require_backup_receipt(self, manifest)
         current = self.select()
         with (
             current.conversation_storage().session(readonly=True) as session,
@@ -222,16 +210,7 @@ class SQLServerPersonalBackupTests(
         )
 
     def test_capture_failure_publishes_no_completion_and_releases_native_exclusion(self):
-        with (
-            patch.object(
-                archive,
-                "export_core",
-                side_effect=CoreStorageUnavailable("Synthetic export failure."),
-            ),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            self.create()
-        self.assertFalse((self.directory / "manifest.json").exists())
+        require_failed_export(self, archive)
         selected = self.select()
         with selected.conversation_storage().session() as session, session.transaction():
             session.events.append(
