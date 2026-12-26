@@ -52,9 +52,15 @@ def register_agent_session_parsers(
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
     )
 
-    list_parser = commands.add_parser("list", help="List durable Agentic sessions.")
-    add_home_argument(list_parser)
-    add_plugin_source_roots_argument(list_parser)
+    def add_command(name: str, *positionals: str, help_text: str) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=help_text)
+        for positional in positionals:
+            command.add_argument(positional)
+        add_home_argument(command)
+        add_plugin_source_roots_argument(command)
+        return command
+
+    list_parser = add_command("list", help_text="List durable Agentic sessions.")
     list_parser.add_argument("--limit", default="50")
     list_parser.add_argument(
         "--include-archived",
@@ -63,25 +69,20 @@ def register_agent_session_parsers(
     )
     list_parser.set_defaults(func=run_list)
 
-    create_parser = commands.add_parser("create", help="Create one durable Agentic session.")
-    add_home_argument(create_parser)
-    add_plugin_source_roots_argument(create_parser)
+    create_parser = add_command("create", help_text="Create one durable Agentic session.")
     create_parser.add_argument("--idempotency-key", required=True)
     create_parser.set_defaults(func=run_create)
 
-    show_parser = commands.add_parser("show", help="Show one session and its durable turns.")
-    show_parser.add_argument("session_id")
-    add_home_argument(show_parser)
-    add_plugin_source_roots_argument(show_parser)
+    show_parser = add_command(
+        "show", "session_id", help_text="Show one session and its durable turns."
+    )
     show_parser.add_argument("--limit", default="100")
     show_parser.add_argument("--after-sequence", default=None)
     show_parser.set_defaults(func=run_show)
 
-    turn_parser = commands.add_parser("turn", help="Show one exact durable session turn.")
-    turn_parser.add_argument("session_id")
-    turn_parser.add_argument("turn_id")
-    add_home_argument(turn_parser)
-    add_plugin_source_roots_argument(turn_parser)
+    turn_parser = add_command(
+        "turn", "session_id", "turn_id", help_text="Show one exact durable session turn."
+    )
     turn_parser.set_defaults(func=run_turn)
 
     receipts_parser = commands.add_parser(
@@ -93,13 +94,11 @@ def register_agent_session_parsers(
     add_page_arguments(receipts_parser)
     receipts_parser.set_defaults(func=run_tool_receipts)
 
-    submit_parser = commands.add_parser(
+    submit_parser = add_command(
         "submit",
-        help="Durably queue one model-only turn for the Core-owned worker.",
+        "session_id",
+        help_text="Durably queue one model-only turn for the Core-owned worker.",
     )
-    submit_parser.add_argument("session_id")
-    add_home_argument(submit_parser)
-    add_plugin_source_roots_argument(submit_parser)
     submit_parser.add_argument("--preset-id", required=True)
     submit_parser.add_argument("--preset-revision", required=True)
     submit_parser.add_argument("--model-id", default=None)
@@ -113,50 +112,39 @@ def register_agent_session_parsers(
     submit_parser.add_argument("--idempotency-key", required=True)
     submit_parser.set_defaults(func=run_submit)
 
-    rename_parser = commands.add_parser("rename", help="Rename one durable Agentic session.")
-    rename_parser.add_argument("session_id")
-    rename_parser.add_argument("title")
-    add_home_argument(rename_parser)
-    add_plugin_source_roots_argument(rename_parser)
+    rename_parser = add_command(
+        "rename", "session_id", "title", help_text="Rename one durable Agentic session."
+    )
     rename_parser.add_argument("--idempotency-key", required=True)
     rename_parser.set_defaults(func=run_rename)
 
-    archive_parser = commands.add_parser(
+    archive_parser = add_command(
         "archive",
-        help="Archive one durable Agentic session without deleting its history.",
+        "session_id",
+        help_text="Archive one durable Agentic session without deleting its history.",
     )
-    archive_parser.add_argument("session_id")
-    add_home_argument(archive_parser)
-    add_plugin_source_roots_argument(archive_parser)
     archive_parser.add_argument("--idempotency-key", required=True)
     archive_parser.set_defaults(func=run_archive)
 
-    restore_parser = commands.add_parser("restore", help="Restore one archived session.")
-    restore_parser.add_argument("session_id")
-    add_home_argument(restore_parser)
-    add_plugin_source_roots_argument(restore_parser)
+    restore_parser = add_command("restore", "session_id", help_text="Restore one archived session.")
     restore_parser.add_argument("--idempotency-key", required=True)
     restore_parser.set_defaults(func=run_restore)
 
-    cancel_parser = commands.add_parser(
+    cancel_parser = add_command(
         "cancel",
-        help="Request conservative cancellation of one queued or running turn.",
+        "session_id",
+        "turn_id",
+        help_text="Request conservative cancellation of one queued or running turn.",
     )
-    cancel_parser.add_argument("session_id")
-    cancel_parser.add_argument("turn_id")
-    add_home_argument(cancel_parser)
-    add_plugin_source_roots_argument(cancel_parser)
     cancel_parser.add_argument("--idempotency-key", required=True)
     cancel_parser.set_defaults(func=run_cancel)
 
-    watch_parser = commands.add_parser(
+    watch_parser = add_command(
         "watch",
-        help="Watch one durable turn until it reaches a terminal state.",
+        "session_id",
+        "turn_id",
+        help_text="Watch one durable turn until it reaches a terminal state.",
     )
-    watch_parser.add_argument("session_id")
-    watch_parser.add_argument("turn_id")
-    add_home_argument(watch_parser)
-    add_plugin_source_roots_argument(watch_parser)
     watch_parser.add_argument("--poll-seconds", default="1.0")
     watch_parser.add_argument(
         "--timeout-seconds",
