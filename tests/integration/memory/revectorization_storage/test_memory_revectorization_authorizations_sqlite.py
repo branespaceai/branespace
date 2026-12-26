@@ -69,12 +69,7 @@ def _create_job_authorization(
         job_type=MEMORY_REVECTORIZE_JOB_TYPE,
         payload=parts.metadata.payload,
     )
-    authorization = MemoryRevectorizeJobAuthorization.from_parts(
-        job_id=job.id,
-        job_metadata=parts.metadata,
-        binding=parts.binding,
-        authority_scope=parts.scope,
-    )
+    authorization = parts.authorization(job_id=job.id)
     return parts.metadata, authorization
 
 
@@ -226,11 +221,8 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
 
     def test_create_requires_exact_nonterminal_job_and_matching_metadata(self) -> None:
         parts = _parts()
-        missing_job_authorization = MemoryRevectorizeJobAuthorization.from_parts(
-            job_id="123e4567-e89b-42d3-a456-426614174000",
-            job_metadata=parts.metadata,
-            binding=parts.binding,
-            authority_scope=parts.scope,
+        missing_job_authorization = parts.authorization(
+            job_id="123e4567-e89b-42d3-a456-426614174000"
         )
         with self.assertRaisesRegex(
             MemoryRevectorizationValidationError,
@@ -258,12 +250,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
             job_type=MEMORY_REVECTORIZE_JOB_TYPE,
             payload=other_parts.metadata.payload,
         )
-        mismatched = MemoryRevectorizeJobAuthorization.from_parts(
-            job_id=job.id,
-            job_metadata=parts.metadata,
-            binding=parts.binding,
-            authority_scope=parts.scope,
-        )
+        mismatched = parts.authorization(job_id=job.id)
         with self.assertRaisesRegex(
             MemoryRevectorizationValidationError,
             "metadata does not match",
@@ -305,12 +292,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
                 payload=parts.metadata.payload,
             )
             job_id = job.id
-            authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                job_id=job.id,
-                job_metadata=parts.metadata,
-                binding=parts.binding,
-                authority_scope=parts.scope,
-            )
+            authorization = parts.authorization(job_id=job.id)
             self.store.create(authorization=authorization, now=NOW)
             registry.reserve(
                 scope=idempotency_scope,

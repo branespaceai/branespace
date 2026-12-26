@@ -7,7 +7,10 @@ from branespace.kernel.domain.memory.revectorization_bindings import (
     MemoryRevectorizeAuthorityScope,
     MemoryRevectorizeBinding,
 )
-from branespace.kernel.domain.memory.revectorization_jobs import MemoryRevectorizeJobMetadata
+from branespace.kernel.domain.memory.revectorization_jobs import (
+    MemoryRevectorizeJobAuthorization,
+    MemoryRevectorizeJobMetadata,
+)
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_BINDING_SCHEMA_VERSION,
@@ -36,6 +39,14 @@ class _AuthorizationParts:
     binding: MemoryRevectorizeBinding
     scope: MemoryRevectorizeAuthorityScope
     metadata: MemoryRevectorizeJobMetadata
+
+    def authorization(self, *, job_id: str) -> MemoryRevectorizeJobAuthorization:
+        return MemoryRevectorizeJobAuthorization.from_parts(
+            job_id=job_id,
+            job_metadata=self.metadata,
+            binding=self.binding,
+            authority_scope=self.scope,
+        )
 
 
 def _parts(

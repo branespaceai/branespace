@@ -544,12 +544,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
                 job_type=MEMORY_REVECTORIZE_JOB_TYPE,
                 payload=parts.metadata.payload,
             )
-            authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                job_id=job.id,
-                job_metadata=parts.metadata,
-                binding=parts.binding,
-                authority_scope=parts.scope,
-            )
+            authorization = parts.authorization(job_id=job.id)
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
                 authorization=authorization,
                 now=NOW,

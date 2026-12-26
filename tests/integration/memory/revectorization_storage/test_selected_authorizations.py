@@ -7,9 +7,6 @@ from threading import Barrier
 
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.revectorization_jobs import (
-    MemoryRevectorizeJobAuthorization,
-)
-from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState as State,
 )
 from branespace.kernel.domain.memory.revectorization_primitives import (
@@ -35,12 +32,7 @@ class SelectedAuthorizationContract:
             job = session.runtime.create_job(
                 job_type=MEMORY_REVECTORIZE_JOB_TYPE, payload=parts.metadata.payload
             )
-            authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                job_id=job.id,
-                job_metadata=parts.metadata,
-                binding=parts.binding,
-                authority_scope=parts.scope,
-            )
+            authorization = parts.authorization(job_id=job.id)
             record = session.memory_authorizations.create(authorization=authorization, now=NOW)
         return record
 
@@ -200,12 +192,7 @@ class SelectedAuthorizationContract:
             job = session.runtime.create_job(
                 job_type=MEMORY_REVECTORIZE_JOB_TYPE, payload=parts.metadata.payload
             )
-            authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                job_id=job.id,
-                job_metadata=parts.metadata,
-                binding=parts.binding,
-                authority_scope=parts.scope,
-            )
+            authorization = parts.authorization(job_id=job.id)
             session.memory_authorizations.create(authorization=authorization, now=NOW)
             raise RuntimeError("rollback fixture")
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
