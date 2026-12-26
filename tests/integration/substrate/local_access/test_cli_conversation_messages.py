@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import tempfile
 import unittest
 from json import loads
 from pathlib import Path
@@ -23,14 +22,19 @@ from tests.support.substrate.cli import (
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
+def _location_args(home: Path) -> list[str]:
+    return ["--home", str(home), "--plugin-source-root", str(PROJECT_ROOT / "plugins")]
+
+
+def _inspection_args(home: Path, command: str, kind: str, target: str) -> list[str]:
+    return ["conversations", command, kind, target, "--home", str(home)]
+
+
 def _record_request_args(home: Path, model_id: str, trace_id: str) -> list[str]:
     return [
         "conversations",
         "record-model-capability-request",
-        "--home",
-        str(home),
-        "--plugin-source-root",
-        str(PROJECT_ROOT / "plugins"),
+        *_location_args(home),
         "--model-invocation-event-id",
         model_id,
         "--capability-invocation-trace-event-id",
@@ -43,10 +47,7 @@ def _result_message_args(home: Path, conversation_id: str, trace_id: str, text: 
         "conversations",
         "append-capability-result-message",
         conversation_id,
-        "--home",
-        str(home),
-        "--plugin-source-root",
-        str(PROJECT_ROOT / "plugins"),
+        *_location_args(home),
         "--trace-event-id",
         trace_id,
         "--text",
@@ -58,18 +59,12 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-
-            code, stdout, stderr = self.run_cli(
+        with self.initialized_cli_home() as app_home:
+            stdout = self.assert_cli_success(
                 [
                     "conversations",
                     "create-text-message",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
+                    *_location_args(app_home),
                     "--text",
                     "hello cli graph",
                     "--actor-id",
@@ -77,8 +72,6 @@ class BranespaceCliTests(LocalCliTestCase):
                 ]
             )
 
-            self.assertEqual(code, 0, stdout + stderr)
-            self.assertEqual(stderr, "")
             payload = loads(stdout)
             self.assertEqual(
                 set(payload),
@@ -113,19 +106,13 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_create_text_message_reads_stdin_when_text_is_omitted(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-
+        with self.initialized_cli_home() as app_home:
             with patch("sys.stdin", io.StringIO("hello stdin graph")):
                 code, stdout, stderr = self.run_cli(
                     [
                         "conversations",
                         "create-text-message",
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(PROJECT_ROOT / "plugins"),
+                        *_location_args(app_home),
                     ]
                 )
 
@@ -139,27 +126,20 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_append_text_message_appends_to_existing_conversation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
+        with self.initialized_cli_home() as app_home:
             created = self.create_cli_text(app_home, "first cli message")
 
-            code, stdout, stderr = self.run_cli(
+            stdout = self.assert_cli_success(
                 [
                     "conversations",
                     "append-text-message",
                     created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
+                    *_location_args(app_home),
                     "--text",
                     "second cli message",
                 ]
             )
 
-            self.assertEqual(code, 0, stdout + stderr)
-            self.assertEqual(stderr, "")
             payload = loads(stdout)
             self.assertEqual(payload["command_name"], "kernel.conversations.append_text_message")
             self.assertEqual(payload["conversation_id"], created["conversation_id"])
@@ -169,9 +149,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_append_capability_result_message_reports_metadata_without_text(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
+        with self.initialized_cli_home() as app_home:
             created = self.create_cli_text(app_home, "first cli message")
             trace_event = append_cli_capability_trace_event(app_home)
 
@@ -201,9 +179,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_record_model_capability_request_reports_metadata_and_is_idempotent(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
+        with self.initialized_cli_home() as app_home:
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
 
@@ -238,39 +214,26 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(first_stderr, "")
         self.assertEqual(second_stderr, "")
 
+    def _recorded_request(self, app_home: Path):
+        model_event = append_model_invocation_event(app_home, terminal_state="completed")
+        trace_event = append_capability_trace_event(app_home)
+        code, stdout, stderr = self.run_cli(
+            _record_request_args(app_home, model_event.id, trace_event.id)
+        )
+        self.assertEqual(code, 0, stdout + stderr)
+        return model_event, trace_event, loads(stdout)
+
     def test_conversations_causality_inspects_model_capability_request_links(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            model_event = append_model_invocation_event(app_home, terminal_state="completed")
-            trace_event = append_capability_trace_event(app_home)
-            record_code, record_stdout, record_stderr = self.run_cli(
-                _record_request_args(app_home, model_event.id, trace_event.id)
-            )
-            self.assertEqual(record_code, 0, record_stdout + record_stderr)
-            recorded = loads(record_stdout)
+        with self.initialized_cli_home() as app_home:
+            model_event, trace_event, recorded = self._recorded_request(app_home)
 
             model_code, model_stdout, model_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "causality",
-                    "model-request",
-                    model_event.id,
-                    "--home",
-                    str(app_home),
-                ]
+                _inspection_args(app_home, "causality", "model-request", model_event.id)
             )
             capability_code, capability_stdout, capability_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "causality",
-                    "capability-request",
-                    trace_event.id,
-                    "--home",
-                    str(app_home),
-                ]
+                _inspection_args(app_home, "causality", "capability-request", trace_event.id)
             )
 
         self.assertEqual(model_code, 0, model_stdout + model_stderr)
@@ -319,16 +282,8 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_turn_step_inspect_reports_existing_chain_metadata(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            model_event = append_model_invocation_event(app_home, terminal_state="completed")
-            trace_event = append_capability_trace_event(app_home)
-            record_code, record_stdout, record_stderr = self.run_cli(
-                _record_request_args(app_home, model_event.id, trace_event.id)
-            )
-            self.assertEqual(record_code, 0, record_stdout + record_stderr)
-            recorded = loads(record_stdout)
+        with self.initialized_cli_home() as app_home:
+            model_event, trace_event, recorded = self._recorded_request(app_home)
             created = self.create_cli_text(app_home, "seed")
             result_code, result_stdout, result_stderr = self.run_cli(
                 _result_message_args(
@@ -390,34 +345,25 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(payload["follow_up_diagnostic"], None)
         self.assertNotIn("private capability result", inspect_stdout)
 
+    def _linked_result(self, app_home: Path, text: str):
+        created = self.create_cli_text(app_home, "first cli message")
+        trace_event = append_cli_capability_trace_event(app_home)
+        code, stdout, stderr = self.run_cli(
+            _result_message_args(app_home, created["conversation_id"], trace_event.id, text)
+        )
+        self.assertEqual(code, 0, stdout + stderr)
+        return trace_event, loads(stdout)
+
     def test_conversations_provenance_capability_result_message_reports_metadata_only(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            created = self.create_cli_text(app_home, "first cli message")
-            trace_event = append_cli_capability_trace_event(app_home)
-            append_code, append_stdout, append_stderr = self.run_cli(
-                _result_message_args(
-                    app_home,
-                    created["conversation_id"],
-                    trace_event.id,
-                    "private cli provenance result",
-                )
-            )
-            self.assertEqual(append_code, 0, append_stdout + append_stderr)
-            appended = loads(append_stdout)
+        with self.initialized_cli_home() as app_home:
+            trace_event, appended = self._linked_result(app_home, "private cli provenance result")
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "provenance",
-                    "capability-result-message",
-                    appended["message_id"],
-                    "--home",
-                    str(app_home),
-                ]
+                _inspection_args(
+                    app_home, "provenance", "capability-result-message", appended["message_id"]
+                )
             )
 
         self.assertEqual(code, 0, stdout + stderr)
@@ -443,31 +389,11 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_provenance_capability_invocation_reports_linked_messages(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            created = self.create_cli_text(app_home, "first cli message")
-            trace_event = append_cli_capability_trace_event(app_home)
-            append_code, append_stdout, append_stderr = self.run_cli(
-                _result_message_args(
-                    app_home,
-                    created["conversation_id"],
-                    trace_event.id,
-                    "private linked cli result",
-                )
-            )
-            self.assertEqual(append_code, 0, append_stdout + append_stderr)
-            appended = loads(append_stdout)
+        with self.initialized_cli_home() as app_home:
+            trace_event, appended = self._linked_result(app_home, "private linked cli result")
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "provenance",
-                    "capability-invocation",
-                    trace_event.id,
-                    "--home",
-                    str(app_home),
-                ]
+                _inspection_args(app_home, "provenance", "capability-invocation", trace_event.id)
             )
 
         self.assertEqual(code, 0, stdout + stderr)

@@ -57,12 +57,8 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(stderr, "")
         self.assertIn("preview", stdout)
 
-    def test_conversations_context_preview_returns_metadata_without_text_by_default(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
+    def _preview(self, *options: str):
+        with self.initialized_cli_home() as app_home:
             created = self.create_cli_text(app_home, "m0")
             for text in ("m1", "m2", "m3"):
                 self.append_cli_text(app_home, created["conversation_id"], text)
@@ -79,12 +75,18 @@ class BranespaceCliTests(LocalCliTestCase):
                     "4",
                     "--text-character-budget",
                     "4",
+                    *options,
                 ]
             )
 
         self.assertEqual(code, 0, stdout + stderr)
         self.assertEqual(stderr, "")
-        payload = loads(stdout)
+        return created, loads(stdout)
+
+    def test_conversations_context_preview_returns_metadata_without_text_by_default(
+        self,
+    ) -> None:
+        created, payload = self._preview()
         self.assertEqual(payload["command_name"], "kernel.conversations.context.preview")
         self.assertEqual(payload["conversation_id"], created["conversation_id"])
         self.assertEqual(payload["included_count"], 2)
@@ -104,32 +106,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_conversations_context_preview_reveals_selected_text_only_when_requested(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            created = self.create_cli_text(app_home, "m0")
-            for text in ("m1", "m2", "m3"):
-                self.append_cli_text(app_home, created["conversation_id"], text)
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "context",
-                    "preview",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--message-limit",
-                    "4",
-                    "--text-character-budget",
-                    "4",
-                    "--reveal-selected-text",
-                ]
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
+        _, payload = self._preview("--reveal-selected-text")
         self.assertEqual(
             [
                 content["text_blocks"]
@@ -165,10 +142,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertNotIn(str(app_home), stderr)
 
     def test_conversations_main_ensure_creates_and_reuses_main(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-
+        with self.initialized_cli_home() as app_home:
             created_code, created_stdout, created_stderr = self.run_cli(_ensure_main_args(app_home))
             reused_code, reused_stdout, reused_stderr = self.run_cli(_ensure_main_args(app_home))
 
@@ -185,9 +159,7 @@ class BranespaceCliTests(LocalCliTestCase):
         )
 
     def test_conversations_main_window_latest_and_older_before(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
+        with self.initialized_cli_home() as app_home:
             ensured_code, ensured_stdout, ensured_stderr = self.run_cli(_ensure_main_args(app_home))
             self.assertEqual(ensured_code, 0, ensured_stdout + ensured_stderr)
             conversation_id = loads(ensured_stdout)["conversation_id"]
