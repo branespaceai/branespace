@@ -12,6 +12,7 @@ from branespace.data_layer.common.relevance.vectors.commands import vector_publi
 from branespace.data_layer.common.relevance.vectors.records import (
     candidate_vectors_from_rows,
     eligible_message_sources,
+    facet_terms,
     lexical_document_from_row,
     lexical_terms_from_rows,
     message_from_row,
@@ -22,6 +23,7 @@ from branespace.data_layer.common.relevance.vectors.records import (
     require_page,
     require_publication,
     space_from_row,
+    text_facet_message_ids,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.models.embedding_spaces import require_ready, table_name
@@ -306,15 +308,12 @@ class OracleMessageVectorStore:
             "ORDER BY v.message_id,v.facet_id OFFSET 0 ROWS FETCH NEXT :5 ROWS ONLY",
             (job_id, cursor[0], cursor[0], cursor[1], limit),
         )
-        terms = self._read_terms(
-            job_id,
-            tuple(item["message_id"] for item in values if item["facet_id"] == "message.text"),
-        )
+        terms = self._read_terms(job_id, text_facet_message_ids(values))
         return tuple(
             message_from_row(
                 {**item, "vector_data": decode_vector(item["vector_data"])},
                 space,
-                terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else (),
+                facet_terms(item, terms),
             )
             for item in values
         )

@@ -10,6 +10,7 @@ from branespace.data_layer.common.relevance.vectors.generation_records import re
 from branespace.data_layer.common.relevance.vectors.records import (
     candidate_vectors_from_rows,
     eligible_message_sources,
+    facet_terms,
     lexical_document_from_row,
     lexical_terms_from_rows,
     message_from_row,
@@ -20,6 +21,7 @@ from branespace.data_layer.common.relevance.vectors.records import (
     require_page,
     require_publication,
     space_from_row,
+    text_facet_message_ids,
 )
 from branespace.data_layer.postgresql.models.artifacts import PostgreSQLVectorArtifacts
 from branespace.data_layer.postgresql.models.native_vector_catalog import extension_profile
@@ -232,18 +234,8 @@ class PostgreSQLMessageVectorStore:
             "ORDER BY v.message_id,v.facet_id LIMIT %s",
             (job_id, cursor[0], cursor[0], cursor[1], limit),
         )
-        terms = self._read_terms(
-            job_id,
-            tuple(item["message_id"] for item in values if item["facet_id"] == "message.text"),
-        )
-        return tuple(
-            message_from_row(
-                item,
-                space,
-                terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else (),
-            )
-            for item in values
-        )
+        terms = self._read_terms(job_id, text_facet_message_ids(values))
+        return tuple(message_from_row(item, space, facet_terms(item, terms)) for item in values)
 
     def _row(self, statement, parameters):
         return self._connection.execute(statement, parameters).fetchone()

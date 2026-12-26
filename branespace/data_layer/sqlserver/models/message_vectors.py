@@ -8,6 +8,7 @@ from branespace.data_layer.common.relevance.vectors.records import (
     SPACE_COLUMNS,
     candidate_vectors_from_rows,
     eligible_message_sources,
+    facet_terms,
     lexical_document_from_row,
     lexical_terms_from_rows,
     message_from_row,
@@ -18,6 +19,7 @@ from branespace.data_layer.common.relevance.vectors.records import (
     require_publication,
     space_from_row,
     space_values,
+    text_facet_message_ids,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, execute_many, row, rows
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
@@ -227,18 +229,8 @@ class SQLServerMessageVectorStore:
             "ORDER BY v.message_id,v.facet_id OFFSET 0 ROWS FETCH NEXT %(5)s ROWS ONLY",
             (job_id, cursor[0], cursor[0], cursor[1], limit),
         )
-        terms = self._read_terms(
-            job_id,
-            tuple(item["message_id"] for item in values if item["facet_id"] == "message.text"),
-        )
-        return tuple(
-            message_from_row(
-                item,
-                space,
-                terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else (),
-            )
-            for item in values
-        )
+        terms = self._read_terms(job_id, text_facet_message_ids(values))
+        return tuple(message_from_row(item, space, facet_terms(item, terms)) for item in values)
 
     def _row(self, statement, parameters):
         return row(self._connection, statement, parameters)

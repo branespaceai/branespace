@@ -232,6 +232,14 @@ def lexical_terms_from_rows(rows):
     return {key: tuple(sorted(value, key=lambda item: item.token)) for key, value in result.items()}
 
 
+def text_facet_message_ids(values):
+    return tuple(item["message_id"] for item in values if item["facet_id"] == "message.text")
+
+
+def facet_terms(item, terms):
+    return terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else ()
+
+
 def message_from_row(row, vector_space, lexical_terms):
     if row["vector_data"] is None:
         raise MessageVectorStorageError("Live vector artifact payload is unavailable.")
