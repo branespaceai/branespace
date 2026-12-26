@@ -9,9 +9,11 @@ from branespace.data_layer.common.relevance.vectors.commands import vector_publi
 from branespace.data_layer.common.relevance.vectors.generation_records import record_from_row
 from branespace.data_layer.common.relevance.vectors.records import (
     candidate_vectors_from_rows,
+    eligible_message_sources,
     lexical_document_from_row,
     lexical_terms_from_rows,
     message_from_row,
+    missing_message_versions,
     require_candidates,
     require_facet_page,
     require_native_search,
@@ -82,11 +84,7 @@ class PostgreSQLMessageVectorStore:
                 "WHERE s.eligible=TRUE AND s.message_id IN (" + markers + ")",
                 tuple(item.message_id for item in vectors),
             )
-            sources = {item["message_id"]: item for item in source_rows}
-            if {key: row["content_object_id"] for key, row in sources.items()} != {
-                item.message_id: item.content_object_id.value for item in vectors
-            }:
-                raise MessageVectorStorageError("Exact eligible message content is unavailable.")
+            sources = eligible_message_sources(source_rows, vectors)
             self._retain_vectors(record, vector_space, vectors, sources)
             publish_layout(
                 self._connection,
@@ -100,13 +98,7 @@ class PostgreSQLMessageVectorStore:
         self._artifacts.retain_generation(job_id, vector_space)
 
     def _retain_vectors(self, record, vector_space, vectors, sources):
-        versions = []
-        for item in vectors:
-            existing = sources[item.message_id]
-            if existing["stored_content_id"] is None:
-                versions.append((item.message_id, item.content_object_id.value))
-            elif existing["stored_content_id"] != item.content_object_id.value:
-                raise MessageVectorStorageError("Message vector source version conflicts.")
+        versions = missing_message_versions(vectors, sources)
         self._execute_many(
             "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (%s,%s)",
             tuple(dict.fromkeys(versions)),

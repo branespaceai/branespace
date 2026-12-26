@@ -129,6 +129,26 @@ def require_publication(job_id, vector_space, vectors, record):
         require_vector_bytes(item.vector_f32le, vector_space)
 
 
+def eligible_message_sources(source_rows, vectors):
+    sources = {item["message_id"]: item for item in source_rows}
+    if {key: row["content_object_id"] for key, row in sources.items()} != {
+        item.message_id: item.content_object_id.value for item in vectors
+    }:
+        raise MessageVectorStorageError("Exact eligible message content is unavailable.")
+    return sources
+
+
+def missing_message_versions(vectors, sources):
+    versions = []
+    for item in vectors:
+        existing = sources[item.message_id]
+        if existing["stored_content_id"] is None:
+            versions.append((item.message_id, item.content_object_id.value))
+        elif existing["stored_content_id"] != item.content_object_id.value:
+            raise MessageVectorStorageError("Message vector source version conflicts.")
+    return versions
+
+
 def require_vector_bytes(raw, vector_space):
     if type(raw) is not bytes or len(raw) != vector_space.dimensions * 4:
         raise MessageVectorStorageError("Message vector dimensions differ.")
