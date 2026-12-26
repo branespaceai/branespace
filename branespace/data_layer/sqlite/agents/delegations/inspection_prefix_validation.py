@@ -7,7 +7,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.data_layer.common.sequential.move_aggregate import outer_shape_matches
+from branespace.data_layer.common.sequential.move_aggregate import (
+    computer_event_parameters,
+    memory_event_parameters,
+    model_event_parameters,
+    move_relation_parameters,
+    native_intent_parameters,
+    native_trace_parameters,
+    outer_shape_matches,
+)
 from branespace.data_layer.sqlite.extensions.runtime.store import (
     move_from_row,
 )
@@ -143,17 +151,7 @@ def _outer_shape_is_valid(
           AND CASE WHEN json_valid(payload_json)
               THEN json_extract(payload_json, '$.invocation_id') END = ?
         """,
-        (
-            vocabulary.model_selection_event_type,
-            vocabulary.model_intent_event_type,
-            vocabulary.model_selection_event_type,
-            vocabulary.model_intent_event_type,
-            run_id,
-            vocabulary.model_move_type,
-            vocabulary.model_selection_event_type,
-            vocabulary.model_intent_event_type,
-            invocation_id,
-        ),
+        model_event_parameters(vocabulary, run_id, invocation_id),
     ).fetchone()
     memory = connection.execute(
         """
@@ -168,14 +166,7 @@ def _outer_shape_is_valid(
           AND CASE WHEN json_valid(payload_json)
               THEN json_extract(payload_json, '$.capability_name') END = ?
         """,
-        (
-            vocabulary.memory_intent_event_type,
-            vocabulary.memory_outcome_event_type,
-            vocabulary.memory_intent_event_type,
-            vocabulary.memory_outcome_event_type,
-            invocation_id,
-            vocabulary.memory_recall_capability_name,
-        ),
+        memory_event_parameters(vocabulary, invocation_id),
     ).fetchone()
     computer = connection.execute(
         """
@@ -196,17 +187,7 @@ def _outer_shape_is_valid(
           AND CASE WHEN json_valid(payload_json)
               THEN json_extract(payload_json, '$.invocation_id') END = ?
         """,
-        (
-            vocabulary.computer_intent_event_type,
-            vocabulary.computer_terminal_event_type,
-            vocabulary.computer_intent_event_type,
-            vocabulary.computer_terminal_event_type,
-            run_id,
-            vocabulary.computer_move_type,
-            vocabulary.computer_intent_event_type,
-            vocabulary.computer_terminal_event_type,
-            invocation_id,
-        ),
+        computer_event_parameters(vocabulary, run_id, invocation_id),
     ).fetchone()
     native_intents = connection.execute(
         """
@@ -224,13 +205,7 @@ def _outer_shape_is_valid(
           AND CASE WHEN json_valid(payload_json)
               THEN json_extract(payload_json, '$.invocation_id') END = ?
         """,
-        (
-            run_id,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.native_tool_intent_event_type,
-            invocation_id,
-        ),
+        native_intent_parameters(vocabulary, run_id, invocation_id),
     ).fetchone()
     native_traces = connection.execute(
         """
@@ -243,12 +218,7 @@ def _outer_shape_is_valid(
               THEN json_extract(events.payload_json, '$.invocation_id') END
         WHERE events.event_type = ?
         """,
-        (
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            run_id,
-            vocabulary.invocation_trace_event_type,
-        ),
+        native_trace_parameters(vocabulary, run_id),
     ).fetchone()
     computer_operations = connection.execute(
         """
@@ -285,22 +255,7 @@ def _outer_shape_is_valid(
         JOIN moves ON anchors.target_type = 'move' AND anchors.target_id = moves.id
         WHERE moves.run_id = ? AND relations.relation_type IN (?, ?, ?, ?)
         """,
-        (
-            vocabulary.memory_relation_type,
-            vocabulary.memory_move_type,
-            vocabulary.model_relation_type,
-            vocabulary.model_move_type,
-            vocabulary.computer_relation_type,
-            vocabulary.computer_move_type,
-            vocabulary.native_tool_relation_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            run_id,
-            vocabulary.memory_relation_type,
-            vocabulary.model_relation_type,
-            vocabulary.computer_relation_type,
-            vocabulary.native_tool_relation_type,
-        ),
+        move_relation_parameters(vocabulary, run_id),
     ).fetchone()
     return outer_shape_matches(
         aggregate,

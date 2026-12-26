@@ -5,9 +5,15 @@ from typing import Any
 from oracledb import Connection
 
 from branespace.data_layer.common.sequential.move_aggregate import (
+    computer_event_parameters,
     counts_with_tail,
+    memory_event_parameters,
+    model_event_parameters,
     move_aggregate_error,
     move_count_parameters,
+    move_relation_parameters,
+    native_intent_parameters,
+    native_trace_parameters,
     outer_shape_matches,
 )
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
@@ -124,19 +130,7 @@ def _outer_shape_is_valid(
             "JSON_VALUE(payload_json,'$.invocation_id.stringOnly()' RETURNING VARCHAR2(36) NULL "
             "ON ERROR) = :9"
         ),
-        native_bindings(
-            (
-                vocabulary.model_selection_event_type,
-                vocabulary.model_intent_event_type,
-                vocabulary.model_selection_event_type,
-                vocabulary.model_intent_event_type,
-                run_id,
-                vocabulary.model_move_type,
-                vocabulary.model_selection_event_type,
-                vocabulary.model_intent_event_type,
-                invocation_id,
-            )
-        ),
+        native_bindings(model_event_parameters(vocabulary, run_id, invocation_id)),
         clob_parameters=("6",),
     )
     memory = native_row(
@@ -151,16 +145,7 @@ def _outer_shape_is_valid(
             "DBMS_LOB.COMPARE(JSON_VALUE(payload_json,'$.capability_name.stringOnly()' RETURNING "
             "CLOB),:6)=0"
         ),
-        native_bindings(
-            (
-                vocabulary.memory_intent_event_type,
-                vocabulary.memory_outcome_event_type,
-                vocabulary.memory_intent_event_type,
-                vocabulary.memory_outcome_event_type,
-                invocation_id,
-                vocabulary.memory_recall_capability_name,
-            )
-        ),
+        native_bindings(memory_event_parameters(vocabulary, invocation_id)),
         clob_parameters=("6",),
     )
     computer = native_row(
@@ -180,19 +165,7 @@ def _outer_shape_is_valid(
             "JSON_VALUE(payload_json,'$.invocation_id.stringOnly()' RETURNING VARCHAR2(36) NULL "
             "ON ERROR) = :9"
         ),
-        native_bindings(
-            (
-                vocabulary.computer_intent_event_type,
-                vocabulary.computer_terminal_event_type,
-                vocabulary.computer_intent_event_type,
-                vocabulary.computer_terminal_event_type,
-                run_id,
-                vocabulary.computer_move_type,
-                vocabulary.computer_intent_event_type,
-                vocabulary.computer_terminal_event_type,
-                invocation_id,
-            )
-        ),
+        native_bindings(computer_event_parameters(vocabulary, run_id, invocation_id)),
         clob_parameters=("6",),
     )
     native_intents = native_row(
@@ -208,15 +181,7 @@ def _outer_shape_is_valid(
             "JSON_VALUE(payload_json,'$.invocation_id.stringOnly()' RETURNING VARCHAR2(36) NULL "
             "ON ERROR) = :5"
         ),
-        native_bindings(
-            (
-                run_id,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                vocabulary.native_tool_intent_event_type,
-                invocation_id,
-            )
-        ),
+        native_bindings(native_intent_parameters(vocabulary, run_id, invocation_id)),
         clob_parameters=("2", "3"),
     )
     native_traces = native_row(
@@ -229,14 +194,7 @@ def _outer_shape_is_valid(
             "JSON_VALUE(events.payload_json,'$.invocation_id.stringOnly()' RETURNING VARCHAR2(36) "
             "NULL ON ERROR) WHERE events.event_type = :4"
         ),
-        native_bindings(
-            (
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                run_id,
-                vocabulary.invocation_trace_event_type,
-            )
-        ),
+        native_bindings(native_trace_parameters(vocabulary, run_id)),
         clob_parameters=("1", "2"),
     )
     computer_operations = native_row(
@@ -270,24 +228,7 @@ def _outer_shape_is_valid(
             "JOIN moves ON anchors.target_type = 'move' AND anchors.target_id = moves.id WHERE "
             "moves.run_id = :10 AND relations.relation_type IN (:11, :12, :13, :14)"
         ),
-        native_bindings(
-            (
-                vocabulary.memory_relation_type,
-                vocabulary.memory_move_type,
-                vocabulary.model_relation_type,
-                vocabulary.model_move_type,
-                vocabulary.computer_relation_type,
-                vocabulary.computer_move_type,
-                vocabulary.native_tool_relation_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                run_id,
-                vocabulary.memory_relation_type,
-                vocabulary.model_relation_type,
-                vocabulary.computer_relation_type,
-                vocabulary.native_tool_relation_type,
-            )
-        ),
+        native_bindings(move_relation_parameters(vocabulary, run_id)),
         clob_parameters=("2", "4", "6", "8", "9"),
     )
     return outer_shape_matches(

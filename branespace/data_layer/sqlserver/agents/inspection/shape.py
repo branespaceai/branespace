@@ -5,9 +5,15 @@ from typing import Any
 from pyodbc import Connection
 
 from branespace.data_layer.common.sequential.move_aggregate import (
+    computer_event_parameters,
     counts_with_tail,
+    memory_event_parameters,
+    model_event_parameters,
     move_aggregate_error,
     move_count_parameters,
+    move_relation_parameters,
+    native_intent_parameters,
+    native_trace_parameters,
     outer_shape_matches,
 )
 from branespace.data_layer.sqlserver.database.statements import numbered_bindings as native_bindings
@@ -147,19 +153,7 @@ def _outer_shape_is_valid(
             " THEN ([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') "
             "COLLATE Latin1_General_100_BIN2_UTF8) END = %(9)s"
         ),
-        native_bindings(
-            (
-                vocabulary.model_selection_event_type,
-                vocabulary.model_intent_event_type,
-                vocabulary.model_selection_event_type,
-                vocabulary.model_intent_event_type,
-                run_id,
-                vocabulary.model_move_type,
-                vocabulary.model_selection_event_type,
-                vocabulary.model_intent_event_type,
-                invocation_id,
-            )
-        ),
+        native_bindings(model_event_parameters(vocabulary, run_id, invocation_id)),
     )
     memory = native_row(
         connection,
@@ -181,16 +175,7 @@ def _outer_shape_is_valid(
             "y_name',N'1') COLLATE Latin1_General_100_BIN2_UTF8) IS NULL OR %(6)s IS NULL "
             "THEN NULL ELSE 1 END)=0"
         ),
-        native_bindings(
-            (
-                vocabulary.memory_intent_event_type,
-                vocabulary.memory_outcome_event_type,
-                vocabulary.memory_intent_event_type,
-                vocabulary.memory_outcome_event_type,
-                invocation_id,
-                vocabulary.memory_recall_capability_name,
-            )
-        ),
+        native_bindings(memory_event_parameters(vocabulary, invocation_id)),
     )
     computer = native_row(
         connection,
@@ -219,19 +204,7 @@ def _outer_shape_is_valid(
             " THEN ([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') "
             "COLLATE Latin1_General_100_BIN2_UTF8) END = %(9)s"
         ),
-        native_bindings(
-            (
-                vocabulary.computer_intent_event_type,
-                vocabulary.computer_terminal_event_type,
-                vocabulary.computer_intent_event_type,
-                vocabulary.computer_terminal_event_type,
-                run_id,
-                vocabulary.computer_move_type,
-                vocabulary.computer_intent_event_type,
-                vocabulary.computer_terminal_event_type,
-                invocation_id,
-            )
-        ),
+        native_bindings(computer_event_parameters(vocabulary, run_id, invocation_id)),
     )
     native_intents = native_row(
         connection,
@@ -256,15 +229,7 @@ def _outer_shape_is_valid(
             "([__core__].core_json_scalar(payload_json,N'$',N'invocation_id',N'1') COLLATE "
             "Latin1_General_100_BIN2_UTF8) END = %(5)s"
         ),
-        native_bindings(
-            (
-                run_id,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                vocabulary.native_tool_intent_event_type,
-                invocation_id,
-            )
-        ),
+        native_bindings(native_intent_parameters(vocabulary, run_id, invocation_id)),
     )
     native_traces = native_row(
         connection,
@@ -282,14 +247,7 @@ def _outer_shape_is_valid(
             "([__core__].core_json_scalar(events.payload_json,N'$',N'invocation_id',N'1') "
             "COLLATE Latin1_General_100_BIN2_UTF8) END WHERE events.event_type = %(4)s"
         ),
-        native_bindings(
-            (
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                run_id,
-                vocabulary.invocation_trace_event_type,
-            )
-        ),
+        native_bindings(native_trace_parameters(vocabulary, run_id)),
     )
     computer_operations = native_row(
         connection,
@@ -335,24 +293,7 @@ def _outer_shape_is_valid(
             "moves.run_id = %(10)s AND relations.relation_type IN (%(11)s, %(12)s, %(13)s, "
             "%(14)s)"
         ),
-        native_bindings(
-            (
-                vocabulary.memory_relation_type,
-                vocabulary.memory_move_type,
-                vocabulary.model_relation_type,
-                vocabulary.model_move_type,
-                vocabulary.computer_relation_type,
-                vocabulary.computer_move_type,
-                vocabulary.native_tool_relation_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                run_id,
-                vocabulary.memory_relation_type,
-                vocabulary.model_relation_type,
-                vocabulary.computer_relation_type,
-                vocabulary.native_tool_relation_type,
-            )
-        ),
+        native_bindings(move_relation_parameters(vocabulary, run_id)),
     )
     return outer_shape_matches(
         aggregate,

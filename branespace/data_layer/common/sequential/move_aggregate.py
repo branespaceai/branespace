@@ -135,3 +135,80 @@ def counts_with_tail(row, tail) -> dict[str, Any]:
         "tail_state": None if not tail else tail[0]["state"],
         "tail_count": len(tail),
     }
+
+
+def model_event_parameters(vocabulary, run_id: str, invocation_id: str):
+    return (
+        vocabulary.model_selection_event_type,
+        vocabulary.model_intent_event_type,
+        vocabulary.model_selection_event_type,
+        vocabulary.model_intent_event_type,
+        run_id,
+        vocabulary.model_move_type,
+        vocabulary.model_selection_event_type,
+        vocabulary.model_intent_event_type,
+        invocation_id,
+    )
+
+
+def memory_event_parameters(vocabulary, invocation_id: str):
+    return (
+        vocabulary.memory_intent_event_type,
+        vocabulary.memory_outcome_event_type,
+        vocabulary.memory_intent_event_type,
+        vocabulary.memory_outcome_event_type,
+        invocation_id,
+        vocabulary.memory_recall_capability_name,
+    )
+
+
+def computer_event_parameters(vocabulary, run_id: str, invocation_id: str):
+    return (
+        vocabulary.computer_intent_event_type,
+        vocabulary.computer_terminal_event_type,
+        vocabulary.computer_intent_event_type,
+        vocabulary.computer_terminal_event_type,
+        run_id,
+        vocabulary.computer_move_type,
+        vocabulary.computer_intent_event_type,
+        vocabulary.computer_terminal_event_type,
+        invocation_id,
+    )
+
+
+def native_intent_parameters(vocabulary, run_id: str, invocation_id: str):
+    return (
+        run_id,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        vocabulary.native_tool_intent_event_type,
+        invocation_id,
+    )
+
+
+def native_trace_parameters(vocabulary, run_id: str):
+    return (
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        run_id,
+        vocabulary.invocation_trace_event_type,
+    )
+
+
+def move_relation_parameters(vocabulary, run_id: str):
+    return (
+        vocabulary.memory_relation_type,
+        vocabulary.memory_move_type,
+        vocabulary.model_relation_type,
+        vocabulary.model_move_type,
+        vocabulary.computer_relation_type,
+        vocabulary.computer_move_type,
+        vocabulary.native_tool_relation_type,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        run_id,
+        vocabulary.memory_relation_type,
+        vocabulary.model_relation_type,
+        vocabulary.computer_relation_type,
+        vocabulary.native_tool_relation_type,
+    )
