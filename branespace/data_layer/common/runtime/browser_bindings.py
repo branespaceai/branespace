@@ -4,6 +4,10 @@ from branespace.kernel.domain.governance.http_command_authority import (
     LocalShellBrowserBinding,
     LocalShellBrowserBindingRegistration,
 )
+from branespace.kernel.ports.governance.browser_bindings import (
+    BindingProjectionError,
+    BindingStoreError,
+)
 
 COLUMNS = """
     binding_id, binding_brane_id, installation_id, actor_id, shell_origin,
@@ -12,6 +16,28 @@ COLUMNS = """
     lifecycle_state, latest_lifecycle_event_id, revocation_request_id,
     revoked_event_id, revocation_reason_code, revoked_at, last_used_at
 """
+
+REGISTRATION_IDENTITIES = (
+    "binding_id",
+    "binding_brane_id",
+    "registration_request_id",
+    "registration_grant_id",
+)
+_REGISTRATION_COLUMNS = frozenset(REGISTRATION_IDENTITIES)
+
+
+def require_registration_column(column: str) -> None:
+    if column not in _REGISTRATION_COLUMNS:
+        raise ValueError("binding lookup column is unsupported.")
+
+
+def require_registration(
+    registration: LocalShellBrowserBindingRegistration, active_binding_limit: int
+) -> None:
+    if type(registration) is not LocalShellBrowserBindingRegistration:
+        raise TypeError("registration must be exact.")
+    if type(active_binding_limit) is not int or not 1 <= active_binding_limit <= 1024:
+        raise ValueError("active binding limit is invalid.")
 
 
 def same_registration(
@@ -66,3 +92,23 @@ def rebuilt_values(binding: LocalShellBrowserBinding) -> tuple[str | None, ...]:
         binding.revocation_reason_code,
         binding.revoked_at,
     )
+
+
+def active_binding_ids(canonical, projected, maximum: int):
+    if len(canonical) > maximum or len(projected) > maximum:
+        raise BindingStoreError("active browser-binding projection exceeds its closed limit.")
+    canonical_ids = tuple(row["binding_id"] for row in canonical)
+    projected_ids = tuple(row["binding_id"] for row in projected)
+    if len(set(canonical_ids)) != len(canonical_ids) or set(canonical_ids) != set(projected_ids):
+        raise BindingProjectionError(
+            "active browser-binding projection contradicts canonical history."
+        )
+    return canonical_ids
+
+
+def inventory_binding_ids(canonical, projected):
+    canonical_ids = tuple(row["binding_id"] for row in canonical)
+    projected_ids = tuple(row["binding_id"] for row in projected)
+    if len(set(canonical_ids)) != len(canonical_ids) or canonical_ids != projected_ids:
+        raise BindingProjectionError("browser-binding inventory contradicts canonical history.")
+    return canonical_ids

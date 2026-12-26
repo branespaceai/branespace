@@ -13,8 +13,13 @@ from branespace.data_layer.common.runtime.browser_bindings import (
     COLUMNS as _COLUMNS,
 )
 from branespace.data_layer.common.runtime.browser_bindings import (
+    REGISTRATION_IDENTITIES,
+    active_binding_ids,
+    inventory_binding_ids,
     rebuilt_values,
     registration_values,
+    require_registration,
+    require_registration_column,
 )
 from branespace.data_layer.common.runtime.browser_bindings import (
     same_registration as _same_registration,
@@ -159,10 +164,7 @@ class PostgreSQLLocalShellBrowserBindingStore:
         *,
         active_binding_limit: int,
     ) -> LocalShellBrowserBindingMutation:
-        if type(registration) is not LocalShellBrowserBindingRegistration:
-            raise TypeError("registration must be exact.")
-        if type(active_binding_limit) is not int or not 1 <= active_binding_limit <= 1024:
-            raise ValueError("active binding limit is invalid.")
+        require_registration(registration, active_binding_limit)
         try:
             with self._session() as (connection, transactions):
                 existing = _registration_collision(connection, transactions, registration)
@@ -292,13 +294,7 @@ class PostgreSQLLocalShellBrowserBindingStore:
 
 
 def _registered_candidates(connection, transactions, column, value):
-    if column not in {
-        "binding_id",
-        "binding_brane_id",
-        "registration_request_id",
-        "registration_grant_id",
-    }:
-        raise ValueError("binding lookup column is unsupported.")
+    require_registration_column(column)
     rows = connection.execute(
         "SELECT * FROM events WHERE event_type = %s "
         f"AND (payload_json::jsonb->>'{column}') COLLATE \"C\" = %s ORDER BY sequence LIMIT 2",
@@ -317,12 +313,7 @@ def _verified_binding_by_column(connection, transactions, column, value):
     binding_id = facts[0].payload.get("binding_id")
     if type(binding_id) is not str:
         raise BindingProjectionError("browser-binding registration identity is invalid.")
-    for identity_column in (
-        "binding_id",
-        "binding_brane_id",
-        "registration_request_id",
-        "registration_grant_id",
-    ):
+    for identity_column in REGISTRATION_IDENTITIES:
         identity_value = facts[0].payload.get(identity_column)
         if type(identity_value) is not str:
             raise BindingProjectionError("browser-binding registration identity is invalid.")
@@ -380,12 +371,7 @@ def _verified_binding_by_column(connection, transactions, column, value):
 
 
 def _registration_collision(connection, transactions, value):
-    identities = (
-        "binding_id",
-        "binding_brane_id",
-        "registration_request_id",
-        "registration_grant_id",
-    )
+    identities = REGISTRATION_IDENTITIES
     parameters = tuple(getattr(value, name) for name in identities)
     projected = connection.execute(
         "SELECT binding_id FROM local_shell_browser_bindings WHERE "
@@ -438,14 +424,7 @@ def _active_bindings(connection, transactions, installation_id, *, maximum):
         "WHERE installation_id = %s AND lifecycle_state = 'active' LIMIT %s",
         (installation_id, maximum + 1),
     ).fetchall()
-    if len(canonical) > maximum or len(projected) > maximum:
-        raise BindingStoreError("active browser-binding projection exceeds its closed limit.")
-    canonical_ids = tuple(row["binding_id"] for row in canonical)
-    projected_ids = tuple(row["binding_id"] for row in projected)
-    if len(set(canonical_ids)) != len(canonical_ids) or set(canonical_ids) != set(projected_ids):
-        raise BindingProjectionError(
-            "active browser-binding projection contradicts canonical history."
-        )
+    canonical_ids = active_binding_ids(canonical, projected, maximum)
     for binding_id in canonical_ids:
         binding = _verified_binding_by_column(connection, transactions, "binding_id", binding_id)
         if binding is None or not binding.active or binding.installation_id != installation_id:
@@ -467,10 +446,7 @@ def _inventory(connection, transactions, installation_id, limit):
         "ORDER BY (lifecycle_state = 'active') DESC, registered_at DESC, binding_id LIMIT %s",
         (installation_id, limit),
     ).fetchall()
-    canonical_ids = tuple(row["binding_id"] for row in canonical)
-    projected_ids = tuple(row["binding_id"] for row in projected)
-    if len(set(canonical_ids)) != len(canonical_ids) or canonical_ids != projected_ids:
-        raise BindingProjectionError("browser-binding inventory contradicts canonical history.")
+    canonical_ids = inventory_binding_ids(canonical, projected)
     bindings = tuple(
         _verified_binding_by_column(connection, transactions, "binding_id", key)
         for key in canonical_ids
