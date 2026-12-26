@@ -31,3 +31,15 @@ def attempt_origin_mismatch(binding, authority, created, latest, source):
         or any(created.payload.get(key) != authority.payload()[key] for key in immutable)
         or (authority.revision == 1) != (created.id == latest.id)
     )
+
+
+def credential_mismatch(row, event, expected, allowed_types, source):
+    return (
+        row is None
+        or event is None
+        or event.event_type not in allowed_types
+        or event.source != source
+        or any(
+            row[key] != value or event.payload.get(key) != value for key, value in expected.items()
+        )
+    )

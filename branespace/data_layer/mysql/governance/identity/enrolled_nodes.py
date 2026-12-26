@@ -4,6 +4,7 @@ from pymysql import Connection, IntegrityError
 
 from branespace.data_layer.common.agent_custody.managed.enrollment import (
     attempt_origin_mismatch,
+    credential_mismatch,
     node_origin_mismatch,
 )
 from branespace.data_layer.mysql.database.event_queries import (
@@ -427,18 +428,7 @@ class MySQLEnrolledNodeStore:
         allowed_types = (
             {NODE_ENROLLED, NODE_CHANGED} if purpose == "new_work" else {ATTEMPT_AUTHORITY_RETAINED}
         )
-        if (
-            row is None
-            or event is None
-            or event.event_type not in allowed_types
-            or (event.source != IDENTITY_EVENT_SOURCE)
-            or any(
-                (
-                    row[key] != value or event.payload.get(key) != value
-                    for key, value in expected.items()
-                )
-            )
-        ):
+        if credential_mismatch(row, event, expected, allowed_types, IDENTITY_EVENT_SOURCE):
             raise EnrolledNodeError("Executor credential registration contradicts its event.")
 
     @staticmethod
