@@ -13,11 +13,9 @@ from branespace.kernel.domain.capabilities.contract_encoding import (
     is_capability_contract_unpadded,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
-    freeze_json_like,
-    to_json_compatible,
-)
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
+
+from . import _image_validation
 
 IMAGE_GENERATE_CAPABILITY_NAME = "image.generate"
 IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
@@ -32,10 +30,10 @@ IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID = "image.generate.authority_scope.v1"
 IMAGE_GENERATE_SCHEMA_VERSION = 1
 IMAGE_GENERATE_REQUIRED_RISK_CLASS = RiskClass.HIGH
 
-IMAGE_GENERATE_MAX_PROMPT_CHARACTERS = 32_768
-IMAGE_GENERATE_MAX_PROMPT_UTF8_BYTES = 131_072
+IMAGE_GENERATE_MAX_PROMPT_CHARACTERS = _image_validation.MAX_PROMPT_CHARACTERS
+IMAGE_GENERATE_MAX_PROMPT_UTF8_BYTES = _image_validation.MAX_PROMPT_UTF8_BYTES
 IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES = 255
-IMAGE_GENERATE_MAX_MODEL_ID_CHARACTERS = 255
+IMAGE_GENERATE_MAX_MODEL_ID_CHARACTERS = _image_validation.MAX_MODEL_ID_CHARACTERS
 IMAGE_GENERATE_MAX_CONTENT_BYTES = 786_432
 IMAGE_GENERATE_MAX_BASE64_CHARACTERS = 1_048_576
 
@@ -50,17 +48,8 @@ IMAGE_GENERATE_MEDIA_TYPES = frozenset(
     )
 )
 
-_REQUEST_FIELDS = frozenset(
-    ("schema_version", "prompt", "display_name", "model", "generation", "metadata")
-)
-_REQUEST_REQUIRED_FIELDS = frozenset(("schema_version", "prompt", "display_name", "model"))
-_MODEL_FIELDS = frozenset(("requested_model_id",))
-_RESPONSE_FIELDS = frozenset(("schema_version", "image", "provider_trace"))
 _IMAGE_FIELDS = frozenset(
     ("display_name", "media_type", "encoding", "data_base64", "size_bytes", "sha256")
-)
-_PROVIDER_TRACE_FIELDS = frozenset(
-    ("provider_id", "provider_plugin_id", "request_schema", "response_schema")
 )
 _SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _MEDIA_TYPE_EXTENSIONS = {
@@ -134,38 +123,24 @@ class ImageGenerationResponse:
 
 
 def validate_image_generate_request_payload(payload: Any) -> Mapping[str, Any]:
-    value = _json_object(payload, "image generation request")
-    _require_allowed_and_required_fields(
-        value,
-        allowed=_REQUEST_FIELDS,
-        required=_REQUEST_REQUIRED_FIELDS,
-        field_name="image generation request",
+    return _image_validation.request_payload(
+        payload,
+        version=IMAGE_GENERATE_SCHEMA_VERSION,
+        display_name=_display_name,
+        error_type=ImageGenerationContractValidationError,
     )
-    _require_schema_version(value["schema_version"], "image generation request")
-    _bounded_text(
-        value["prompt"],
-        "image generation prompt",
-        maximum_characters=IMAGE_GENERATE_MAX_PROMPT_CHARACTERS,
-        maximum_utf8_bytes=IMAGE_GENERATE_MAX_PROMPT_UTF8_BYTES,
-    )
-    _display_name(value["display_name"], "image generation display name")
-    _validate_model(value["model"], "image generation request model")
-    if "generation" in value:
-        _require_empty_object(value["generation"], "image generation request generation")
-    if "metadata" in value:
-        _require_empty_object(value["metadata"], "image generation request metadata")
-    return freeze_json_like(value)
 
 
 def validate_image_generate_response_payload(payload: Any) -> Mapping[str, Any]:
-    value = _json_object(payload, "image generation response")
-    _require_exact_fields(value, _RESPONSE_FIELDS, "image generation response")
-    _require_schema_version(value["schema_version"], "image generation response")
+    value = _image_validation.response_object(
+        payload, IMAGE_GENERATE_SCHEMA_VERSION, ImageGenerationContractValidationError
+    )
     _validate_image(value["image"])
-    _validate_provider_trace(
+    _image_validation.validate_provider_trace(
         value["provider_trace"],
         request_schema_id=IMAGE_GENERATE_REQUEST_SCHEMA_ID,
         response_schema_id=IMAGE_GENERATE_RESPONSE_SCHEMA_ID,
+        error_type=ImageGenerationContractValidationError,
     )
     return freeze_json_like(value)
 
@@ -185,8 +160,12 @@ def validate_image_generate_response_for_request(
 
 
 def _validate_image(value: Any) -> None:
-    image = _json_object(value, "image generation response image")
-    _require_exact_fields(image, _IMAGE_FIELDS, "image generation response image")
+    image = _image_validation.exact_object(
+        value,
+        _IMAGE_FIELDS,
+        "image generation response image",
+        ImageGenerationContractValidationError,
+    )
     display_name = _display_name(
         image["display_name"],
         "image generation response display name",
@@ -257,47 +236,6 @@ def _matches_media_type_signature(content: bytes, media_type: str) -> bool:
     return False
 
 
-def _validate_model(value: Any, field_name: str) -> None:
-    model = _json_object(value, field_name)
-    _require_exact_fields(model, _MODEL_FIELDS, field_name)
-    _bounded_unpadded_text(
-        model["requested_model_id"],
-        f"{field_name} requested_model_id",
-        maximum_characters=IMAGE_GENERATE_MAX_MODEL_ID_CHARACTERS,
-        maximum_utf8_bytes=IMAGE_GENERATE_MAX_MODEL_ID_CHARACTERS * 4,
-    )
-
-
-def _validate_provider_trace(
-    value: Any,
-    *,
-    request_schema_id: str,
-    response_schema_id: str,
-) -> None:
-    trace = _json_object(value, "image generation provider trace")
-    _require_exact_fields(trace, _PROVIDER_TRACE_FIELDS, "image generation provider trace")
-    _bounded_unpadded_text(
-        trace["provider_id"],
-        "image generation provider trace provider_id",
-        maximum_characters=255,
-        maximum_utf8_bytes=1_020,
-    )
-    _bounded_unpadded_text(
-        trace["provider_plugin_id"],
-        "image generation provider trace provider_plugin_id",
-        maximum_characters=255,
-        maximum_utf8_bytes=1_020,
-    )
-    if trace["request_schema"] != request_schema_id:
-        raise ImageGenerationContractValidationError(
-            "image generation provider trace request schema is invalid."
-        )
-    if trace["response_schema"] != response_schema_id:
-        raise ImageGenerationContractValidationError(
-            "image generation provider trace response schema is invalid."
-        )
-
-
 def _display_name(value: Any, field_name: str) -> str:
     if type(value) is not str:
         raise ImageGenerationContractValidationError(f"{field_name} must be a string.")
@@ -316,87 +254,6 @@ def _display_name(value: Any, field_name: str) -> str:
     if len(normalized.encode("utf-8")) > IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES:
         raise ImageGenerationContractValidationError(f"{field_name} is too long.")
     return normalized
-
-
-def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ImageGenerationContractValidationError(f"{field_name} must be an object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ImageGenerationContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise ImageGenerationContractValidationError(f"{field_name} must be an object.")
-    return compatible
-
-
-def _require_allowed_and_required_fields(
-    value: Mapping[str, Any],
-    *,
-    allowed: frozenset[str],
-    required: frozenset[str],
-    field_name: str,
-) -> None:
-    fields = frozenset(value)
-    if fields - allowed or required - fields:
-        raise ImageGenerationContractValidationError(f"{field_name} fields are invalid.")
-
-
-def _require_exact_fields(
-    value: Mapping[str, Any],
-    expected: frozenset[str],
-    field_name: str,
-) -> None:
-    if frozenset(value) != expected:
-        raise ImageGenerationContractValidationError(f"{field_name} fields are invalid.")
-
-
-def _require_schema_version(value: Any, field_name: str) -> None:
-    if type(value) is not int or value != IMAGE_GENERATE_SCHEMA_VERSION:
-        raise ImageGenerationContractValidationError(f"{field_name} schema version is unsupported.")
-
-
-def _require_empty_object(value: Any, field_name: str) -> None:
-    if not isinstance(value, Mapping) or value:
-        raise ImageGenerationContractValidationError(f"{field_name} must be an empty object.")
-
-
-def _bounded_text(
-    value: Any,
-    field_name: str,
-    *,
-    maximum_characters: int,
-    maximum_utf8_bytes: int,
-) -> str:
-    if type(value) is not str or not value:
-        raise ImageGenerationContractValidationError(f"{field_name} must be a non-empty string.")
-    if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
-        raise ImageGenerationContractValidationError(
-            f"{field_name} must contain only Unicode scalar values."
-        )
-    if len(value) > maximum_characters or len(value.encode("utf-8")) > maximum_utf8_bytes:
-        raise ImageGenerationContractValidationError(f"{field_name} is too long.")
-    return value
-
-
-def _bounded_unpadded_text(
-    value: Any,
-    field_name: str,
-    *,
-    maximum_characters: int,
-    maximum_utf8_bytes: int,
-) -> str:
-    text = _bounded_text(
-        value,
-        field_name,
-        maximum_characters=maximum_characters,
-        maximum_utf8_bytes=maximum_utf8_bytes,
-    )
-    if not is_capability_contract_unpadded(text):
-        raise ImageGenerationContractValidationError(f"{field_name} must be unpadded.")
-    return text
 
 
 __all__ = (
