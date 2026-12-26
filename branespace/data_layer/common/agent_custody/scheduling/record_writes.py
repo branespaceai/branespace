@@ -25,6 +25,32 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.objects import structured_content_identity
 
 
+def capture(self, object_id, metadata, command, *, scope):
+    if self._commands is None:
+        raise ScheduleConflict("Schedule command custody is unavailable.")
+    self._commands.capture_fields(object_id, command, scope=scope)
+    existing = self._fields(object_id)
+    if existing is not None:
+        if self._metadata(existing) != metadata:
+            raise ScheduleConflict("Schedule metadata conflicts with captured intent.")
+        return
+    values = (
+        object_id,
+        metadata.title,
+        metadata.provider_id,
+        metadata.conversation_mode,
+        metadata.frequency,
+        metadata.timezone,
+        metadata.hour,
+        metadata.minute,
+        metadata.weekday,
+        metadata.monthday,
+        metadata.once_at or None,
+    )
+    with repository_write(self, scope):
+        self._insert(values)
+
+
 def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
     self._writer(scope)
     with self._atomic():

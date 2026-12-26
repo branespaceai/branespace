@@ -1,6 +1,6 @@
 """Native schedule definitions and captured execution fields in one selected database."""
 
-from branespace.data_layer.common.agent_custody.scheduling import record_reads
+from branespace.data_layer.common.agent_custody.scheduling import record_reads, record_writes
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 
@@ -12,31 +12,7 @@ class ScheduleDefinitions:
 
     parse = staticmethod(record_reads.parse)
 
-    def capture(self, object_id, metadata, command, *, scope):
-        if self._commands is None:
-            raise ScheduleConflict("Schedule command custody is unavailable.")
-        self._commands.capture_fields(object_id, command, scope=scope)
-        existing = self._fields(object_id)
-        if existing is not None:
-            if self._metadata(existing) != metadata:
-                raise ScheduleConflict("Schedule metadata conflicts with captured intent.")
-            return
-        values = (
-            object_id,
-            metadata.title,
-            metadata.provider_id,
-            metadata.conversation_mode,
-            metadata.frequency,
-            metadata.timezone,
-            metadata.hour,
-            metadata.minute,
-            metadata.weekday,
-            metadata.monthday,
-            metadata.once_at or None,
-        )
-        with repository_write(self, scope):
-            self._insert(values)
-
+    capture = record_writes.capture
     _metadata = record_reads._metadata
     _raw = record_reads._raw
     read = record_reads.read
