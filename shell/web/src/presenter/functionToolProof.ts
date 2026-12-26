@@ -1,3 +1,4 @@
+import type { ToolRememberScope } from "../contracts/functionTools/functionToolRuns";
 import type { WebShellPresenterSessionMetadata } from "../contracts/governance/authority/shellAuthority";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "./canonicalJson";
 import { presenterTimestampForComparison } from "./presenterTimestamp";
@@ -28,7 +29,7 @@ export interface ToolPresenterDescriptor {
 
 export interface UnsignedToolOperationProof {
   readonly schema_id: typeof TOOL_PROOF_SCHEMA | typeof TOOL_REMEMBER_PROOF_SCHEMA;
-  readonly remember_scope?: "request" | "request_connection" | "conversation" | "profile";
+  readonly remember_scope?: ToolRememberScope;
   readonly schema_version: 1;
   readonly target_kind: "tool_operation";
   readonly presenter_session_id: string;

@@ -21,8 +21,13 @@ export interface FunctionToolReadRequests {
   readonly arguments: readonly Readonly<Record<string, unknown>>[];
 }
 
+export const TOOL_REMEMBER_SCOPES = Object.freeze([
+  "request", "request_connection", "conversation", "conversation_connection", "profile",
+] as const);
+export type ToolRememberScope = typeof TOOL_REMEMBER_SCOPES[number];
+
 export interface FunctionToolConsentReview {
-  readonly rememberScopes?: readonly ("request" | "request_connection" | "conversation" | "profile")[];
+  readonly rememberScopes?: readonly ToolRememberScope[];
   readonly reviewId: string;
   readonly fingerprint: string;
   readonly rendering: string;
@@ -129,7 +134,7 @@ export interface FunctionToolConversationOperations
   observeOperation(
     options: ObservationRequest,
   ): Promise<FunctionToolOperationObservation>;
-  decideOperation(options: DecisionRequest & { readonly rememberScope?: "request" | "request_connection" | "conversation" | "profile" }): Promise<FunctionToolDecisionState>;
+  decideOperation(options: DecisionRequest & { readonly rememberScope?: ToolRememberScope }): Promise<FunctionToolDecisionState>;
   observeComputerArtifact?(options: ObservationRequest): Promise<ComputerArtifactObservation>;
   decideComputerArtifact?(options: DecisionRequest): Promise<FunctionToolDecisionState>;
   retireToolPresenter(

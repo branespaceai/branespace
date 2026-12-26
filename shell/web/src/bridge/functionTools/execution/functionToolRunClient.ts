@@ -14,6 +14,7 @@ import type {
 import type { WebShellPresenterSessionMetadata } from "../../../contracts/governance/authority/shellAuthority";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../../presenter/canonicalJson";
 import {
+  TOOL_REMEMBER_PROOF_SCHEMA,
   parseToolPresenterDescriptor,
   signToolOperationProof,
   type ToolPresenterDescriptor,
@@ -646,7 +647,7 @@ export function createFunctionToolConversationHost(
               `&tool_presenter_session_id=${descriptor.presenter_session_id}`;
             const value = await client.get(toolPath(turn) + query, {
               signal: options.signal,
-              headers: { ...headers(), Accept: "application/json; profile=request-domain-approval" },
+              headers: { ...headers(), Accept: "application/json; profile=conversation-domain-approval" },
               maxResponseBytes: 524_288,
             });
             stillCurrent(turn);
@@ -688,6 +689,7 @@ export function createFunctionToolConversationHost(
         async decideOperation(options): Promise<FunctionToolDecisionState> {
           const turn = turnFor(options);
           const { operation: material, key, descriptor } = turn;
+          const { rememberScope } = options;
           const decision = oneOf(options.decision, ["approve", "deny"] as const);
           const issued = Math.floor(Date.now() / 1000) * 1000;
           if (
@@ -695,8 +697,8 @@ export function createFunctionToolConversationHost(
             key === null ||
             descriptor === null ||
             material.unsigned.approval_id !== options.reviewId ||
-            (options.rememberScope !== undefined &&
-              (decision !== "approve" || !material.rememberScopes.includes(options.rememberScope))) ||
+            (rememberScope !== undefined &&
+              (decision !== "approve" || !material.rememberScopes.includes(rememberScope))) ||
             issued < Date.parse(material.unsigned.issued_at) ||
             issued >= Date.parse(material.unsigned.expires_at)
           )
@@ -713,10 +715,10 @@ export function createFunctionToolConversationHost(
               expires_at: new Date(expires).toISOString().replace(".000Z", "Z"),
             };
             const proof = await signToolOperationProof(
-              options.rememberScope === undefined ? unsigned : {
+              rememberScope === undefined ? unsigned : {
                 ...unsigned,
-                schema_id: "agent.run.web_shell_tool_operation_presenter_proof.v2",
-                remember_scope: oneOf(options.rememberScope, ["request", "request_connection", "conversation", "profile"] as const),
+                schema_id: TOOL_REMEMBER_PROOF_SCHEMA,
+                remember_scope: rememberScope,
               },
               key,
             );

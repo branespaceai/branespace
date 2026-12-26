@@ -1,7 +1,9 @@
-import type {
-  FunctionToolInitialObservation,
-  FunctionToolOperationObservation,
-  FunctionToolRunSelection,
+import {
+  TOOL_REMEMBER_SCOPES,
+  type FunctionToolInitialObservation,
+  type FunctionToolOperationObservation,
+  type FunctionToolRunSelection,
+  type ToolRememberScope,
 } from "../../../contracts/functionTools/functionToolRuns";
 import {
   TEXT_FUNCTION_TOOLS,
@@ -34,7 +36,7 @@ export interface InitialConsentMaterial {
 }
 export interface OperationConsentMaterial {
   readonly approvalRevision: number;
-  readonly rememberScopes: readonly ("request" | "request_connection" | "conversation" | "profile")[];
+  readonly rememberScopes: readonly ToolRememberScope[];
   readonly runId: string;
   readonly workerGeneration: string;
   readonly unsigned: Omit<UnsignedToolOperationProof, "decision">;
@@ -264,16 +266,15 @@ export async function parseFunctionToolOperation(
   if (root.approval === null)
     return { observation: { state, revision, review: null }, material: null };
   const approval = requireRecord(root.approval, "Tool approval");
-  const rememberScopes = root.remember_scopes ?? [];
-  const typedConversation = approval.source_class === "typed_capability" &&
+  const { remember_scopes: scopes = [] } = root;
+  const typed = approval.source_class === "typed_capability" &&
     approval.authentication_class === "none" &&
     approval.leaf_scope_schema_id === "agent.tool.execution.authority_scope.v1";
-  if (!Array.isArray(rememberScopes) || rememberScopes.length > 4 ||
-      new Set(rememberScopes).size !== rememberScopes.length ||
-      rememberScopes.some((scope) => !["request", "request_connection", "conversation", "profile"].includes(scope)) ||
-      (rememberScopes.length > 0 && approval.source_class !== "remote_mcp" &&
-        (!typedConversation || rememberScopes.includes("profile") || rememberScopes.includes("request_connection")))) throw invalid();
-  const admittedScopes = Object.freeze(rememberScopes) as readonly ("request" | "request_connection" | "conversation" | "profile")[];
+  const allowed: readonly ToolRememberScope[] = approval.source_class === "remote_mcp"
+    ? TOOL_REMEMBER_SCOPES : typed ? ["request", "conversation"] : [];
+  if (!Array.isArray(scopes) || scopes.length > allowed.length || new Set(scopes).size !== scopes.length)
+    throw invalid();
+  const admittedScopes = Object.freeze(scopes.map(scope => oneOf(scope, allowed)));
   const approvalId = uuid(approval.approval_id);
   const rendering = trustedRendering(root.rendering, 393_216);
   const renderingDigest = await sha256(new TextEncoder().encode(rendering));

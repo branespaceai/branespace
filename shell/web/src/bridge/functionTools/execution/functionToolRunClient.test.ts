@@ -461,6 +461,8 @@ describe("conversation-bound function-tool bridge", () => {
         { method: "POST", path: `/api/v1/agent-runs/${JOB}/function-tool-operation-approval/presenter-session` },
         { method: "GET", path: `/api/v1/agent-runs/${JOB}/function-tool-operation-approval` },
       ]);
+      expect(f.requests.at(-1)!.headers.get("Accept")).toBe("application/json; profile=conversation-domain-approval");
+      expect(pending.review?.rememberScopes).toEqual([]);
       expect(pending.review?.reviewId).toBe(APPROVAL);
       expect(pending.review?.rendering).toBe(
         "Core exact tool request\nmessage: hello\n",

@@ -8,6 +8,8 @@ import {
 } from "./functionToolRunClient.test.fixture";
 
 const descriptor = { ...fixtureDescriptor, schema_id: TOOL_SESSION_SCHEMA, schema_version: 1 } as const;
+const legacyMcpScopes = ["request", "request_connection", "conversation", "profile"] as const;
+const mcpScopes = [...legacyMcpScopes, "conversation_connection"] as const;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -30,6 +32,13 @@ function typedResponse(scopes: unknown = ["conversation"]) {
   } };
 }
 
+function mcpResponse(scopes: readonly string[], rendering = '"search" (read-only)\n"execute" (may make changes)') {
+  const response = operationResponse(rendering);
+  return { ...response, remember_scopes: scopes, approval: {
+    ...response.approval, source_class: "remote_mcp", authentication_class: "oauth_bearer",
+  } };
+}
+
 test("admits only the advertised conversation scope for an eligible typed approval", async () => {
   const parsed = await parseFunctionToolOperation(typedResponse(), descriptor, RUN);
   expect(parsed.observation.review?.rememberScopes).toEqual(["conversation"]);
@@ -40,10 +49,12 @@ test("admits only the advertised conversation scope for an eligible typed approv
 test.each([
   ["Profile scope", { remember_scopes: ["profile"] }],
   ["MCP connection scope", { remember_scopes: ["request_connection"] }],
+  ["MCP conversation connection scope", { remember_scopes: ["conversation_connection"] }],
   ["both scopes", { remember_scopes: ["conversation", "profile"] }],
   ["duplicate scope", { remember_scopes: ["conversation", "conversation"] }],
   ["unknown scope", { remember_scopes: ["global"] }],
   ["nonarray scopes", { remember_scopes: "conversation" }],
+  ["null scopes", { remember_scopes: null }],
   ["connection authentication", { approval: { authentication_class: "oauth2" } }],
   ["missing authentication", { approval: { authentication_class: undefined } }],
   ["old read authority", { approval: { leaf_scope_schema_id: "agent.tool.read.authority_scope.v1" } }],
@@ -58,8 +69,7 @@ test.each([
 });
 
 test("preserves MCP conversation and Profile choices and one-time typed approval", async () => {
-  const response = typedResponse(["conversation", "profile"]);
-  response.approval.source_class = "remote_mcp";
+  const response = mcpResponse(["conversation", "profile"]);
   expect((await parseFunctionToolOperation(response, descriptor, RUN)).observation.review?.rememberScopes)
     .toEqual(["conversation", "profile"]);
   const once = typedResponse([]);
@@ -68,31 +78,26 @@ test("preserves MCP conversation and Profile choices and one-time typed approval
 });
 
 test("accepts printable MCP reviews and rejects unprintable text even with a matching digest", async () => {
-  function connectionReview(rendering: string) {
-    const response = operationResponse(rendering);
-    return { ...response, remember_scopes: ["request_connection"],
-      approval: { ...response.approval, source_class: "remote_mcp", authentication_class: "oauth_bearer" } };
-  }
-  const rendering = '"search" (read-only)\n"execute" (may make changes)';
-  const parsed = await parseFunctionToolOperation(connectionReview(rendering), descriptor, RUN);
-  expect(parsed.observation.review?.rendering).toBe(rendering);
+  const response = mcpResponse(mcpScopes);
+  const parsed = await parseFunctionToolOperation(response, descriptor, RUN);
+  expect(parsed.observation.review?.rendering).toBe(response.rendering);
+  expect(parsed.observation.review?.rememberScopes).toEqual(mcpScopes);
   for (const separator of [" — ", "\u202e", "\x1b"]) {
     await expect(parseFunctionToolOperation(
-      connectionReview('"execute"' + separator + "may make changes"), descriptor, RUN,
+      mcpResponse(mcpScopes, '"execute"' + separator + "may make changes"), descriptor, RUN,
     )).rejects.toThrow();
   }
 });
 
 test.each([
   ["typed_capability", "request"], ["remote_mcp", "request"], ["remote_mcp", "request_connection"],
+  ["remote_mcp", "conversation_connection"],
   ["typed_capability", "conversation"], ["remote_mcp", "conversation"], ["remote_mcp", "profile"],
 ] as const)("signs one explicit %s %s choice over the existing v2 proof without replay", async (source, scope) => {
   const f = await fixture();
   try {
     await f.submit(); f.running(); await f.ops.observeInitial(coordinates);
-    const response = typedResponse(source === "remote_mcp" ? ["request", "request_connection", "conversation", "profile"] : ["request", "conversation"]);
-    response.approval.source_class = source;
-    f.setOperation(response);
+    f.setOperation(source === "remote_mcp" ? mcpResponse(mcpScopes) : typedResponse(["request", "conversation"]));
     await f.ops.observeOperation(coordinates);
     const before = f.requests.length;
     expect(await f.ops.decideOperation({ ...coordinates, reviewId: APPROVAL,
@@ -132,17 +137,19 @@ test.each(["pending", "approved", "denied", "rejected", "outcome_unknown"] as co
 );
 
 test.each([
-  ["unadvertised request choice", ["conversation"], "approve", "request"],
-  ["request-scoped denial", ["request"], "deny", "request"],
-  ["unadvertised typed Profile choice", ["conversation"], "approve", "profile"],
-  ["unadvertised conversation choice", [], "approve", "conversation"],
-  ["remembered denial", ["conversation"], "deny", "conversation"],
-] as const)("rejects %s before signing or consuming the one-time review", async (_label, scopes, decision, rememberScope) => {
+  ["unadvertised request choice", typedResponse(), "approve", "request"],
+  ["request-scoped denial", typedResponse(["request"]), "deny", "request"],
+  ["unadvertised typed Profile choice", typedResponse(), "approve", "profile"],
+  ["unadvertised conversation choice", typedResponse([]), "approve", "conversation"],
+  ["remembered denial", typedResponse(), "deny", "conversation"],
+  ["legacy MCP review", mcpResponse(legacyMcpScopes), "approve", "conversation_connection"],
+  ["connection-wide denial", mcpResponse(mcpScopes), "deny", "conversation_connection"],
+] as const)("rejects %s before signing or consuming the one-time review", async (_label, response, decision, rememberScope) => {
   const f = await fixture();
   try {
     await f.submit(); f.running(); await f.ops.observeInitial(coordinates);
-    f.setOperation(typedResponse(scopes));
-    await f.ops.observeOperation(coordinates);
+    f.setOperation(response);
+    expect((await f.ops.observeOperation(coordinates)).review?.rememberScopes).toEqual(response.remember_scopes);
     const before = f.requests.length;
     const sign = vi.spyOn(crypto.subtle, "sign");
     await expect(f.ops.decideOperation({ ...coordinates, reviewId: APPROVAL, decision, rememberScope }))
