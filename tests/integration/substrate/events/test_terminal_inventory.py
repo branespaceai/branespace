@@ -252,8 +252,9 @@ class SQLiteTerminalInventoryTests(TerminalInventoryContract, unittest.TestCase)
                 self.assertTrue(all(row.relations == row.runtime == () for row in actual))
         report = meter.report()
         self.assertTrue(report["valid"])
+        # Each event pass batches 16 moves. All compact relation selectors fit in one read.
         self.assertEqual(
-            [report["windows"][str(size)]["product"]["execute"] for size in (1, 8, 32)], [3, 3, 6]
+            [report["windows"][str(size)]["product"]["execute"] for size in (1, 8, 32)], [3, 3, 5]
         )
 
     def test_parent_query_uses_the_sqlite_index(self):
