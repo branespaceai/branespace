@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -111,6 +111,12 @@ MODEL_EMBEDDING_EVENT_TYPES = frozenset(
 )
 
 
+@contextmanager
+def embedding_case(*, behavior="valid"):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield build_model_embedding_fixture(Path(tmpdir), behavior=behavior)
+
+
 class ModelEmbeddingInvocationTests(unittest.TestCase):
     def test_typed_non_cli_origin_denies_before_runtime_or_payload_work(self) -> None:
         with patch.object(
@@ -132,9 +138,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
         inspect_admission.assert_not_called()
 
     def test_deterministic_staged_provider_passes_the_full_typed_path(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-
+        with embedding_case() as fixture:
             granted = grant_embedding_authority(fixture)
             self.assertEqual(fixture.provider_call_count, 0)
             traced = invoke_embedding(
@@ -212,8 +216,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
         from branespace.app.services.extensions.runtime.loading import lifetime
         from branespace.app.services.governance.capabilities.admissions import queries
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             grant_embedding_authority(fixture)
             loaded, closed = [], []
             original_load = queries.load_plugin_runtime_providers
@@ -248,9 +251,16 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             warning.assert_called_once_with()
 
     def test_model_inference_scope_cannot_authorize_embedding(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_inference_authority_for_embedding_identity(fixture)
+        with embedding_case() as fixture:
+            inference_scope = ModelInferenceAuthorityScope.from_parts(
+                provider_id=FIXTURE_PROVIDER_ID,
+                provider_plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+                provider_class="deterministic_test",
+                model_id=FIXTURE_MODEL_ID,
+                data_egress_class="none",
+                connection_type_id=None,
+            )
+            grant_raw_scope(fixture, inference_scope, capability_name=MODEL_INFER_CAPABILITY_NAME)
 
             traced = invoke_embedding(
                 fixture,
@@ -266,8 +276,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_missing_exact_scope_denies_before_payload_or_provider_disclosure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             payload = {
                 "model": {"requested_model_id": FIXTURE_MODEL_ID},
                 "input": object(),
@@ -298,20 +307,8 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_multiple_nearby_scoped_grants_cannot_authorize_exact_embedding(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-            )
-            binding = resolve_model_embedding_operation_binding(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                runtime_snapshot=runtime,
-                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                provider_id=FIXTURE_PROVIDER_ID,
-                model_id=FIXTURE_MODEL_ID,
-            )
+        with embedding_case() as fixture:
+            binding = _child(fixture, purpose="retrieval_query").binding
             scope_parts = {
                 "provider_id": binding.provider_id,
                 "provider_plugin_id": binding.provider_plugin_id,
@@ -322,49 +319,20 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
                 "connection_type_id": binding.connection_type_id,
             }
             exact_scope = ModelEmbeddingAuthorityScope.from_parts(**scope_parts)
-            nearby_grants = (
-                (
-                    "ai.branespace.fixture.other_caller",
-                    exact_scope,
-                    exact_scope.schema_id,
-                    RiskClass.HIGH,
-                ),
-                (
-                    FIXTURE_CALLER_PLUGIN_ID,
-                    exact_scope,
-                    "model.embed.authority_scope.nearby.v1",
-                    RiskClass.HIGH,
-                ),
-                (
-                    FIXTURE_CALLER_PLUGIN_ID,
-                    exact_scope,
-                    exact_scope.schema_id,
-                    RiskClass.LOW,
-                ),
-                *(
-                    (
-                        FIXTURE_CALLER_PLUGIN_ID,
-                        ModelEmbeddingAuthorityScope.from_parts(**(scope_parts | mutation)),
-                        exact_scope.schema_id,
-                        RiskClass.HIGH,
-                    )
-                    for mutation in (
-                        {"provider_id": "ai.branespace.fixture.other_provider"},
-                        {"model_id": "deterministic.embed.other.v1"},
-                        {"vector_space_digest": f"sha256:{'9' * 64}"},
-                        {"data_egress_class": "local_process"},
-                        {"connection_type_id": "ai.branespace.fixture.other_connection"},
-                    )
-                ),
+            grant_raw_scope(
+                fixture, exact_scope, caller_plugin_id="ai.branespace.fixture.other_caller"
             )
-            for caller_plugin_id, scope, schema_id, risk_class in nearby_grants:
-                grant_raw_embedding_scope(
-                    fixture,
-                    caller_plugin_id=caller_plugin_id,
-                    scope=scope,
-                    schema_id=schema_id,
-                    risk_class=risk_class,
-                )
+            grant_raw_scope(fixture, exact_scope, schema_id="model.embed.authority_scope.nearby.v1")
+            grant_raw_scope(fixture, exact_scope, risk_class=RiskClass.LOW)
+            for mutation in (
+                {"provider_id": "ai.branespace.fixture.other_provider"},
+                {"model_id": "deterministic.embed.other.v1"},
+                {"vector_space_digest": f"sha256:{'9' * 64}"},
+                {"data_egress_class": "local_process"},
+                {"connection_type_id": "ai.branespace.fixture.other_connection"},
+            ):
+                scope = ModelEmbeddingAuthorityScope.from_parts(**(scope_parts | mutation))
+                grant_raw_scope(fixture, scope)
 
             traced = invoke_embedding(
                 fixture,
@@ -376,8 +344,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_revocation_after_started_fact_prevents_provider_execution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             grant_embedding_authority(fixture)
             original_record = model_embedding_commands.record_model_embedding_started_event
             revoked = False
@@ -412,18 +379,17 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             )
 
     def test_runtime_uncertainty_after_started_fact_prevents_provider_execution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             grant_embedding_authority(fixture)
-            runtime = load_plugin_runtime_providers(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-            )
-
-            with patch.object(
-                model_embedding_commands,
-                "load_plugin_runtime_providers",
-                return_value=replace(runtime, source_error_count=1),
+            with (
+                load_plugin_runtime_providers(
+                    home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,)
+                ) as runtime,
+                patch.object(
+                    model_embedding_commands,
+                    "load_plugin_runtime_providers",
+                    return_value=replace(runtime, source_error_count=1),
+                ),
             ):
                 traced = invoke_embedding(
                     fixture,
@@ -456,8 +422,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_wrong_fingerprint_and_malformed_vector_are_response_invalid(self) -> None:
         for behavior in ("wrong_fingerprint", "malformed_response"):
-            with self.subTest(behavior=behavior), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = build_model_embedding_fixture(Path(tmpdir), behavior=behavior)
+            with self.subTest(behavior=behavior), embedding_case(behavior=behavior) as fixture:
                 grant_embedding_authority(fixture)
 
                 traced = invoke_embedding(
@@ -479,8 +444,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
     def test_raising_provider_is_an_unknown_attempt_with_no_vectors(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir), behavior="raises")
+        with embedding_case(behavior="raises") as fixture:
             grant_embedding_authority(fixture)
 
             traced = invoke_embedding(
@@ -506,8 +470,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_core_persistence_contains_no_input_vector_or_private_revision(self) -> None:
         prompt_marker = "PRIVATE_EMBEDDING_INPUT_c10c24aa-c99d-4d5a-a990-85457dc028fa"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             grant_embedding_authority(fixture)
 
             traced = invoke_embedding(
@@ -573,40 +536,14 @@ def invoke_embedding(fixture: ModelEmbeddingProviderFixture, payload):
     )
 
 
-def grant_inference_authority_for_embedding_identity(
+def grant_raw_scope(
     fixture: ModelEmbeddingProviderFixture,
-) -> None:
-    scope = ModelInferenceAuthorityScope.from_parts(
-        provider_id=FIXTURE_PROVIDER_ID,
-        provider_plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-        provider_class="deterministic_test",
-        model_id=FIXTURE_MODEL_ID,
-        data_egress_class="none",
-        connection_type_id=None,
-    )
-    with closing(connect_database(database_path(fixture.app_home))) as connection:
-        ScopedPermissionGrantService(
-            grants=SQLiteScopedPermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).grant(
-            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            risk_class=RiskClass.HIGH,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope=scope.payload,
-            authority_scope_digest=scope.digest,
-            actor_id="test-user",
-        )
-
-
-def grant_raw_embedding_scope(
-    fixture: ModelEmbeddingProviderFixture,
+    scope: ModelEmbeddingAuthorityScope | ModelInferenceAuthorityScope,
     *,
-    caller_plugin_id: str,
-    scope: ModelEmbeddingAuthorityScope,
-    schema_id: str,
-    risk_class: RiskClass,
+    capability_name: str = MODEL_EMBED_CAPABILITY_NAME,
+    caller_plugin_id: str = FIXTURE_CALLER_PLUGIN_ID,
+    schema_id: str | None = None,
+    risk_class: RiskClass = RiskClass.HIGH,
 ) -> None:
     with closing(connect_database(database_path(fixture.app_home))) as connection:
         ScopedPermissionGrantService(
@@ -615,9 +552,9 @@ def grant_raw_embedding_scope(
             transactions=SQLiteUnitOfWork(connection),
         ).grant(
             caller_plugin_id=caller_plugin_id,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            capability_name=capability_name,
             risk_class=risk_class,
-            authority_scope_schema_id=schema_id,
+            authority_scope_schema_id=scope.schema_id if schema_id is None else schema_id,
             authority_scope=scope.payload,
             authority_scope_digest=scope.digest,
             actor_id="test-user",
@@ -633,31 +570,30 @@ class FailOnAccessVault:
 
 
 def runtime_artifact_revision(fixture: ModelEmbeddingProviderFixture) -> str:
-    runtime = load_plugin_runtime_providers(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-    )
-    identity = next(
-        item
-        for item in runtime.activated_manifest_digests
-        if item.plugin_id == FIXTURE_PROVIDER_PLUGIN_ID
-    )
-    assert identity.runtime_artifact_revision is not None
-    sidecar = next(
-        item
-        for item in runtime.provider_contract_sidecars
-        if item.provider_id == FIXTURE_PROVIDER_ID
-    )
-    assert sidecar.steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
-    assert sidecar.contract_id == MODEL_EMBED_CONTRACT_ID
-    assert sidecar.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
-    assert sidecar.runtime_artifact_revision == identity.runtime_artifact_revision
-    return identity.runtime_artifact_revision
+    with load_plugin_runtime_providers(
+        home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,)
+    ) as runtime:
+        identity = next(
+            item
+            for item in runtime.activated_manifest_digests
+            if item.plugin_id == FIXTURE_PROVIDER_PLUGIN_ID
+        )
+        assert identity.runtime_artifact_revision is not None
+        sidecar = next(
+            item
+            for item in runtime.provider_contract_sidecars
+            if item.provider_id == FIXTURE_PROVIDER_ID
+        )
+        assert sidecar.steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
+        assert sidecar.contract_id == MODEL_EMBED_CONTRACT_ID
+        assert sidecar.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
+        assert sidecar.runtime_artifact_revision == identity.runtime_artifact_revision
+        return identity.runtime_artifact_revision
 
 
 class SelectedEmbeddingExecutionContract:
     def configure(self):
-        self.provider = select_core_storage(self.home).conversation_storage()
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         plugins = self.root / "embedding-plugins"
         calls = self.root / "embedding-calls"
         embedding_fixture._copy_contract_steward(plugins)
@@ -781,22 +717,22 @@ class SelectedEmbeddingExecutionContract:
         self.assertEqual(result.invocation_state, "succeeded", result)
         self.assert_completed()
 
-    def test_historical_compatibility_requires_runtime_publication(self):
-        runtime, binding = self.historical_binding()
+    def assert_incompatible(self, runtime, binding):
         with self.assertRaises(ModelEmbeddingBindingError):
-            self.compatible_binding(replace(runtime, _publication_metadata=None), binding)
+            self.compatible_binding(runtime, binding)
         self.assertEqual(self.fixture.provider_call_count, 0)
         self.assertEqual(self.facts(), ())
+
+    def test_historical_compatibility_requires_runtime_publication(self):
+        runtime, binding = self.historical_binding()
+        self.assert_incompatible(replace(runtime, _publication_metadata=None), binding)
 
     def test_historical_compatibility_rejects_foreign_cursor(self):
         runtime, binding = self.historical_binding()
         publication = runtime._publication_metadata
         foreign = replace(publication.cursor, history_id="00000000-0000-4000-8000-000000000001")
         runtime = replace(runtime, _publication_metadata=replace(publication, cursor=foreign))
-        with self.assertRaises(ModelEmbeddingBindingError):
-            self.compatible_binding(runtime, binding)
-        self.assertEqual(self.fixture.provider_call_count, 0)
-        self.assertEqual(self.facts(), ())
+        self.assert_incompatible(runtime, binding)
 
     def test_missing_historical_stage_prevents_vector_reuse(self):
         from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
@@ -808,10 +744,7 @@ class SelectedEmbeddingExecutionContract:
             runtime_artifact_revision=self.historical_child.binding.provider_runtime_artifact_revision,
         )
         stage.root_path.rename(stage.root_path.with_name("unavailable-embedding-history"))
-        with self.assertRaises(ModelEmbeddingBindingError):
-            self.compatible_binding(runtime, binding)
-        self.assertEqual(self.fixture.provider_call_count, 0)
-        self.assertEqual(self.facts(), ())
+        self.assert_incompatible(runtime, binding)
 
     def test_historical_read_failure_closes_owned_reader(self):
         self.check_history_reader_failure("read")
