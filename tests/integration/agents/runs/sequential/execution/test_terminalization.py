@@ -139,14 +139,7 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
     def test_clean_worker_success_atomically_closes_the_aggregate(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             arranged = _arrange_clean_worker(Path(temporary), resources=resources)
-            storage = resources.enter_context(
-                closing(
-                    RunStorage(
-                        arranged.claim._storage_provider,
-                        arranged.claim._history,
-                    )
-                )
-            )
+            storage = _run_storage(resources, arranged.claim)
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 terminalizer = _terminalizer(storage, _NoopTerminalFence())
 
@@ -228,12 +221,7 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 cancellation=False,
             )
 
-        assert record.terminal is not None
-        failed_tail = replace(
-            record,
-            move=replace(record.move, state=MoveState.FAILED),
-            terminal=replace(record.terminal, relation_id=None),
-        )
+        failed_tail = _failed_record(record)
         with self.assertRaises(_SequentialTerminalStructuralInvalid):
             _require_known_terminal_snapshot(
                 SequentialMoveLifecycleSnapshot(
@@ -283,12 +271,7 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             ),
             cancellation=False,
         )
-        assert completed.terminal is not None
-        failed = replace(
-            completed,
-            move=replace(completed.move, state=MoveState.FAILED),
-            terminal=replace(completed.terminal, relation_id=None),
-        )
+        failed = _failed_record(completed)
         with self.assertRaises(_SequentialTerminalStructuralInvalid):
             _require_known_terminal_snapshot(
                 SequentialMoveLifecycleSnapshot(
@@ -309,12 +292,7 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
             sequence=1,
             role=SequentialMoveRole.IMAGE_GENERATION,
         )
-        assert completed.terminal is not None
-        failed = replace(
-            completed,
-            move=replace(completed.move, state=MoveState.FAILED),
-            terminal=replace(completed.terminal, relation_id=None),
-        )
+        failed = _failed_record(completed)
         snapshot = SequentialMoveLifecycleSnapshot(
             callback_attempt_count=1,
             callback_return_count=1,
@@ -501,14 +479,7 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 )
 
             with closing(connect_existing_database(database_path(app_home))) as connection:
-                storage = resources.enter_context(
-                    closing(
-                        RunStorage(
-                            claim._storage_provider,
-                            claim._history,
-                        )
-                    )
-                )
+                storage = _run_storage(resources, claim)
                 result = _terminalizer(storage, _NoopTerminalFence()).terminalize_failure(
                     job_id=claim.job.id,
                     run_id=claim.run.id,
@@ -542,14 +513,7 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                     callbacks=arranged.callbacks,
                     effects_known=False,
                 )
-                storage = resources.enter_context(
-                    closing(
-                        RunStorage(
-                            arranged.claim._storage_provider,
-                            arranged.claim._history,
-                        )
-                    )
-                )
+                storage = _run_storage(resources, arranged.claim)
                 coordinator = SequentialAgentRunCancellationCoordinator(
                     storage=storage,
                     fence_for_phase=lambda phase: fence,
@@ -671,52 +635,34 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
     def test_terminal_currentness_is_reason_and_launch_phase_exact(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             _, _, claim = _arrange_initialized(Path(temporary), resources=resources)
-            storage = resources.enter_context(
-                closing(RunStorage(claim._storage_provider, claim._history))
-            )
+            storage = _run_storage(resources, claim)
             storage_phase = resources.enter_context(storage.write("fixture.terminal_currentness"))
             phase = SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
             regular = object.__new__(SequentialAgentExecutionCurrentnessCustody)
             prelaunch = object.__new__(SequentialAgentPrelaunchFailureCurrentnessCustody)
+
+            def require_currentness(owner, terminal_kind, reason_code):
+                _require_currentness(
+                    owner,
+                    scope=storage_phase.scope,
+                    storage_phase=storage_phase,
+                    phase=phase,
+                    job=claim.job,
+                    run=claim.run,
+                    delegation=claim.delegation,
+                    terminal_kind=terminal_kind,
+                    reason_code=reason_code,
+                )
+
             with patch.object(
                 SequentialAgentExecutionCurrentnessCustody,
                 "inspect_lifecycle_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             ):
-                _require_currentness(
-                    regular,
-                    scope=storage_phase.scope,
-                    storage_phase=storage_phase,
-                    phase=phase,
-                    job=claim.job,
-                    run=claim.run,
-                    delegation=claim.delegation,
-                    terminal_kind="failed",
-                    reason_code="binding_or_authority_changed",
-                )
-                _require_currentness(
-                    regular,
-                    scope=storage_phase.scope,
-                    storage_phase=storage_phase,
-                    phase=phase,
-                    job=claim.job,
-                    run=claim.run,
-                    delegation=claim.delegation,
-                    terminal_kind="cancelled",
-                    reason_code="outer_authority_revoked",
-                )
+                require_currentness(regular, "failed", "binding_or_authority_changed")
+                require_currentness(regular, "cancelled", "outer_authority_revoked")
                 with self.assertRaises(SequentialTerminalIntegrityError):
-                    _require_currentness(
-                        regular,
-                        scope=storage_phase.scope,
-                        storage_phase=storage_phase,
-                        phase=phase,
-                        job=claim.job,
-                        run=claim.run,
-                        delegation=claim.delegation,
-                        terminal_kind="failed",
-                        reason_code="worker_failed",
-                    )
+                    require_currentness(regular, "failed", "worker_failed")
             with (
                 patch.object(
                     SequentialAgentExecutionCurrentnessCustody,
@@ -725,45 +671,15 @@ class SequentialAgentTerminalizationTests(unittest.TestCase):
                 ),
                 self.assertRaises(SequentialTerminalCurrentnessUnavailable),
             ):
-                _require_currentness(
-                    regular,
-                    scope=storage_phase.scope,
-                    storage_phase=storage_phase,
-                    phase=phase,
-                    job=claim.job,
-                    run=claim.run,
-                    delegation=claim.delegation,
-                    terminal_kind="failed",
-                    reason_code="worker_failed",
-                )
+                require_currentness(regular, "failed", "worker_failed")
             with patch.object(
                 SequentialAgentPrelaunchFailureCurrentnessCustody,
                 "inspect_worker_launch_failure_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENT,
             ):
-                _require_currentness(
-                    prelaunch,
-                    scope=storage_phase.scope,
-                    storage_phase=storage_phase,
-                    phase=phase,
-                    job=claim.job,
-                    run=claim.run,
-                    delegation=claim.delegation,
-                    terminal_kind="failed",
-                    reason_code="worker_launch_failed",
-                )
+                require_currentness(prelaunch, "failed", "worker_launch_failed")
                 with self.assertRaises(SequentialTerminalIntegrityError):
-                    _require_currentness(
-                        prelaunch,
-                        scope=storage_phase.scope,
-                        storage_phase=storage_phase,
-                        phase=phase,
-                        job=claim.job,
-                        run=claim.run,
-                        delegation=claim.delegation,
-                        terminal_kind="failed",
-                        reason_code="worker_failed",
-                    )
+                    require_currentness(prelaunch, "failed", "worker_failed")
 
 
 @dataclass(slots=True)
@@ -819,6 +735,19 @@ def _completed_record(
     )
 
 
+def _failed_record(record: SequentialMoveRecord) -> SequentialMoveRecord:
+    assert record.terminal is not None
+    return replace(
+        record,
+        move=replace(record.move, state=MoveState.FAILED),
+        terminal=replace(record.terminal, relation_id=None),
+    )
+
+
+def _run_storage(resources: ExitStack, claim) -> RunStorage:
+    return resources.enter_context(closing(RunStorage(claim._storage_provider, claim._history)))
+
+
 def _arrange_initialized(
     root: Path, *, resources: ExitStack
 ) -> tuple[Path, AgentRunSequentialWorkerLaunchRecipe, Any]:
@@ -854,31 +783,30 @@ def _arrange_initialized(
 def _arrange_clean_worker(root: Path, *, resources: ExitStack) -> _Arranged:
     app_home, recipe, claim = _arrange_initialized(root, resources=resources)
     session_id = str(uuid4())
-    session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
-    semantic_input = AgentRunSequentialWorkerSemanticInput(
-        request={"schema_version": 1, "goal": [{"type": "text", "text": "goal"}]},
-        provider_context={
-            "schema_id": "agent.run.sequential.provider_context.v1",
-            "schema_version": 1,
-            "execution_profile": "agent.run.sequential.trusted_host.v1",
-            "binding_digest": claim.binding.digest,
-            "memory_mode": "disabled",
-            "plugin_settings": {
-                "schema_id": "agent.run.sequential.worker_settings.v1",
+    with closing(launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)) as session:
+        semantic_input = AgentRunSequentialWorkerSemanticInput(
+            request={"schema_version": 1, "goal": [{"type": "text", "text": "goal"}]},
+            provider_context={
+                "schema_id": "agent.run.sequential.provider_context.v1",
                 "schema_version": 1,
-                "plugin_id": recipe.provider_plugin_id,
-                "plugin_version": "1.0.0",
-                "manifest_digest": recipe.activated_manifest_digest,
-                "revision": None,
-                "settings": {},
+                "execution_profile": "agent.run.sequential.trusted_host.v1",
+                "binding_digest": claim.binding.digest,
+                "memory_mode": "disabled",
+                "plugin_settings": {
+                    "schema_id": "agent.run.sequential.worker_settings.v1",
+                    "schema_version": 1,
+                    "plugin_id": recipe.provider_plugin_id,
+                    "plugin_version": "1.0.0",
+                    "manifest_digest": recipe.activated_manifest_digest,
+                    "revision": None,
+                    "settings": {},
+                },
+                "computer_plan": _computer_plan(),
             },
-            "computer_plan": _computer_plan(),
-        },
-        run_id=claim.run.id,
-        session_id=session_id,
-    )
-    provider_result = session.execute(semantic_input=semantic_input, host_callbacks=object())
-    session.close()
+            run_id=claim.run.id,
+            session_id=session_id,
+        )
+        provider_result = session.execute(semantic_input=semantic_input, host_callbacks=object())
     callback_proof = _fixture_host_freeze_proof(
         run=claim.run,
         session_id=session_id,
