@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from branespace.app.services.memory.operation_authority.caller_owners import (
+    _MemoryObserveParticipantCallerSeal,
+    _MemoryRecallParticipantCallerSeal,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _pin_unavailable,
@@ -36,15 +40,17 @@ def _should_sanitize_database_failure(error: BaseException) -> bool:
 class _MemoryProfileLaneDatabaseMixin:
     __slots__ = ()
 
-    def _prepare_profile_provider_database_for_claimed_effect(
+    def _database_claim_identity_or_revoke(
         self,
         *,
         _guard: object,
         prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
-    ) -> _PreparedMemoryProfileProviderDatabaseAdmission:
-        """Bind an inert handle; provider entry and corpus callbacks admit authority."""
-
+    ) -> tuple[
+        object,
+        _MemoryProfilePreparedCoordinationOwner,
+        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        int,
+    ]:
         try:
             (
                 capsule,
@@ -55,6 +61,7 @@ class _MemoryProfileLaneDatabaseMixin:
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
+            return capsule, bound_owner, participant_seal, ordinal
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke()
             raise
@@ -64,6 +71,20 @@ class _MemoryProfileLaneDatabaseMixin:
         except BaseException:
             self._revoke()
             raise
+
+    def _prepare_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+    ) -> _PreparedMemoryProfileProviderDatabaseAdmission:
+        """Bind an inert handle; provider entry and corpus callbacks admit authority."""
+
+        capsule, bound_owner, participant_seal, ordinal = self._database_claim_identity_or_revoke(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+        )
         admission = _PreparedMemoryProfileProviderDatabaseAdmission(
             _guard=_MEMORY_PROFILE_PROVIDER_DATABASE_ADMISSION_GUARD,
         )
@@ -125,25 +146,10 @@ class _MemoryProfileLaneDatabaseMixin:
     ) -> None:
         """Validate local token custody without admitting corpus access."""
 
-        try:
-            (
-                capsule,
-                bound_owner,
-                participant_seal,
-                ordinal,
-            ) = self._local_claimed_effect_identity(
-                _guard=_guard,
-                prepared_owner=prepared_owner,
-            )
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
+        capsule, bound_owner, participant_seal, ordinal = self._database_claim_identity_or_revoke(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+        )
         try:
             capsule._revalidate_profile_provider_database_admission_for_claimed_effect(
                 _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -212,25 +218,10 @@ class _MemoryProfileLaneDatabaseMixin:
             _guard=_MEMORY_PROFILE_PROVIDER_DATABASE_ACTIVATION_GUARD,
         )
 
-        try:
-            (
-                capsule,
-                bound_owner,
-                participant_seal,
-                ordinal,
-            ) = self._local_claimed_effect_identity(
-                _guard=_guard,
-                prepared_owner=prepared_owner,
-            )
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
+        capsule, bound_owner, participant_seal, ordinal = self._database_claim_identity_or_revoke(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+        )
 
         try:
             capsule._activate_profile_provider_database_for_claimed_effect(
@@ -270,25 +261,10 @@ class _MemoryProfileLaneDatabaseMixin:
         admission: _PreparedMemoryProfileProviderDatabaseAdmission,
     ) -> None:
         """Validate the handle lifetime; its transactions own fresh authority."""
-        try:
-            (
-                capsule,
-                bound_owner,
-                participant_seal,
-                ordinal,
-            ) = self._local_claimed_effect_identity(
-                _guard=_guard,
-                prepared_owner=prepared_owner,
-            )
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
+        capsule, bound_owner, participant_seal, ordinal = self._database_claim_identity_or_revoke(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+        )
 
         try:
             capsule._revalidate_active_profile_provider_database_for_claimed_effect(
