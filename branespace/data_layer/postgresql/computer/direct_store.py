@@ -423,22 +423,7 @@ class PostgreSQLComputerExecutionStore:
                 AND state_changed_at = %s
             RETURNING {_CHALLENGE_COLUMNS_SQL}
             """,
-            (
-                replacement.state.value,
-                replacement.state_changed_at,
-                replacement.approved_at,
-                replacement.consumed_at,
-                replacement.authority_id,
-                replacement.operation_id,
-                (
-                    None
-                    if replacement.invalidation_code is None
-                    else replacement.invalidation_code.value
-                ),
-                expected.challenge_id,
-                expected.state.value,
-                expected.state_changed_at,
-            ),
+            direct_store.challenge_update_values(expected, replacement),
         ).fetchone()
         if row is None:
             raise ComputerExecutionCompareAndSetError("supervised challenge is no longer current.")

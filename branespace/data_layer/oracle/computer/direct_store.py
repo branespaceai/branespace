@@ -414,20 +414,7 @@ class OracleComputerExecutionStore:
             "UPDATE computer_supervised_challenges SET state = :1, state_changed_at = :2, approved_at = :3,"
             " consumed_at = :4, authority_id = :5, operation_id = :6, invalidation_code = :7 WHERE "
             "challenge_id = :8 AND state = :9 AND state_changed_at = :10",
-            (
-                replacement.state.value,
-                replacement.state_changed_at,
-                replacement.approved_at,
-                replacement.consumed_at,
-                replacement.authority_id,
-                replacement.operation_id,
-                None
-                if replacement.invalidation_code is None
-                else replacement.invalidation_code.value,
-                expected.challenge_id,
-                expected.state.value,
-                expected.state_changed_at,
-            ),
+            direct_store.challenge_update_values(expected, replacement),
             select=(
                 "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, "
                 "command_origin, authority_scope, presenter_id, approval_method, host_generation_id, "

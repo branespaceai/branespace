@@ -456,20 +456,7 @@ class MySQLComputerExecutionStore:
                 "operation_id = %(6)s, invalidation_code = %(7)s WHERE challenge_id = %(8)s "
                 "AND state = %(9)s AND state_changed_at = %(10)s"
             ),
-            (
-                replacement.state.value,
-                replacement.state_changed_at,
-                replacement.approved_at,
-                replacement.consumed_at,
-                replacement.authority_id,
-                replacement.operation_id,
-                None
-                if replacement.invalidation_code is None
-                else replacement.invalidation_code.value,
-                expected.challenge_id,
-                expected.state.value,
-                expected.state_changed_at,
-            ),
+            direct_store.challenge_update_values(expected, replacement),
             select=(
                 "SELECT schema_id, challenge_id, profile_id, state, actor_id, "
                 "command_name, command_origin, authority_scope, presenter_id, "

@@ -203,6 +203,24 @@ def access_challenge(
     return self._replace_challenge(expected=current, replacement=expired)
 
 
+def challenge_update_values(
+    expected: ComputerSupervisedChallenge,
+    replacement: ComputerSupervisedChallenge,
+) -> tuple[object, ...]:
+    return (
+        replacement.state.value,
+        replacement.state_changed_at,
+        replacement.approved_at,
+        replacement.consumed_at,
+        replacement.authority_id,
+        replacement.operation_id,
+        None if replacement.invalidation_code is None else replacement.invalidation_code.value,
+        expected.challenge_id,
+        expected.state.value,
+        expected.state_changed_at,
+    )
+
+
 def compare_and_set_direct_challenge(
     store,
     *,
