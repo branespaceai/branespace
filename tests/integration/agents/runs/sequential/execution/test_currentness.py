@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import pickle
-import tempfile
 import threading
 import unittest
 from collections.abc import Iterator
@@ -128,7 +127,7 @@ from tests.support.computer.resources.mounts import (
     _valid_resolver,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
-    _build_dependency_fixture,
+    _dependency_fixture,
     _retention_dependency,
 )
 
@@ -152,38 +151,8 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "nonserializable"):
                 pickle.dumps(harness.custody)
 
-            with closing(
-                RunStorage(
-                    harness.claim._storage_provider,
-                    harness.claim._history,
-                )
-            ) as storage:
-                predicate = harness.claim.bind_move_session_predicate(
-                    currentness=harness.custody,
-                    storage=storage,
-                )
-                with storage.write("fixture.move") as phase:
-                    scope = phase.scope
-                    runtime = phase.session.runtime_commands
-                    revision = predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
-                        storage_phase=phase,
-                        role=SequentialMoveRole.MODEL_INFERENCE,
-                        callback_ordinal=1,
-                    )
-                    move = runtime.create_move_in_current_transaction(
-                        scope=scope,
-                        run_id=harness.claim.run.id,
-                        move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
-                        payload={"schema_id": "fixture.model.intent.v1"},
-                        actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
-                    )
-                    move = runtime.transition_move_in_current_transaction(
-                        scope=scope,
-                        move_id=move.id,
-                        state=MoveState.RUNNING,
-                        actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
-                    )
+            with closing(harness.new_storage()) as storage:
+                predicate, revision, move = harness.admit_model_move(storage)
                 self.assertEqual(revision, 1)
                 with storage.write("fixture.move") as phase:
                     scope = phase.scope
@@ -208,78 +177,33 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     )
                 )
 
-            lifecycle = harness.observe(
-                harness.custody.inspect_lifecycle_currentness,
-                phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
-                job=harness.claim.job,
-                run=harness.claim.run,
-                delegation=harness.claim.delegation,
-            )
+            lifecycle = harness.lifecycle_currentness()
             self.assertIs(lifecycle, SEQUENTIAL_EXECUTION_CURRENT)
 
     def test_model_effect_revalidates_running_move_and_exact_worker_generation(self) -> None:
         with _currentness_harness() as harness:
-            with closing(
-                RunStorage(
-                    harness.claim._storage_provider,
-                    harness.claim._history,
-                )
-            ) as storage:
-                predicate = harness.claim.bind_move_session_predicate(
-                    currentness=harness.custody,
-                    storage=storage,
-                )
-                with storage.write("fixture.move") as phase:
-                    scope = phase.scope
-                    runtime = phase.session.runtime_commands
-                    predicate.require_callback_admission_in_current_transaction(
-                        scope=scope,
-                        storage_phase=phase,
-                        role=SequentialMoveRole.MODEL_INFERENCE,
-                        callback_ordinal=1,
-                    )
-                    move = runtime.create_move_in_current_transaction(
-                        scope=scope,
-                        run_id=harness.claim.run.id,
-                        move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
-                        payload={"schema_id": "fixture.model.intent.v1"},
-                        actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
-                    )
-                    move = runtime.transition_move_in_current_transaction(
-                        scope=scope,
-                        move_id=move.id,
-                        state=MoveState.RUNNING,
-                        actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
-                    )
+            with closing(harness.new_storage()) as storage:
+                _, _, move = harness.admit_model_move(storage)
 
             self.assertIsNone(
-                harness.observe(
-                    harness.custody.model_effect_currentness,
+                harness.model_effect(
+                    move,
                     run_id=harness.claim.run.id,
-                    move_id=move.id,
-                    callback_ordinal=1,
-                    binding_digest=harness.claim.binding.digest,
                     worker_generation_id=_WORKER_GENERATION_ID,
                 )
             )
             self.assertEqual(
-                harness.observe(
-                    harness.custody.model_effect_currentness,
+                harness.model_effect(
+                    move,
                     run_id=harness.claim.run.id,
-                    move_id=move.id,
-                    callback_ordinal=1,
-                    binding_digest=harness.claim.binding.digest,
                     worker_generation_id=_OTHER_WORKER_GENERATION_ID,
                 ),
                 "binding_changed",
             )
             self.assertEqual(
-                harness.observe(
-                    harness.custody.model_effect_currentness,
+                harness.model_effect(
+                    move,
                     run_id="20000000-0000-4000-8000-000000000001",
-                    move_id=move.id,
-                    callback_ordinal=1,
-                    binding_digest=harness.claim.binding.digest,
                     worker_generation_id=_WORKER_GENERATION_ID,
                 ),
                 "binding_changed",
@@ -293,13 +217,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 "verify_plugin_runtime_artifact_stage",
                 return_value=wrong_stage,
             ):
-                result = harness.observe(
-                    harness.custody.inspect_lifecycle_currentness,
-                    phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
-                    job=harness.claim.job,
-                    run=harness.claim.run,
-                    delegation=harness.claim.delegation,
-                )
+                result = harness.lifecycle_currentness()
             self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
             physical_lock_id = harness.claim.binding.computer_binding["physical_resource_lock_id"]
@@ -308,13 +226,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 "SQLiteComputerExecutionStore.list_quarantining_physical_resource_lock_ids",
                 return_value=(physical_lock_id,),
             ):
-                lifecycle_result = harness.observe(
-                    harness.custody.inspect_lifecycle_currentness,
-                    phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
-                    job=harness.claim.job,
-                    run=harness.claim.run,
-                    delegation=harness.claim.delegation,
-                )
+                lifecycle_result = harness.lifecycle_currentness()
                 initial_result = harness.computer_proof.inspect_initial_computer_currentness(
                     binding=harness.claim.binding,
                     authority_scope=harness.claim.authority_scope,
@@ -326,23 +238,12 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     RuntimeError,
                     "mounted computer resources unavailable",
                 ):
-                    harness.custody.prepare_computer_operation(
-                        storage=harness.storage,
-                        delegation=harness.claim.delegation,
-                        run_id=harness.claim.run.id,
-                        operation_id="40000000-0000-4000-8000-000000000004",
-                    )
+                    harness.prepare_computer_operation("40000000-0000-4000-8000-000000000004")
             self.assertIs(lifecycle_result, SEQUENTIAL_EXECUTION_CURRENT)
             self.assertIs(initial_result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
             harness.runtime_scope.revoke()
-            result = harness.observe(
-                harness.custody.inspect_lifecycle_currentness,
-                phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
-                job=harness.claim.job,
-                run=harness.claim.run,
-                delegation=harness.claim.delegation,
-            )
+            result = harness.lifecycle_currentness()
             self.assertIs(result.state, SequentialExecutionCurrentnessState.DENIED)
 
     def test_fresh_computer_operation_uses_run_profile_and_private_token_custody(self) -> None:
@@ -369,12 +270,7 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 patch.object(type(provider), "session", side_effect=AssertionError("raw session")),
                 patch.object(type(catalog), "prepare_resource", new=prepared_resource),
             ):
-                preparation = harness.custody.prepare_computer_operation(
-                    storage=harness.storage,
-                    delegation=harness.claim.delegation,
-                    run_id=harness.claim.run.id,
-                    operation_id=operation_id,
-                )
+                preparation = harness.prepare_computer_operation(operation_id)
             self.assertEqual(acquisitions, [True])
             self.assertEqual(resolutions, [True])
             self.assertIsInstance(preparation, SequentialComputerOperationPreparation)
@@ -438,26 +334,14 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
             )
             self.assertIs(initial, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
             with self.assertRaises(ComputerDelegationPolicyDenied):
-                harness.custody.prepare_computer_operation(
-                    storage=harness.storage,
-                    delegation=harness.claim.delegation,
-                    run_id=harness.claim.run.id,
-                    operation_id="40000000-0000-4000-8000-000000000009",
-                )
+                harness.prepare_computer_operation("40000000-0000-4000-8000-000000000009")
             for phase in (
                 SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
                 SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
             ):
                 with self.subTest(phase=phase):
                     self.assertIs(
-                        harness.observe(
-                            harness.custody.inspect_lifecycle_currentness,
-                            phase=phase,
-                            job=harness.claim.job,
-                            run=harness.claim.run,
-                            delegation=harness.claim.delegation,
-                        ),
-                        SEQUENTIAL_EXECUTION_CURRENT,
+                        harness.lifecycle_currentness(phase), SEQUENTIAL_EXECUTION_CURRENT
                     )
             self.assertIs(harness.computer_resource.policy, sealed_policy)
             self.assertEqual(sealed_policy.payload["computer_allowance"], 2)
@@ -566,42 +450,13 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     transactions=transactions,
                 )
                 with transactions.transaction() as scope:
-                    move = runtime.create_move_in_current_transaction(
-                        scope=scope,
-                        run_id=harness.claim.run.id,
-                        move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
-                        payload={"schema_id": "fixture.model.intent.v1"},
-                        actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
-                    )
-                    move = runtime.transition_move_in_current_transaction(
-                        scope=scope,
-                        move_id=move.id,
-                        state=MoveState.RUNNING,
-                        actor_id=harness.claim.binding.payload["agent_provider_plugin_id"],
-                    )
-                delegations = SQLiteSequentialRunDelegationStore(
-                    connection,
-                    transactions=transactions,
-                )
-                revoked = revoke_sequential_run_delegation(
-                    harness.claim.delegation,
-                    transitioned_at="2026-08-01T12:00:03Z",
-                )
-                with transactions.transaction() as scope:
-                    delegations.compare_and_set(
-                        scope=scope,
-                        expected_revision=1,
-                        expected_state=SequentialRunDelegationState.ACTIVE,
-                        replacement=revoked,
-                    )
+                    move = harness.start_model_move(runtime, scope)
+                harness.revoke_delegation(connection, transactions)
 
             self.assertEqual(
-                harness.observe(
-                    harness.custody.model_effect_currentness,
+                harness.model_effect(
+                    move,
                     run_id=harness.claim.run.id,
-                    move_id=move.id,
-                    callback_ordinal=1,
-                    binding_digest=harness.claim.binding.digest,
                     worker_generation_id=_WORKER_GENERATION_ID,
                 ),
                 "cancelled",
@@ -651,18 +506,109 @@ class _Harness:
     custody: SequentialAgentExecutionCurrentnessCustody
     storage: RunStorage
 
+    def new_storage(self) -> RunStorage:
+        return RunStorage(self.claim._storage_provider, self.claim._history)
+
     def observe(self, inspect, **values):
         with (
-            closing(RunStorage(self.claim._storage_provider, self.claim._history)) as storage,
+            closing(self.new_storage()) as storage,
             storage.read("fixture.currentness") as phase,
         ):
             return inspect(**values, storage_phase=phase)
 
+    def lifecycle_currentness(
+        self, phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
+    ):
+        return self.observe(
+            self.custody.inspect_lifecycle_currentness,
+            phase=phase,
+            job=self.claim.job,
+            run=self.claim.run,
+            delegation=self.claim.delegation,
+        )
+
+    def prepare_computer_operation(self, operation_id: str):
+        return self.custody.prepare_computer_operation(
+            storage=self.storage,
+            delegation=self.claim.delegation,
+            run_id=self.claim.run.id,
+            operation_id=operation_id,
+        )
+
+    def model_effect(self, move, *, run_id: str, worker_generation_id: str):
+        return self.observe(
+            self.custody.model_effect_currentness,
+            run_id=run_id,
+            move_id=move.id,
+            callback_ordinal=1,
+            binding_digest=self.claim.binding.digest,
+            worker_generation_id=worker_generation_id,
+        )
+
+    def admit_model_move(self, storage: RunStorage):
+        predicate = self.claim.bind_move_session_predicate(
+            currentness=self.custody,
+            storage=storage,
+        )
+        with storage.write("fixture.move") as phase:
+            scope = phase.scope
+            runtime = phase.session.runtime_commands
+            revision = predicate.require_callback_admission_in_current_transaction(
+                scope=scope,
+                storage_phase=phase,
+                role=SequentialMoveRole.MODEL_INFERENCE,
+                callback_ordinal=1,
+            )
+            move = self.start_model_move(runtime, scope)
+        return predicate, revision, move
+
+    def start_model_move(self, runtime, scope):
+        move = runtime.create_move_in_current_transaction(
+            scope=scope,
+            run_id=self.claim.run.id,
+            move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
+            payload={"schema_id": "fixture.model.intent.v1"},
+            actor_id=self.claim.binding.payload["agent_provider_plugin_id"],
+        )
+        return runtime.transition_move_in_current_transaction(
+            scope=scope,
+            move_id=move.id,
+            state=MoveState.RUNNING,
+            actor_id=self.claim.binding.payload["agent_provider_plugin_id"],
+        )
+
+    def revoke_delegation(self, connection, transactions):
+        delegations = SQLiteSequentialRunDelegationStore(
+            connection,
+            transactions=transactions,
+        )
+        revoked = revoke_sequential_run_delegation(
+            self.claim.delegation,
+            transitioned_at="2026-08-01T12:00:03Z",
+        )
+        with transactions.transaction() as scope:
+            delegations.compare_and_set(
+                scope=scope,
+                expected_revision=1,
+                expected_state=SequentialRunDelegationState.ACTIVE,
+                replacement=revoked,
+            )
+
+
+@contextmanager
+def _mounted_runtime(fixture, loading):
+    mounted = mount_plugin_runtime(
+        home=fixture.app_home, loading_result=loading, source_roots=(fixture.source_root,)
+    )
+    try:
+        yield mounted
+    finally:
+        asyncio.run(mounted.stop())
+
 
 @contextmanager
 def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture, _call_log = _build_dependency_fixture(Path(tmpdir))
+    with _dependency_fixture() as (fixture, _call_log):
         dependency = _retention_dependency(fixture)
         child = _PresealedModelInferenceChild(
             caller_activation=dependency.caller_activation,
@@ -677,7 +623,6 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
         loading = _loading_result(facet)
         stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
         with (
-            closing(fixture.runtime),
             select_core_storage(fixture.app_home) as selected_storage,
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
@@ -709,12 +654,8 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
                 "_inspect_sequential_model_runtime_currentness",
                 return_value=SEQUENTIAL_EXECUTION_CURRENT,
             ),
+            _mounted_runtime(fixture, loading) as mounted,
         ):
-            mounted = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=loading,
-                source_roots=(fixture.source_root,),
-            )
             records = mounted.computer_resources.inspection_records(
                 durable_quarantined_physical_resource_lock_ids=()
             )
@@ -777,39 +718,34 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
                 staged_module_name="runtime",
                 handler_name="run",
             )
-            runtime_scope = mounted.open_operation_scope()
-            custody = capture_sequential_agent_execution_currentness_custody(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=mounted,
-                runtime_scope=runtime_scope,
-                mounted_host_generation_id=prepared.binding.host_generation_id,
-                session=claim,
-                worker_recipe=recipe,
-                worker_generation_id=_WORKER_GENERATION_ID,
-                model_child=child,
-                memory_currentness=None,
-                fixture_computer_currentness=proof,
-            )
-            storage = RunStorage(claim._storage_provider, claim._history)
-            try:
-                yield _Harness(
+            with mounted.open_operation_scope() as runtime_scope:
+                custody = capture_sequential_agent_execution_currentness_custody(
                     app_home=fixture.app_home,
-                    source_root=fixture.source_root,
+                    plugin_source_roots=(fixture.source_root,),
                     mounted_runtime=mounted,
                     runtime_scope=runtime_scope,
-                    claim=claim,
+                    mounted_host_generation_id=prepared.binding.host_generation_id,
+                    session=claim,
                     worker_recipe=recipe,
+                    worker_generation_id=_WORKER_GENERATION_ID,
                     model_child=child,
-                    computer_proof=proof,
-                    computer_resource=computer_resource,
-                    custody=custody,
-                    storage=storage,
+                    memory_currentness=None,
+                    fixture_computer_currentness=proof,
                 )
-            finally:
-                storage.close()
-                runtime_scope.revoke()
-                asyncio.run(mounted.stop())
+                with closing(RunStorage(claim._storage_provider, claim._history)) as storage:
+                    yield _Harness(
+                        app_home=fixture.app_home,
+                        source_root=fixture.source_root,
+                        mounted_runtime=mounted,
+                        runtime_scope=runtime_scope,
+                        claim=claim,
+                        worker_recipe=recipe,
+                        model_child=child,
+                        computer_proof=proof,
+                        computer_resource=computer_resource,
+                        custody=custody,
+                        storage=storage,
+                    )
 
 
 def _binding(
