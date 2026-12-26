@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
-from fastapi.testclient import TestClient
-
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.server.application.main import create_server_app
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -19,74 +17,68 @@ from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelatio
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.http.local_server import LocalHttpTestCase
 
 
-class HttpBraneSurfaceTests(unittest.TestCase):
+class HttpBraneSurfaceTests(LocalHttpTestCase):
     def test_branes_endpoint_returns_bounded_deterministic_registry_slice(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
-            with (
-                select_core_storage(app_home)
-                .conversation_storage()
-                .session(readonly=True) as session,
-                session.read_snapshot(),
-            ):
-                initial = tuple(
-                    session.branes.get_brane(event.payload["brane_id"])
-                    for event in session.events.list_events()
-                    if event.event_type == "kernel.brane.created"
-                )
-            branes = (
-                create_brane(app_home, brane_type="core.message"),
-                create_brane(app_home, brane_type="core.memory"),
-                create_brane(app_home, brane_type="core.artifact"),
+        app_home = ensure_home(self.new_root() / ".branespace")
+        initialize_selected_core(app_home)
+        with (
+            select_core_storage(app_home) as selected,
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            initial = tuple(
+                session.branes.get_brane(event.payload["brane_id"])
+                for event in session.events.list_events()
+                if event.event_type == "kernel.brane.created"
             )
-            expected_branes = tuple(
-                sorted(initial + branes, key=lambda brane: (brane.created_at, brane.id))
-            )[:2]
+        branes = (
+            create_brane(app_home, brane_type="core.message"),
+            create_brane(app_home, brane_type="core.memory"),
+            create_brane(app_home, brane_type="core.artifact"),
+        )
+        expected_branes = tuple(
+            sorted(initial + branes, key=lambda brane: (brane.created_at, brane.id))
+        )[:2]
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
-                "/api/v1/branes",
-                params={"limit": 2},
-            )
+        response = self.client(create_server_app(app_home=app_home)).get(
+            "/api/v1/branes",
+            params={"limit": 2},
+        )
 
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.json(),
-                {
-                    "app_home": str(app_home),
-                    "database_error": None,
-                    "limit": 2,
-                    "returned_count": 2,
-                    "branes": [brane_response(brane) for brane in expected_branes],
-                },
-            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "app_home": str(app_home),
+                "database_error": None,
+                "limit": 2,
+                "returned_count": 2,
+                "branes": [brane_response(brane) for brane in expected_branes],
+            },
+        )
 
     def test_branes_endpoint_bounds_invalid_persisted_brane(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
-            with closing(connect_database(database_path(app_home))) as connection:
-                source_event = SQLiteEventStore(connection).append(
-                    event_type="kernel.invalid.brane.source",
-                    actor_id="system",
-                    source="test",
-                    payload={},
-                )
-                connection.execute(
-                    """
+        app_home = ensure_home(self.new_root() / ".branespace")
+        initialize_selected_core(app_home)
+        with closing(connect_database(database_path(app_home))) as connection:
+            source_event = SQLiteEventStore(connection).append(
+                event_type="kernel.invalid.brane.source",
+                actor_id="system",
+                source="test",
+                payload={},
+            )
+            connection.execute(
+                """
                     INSERT INTO branes (id, brane_type, source_event_id)
                     VALUES (?, ?, ?)
                     """,
-                    ("\tinvalid-brane", "core.message", source_event.id),
-                )
+                ("\tinvalid-brane", "core.message", source_event.id),
+            )
 
-            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/branes")
+        response = self.client(create_server_app(app_home=app_home)).get("/api/v1/branes")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["database_error"], "brane registry contains invalid data.")
@@ -94,26 +86,23 @@ class HttpBraneSurfaceTests(unittest.TestCase):
         self.assertEqual(response.json()["branes"], [])
 
     def test_branes_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
-            brane = create_brane(app_home, brane_type="core.message")
-            with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
+        app_home = ensure_home(self.new_root() / ".branespace")
+        initialize_selected_core(app_home)
+        brane = create_brane(app_home, brane_type="core.message")
+        with closing(connect_database(database_path(app_home))) as connection:
+            connection.execute(
+                """
                     UPDATE branes
                     SET brane_type = CAST(X'736b2d73656372657480' AS TEXT)
                     WHERE id = ?
                     """,
-                    (brane.id,),
-                )
+                (brane.id,),
+            )
 
-            response = TestClient(
-                create_server_app(app_home=app_home),
-                raise_server_exceptions=False,
-            ).get("/api/v1/branes")
+        response = self.client(
+            create_server_app(app_home=app_home),
+            raise_server_exceptions=False,
+        ).get("/api/v1/branes")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["database_error"], "brane registry could not be read.")

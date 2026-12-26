@@ -70,8 +70,8 @@ class LocalNodeBindingTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(self.home)
-        selected = select_core_storage(self.home)
-        self.path = selected.home / selected.binding.destination
+        with select_core_storage(self.home) as selected:
+            self.path = selected.home / selected.binding.destination
         self.configuration = ManagedContextConfiguration(
             "https://core.example.test",
             identifier(),
