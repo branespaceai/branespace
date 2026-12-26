@@ -15,8 +15,10 @@ from tests.system.agents.runs.dynamic_callbacks.controller import (
     DynamicAgentProofContext,
 )
 from tests.system.agents.runs.dynamic_callbacks.operation import (
+    DynamicAgentOperationPreparationDenied,
     grant_dynamic_agent_operation_authorities,
     prepare_fixture_operation,
+    revalidate_dynamic_agent_operation,
     revoke_dynamic_agent_operation_authority,
 )
 from tests.system.agents.runs.dynamic_callbacks.preparation_fixture import (
@@ -281,10 +283,15 @@ class DynamicAgentCallbackLifecycleProofTests(
             fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
             requirements = grant_dynamic_agent_operation_authorities(fixture)
             prepared = prepare_fixture_operation(fixture)
+            revalidate_dynamic_agent_operation(app_home=fixture.app_home, prepared=prepared)
             revoke_dynamic_agent_operation_authority(
                 app_home=fixture.app_home,
                 grant=requirements.caller_operation_grant,
             )
+
+            with self.assertRaises(DynamicAgentOperationPreparationDenied) as denial:
+                revalidate_dynamic_agent_operation(app_home=fixture.app_home, prepared=prepared)
+            self.assertIsNone(denial.exception.__cause__)
 
             result = invoke_dynamic_agent_callback_proof(
                 fixture,

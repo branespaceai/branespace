@@ -139,7 +139,10 @@ class DynamicAgentCallbackDurabilityProofTests(
                 self.assertEqual(inspection["run"]["state"], parent_state)
                 self.assertEqual(inspection["move_count"], move_count)
                 self.assertEqual(inspection["active_move_state"], active_move_state)
-                self.assertLessEqual(model_handler.call_count, 1)
+                self.assertEqual(
+                    model_handler.call_count,
+                    1 if stage in ("relation_after_commit", "success_after_commit") else 0,
+                )
                 if parent_state == "running":
                     self.assertIsNone(inspection["closure"])
 
@@ -276,6 +279,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                         agent_handler=agent_handler,
                     )
 
+                self.assertGreaterEqual(post_commit_read_count, failure_readback)
                 inspection = self.inspect_result(result)
                 self.assertEqual(result.invocation_state, "outcome_unknown")
                 self.assertEqual(model_handler.call_count, expected_provider_calls)
