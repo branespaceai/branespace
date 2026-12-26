@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+)
+from branespace.app.services.governance.capabilities.invocations import (
+    invoke_prepared_capability_provider,
 )
 from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
@@ -16,7 +20,7 @@ from branespace.app.services.governance.local_access.http_capability_invocations
     invoke_capability_from_local_http,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
@@ -140,6 +144,22 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(command_idempotency_rows(home), ())
             self.assertEqual(capability_invocation_trace_events(home), ())
 
+    def test_home_lost_after_pinning_is_not_recreated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = activate_probe(initialized_home(Path(tmpdir)))
+            arguments = invocation_kwargs(home, payload={})
+            offline = home.rename(Path(tmpdir) / "offline")
+            result = invoke_capability_from_local_http(**arguments)
+
+            self.assertEqual(result.result_state, "unavailable")
+            self.assertIsNone(result.idempotency_state)
+            self.assertFalse(home.exists())
+            offline.rename(home)
+            self.assertEqual(command_idempotency_rows(home), ())
+            self.assertEqual(capability_invocation_trace_events(home), ())
+            restored = invoke_capability_from_local_http(**arguments)
+            self.assertEqual(restored.result_state, "completed")
+
     def test_ready_first_attempt_invokes_once_traces_and_completes_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
@@ -169,20 +189,28 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
 
-            with (
-                patch(
-                    "branespace.app.services.governance.local_access.http_capability_invocations.commands."
-                    "complete_command_idempotency",
-                    side_effect=CommandIdempotencyCommandError("stale reservation"),
-                ),
-                self.assertRaisesRegex(CommandIdempotencyCommandError, "stale reservation"),
+            def replace_reservation(prepared):
+                result = invoke_prepared_capability_provider(prepared)
+                self.assertEqual(result.invocation_state, "succeeded")
+                with closing(connect_database(database_path(app_home))) as db, db:
+                    changed = db.execute(
+                        "UPDATE command_idempotency SET invocation_id = 'replacement' "
+                        "WHERE state = 'in_progress' AND idempotency_key = 'request-1'"
+                    )
+                    self.assertEqual(changed.rowcount, 1)
+                return result
+
+            with self.assertRaisesRegex(
+                CommandIdempotencyCommandError, "Command idempotency persistence is unavailable"
             ):
                 invoke_capability_from_local_http(
-                    **invocation_kwargs(app_home, payload={"client": "http"})
+                    invoke=replace_reservation,
+                    **invocation_kwargs(app_home, payload={"client": "http"}),
                 )
 
-            rows = command_idempotency_rows(app_home)
-            self.assertEqual(rows[0]["state"], "in_progress")
+            with closing(connect_database(database_path(app_home))) as db:
+                (row,) = db.execute("SELECT invocation_id, state FROM command_idempotency")
+            self.assertEqual(tuple(row), ("replacement", "in_progress"))
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
 
     def _assert_gate_denied(self, home: Path, marker: str) -> None:
