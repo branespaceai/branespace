@@ -8,6 +8,26 @@ from branespace.kernel.domain.relevance.query_operations import (
 from branespace.kernel.ports.relevance.relevance_queries import RelevanceQueryOperationConflict
 
 
+def creation_values(candidate: RelevanceQueryOperationRecord) -> tuple[str | None, ...]:
+    return (
+        candidate.operation_id,
+        candidate.operation_nonce,
+        candidate.operation_kind.value,
+        candidate.runtime_generation,
+        candidate.route_key_digest,
+        candidate.operation_route_digest,
+        candidate.source_plugin_id,
+        candidate.authority_id,
+        candidate.caller_plugin_id,
+        candidate.purpose_id,
+        candidate.focus_digest,
+        candidate.created_at,
+        candidate.updated_at,
+        candidate.focus_session_id,
+        candidate.provider_plugin_id,
+    )
+
+
 def terminal_states(
     expected_state: RelevanceQueryOperationState,
     terminal_state: RelevanceQueryOperationState,

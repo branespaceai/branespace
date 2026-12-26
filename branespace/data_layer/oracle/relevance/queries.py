@@ -5,6 +5,7 @@ from functools import wraps
 from oracledb import IntegrityError
 
 from branespace.data_layer.common.relevance.query.operations import (
+    creation_values,
     terminal_replay,
     terminal_states,
 )
@@ -121,23 +122,7 @@ class OracleRelevanceQueryOperationStore:
                 "created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availability_proven,"
                 " provider_plugin_id) VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, NULL, 'prepared', "
                 "NULL, :12, :13, NULL, NULL, :14, 0, :15)",
-                (
-                    candidate.operation_id,
-                    candidate.operation_nonce,
-                    candidate.operation_kind.value,
-                    candidate.runtime_generation,
-                    candidate.route_key_digest,
-                    candidate.operation_route_digest,
-                    candidate.source_plugin_id,
-                    candidate.authority_id,
-                    candidate.caller_plugin_id,
-                    candidate.purpose_id,
-                    candidate.focus_digest,
-                    candidate.created_at,
-                    candidate.updated_at,
-                    candidate.focus_session_id,
-                    candidate.provider_plugin_id,
-                ),
+                creation_values(candidate),
                 select=(
                     "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
                     "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "

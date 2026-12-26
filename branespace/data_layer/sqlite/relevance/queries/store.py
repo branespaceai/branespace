@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import wraps
 
 from branespace.data_layer.common.relevance.query.operations import (
+    creation_values,
     terminal_replay,
     terminal_states,
 )
@@ -150,23 +151,7 @@ class SQLiteRelevanceQueryOperationStore:
                 DO NOTHING
                 RETURNING {_COLUMNS}
                 """,
-                (
-                    candidate.operation_id,
-                    candidate.operation_nonce,
-                    candidate.operation_kind.value,
-                    candidate.runtime_generation,
-                    candidate.route_key_digest,
-                    candidate.operation_route_digest,
-                    candidate.source_plugin_id,
-                    candidate.authority_id,
-                    candidate.caller_plugin_id,
-                    candidate.purpose_id,
-                    candidate.focus_digest,
-                    candidate.created_at,
-                    candidate.updated_at,
-                    candidate.focus_session_id,
-                    candidate.provider_plugin_id,
-                ),
+                creation_values(candidate),
             ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise RelevanceQueryOperationConflict(

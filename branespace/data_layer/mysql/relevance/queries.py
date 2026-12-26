@@ -5,6 +5,7 @@ from functools import wraps
 from pymysql import IntegrityError
 
 from branespace.data_layer.common.relevance.query.operations import (
+    creation_values,
     terminal_replay,
     terminal_states,
 )
@@ -127,23 +128,7 @@ class MySQLRelevanceQueryOperationStore:
                     "%(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, NULL, "
                     "'prepared', NULL, %(12)s, %(13)s, NULL, NULL, %(14)s, 0, %(15)s)"
                 ),
-                (
-                    candidate.operation_id,
-                    candidate.operation_nonce,
-                    candidate.operation_kind.value,
-                    candidate.runtime_generation,
-                    candidate.route_key_digest,
-                    candidate.operation_route_digest,
-                    candidate.source_plugin_id,
-                    candidate.authority_id,
-                    candidate.caller_plugin_id,
-                    candidate.purpose_id,
-                    candidate.focus_digest,
-                    candidate.created_at,
-                    candidate.updated_at,
-                    candidate.focus_session_id,
-                    candidate.provider_plugin_id,
-                ),
+                creation_values(candidate),
                 select=(
                     "SELECT operation_id, operation_nonce, operation_kind, "
                     "runtime_generation, route_key_digest, operation_route_digest, "
