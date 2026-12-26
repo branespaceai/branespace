@@ -15,6 +15,8 @@ from branespace.kernel.services.extensions.plugins.activation import (
     manifest_contract_payload,
 )
 
+from .test_plugin_domain_record_types_manifest import manifest_data as record_manifest_data
+
 
 class PluginDomainRecordPresentationsManifestTests(unittest.TestCase):
     def test_manifest_accepts_all_four_closed_presentation_variants(self) -> None:
@@ -207,26 +209,7 @@ def manifest_data(
     *,
     presentations: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
-    data: dict[str, object] = {
-        "id": "ai.branespace.fixture.records",
-        "name": "Fixture Records",
-        "version": "0.1.0",
-        "type": "feature",
-        "entrypoints": {},
-        "capabilities": {"provides": [], "requires": []},
-        "brane_types": ["fixture.record", "fixture.record_version"],
-        "relation_types": ["fixture.record.has_version", "fixture.record.has_content"],
-        "event_types": [
-            "fixture.record.created",
-            "fixture.record.replaced",
-            "fixture.record.tombstoned",
-        ],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-        "domain_record_types": [valid_domain_record_type()],
-    }
+    data = record_manifest_data(domain_record_types=[valid_domain_record_type()])
     if presentations is not None:
         data["domain_record_presentations"] = presentations
     return data

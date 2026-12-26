@@ -17,6 +17,7 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_payload
 
+from .test_plugin_domain_record_types_manifest import manifest_data as record_manifest_data
 from .test_plugin_domain_record_types_manifest import valid_domain_record_type
 
 
@@ -177,10 +178,8 @@ class PluginDomainRecordAuthorityManifestTests(unittest.TestCase):
 def _manifest_data() -> dict[str, object]:
     record_type = valid_domain_record_type()
     return {
-        "id": "ai.branespace.fixture.records",
-        "name": "Fixture Records",
+        **record_manifest_data(),
         "version": "1.0.0",
-        "type": "feature",
         "entrypoints": {"python": "records_provider:register"},
         "capabilities": {
             "provides": [
@@ -198,16 +197,6 @@ def _manifest_data() -> dict[str, object]:
             ],
             "requires": [],
         },
-        "brane_types": ["fixture.record", "fixture.record_version"],
-        "relation_types": ["fixture.record.has_version", "fixture.record.has_content"],
-        "event_types": [
-            "fixture.record.created",
-            "fixture.record.replaced",
-            "fixture.record.tombstoned",
-        ],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
         "settings_schema": {
             "type": "object",
             "additionalProperties": False,

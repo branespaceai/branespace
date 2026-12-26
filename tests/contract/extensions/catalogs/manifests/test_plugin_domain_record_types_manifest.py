@@ -10,6 +10,7 @@ from branespace.kernel.services.extensions.plugins.activation import (
     manifest_contract_digest,
     manifest_contract_payload,
 )
+from tests.support.extensions.plugin_activation import feature_manifest_data
 
 
 class PluginDomainRecordTypesManifestTests(unittest.TestCase):
@@ -335,21 +336,11 @@ def manifest_data(
             "fixture.record.replaced",
             "fixture.record.tombstoned",
         ]
-    data: dict[str, object] = {
-        "id": "ai.branespace.fixture.records",
-        "name": "Fixture Records",
-        "version": "0.1.0",
-        "type": "feature",
-        "entrypoints": {},
-        "capabilities": {"provides": [], "requires": []},
-        "brane_types": brane_types,
-        "relation_types": relation_types,
-        "event_types": event_types,
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
+    data = feature_manifest_data("ai.branespace.fixture.records")
+    data["name"] = "Fixture Records"
+    data["brane_types"] = brane_types
+    data["relation_types"] = relation_types
+    data["event_types"] = event_types
     if domain_record_types is not None:
         data["domain_record_types"] = domain_record_types
     return data
