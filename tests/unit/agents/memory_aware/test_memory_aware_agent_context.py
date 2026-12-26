@@ -6,6 +6,7 @@ import json
 import pickle
 import unittest
 from dataclasses import asdict
+from typing import Any
 
 from branespace.app.services.agents.runs.memory_aware.context import (
     AgentRunFrozenBaseBlockReference,
@@ -269,32 +270,45 @@ class MemoryAwareAgentBaseBlockTests(unittest.TestCase):
         self.assertEqual(model_calls, [])
 
 
+def _participant(name: str, ordinal: int) -> dict[str, Any]:
+    return dict(
+        provider_id=f"memory.provider.{name}",
+        provider_plugin_id=f"memory.plugin.{name}",
+        participant_ordinal=ordinal,
+    )
+
+
+def _slot(
+    slot_type,
+    name: str,
+    ordinal: int,
+    state: str = "valid_empty",
+    *,
+    count: int = 0,
+    required: bool = True,
+):
+    return slot_type(
+        **_participant(name, ordinal),
+        participant_required=required,
+        slot_state=state,
+        item_count=count,
+    )
+
+
 class MemoryAwareAgentRecallTests(unittest.TestCase):
     def test_recall_aggregate_item_count_and_text_use_exact_existing_contract_bounds(
         self,
     ) -> None:
         maximum_slots = tuple(
-            AgentRunMemoryRecallSlot(
-                provider_id=f"memory.provider.p{ordinal}",
-                provider_plugin_id=f"memory.plugin.p{ordinal}",
-                participant_ordinal=ordinal,
-                participant_required=True,
-                slot_state="valid_empty",
-                item_count=0,
-            )
+            _slot(AgentRunMemoryRecallSlot, f"p{ordinal}", ordinal)
             for ordinal in range(AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS)
         )
         self.assertEqual(
             len(AgentRunMemoryRecallResult(slots=maximum_slots, items=()).slots),
             AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
         )
-        one_extra_slot = AgentRunMemoryRecallSlot(
-            provider_id="memory.provider.overflow",
-            provider_plugin_id="memory.plugin.overflow",
-            participant_ordinal=AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
-            participant_required=True,
-            slot_state="valid_empty",
-            item_count=0,
+        one_extra_slot = _slot(
+            AgentRunMemoryRecallSlot, "overflow", AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS
         )
         with self.assertRaisesRegex(ValueError, "result unavailable"):
             AgentRunMemoryRecallResult(
@@ -303,14 +317,7 @@ class MemoryAwareAgentRecallTests(unittest.TestCase):
             )
 
         maximum_host_slots = tuple(
-            _AgentRunMemoryRecallHostSlot(
-                provider_id=f"memory.provider.p{ordinal}",
-                provider_plugin_id=f"memory.plugin.p{ordinal}",
-                participant_ordinal=ordinal,
-                participant_required=True,
-                slot_state="valid_empty",
-                item_count=0,
-            )
+            _slot(_AgentRunMemoryRecallHostSlot, f"p{ordinal}", ordinal)
             for ordinal in range(AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS + 1)
         )
         self.assertEqual(
@@ -330,45 +337,34 @@ class MemoryAwareAgentRecallTests(unittest.TestCase):
                 items=(),
             )
 
-        AgentRunMemoryRecallSlot(
-            provider_id="memory.provider.boundary",
-            provider_plugin_id="memory.plugin.boundary",
-            participant_ordinal=0,
-            participant_required=True,
-            slot_state="contributed",
-            item_count=MEMORY_RECALL_MAX_ITEM_COUNT,
+        _slot(
+            AgentRunMemoryRecallSlot,
+            "boundary",
+            0,
+            "contributed",
+            count=MEMORY_RECALL_MAX_ITEM_COUNT,
         )
         with self.assertRaisesRegex(ValueError, "slot unavailable"):
-            AgentRunMemoryRecallSlot(
-                provider_id="memory.provider.boundary",
-                provider_plugin_id="memory.plugin.boundary",
-                participant_ordinal=0,
-                participant_required=True,
-                slot_state="contributed",
-                item_count=MEMORY_RECALL_MAX_ITEM_COUNT + 1,
+            _slot(
+                AgentRunMemoryRecallSlot,
+                "boundary",
+                0,
+                "contributed",
+                count=MEMORY_RECALL_MAX_ITEM_COUNT + 1,
             )
 
         maximum_text = "x" * MEMORY_RECALL_MAX_ITEM_TEXT_CHARACTERS
         AgentRunMemoryRecallItem(
-            provider_id="memory.provider.boundary",
-            provider_plugin_id="memory.plugin.boundary",
-            participant_ordinal=0,
+            **_participant("boundary", 0),
             item_ordinal=0,
             text=maximum_text,
             handle=AgentRunMemoryItemHandle(),
         )
         _AgentRunMemoryRecallHostItem(
-            provider_id="memory.provider.boundary",
-            provider_plugin_id="memory.plugin.boundary",
-            participant_ordinal=0,
-            item_ordinal=0,
-            text=maximum_text,
+            **_participant("boundary", 0), item_ordinal=0, text=maximum_text
         )
         for item_type, kwargs in (
-            (
-                AgentRunMemoryRecallItem,
-                {"handle": AgentRunMemoryItemHandle()},
-            ),
+            (AgentRunMemoryRecallItem, {"handle": AgentRunMemoryItemHandle()}),
             (_AgentRunMemoryRecallHostItem, {}),
         ):
             with (
@@ -376,48 +372,20 @@ class MemoryAwareAgentRecallTests(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, "item unavailable"),
             ):
                 item_type(
-                    provider_id="memory.provider.boundary",
-                    provider_plugin_id="memory.plugin.boundary",
-                    participant_ordinal=0,
-                    item_ordinal=0,
-                    text=maximum_text + "x",
-                    **kwargs,
+                    **_participant("boundary", 0), item_ordinal=0, text=maximum_text + "x", **kwargs
                 )
 
     def test_visible_and_host_aggregates_require_dense_ordered_bounded_identity_slots(
         self,
     ) -> None:
-        first = AgentRunMemoryRecallSlot(
-            provider_id="memory.provider.first",
-            provider_plugin_id="memory.plugin.first",
-            participant_ordinal=0,
-            participant_required=True,
-            slot_state="valid_empty",
-            item_count=0,
-        )
-        gapped = AgentRunMemoryRecallSlot(
-            provider_id="memory.provider.second",
-            provider_plugin_id="memory.plugin.second",
-            participant_ordinal=2,
-            participant_required=True,
-            slot_state="valid_empty",
-            item_count=0,
-        )
+        first = _slot(AgentRunMemoryRecallSlot, "first", 0)
+        gapped = _slot(AgentRunMemoryRecallSlot, "second", 2)
         with self.assertRaisesRegex(ValueError, "result unavailable"):
             AgentRunMemoryRecallResult(slots=(first, gapped), items=())
         with self.assertRaisesRegex(ValueError, "host result unavailable"):
             _AgentRunMemoryRecallHostResult(
                 fanout_state="succeeded",
-                slots=(
-                    _AgentRunMemoryRecallHostSlot(
-                        provider_id="memory.provider.first",
-                        provider_plugin_id="memory.plugin.first",
-                        participant_ordinal=1,
-                        participant_required=True,
-                        slot_state="valid_empty",
-                        item_count=0,
-                    ),
-                ),
+                slots=(_slot(_AgentRunMemoryRecallHostSlot, "first", 1),),
                 items=(),
             )
         with self.assertRaisesRegex(ValueError, "slot unavailable"):
@@ -432,21 +400,9 @@ class MemoryAwareAgentRecallTests(unittest.TestCase):
 
         handle = AgentRunMemoryItemHandle()
         item = AgentRunMemoryRecallItem(
-            provider_id="memory.provider.first",
-            provider_plugin_id="memory.plugin.first",
-            participant_ordinal=0,
-            item_ordinal=0,
-            text="memory",
-            handle=handle,
+            **_participant("first", 0), item_ordinal=0, text="memory", handle=handle
         )
-        contributed = AgentRunMemoryRecallSlot(
-            provider_id="memory.provider.first",
-            provider_plugin_id="memory.plugin.first",
-            participant_ordinal=0,
-            participant_required=True,
-            slot_state="contributed",
-            item_count=1,
-        )
+        contributed = _slot(AgentRunMemoryRecallSlot, "first", 0, "contributed", count=1)
         self.assertEqual(
             AgentRunMemoryRecallResult(slots=(contributed,), items=(item,)).items,
             (item,),
@@ -472,45 +428,18 @@ class MemoryAwareAgentRecallTests(unittest.TestCase):
         host_result = _AgentRunMemoryRecallHostResult(
             fanout_state="succeeded",
             slots=(
-                _AgentRunMemoryRecallHostSlot(
-                    provider_id="memory.provider.alpha",
-                    provider_plugin_id="memory.plugin.alpha",
-                    participant_ordinal=0,
-                    participant_required=True,
-                    slot_state="contributed",
-                    item_count=2,
-                ),
-                _AgentRunMemoryRecallHostSlot(
-                    provider_id="memory.provider.empty",
-                    provider_plugin_id="memory.plugin.empty",
-                    participant_ordinal=1,
-                    participant_required=True,
-                    slot_state="valid_empty",
-                    item_count=0,
-                ),
-                _AgentRunMemoryRecallHostSlot(
-                    provider_id="memory.provider.optional",
-                    provider_plugin_id="memory.plugin.optional",
-                    participant_ordinal=2,
-                    participant_required=False,
-                    slot_state="optional_failed",
-                    item_count=0,
+                _slot(_AgentRunMemoryRecallHostSlot, "alpha", 0, "contributed", count=2),
+                _slot(_AgentRunMemoryRecallHostSlot, "empty", 1),
+                _slot(
+                    _AgentRunMemoryRecallHostSlot, "optional", 2, "optional_failed", required=False
                 ),
             ),
             items=(
                 _AgentRunMemoryRecallHostItem(
-                    provider_id="memory.provider.alpha",
-                    provider_plugin_id="memory.plugin.alpha",
-                    participant_ordinal=0,
-                    item_ordinal=0,
-                    text=secret_a,
+                    **_participant("alpha", 0), item_ordinal=0, text=secret_a
                 ),
                 _AgentRunMemoryRecallHostItem(
-                    provider_id="memory.provider.alpha",
-                    provider_plugin_id="memory.plugin.alpha",
-                    participant_ordinal=0,
-                    item_ordinal=1,
-                    text=secret_b,
+                    **_participant("alpha", 0), item_ordinal=1, text=secret_b
                 ),
             ),
         )
@@ -578,20 +507,9 @@ class MemoryAwareAgentRecallTests(unittest.TestCase):
 
     def test_non_success_host_recall_result_rejects_partial_slots_and_items(self) -> None:
         partial_secret = "partial result must never escape"
-        slot = _AgentRunMemoryRecallHostSlot(
-            provider_id="memory.provider.alpha",
-            provider_plugin_id="memory.plugin.alpha",
-            participant_ordinal=0,
-            participant_required=True,
-            slot_state="contributed",
-            item_count=1,
-        )
+        slot = _slot(_AgentRunMemoryRecallHostSlot, "alpha", 0, "contributed", count=1)
         item = _AgentRunMemoryRecallHostItem(
-            provider_id="memory.provider.alpha",
-            provider_plugin_id="memory.plugin.alpha",
-            participant_ordinal=0,
-            item_ordinal=0,
-            text=partial_secret,
+            **_participant("alpha", 0), item_ordinal=0, text=partial_secret
         )
         for fanout_state in (
             "failed",
