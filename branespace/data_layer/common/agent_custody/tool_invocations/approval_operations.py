@@ -11,6 +11,7 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
     ToolOperationApproval,
     tool_approval_transition_fact,
 )
+from branespace.kernel.domain.tools.agent.execution.operations import ToolInvocationReservation
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.ports.tools.approvals import (
     ToolApprovalCompareAndSetError,
@@ -64,3 +65,42 @@ def create(self, *, scope, approval, delegated):
         )
         self._insert_projection(approval, event.id)
         return self._readback(approval)
+
+
+def compare_and_set(
+    self,
+    *,
+    scope: TransactionScope,
+    expected: ToolOperationApproval,
+    replacement: ToolOperationApproval,
+    transitioned_at: str,
+    reservation: ToolInvocationReservation | None = None,
+) -> ToolOperationApproval:
+    if isinstance(transitioned_at, str):
+        transitioned_at = str.__str__(transitioned_at)
+    with self._mutation(scope):
+        if (
+            type(expected) is not ToolOperationApproval
+            or type(replacement) is not ToolOperationApproval
+        ):
+            raise ToolApprovalPersistenceError("approval_record_invalid")
+        expected.require_successor(replacement, now=transitioned_at)
+        if replacement.payload["state"] == "consumed":
+            self._require_reserved_invocation(expected, reservation)
+        elif reservation is not None:
+            raise ToolApprovalPersistenceError("approval_reservation_not_applicable")
+        current = self.get_by_id(expected.payload["approval_id"])
+        if current is None or current.payload != expected.payload:
+            raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
+        if replacement.payload["state"] == "approved":
+            self._require_live_parents(replacement)
+        event = self._events.append(
+            event_type=TOOL_APPROVAL_EVENT_TYPE,
+            source=TOOL_APPROVAL_EVENT_SOURCE,
+            actor_id=replacement.actor_id,
+            payload=tool_approval_transition_fact(
+                expected, replacement, transitioned_at=transitioned_at
+            ),
+        )
+        self._update_projection(expected, replacement, event.id)
+        return self._readback(replacement)

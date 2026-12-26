@@ -33,7 +33,6 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_TYPE,
     TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
     ToolOperationApproval,
-    tool_approval_transition_fact,
 )
 from branespace.kernel.domain.tools.agent.authority.delegation_records import (
     TOOL_DELEGATION_PUBLISHED_EVENT,
@@ -174,44 +173,7 @@ class SQLServerToolOperationApprovalStore:
     create_prepared = approval_operations.create_prepared
     create_delegated_approved = approval_operations.create_delegated_approved
     _create = approval_operations.create
-
-    def compare_and_set(
-        self,
-        *,
-        scope: TransactionScope,
-        expected: ToolOperationApproval,
-        replacement: ToolOperationApproval,
-        transitioned_at: str,
-        reservation: ToolInvocationReservation | None = None,
-    ) -> ToolOperationApproval:
-        if isinstance(transitioned_at, str):
-            transitioned_at = str.__str__(transitioned_at)
-        with self._mutation(scope):
-            if (
-                type(expected) is not ToolOperationApproval
-                or type(replacement) is not ToolOperationApproval
-            ):
-                raise ToolApprovalPersistenceError("approval_record_invalid")
-            expected.require_successor(replacement, now=transitioned_at)
-            if replacement.payload["state"] == "consumed":
-                self._require_reserved_invocation(expected, reservation)
-            elif reservation is not None:
-                raise ToolApprovalPersistenceError("approval_reservation_not_applicable")
-            current = self.get_by_id(expected.payload["approval_id"])
-            if current is None or current.payload != expected.payload:
-                raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
-            if replacement.payload["state"] == "approved":
-                self._require_live_parents(replacement)
-            event = self._events.append(
-                event_type=TOOL_APPROVAL_EVENT_TYPE,
-                source=TOOL_APPROVAL_EVENT_SOURCE,
-                actor_id=replacement.actor_id,
-                payload=tool_approval_transition_fact(
-                    expected, replacement, transitioned_at=transitioned_at
-                ),
-            )
-            self._update_projection(expected, replacement, event.id)
-            return self._readback(replacement)
+    compare_and_set = approval_operations.compare_and_set
 
     def _update_projection(self, expected, replacement, event_id):
         changed = native_execute(
