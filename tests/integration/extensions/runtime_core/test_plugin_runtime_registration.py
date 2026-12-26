@@ -33,14 +33,17 @@ from tests.support.conversations.selected import (
 )
 
 
-def observation_storage(home):
-    initialize_selected_core(home)
-    provider = select_core_storage(home).conversation_storage()
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        return {
-            "storage_provider": provider,
-            "expected_history": session.history.require_current(None),
-        }, session.events.list_events()
+@contextmanager
+def observation_storage():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = ensure_home(Path(tmpdir) / ".branespace")
+        initialize_selected_core(home)
+        with select_core_storage(home) as selected:
+            provider = selected.conversation_storage()
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                history = session.history.require_current(None)
+                before = session.events.list_events()
+            yield home, {"storage_provider": provider, "expected_history": history}, before
 
 
 class SelectedRuntimeRecordingContract:
@@ -60,7 +63,8 @@ class SelectedRuntimeRecordingContract:
             return session.events.list_events()
 
     def test_observation_requires_exact_history_and_native_participants(self):
-        provider = select_core_storage(self.home).conversation_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        provider = selected.conversation_storage()
         before = self.events(provider)
         recorder = AppPluginRuntimeObservationRecorder(storage_provider=provider)
         current = recorder._history
@@ -82,7 +86,8 @@ class SelectedRuntimeRecordingContract:
         self.assertEqual(self.events(provider), before)
 
     def test_observation_preserves_abort_and_unknown_acknowledgement_without_retry(self):
-        provider = select_core_storage(self.home).conversation_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        provider = selected.conversation_storage()
         for uncertain in (False, True):
             with self.subTest(uncertain=uncertain):
                 before, writes = self.events(provider), []
@@ -159,8 +164,11 @@ def register(context):
                 delivery = response.json()["app_lifecycle_ready_delivery"]
                 self.assertEqual(delivery["delivered_count"], 1, delivery)
                 self.assertEqual(delivery["failed_count"], 0, delivery)
-            provider = select_core_storage(self.home).conversation_storage()
-            with provider.session(readonly=True) as session, session.read_snapshot():
+            with (
+                select_core_storage(self.home) as selected,
+                selected.conversation_storage().session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
                 events = session.events.list_events_by_type(
                     event_types=("kernel.plugin.runtime.observation.recorded",)
                 )
@@ -202,7 +210,8 @@ def register(context):
             delivery = response.json()["app_lifecycle_ready_delivery"]
             self.assertEqual((delivery["delivered_count"], delivery["failed_count"]), (0, 1))
             self.assertNotIn("private adapter diagnostic", response.text)
-        provider = select_core_storage(self.home).conversation_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        provider = selected.conversation_storage()
         self.assertFalse(
             any(
                 event.event_type == "kernel.plugin.runtime.observation.recorded"
@@ -870,10 +879,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             record_plugin_runtime_observation,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            options, before = observation_storage(app_home)
-
+        with observation_storage() as (app_home, options, before):
             result = record_plugin_runtime_observation(
                 **options,
                 plugin_id="ai.branespace.fixture.observer",
@@ -908,10 +914,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             record_plugin_runtime_observation,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            options, before = observation_storage(app_home)
-
+        with observation_storage() as (app_home, options, before):
             with self.assertRaises(ValueError):
                 record_plugin_runtime_observation(
                     **options,
@@ -931,10 +934,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             record_plugin_runtime_observation,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            options, before = observation_storage(app_home)
-
+        with observation_storage() as (app_home, options, before):
             with self.assertRaises(ValueError):
                 record_plugin_runtime_observation(
                     **options,
