@@ -476,6 +476,7 @@ def sequential_runtime_fixture(
                 admission=memory_admission,
                 coordination=memory_coordination,
             )
+            memory_admission = None
         settings = AgentRunSequentialWorkerSettings(
             {
                 "schema_id": "agent.run.sequential.worker_settings.v1",
@@ -586,6 +587,10 @@ def sequential_runtime_fixture(
                 memory_owners.close()
             if memory_coordination is not None:
                 memory_coordination.revoke()
+                if memory_admission is not None:
+                    # An interrupted pair retirement can leave the initial fence attached.
+                    with suppress(BaseException):
+                        memory_admission.outer_prebinding._revoke()
             elif memory_admission is not None:
                 memory_admission.revoke()
             if computer_process_gates is not None:
