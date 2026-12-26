@@ -109,7 +109,7 @@ def create_domain_record(
         actor_id = (
             DOMAIN_RECORD_ACTOR_ID if command_authority is None else command_authority.actor_id
         )
-        activated, reference_targets, action_id = _preflight(
+        activated, _, action_id = _preflight(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             declaring_plugin_id=declaring_plugin_id,
@@ -161,19 +161,13 @@ def create_domain_record(
                     expected_authority=expected_authority,
                     storage_session=session,
                 )
-                current_declaration, current_targets, _ = _preflight(
+                reference_targets = _writer_reference_targets(
+                    session,
+                    activated,
+                    action_id,
                     app_home=app_home,
                     plugin_source_roots=plugin_source_roots,
-                    declaring_plugin_id=activated.declaring_plugin_id,
-                    record_type_id=activated.declaration.record_type_id,
-                    declaration_digest=activated.declaration_digest,
-                    action_id=action_id,
-                    idempotency_key=action_id,
-                    storage_session=session,
                 )
-                if current_declaration != activated:
-                    raise DomainRecordCommandUnavailable("The record declaration changed.")
-                reference_targets = current_targets
                 reservation = _reserve(
                     idempotency,
                     scope=scope,
@@ -328,7 +322,7 @@ def replace_domain_record(
 ) -> DomainRecordMutationResult:
     with core_local_record_storage_scope(app_home, storage) as storage:
         plugin_source_roots = tuple(plugin_source_roots)
-        activated, reference_targets, action_id = _preflight(
+        activated, _, action_id = _preflight(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             declaring_plugin_id=declaring_plugin_id,
@@ -372,7 +366,6 @@ def replace_domain_record(
             content=content,
             projected_text=(label, summary, semantic_text),
             reference_document=frozen,
-            reference_targets=reference_targets,
             clock=clock,
         )
 
@@ -396,7 +389,7 @@ def tombstone_domain_record(
 ) -> DomainRecordMutationResult:
     with core_local_record_storage_scope(app_home, storage) as storage:
         plugin_source_roots = tuple(plugin_source_roots)
-        activated, _reference_targets, action_id = _preflight(
+        activated, _, action_id = _preflight(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             declaring_plugin_id=declaring_plugin_id,
@@ -432,7 +425,6 @@ def tombstone_domain_record(
             content=None,
             projected_text=None,
             reference_document=None,
-            reference_targets={},
             clock=clock,
         )
 
@@ -451,7 +443,6 @@ def _mutate_existing(
     content: bytes | None,
     projected_text: tuple[str, str, str] | None,
     reference_document: Mapping[str, Any] | None,
-    reference_targets: Mapping[str, ActivatedDomainRecordType],
     clock: Callable[[], datetime],
     expected_authority: Mapping[str, Any] | None = None,
     plugin_source_roots: Iterable[Path] = (),
@@ -489,19 +480,13 @@ def _mutate_existing(
                 expected_authority=expected_authority,
                 storage_session=session,
             )
-            current_declaration, current_targets, _ = _preflight(
+            reference_targets = _writer_reference_targets(
+                session,
+                activated,
+                action_id,
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
-                declaring_plugin_id=activated.declaring_plugin_id,
-                record_type_id=activated.declaration.record_type_id,
-                declaration_digest=activated.declaration_digest,
-                action_id=action_id,
-                idempotency_key=action_id,
-                storage_session=session,
             )
-            if current_declaration != activated:
-                raise DomainRecordCommandUnavailable("The record declaration changed.")
-            reference_targets = current_targets
             reservation = _reserve(
                 idempotency,
                 scope=scope,
@@ -680,6 +665,29 @@ def _mutate_existing(
         raise DomainRecordCommandOutcomeUnknown(
             "Domain-record mutation outcome is unknown; inspect the action before retrying."
         ) from exc
+
+
+def _writer_reference_targets(
+    session,
+    activated: ActivatedDomainRecordType,
+    action_id: str,
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+) -> Mapping[str, ActivatedDomainRecordType]:
+    current_declaration, current_targets, _ = _preflight(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        declaring_plugin_id=activated.declaring_plugin_id,
+        record_type_id=activated.declaration.record_type_id,
+        declaration_digest=activated.declaration_digest,
+        action_id=action_id,
+        idempotency_key=action_id,
+        storage_session=session,
+    )
+    if current_declaration != activated:
+        raise DomainRecordCommandUnavailable("The record declaration changed.")
+    return current_targets
 
 
 def _preflight(
