@@ -1,5 +1,9 @@
 """Native content-free scheduling references; live targets or exact tombstones."""
 
+from branespace.data_layer.common.agent_custody.scheduling.references import (
+    require_reference,
+    verified_conversation,
+)
 from branespace.data_layer.mysql.database.event_queries import identity_match
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.scheduling.records import Schedule, ScheduleConflict
@@ -31,48 +35,12 @@ class ScheduledReferences:
         record = self._row(
             "SELECT * FROM scheduled_conversation_refs WHERE conversation_id = %s", (session_id,)
         )
-        if record is None:
-            raise ScheduleConflict("Scheduled conversation reference is missing.")
-        tombstone = self._deletion(session_id) if record["deletion_event_id"] else None
-        require_conversation_reference(
-            record,
-            creation=self.events.get_event(record["creation_event_id"]),
-            tombstone=tombstone,
-            ownership=None
-            if tombstone is None
-            else self.events.get_event(tombstone["ownership_event_id"]),
-            deletion=None
-            if tombstone is None
-            else self.events.get_event(tombstone["deletion_event_id"]),
-        )
-        return record
+        return verified_conversation(self, session_id, record)
 
     def require(self, value):
-        session_id = value.conversation_id if type(value) is Schedule else value.session_id
-        if session_id is None:
-            return False
-        conversation = self.conversation(session_id)
-        deleted = conversation["deletion_event_id"] is not None
-        if type(value) is not Schedule:
-            if deleted and value.state in {"claimed", "running"}:
-                raise ScheduleConflict(
-                    "An active occurrence cannot reference a deleted conversation."
-                )
-            if value.turn_id is not None:
-                record = self._row(
-                    "SELECT * FROM scheduled_turn_refs WHERE turn_id = %s", (value.turn_id,)
-                )
-                if record is None:
-                    raise ScheduleConflict("Scheduled turn reference is missing.")
-                require_turn_reference(
-                    record,
-                    conversation,
-                    accepted=self.events.get_event(record["accepted_event_id"]),
-                    deletion=self.events.get_event(record["deletion_event_id"])
-                    if deleted
-                    else None,
-                )
-        return deleted
+        return require_reference(
+            self, value, turn_query="SELECT * FROM scheduled_turn_refs WHERE turn_id = %s"
+        )
 
     def ensure(self, value):
         # Projection rebuilding derives both live and deleted identities from
