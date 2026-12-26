@@ -9,7 +9,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.common.sequential.move_aggregate import move_aggregate_error
+from branespace.data_layer.common.sequential.move_aggregate import (
+    counts_with_tail,
+    move_aggregate_error,
+    move_count_parameters,
+)
 from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
@@ -582,32 +586,7 @@ def _move_aggregate(
         FROM moves
         WHERE run_id = ?
         """,
-        (
-            projected_total,
-            projected_total,
-            vocabulary.memory_move_type,
-            vocabulary.model_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.memory_move_type,
-            vocabulary.memory_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.memory_move_type,
-            vocabulary.model_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            run_id,
-        ),
+        move_count_parameters(vocabulary, run_id, projected_total),
     ).fetchone()
     if row is None:
         raise SQLiteSequentialInspectionReadError("Move aggregate is unavailable.")
@@ -615,12 +594,7 @@ def _move_aggregate(
         "SELECT id, state FROM moves WHERE run_id = ? AND sequence = ? LIMIT 2",
         (run_id, projected_total),
     ).fetchall()
-    return {
-        **dict(row),
-        "tail_id": None if not tail else tail[0]["id"],
-        "tail_state": None if not tail else tail[0]["state"],
-        "tail_count": len(tail),
-    }
+    return counts_with_tail(row, tail)
 
 
 def _require_move_aggregate(aggregate: dict[str, Any], *, prefix: Any) -> None:

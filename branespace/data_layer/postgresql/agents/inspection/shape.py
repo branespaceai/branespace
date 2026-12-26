@@ -5,7 +5,9 @@ from typing import Any
 from psycopg import Connection
 
 from branespace.data_layer.common.sequential.move_aggregate import (
+    counts_with_tail,
     move_aggregate_error,
+    move_count_parameters,
     outer_shape_matches,
 )
 from branespace.kernel.ports.tools.inspection import SequentialInspectionVocabulary
@@ -54,32 +56,7 @@ def _move_aggregate(
         FROM moves
         WHERE run_id = %s
         """,
-        (
-            projected_total,
-            projected_total,
-            vocabulary.memory_move_type,
-            vocabulary.model_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.memory_move_type,
-            vocabulary.memory_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            vocabulary.memory_move_type,
-            vocabulary.model_move_type,
-            vocabulary.computer_move_type,
-            vocabulary.image_generation_move_type,
-            vocabulary.web_search_move_type,
-            run_id,
-        ),
+        move_count_parameters(vocabulary, run_id, projected_total),
     ).fetchone()
     if row is None:
         raise ValueError("Move aggregate is unavailable.")
@@ -87,12 +64,7 @@ def _move_aggregate(
         "SELECT id, state FROM moves WHERE run_id = %s AND sequence = %s LIMIT 2",
         (run_id, projected_total),
     ).fetchall()
-    return {
-        **dict(row),
-        "tail_id": None if not tail else tail[0]["id"],
-        "tail_state": None if not tail else tail[0]["state"],
-        "tail_count": len(tail),
-    }
+    return counts_with_tail(row, tail)
 
 
 def _require_move_aggregate(aggregate: dict[str, Any], *, prefix: Any) -> None:

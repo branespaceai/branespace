@@ -97,3 +97,41 @@ def outer_shape_matches(
         and relation["noncompleted"] == 0
         and relation["wrong_role"] == 0
     )
+
+
+def move_count_parameters(vocabulary, run_id: str, projected_total: int):
+    return (
+        projected_total,
+        projected_total,
+        vocabulary.memory_move_type,
+        vocabulary.model_move_type,
+        vocabulary.computer_move_type,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        vocabulary.memory_move_type,
+        vocabulary.memory_move_type,
+        vocabulary.computer_move_type,
+        vocabulary.computer_move_type,
+        vocabulary.computer_move_type,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        vocabulary.memory_move_type,
+        vocabulary.model_move_type,
+        vocabulary.computer_move_type,
+        vocabulary.image_generation_move_type,
+        vocabulary.web_search_move_type,
+        run_id,
+    )
+
+
+def counts_with_tail(row, tail) -> dict[str, Any]:
+    return {
+        **dict(row),
+        "tail_id": None if not tail else tail[0]["id"],
+        "tail_state": None if not tail else tail[0]["state"],
+        "tail_count": len(tail),
+    }

@@ -5,7 +5,9 @@ from typing import Any
 from oracledb import Connection
 
 from branespace.data_layer.common.sequential.move_aggregate import (
+    counts_with_tail,
     move_aggregate_error,
+    move_count_parameters,
     outer_shape_matches,
 )
 from branespace.data_layer.oracle.database.statements import numbered_bindings as native_bindings
@@ -56,34 +58,7 @@ def _move_aggregate(
             "DBMS_LOB.COMPARE(move_type,:22)<>0 AND DBMS_LOB.COMPARE(move_type,:23)<>0) THEN 1 "
             "ELSE 0 END), 0) AS foreign_moves FROM moves WHERE run_id = :24"
         ),
-        native_bindings(
-            (
-                projected_total,
-                projected_total,
-                vocabulary.memory_move_type,
-                vocabulary.model_move_type,
-                vocabulary.computer_move_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                vocabulary.memory_move_type,
-                vocabulary.memory_move_type,
-                vocabulary.computer_move_type,
-                vocabulary.computer_move_type,
-                vocabulary.computer_move_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                vocabulary.memory_move_type,
-                vocabulary.model_move_type,
-                vocabulary.computer_move_type,
-                vocabulary.image_generation_move_type,
-                vocabulary.web_search_move_type,
-                run_id,
-            )
-        ),
+        native_bindings(move_count_parameters(vocabulary, run_id, projected_total)),
         clob_parameters=(
             "10",
             "11",
@@ -116,12 +91,7 @@ def _move_aggregate(
         native_bindings((run_id, projected_total)),
         clob_parameters=(),
     )
-    return {
-        **dict(row),
-        "tail_id": None if not tail else tail[0]["id"],
-        "tail_state": None if not tail else tail[0]["state"],
-        "tail_count": len(tail),
-    }
+    return counts_with_tail(row, tail)
 
 
 def _require_move_aggregate(aggregate: dict[str, Any], *, prefix: Any) -> None:
