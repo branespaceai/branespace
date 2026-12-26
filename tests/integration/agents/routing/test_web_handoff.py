@@ -380,9 +380,12 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             catalog_clock = SimpleNamespace(
                 time_ns=lambda: remote.observation.expires_at_epoch_ms * 1_000_000,
                 monotonic_ns=time.monotonic_ns,
+                monotonic=time.monotonic,
             )
             for module in (
                 "branespace.app.services.governance.connections.catalog.discovery",
+                "branespace.app.services.governance.connections.catalog.context",
+                "branespace.app.services.governance.connections.catalog.runtime_observation",
                 "branespace.app.services.governance.connections.catalog.saved_observations",
                 "branespace.app.services.agents.routing.catalog_readiness",
             ):
