@@ -151,6 +151,7 @@ class SQLitePersonalBackupTests(unittest.TestCase):
         from branespace.kernel.ports.substrate.transactions import TransactionError
 
         observed = []
+        writer_lost = False
         export = adapter.export_core
         configuration = personal.capture_configuration
 
@@ -159,16 +160,20 @@ class SQLitePersonalBackupTests(unittest.TestCase):
             return export(snapshot, *args, **kwargs)
 
         def lose_writer(*args, **kwargs):
+            nonlocal writer_lost
             result = configuration(*args, **kwargs)
             observed[0]._transactions._connection.rollback()
+            writer_lost = True
             return result
 
         with (
             patch.object(adapter, "export_core", side_effect=capture),
             patch.object(personal, "capture_configuration", side_effect=lose_writer),
-            self.assertRaises((CoreStorageUnavailable, TransactionError)),
+            self.assertRaises((CoreStorageUnavailable, TransactionError)) as failure,
         ):
             self.create()
+        if not writer_lost:
+            raise failure.exception
         binding = read_history_binding(self.home, self.selected.binding.identity)
         with (
             personal_storage_maintenance(self.home) as custody,
