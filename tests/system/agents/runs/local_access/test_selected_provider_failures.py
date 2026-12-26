@@ -107,7 +107,7 @@ class SelectedProviderFailureContract(SelectedStandardAgentFixture):
         return response.json()["provider_failure_code"]
 
     def session_client(self):
-        _, endpoints, close = compose_session_endpoints(
+        _, _, endpoints, close = compose_session_endpoints(
             app_home=self.home,
             source_roots=self.roots,
             storage_provider=self.reopen(),
