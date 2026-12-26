@@ -92,11 +92,7 @@ class HttpSequentialAgentRunCompositionPresetSchemaTests(unittest.TestCase):
 class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_create_rejects_a_reference_that_is_not_currently_mounted(self) -> None:
         with preset_home() as app_home, preset_client(app_home) as client:
-            response = client.post(
-                PATH,
-                headers=AUTHORIZATION,
-                json=document_body(),
-            )
+            response = client.post(PATH, headers=AUTHORIZATION, json=document_body())
             listing = client.get(PATH, headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 422, response.text)
@@ -127,34 +123,23 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 self.assertNotIn("computer_resource_reference", preset)
                 self.assertEqual(preset["availability"], "indeterminate")
 
-                defaulted = client.put(
-                    f"{PATH}/default",
-                    headers=AUTHORIZATION,
-                    json={
-                        "preset_id": preset["preset_id"],
-                        "expected_revision": preset["revision"],
-                    },
-                )
+                defaulted = _set_default(client, preset)
                 self.assertEqual(defaulted.status_code, 200, defaulted.text)
                 default_identity = defaulted.json()["default"]
 
-                stale = client.put(
-                    f"{PATH}/{preset['preset_id']}",
-                    headers=AUTHORIZATION,
-                    json={
-                        **document_body(display_name="Updated"),
-                        "expected_revision": "rev_00000000000000000000000000000000",
-                    },
+                stale = _replace(
+                    client,
+                    preset["preset_id"],
+                    "rev_00000000000000000000000000000000",
+                    document_body(display_name="Updated"),
                 )
                 self.assertEqual(stale.status_code, 409, stale.text)
 
-                replaced = client.put(
-                    f"{PATH}/{preset['preset_id']}",
-                    headers=AUTHORIZATION,
-                    json={
-                        **document_body(display_name="Updated", model_id="qwen3:8b"),
-                        "expected_revision": preset["revision"],
-                    },
+                replaced = _replace(
+                    client,
+                    preset["preset_id"],
+                    preset["revision"],
+                    document_body(display_name="Updated", model_id="qwen3:8b"),
                 )
                 self.assertEqual(replaced.status_code, 200, replaced.text)
                 replaced_preset = replaced.json()["preset"]
@@ -187,19 +172,11 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 self.assertEqual(cleared.status_code, 200, cleared.text)
                 self.assertIsNone(cleared.json()["default"])
 
-                deleted = client.request(
-                    "DELETE",
-                    f"{PATH}/{preset['preset_id']}",
-                    headers=AUTHORIZATION,
-                    json={"expected_revision": replaced_preset["revision"]},
-                )
+                deleted = _delete(client, preset["preset_id"], replaced_preset["revision"])
                 self.assertEqual(deleted.status_code, 200, deleted.text)
                 self.assertEqual(deleted.json()["preset"]["status"], "deleted")
 
-                tombstone = client.get(
-                    f"{PATH}/{preset['preset_id']}",
-                    headers=AUTHORIZATION,
-                )
+                tombstone = client.get(f"{PATH}/{preset['preset_id']}", headers=AUTHORIZATION)
                 empty = client.get(PATH, headers=AUTHORIZATION)
                 self.assertEqual(resolve_selection.call_count, 3)
             with closing(connect_database(database_path(app_home))) as connection:
@@ -304,18 +281,19 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         revision = "rev_11111111111111111111111111111111"
         with preset_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
+                document = {
+                    **document_body(memory_mode="bound"),
+                    "image_generation_provider_id": "image.provider",
+                    "image_generation_provider_plugin_id": "image.plugin",
+                    "image_generation_model_id": "image-model",
+                    "web_search_provider_id": "search.provider",
+                    "web_search_provider_plugin_id": "search.plugin",
+                    "web_search_model_id": "search-model",
+                }
                 _seed_preset(
                     connection,
                     preset_id=preset_id,
-                    document=SequentialAgentRunCompositionPresetDocumentV4(
-                        **document_body(memory_mode="bound"),
-                        image_generation_provider_id="image.provider",
-                        image_generation_provider_plugin_id="image.plugin",
-                        image_generation_model_id="image-model",
-                        web_search_provider_id="search.provider",
-                        web_search_provider_plugin_id="search.plugin",
-                        web_search_model_id="search-model",
-                    ),
+                    document=SequentialAgentRunCompositionPresetDocumentV4(**document),
                     revision=revision,
                     timestamp="2026-09-05T10:00:00.000Z",
                 )
@@ -328,20 +306,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 connection.commit()
             with preset_client(app_home) as client:
                 with mounted_selection():
-                    response = client.put(
-                        f"{PATH}/{preset_id}",
-                        headers=AUTHORIZATION,
-                        json={
-                            **document_body(memory_mode="bound"),
-                            "image_generation_provider_id": "image.provider",
-                            "image_generation_provider_plugin_id": "image.plugin",
-                            "image_generation_model_id": "image-model",
-                            "web_search_provider_id": "search.provider",
-                            "web_search_provider_plugin_id": "search.plugin",
-                            "web_search_model_id": "search-model",
-                            "expected_revision": revision,
-                        },
-                    )
+                    response = _replace(client, preset_id, revision, document)
                 current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
                 listing = client.get(PATH, headers=AUTHORIZATION)
 
@@ -363,23 +328,13 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         preset_id = "preset_22222222222222222222222222222222"
         revision = "rev_22222222222222222222222222222222"
         with preset_home() as app_home:
-            with closing(connect_database(database_path(app_home))) as connection:
-                _seed_preset(
-                    connection,
-                    preset_id=preset_id,
-                    document=v4_without_tools(),
-                    revision=revision,
-                    timestamp="2026-09-05T11:00:00.000Z",
-                )
-                connection.commit()
+            _seed_v4_without_tools(
+                database_path(app_home), preset_id, revision, "2026-09-05T11:00:00.000Z"
+            )
             _seed_busy_revision(app_home, preset_id)
             with preset_client(app_home) as client:
                 with mounted_selection(), track_revision_use():
-                    response = client.put(
-                        f"{PATH}/{preset_id}",
-                        headers=AUTHORIZATION,
-                        json={**document_body(), "expected_revision": revision},
-                    )
+                    response = _replace(client, preset_id, revision, document_body())
                 current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 409, response.text)
@@ -398,15 +353,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         revision = "rev_33333333333333333333333333333333"
         with preset_home() as app_home:
             path = database_path(app_home)
-            with closing(connect_database(path)) as connection:
-                _seed_preset(
-                    connection,
-                    preset_id=preset_id,
-                    document=v4_without_tools(),
-                    revision=revision,
-                    timestamp="2026-09-05T00:00:00.000Z",
-                )
-                connection.commit()
+            _seed_v4_without_tools(path, preset_id, revision, "2026-09-05T00:00:00.000Z")
             with preset_client(app_home) as client:
                 original_fence = (
                     SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision
@@ -434,11 +381,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                         side_effect=observe_fence,
                     ),
                 ):
-                    response = client.put(
-                        f"{PATH}/{preset_id}",
-                        headers=AUTHORIZATION,
-                        json={**document_body(), "expected_revision": revision},
-                    )
+                    response = _replace(client, preset_id, revision, document_body())
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(fence_observations, [True])
@@ -446,33 +389,17 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_v5_edit_rejects_a_revision_used_by_a_nonterminal_turn(self) -> None:
         with preset_home() as app_home, preset_client(app_home) as client:
             with mounted_selection():
-                created = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json=document_body(),
-                ).json()["preset"]
-                _seed_busy_revision(app_home, created["preset_id"])
+                creation = client.post(PATH, headers=AUTHORIZATION, json=document_body())
+                created = creation.json()["preset"]
+                preset_id = created["preset_id"]
+                _seed_busy_revision(app_home, preset_id)
                 with track_revision_use() as revision_use:
-                    no_op = client.put(
-                        f"{PATH}/{created['preset_id']}",
-                        headers=AUTHORIZATION,
-                        json={
-                            **document_body(),
-                            "expected_revision": created["revision"],
-                        },
+                    revision = created["revision"]
+                    no_op = _replace(client, preset_id, revision, document_body())
+                    response = _replace(
+                        client, preset_id, revision, document_body(display_name="Unsafe edit")
                     )
-                    response = client.put(
-                        f"{PATH}/{created['preset_id']}",
-                        headers=AUTHORIZATION,
-                        json={
-                            **document_body(display_name="Unsafe edit"),
-                            "expected_revision": created["revision"],
-                        },
-                    )
-            current = client.get(
-                f"{PATH}/{created['preset_id']}",
-                headers=AUTHORIZATION,
-            )
+            current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(no_op.status_code, 200, no_op.text)
@@ -484,44 +411,21 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_delete_rejects_an_exact_nonterminal_revision_without_mutation(self) -> None:
         with preset_home() as app_home, preset_client(app_home) as client:
             with mounted_selection():
-                created = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json=document_body(),
-                ).json()["preset"]
-            defaulted = client.put(
-                f"{PATH}/default",
-                headers=AUTHORIZATION,
-                json={
-                    "preset_id": created["preset_id"],
-                    "expected_revision": created["revision"],
-                },
-            ).json()["default"]
+                creation = client.post(PATH, headers=AUTHORIZATION, json=document_body())
+                created = creation.json()["preset"]
+            defaulted = _set_default(client, created).json()["default"]
             busy = _seed_busy_revision(app_home, created["preset_id"])
             with closing(connect_database(database_path(app_home))) as connection:
                 events_before = SQLiteEventStore(connection).list_events()
             with track_revision_use():
-                blocked = client.request(
-                    "DELETE",
-                    f"{PATH}/{created['preset_id']}",
-                    headers=AUTHORIZATION,
-                    json={"expected_revision": created["revision"]},
-                )
-            current = client.get(
-                f"{PATH}/{created['preset_id']}",
-                headers=AUTHORIZATION,
-            )
+                blocked = _delete(client, created["preset_id"], created["revision"])
+            current = client.get(f"{PATH}/{created['preset_id']}", headers=AUTHORIZATION)
             listing = client.get(PATH, headers=AUTHORIZATION)
             with closing(connect_database(database_path(app_home))) as connection:
                 events_after = SQLiteEventStore(connection).list_events()
             _cancel_busy_revision(app_home, busy)
             with track_revision_use():
-                allowed = client.request(
-                    "DELETE",
-                    f"{PATH}/{created['preset_id']}",
-                    headers=AUTHORIZATION,
-                    json={"expected_revision": created["revision"]},
-                )
+                allowed = _delete(client, created["preset_id"], created["revision"])
 
         self.assertEqual(blocked.status_code, 409, blocked.text)
         self.assertEqual(current.json()["status"], "active")
@@ -551,6 +455,31 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertNotIn("private-sentinel", response.text)
         self.assertEqual(endpoint.calls, [])
+
+
+def _set_default(client, preset):
+    return client.put(
+        f"{PATH}/default",
+        headers=AUTHORIZATION,
+        json={"preset_id": preset["preset_id"], "expected_revision": preset["revision"]},
+    )
+
+
+def _replace(client, preset_id, revision, document):
+    return client.put(
+        f"{PATH}/{preset_id}",
+        headers=AUTHORIZATION,
+        json={**document, "expected_revision": revision},
+    )
+
+
+def _delete(client, preset_id, revision):
+    return client.request(
+        "DELETE",
+        f"{PATH}/{preset_id}",
+        headers=AUTHORIZATION,
+        json={"expected_revision": revision},
+    )
 
 
 @contextmanager
@@ -597,16 +526,25 @@ def track_revision_use():
     )
 
 
-def v4_without_tools() -> SequentialAgentRunCompositionPresetDocumentV4:
-    return SequentialAgentRunCompositionPresetDocumentV4(
-        **document_body(),
-        image_generation_provider_id=None,
-        image_generation_provider_plugin_id=None,
-        image_generation_model_id=None,
-        web_search_provider_id=None,
-        web_search_provider_plugin_id=None,
-        web_search_model_id=None,
-    )
+def _seed_v4_without_tools(path, preset_id, revision, timestamp):
+    with closing(connect_database(path)) as connection:
+        document = SequentialAgentRunCompositionPresetDocumentV4(
+            **document_body(),
+            image_generation_provider_id=None,
+            image_generation_provider_plugin_id=None,
+            image_generation_model_id=None,
+            web_search_provider_id=None,
+            web_search_provider_plugin_id=None,
+            web_search_model_id=None,
+        )
+        _seed_preset(
+            connection,
+            preset_id=preset_id,
+            document=document,
+            revision=revision,
+            timestamp=timestamp,
+        )
+        connection.commit()
 
 
 def route_app(*, endpoint: object, verifier: object | None = None) -> object:
