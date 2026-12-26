@@ -49,7 +49,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.ports.agents.pending_inputs import PendingInputInspection
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
@@ -528,66 +528,9 @@ class OraclePendingInputStore:
                 record.input_id, "turn", "turn", record.turn_id, RelationTargetType.BRANE, event.id
             )
 
-    def _require_relation(
-        self,
-        input_id,
-        identity_role,
-        target_role,
-        target_id,
-        target_type,
-        event_id,
-        *,
-        relation_type=None,
-    ):
-        relation = self._relations.get_relation(input_relation_id(input_id, identity_role))
-        if (
-            relation is None
-            or relation.source_event_id != event_id
-            or relation.relation_type
-            != (relation_type or "core.conversation.pending_input." + identity_role)
-            or (relation.schema_version != 1)
-            or (relation.weight != 1.0)
-            or (
-                relation.participants
-                != (
-                    RelationParticipant("input", RelationTargetType.BRANE, input_id, 1),
-                    RelationParticipant(target_role, target_type, target_id, 2),
-                )
-            )
-        ):
-            raise PendingInputConflict("Managed queue relation provenance is invalid.")
-
-    def _create_relation(
-        self,
-        record,
-        identity_role,
-        target_role,
-        target_id,
-        event_id,
-        *,
-        relation_type=None,
-        target_type=RelationTargetType.BRANE,
-    ):
-        self._relations.create_relation(
-            relation_id=input_relation_id(record.input_id, identity_role),
-            relation_type=relation_type or "core.conversation.pending_input." + identity_role,
-            source_event_id=event_id,
-            participants=(
-                RelationParticipant("input", RelationTargetType.BRANE, record.input_id, 1),
-                RelationParticipant(target_role, target_type, target_id, 2),
-            ),
-        )
-
-    def _content_relation(self, record, event_id):
-        self._create_relation(
-            record,
-            "content:" + str(record.revision),
-            "content",
-            record.command_object_id,
-            event_id,
-            relation_type="core.conversation.pending_input.content",
-            target_type=RelationTargetType.OBJECT,
-        )
+    _require_relation = input_operations._require_relation
+    _create_relation = input_operations._create_relation
+    _content_relation = input_operations._content_relation
 
     def _append(self, record, capture):
         return self._events.append(
