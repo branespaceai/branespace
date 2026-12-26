@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from copy import copy, deepcopy
 from pathlib import Path
 from pickle import dumps
@@ -70,6 +70,7 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -100,8 +101,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase):
     def test_current_policy_fences_consumption_even_with_a_retained_positive_inspection(self):
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             before = _lifecycle_counts(arranged.base.app_home)
             with closing(
                 connect_existing_database(database_path(arranged.base.app_home))
@@ -143,8 +143,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
 
     def test_correlated_readback_rejects_extra_missing_ambiguous_and_wrong_actor_events(self):
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             captured = {}
             owners = []
             original = session_readback._strict_session_initialization_readback
@@ -259,8 +258,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 live._revoke_after_execution()
 
     def test_disabled_memory_consumes_v2_with_exact_postcommit_custody(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             before = _lifecycle_counts(arranged.base.app_home)
 
             with _postapproval_clock(arranged):
@@ -268,46 +266,53 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             self.assertEqual(initialized.state, "initialized")
             live = handoff.claim_initialized()
-            self.assertIs(handoff.claim_initialized(), live)
-            handoff.acknowledge_initialized(live)
-            self.assertIs(
-                type(live),
-                SequentialRunResponseConstructionConsumedLiveCustody,
-            )
-            self.assertIs(
-                live._launch.consumed_challenge.state,
-                SequentialRunSupervisedChallengeState.CONSUMED,
-            )
-            self.assertFalse(hasattr(live._launch, "prepare_result"))
-            self.assertIsNone(live._memory)
-            with self.assertRaisesRegex(RuntimeError, "does not match consumed challenge"):
-                live._session._require_exact_consumed_challenge(
-                    challenge=live._launch.consumed_challenge,  # type: ignore[arg-type]
-                    binding=live._launch.binding,
-                    authority_scope=live._launch.authority_scope,
+            try:
+                self.assertIs(handoff.claim_initialized(), live)
+                handoff.acknowledge_initialized(live)
+                self.assertIs(
+                    type(live),
+                    SequentialRunResponseConstructionConsumedLiveCustody,
                 )
-            with self.assertRaisesRegex(RuntimeError, "does not match consumed v2 challenge"):
-                live._session._require_exact_consumed_response_construction_challenge(
-                    challenge=_v1_challenge(),  # type: ignore[arg-type]
-                    binding=live._launch.binding,
-                    authority_scope=live._launch.authority_scope,
+                self.assertIs(
+                    live._launch.consumed_challenge.state,
+                    SequentialRunSupervisedChallengeState.CONSUMED,
                 )
-            self.assertEqual(arranged.currentness._state, "transferred")
-            self.assertIsNone(arranged.currentness._composition)
-            self.assertIsNone(arranged.currentness._mounted_loading_result)
-            for removed in ("session_custody", "consumed_claim", "currentness", "memory_custody"):
-                self.assertFalse(hasattr(initialized, removed))
-            self.assertFalse(hasattr(initialized, "live_custody"))
-            self.assertNotIn("challenge_token", repr(live))
-            self.assertEqual(
-                _lifecycle_counts(arranged.base.app_home),
-                tuple(value + 1 for value in before),
-            )
-            self.assertTrue(
-                _settle_sequential_response_construction_session_cleanup(
-                    live._session_tail_cleanup_backstop
+                self.assertFalse(hasattr(live._launch, "prepare_result"))
+                self.assertIsNone(live._memory)
+                with self.assertRaisesRegex(RuntimeError, "does not match consumed challenge"):
+                    live._session._require_exact_consumed_challenge(
+                        challenge=live._launch.consumed_challenge,  # type: ignore[arg-type]
+                        binding=live._launch.binding,
+                        authority_scope=live._launch.authority_scope,
+                    )
+                with self.assertRaisesRegex(RuntimeError, "does not match consumed v2 challenge"):
+                    live._session._require_exact_consumed_response_construction_challenge(
+                        challenge=_v1_challenge(),  # type: ignore[arg-type]
+                        binding=live._launch.binding,
+                        authority_scope=live._launch.authority_scope,
+                    )
+                self.assertEqual(arranged.currentness._state, "transferred")
+                self.assertIsNone(arranged.currentness._composition)
+                self.assertIsNone(arranged.currentness._mounted_loading_result)
+                for removed in (
+                    "session_custody",
+                    "consumed_claim",
+                    "currentness",
+                    "memory_custody",
+                ):
+                    self.assertFalse(hasattr(initialized, removed))
+                self.assertFalse(hasattr(initialized, "live_custody"))
+                self.assertNotIn("challenge_token", repr(live))
+                self.assertEqual(
+                    _lifecycle_counts(arranged.base.app_home),
+                    tuple(value + 1 for value in before),
                 )
-            )
+            finally:
+                self.assertTrue(
+                    _settle_sequential_response_construction_session_cleanup(
+                        live._session_tail_cleanup_backstop
+                    )
+                )
 
     def test_bound_memory_owner_is_retained_through_token_free_live_transfer(self) -> None:
         with _arranged_bound_response_construction() as arranged:
@@ -317,28 +322,29 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             self.assertEqual(initialized.state, "initialized")
             live = handoff.claim_initialized()
-            handoff.acknowledge_initialized(live)
-            self.assertIs(
-                type(live._memory),
-                SequentialResponseConstructionBoundMemoryRunCustody,
-            )
-            self.assertFalse(hasattr(live._memory, "consumed_claim"))
-            self.assertFalse(hasattr(live._memory, "prepare_result"))
-            self.assertEqual(retained_memory._state, "transferred")
-            self.assertIsNone(retained_memory._prepare_result)
-            self.assertEqual(
-                _lifecycle_counts(arranged.fixture.app_home),
-                tuple(value + 1 for value in before),
-            )
-            self.assertTrue(
-                _settle_sequential_response_construction_session_cleanup(
-                    live._session_tail_cleanup_backstop
+            try:
+                handoff.acknowledge_initialized(live)
+                self.assertIs(
+                    type(live._memory),
+                    SequentialResponseConstructionBoundMemoryRunCustody,
                 )
-            )
+                self.assertFalse(hasattr(live._memory, "consumed_claim"))
+                self.assertFalse(hasattr(live._memory, "prepare_result"))
+                self.assertEqual(retained_memory._state, "transferred")
+                self.assertIsNone(retained_memory._prepare_result)
+                self.assertEqual(
+                    _lifecycle_counts(arranged.fixture.app_home),
+                    tuple(value + 1 for value in before),
+                )
+            finally:
+                self.assertTrue(
+                    _settle_sequential_response_construction_session_cleanup(
+                        live._session_tail_cleanup_backstop
+                    )
+                )
 
     def test_lost_consume_cas_rolls_back_every_lifecycle_write(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             before = _lifecycle_counts(arranged.base.app_home)
             receipt = SequentialRunResponseConstructionChallengeConsumptionReceipt(
@@ -352,21 +358,14 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             ):
                 initialized, handoff = _initialize(approved)
 
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=expected.challenge_id,
-            )
+            durable = _read_challenge(arranged, expected)
             self.assertEqual(initialized.state, "unavailable")
             self.assertEqual(durable, expected)
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
+            self.assertTrue(handoff.settle_pre_lifecycle_abandon())
 
     def test_live_owner_transition_claim_failure_never_enters_the_transaction(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             before = _lifecycle_counts(arranged.base.app_home)
 
@@ -380,22 +379,15 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             ):
                 initialized, handoff = _initialize(approved)
 
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=expected.challenge_id,
-            )
+            durable = _read_challenge(arranged, expected)
             self.assertEqual(initialized.state, "unavailable")
             self.assertEqual(durable, expected)
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
             consume.assert_not_called()
+            self.assertTrue(handoff.settle_pre_lifecycle_abandon())
 
     def test_live_transition_return_interrupt_retains_handoff_custody_until_abandon(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             exact_deposit = cleanup_service._deposit_live_computer_challenge_transition_from_source
             captured = []
 
@@ -422,8 +414,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             self.assertIsNone(handoff._transition)
 
     def test_live_owner_transition_blocks_a_competing_revoke_through_readback(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             started = Event()
             finished = Event()
@@ -478,8 +469,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             live._revoke_after_execution()
 
     def test_failure_after_applied_consume_rolls_back_challenge_and_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             before = _lifecycle_counts(arranged.base.app_home)
 
@@ -498,23 +488,16 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                     side_effect=consume_then_fail,
                 ),
             ):
-                initialized, _handoff = _initialize(approved)
+                initialized, handoff = _initialize(approved)
 
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=expected.challenge_id,
-            )
+            durable = _read_challenge(arranged, expected)
             self.assertEqual(initialized.state, "unavailable")
             self.assertEqual(durable, expected)
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
+            self.assertTrue(handoff.settle_pre_lifecycle_abandon())
 
     def test_transaction_handoff_currentness_drift_invalidates_without_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             before = _lifecycle_counts(arranged.base.app_home)
             drift = SequentialRunResponseConstructionInitialCurrentnessResult(
@@ -532,14 +515,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             ):
                 initialized, handoff = _initialize(approved)
 
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=expected.challenge_id,
-            )
+            durable = _read_challenge(arranged, expected)
             self.assertEqual(initialized.state, "invalidated")
             self.assertEqual(durable, initialized.invalidated_challenge)
             self.assertIs(
@@ -559,10 +535,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
         ):
             with (
                 self.subTest(readback=failed_readback),
-                tempfile.TemporaryDirectory() as temporary,
-                _arranged(Path(temporary)) as arranged,
+                _approved_arrangement() as (arranged, approved),
             ):
-                approved = _approved(arranged)
                 expected = approved._challenge
                 before = _lifecycle_counts(arranged.base.app_home)
                 with (
@@ -575,14 +549,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 ):
                     initialized, handoff = _initialize(approved)
 
-                durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                    app_home=arranged.base.app_home,
-                    storage_provider=runtime_storage_provider(
-                        arranged.base.app_home, arranged.mounted.loading_result
-                    ),
-                    expected_history=None,
-                    challenge_id=expected.challenge_id,
-                )
+                durable = _read_challenge(arranged, expected)
                 self.assertEqual(initialized.state, "cleanup_required")
                 self.assertIs(
                     durable.state,
@@ -601,8 +568,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 handoff.acknowledge_cleanup_terminal_projection(projected)
 
     def test_failure_after_deposit_publishes_retryable_cleanup(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             before = _lifecycle_counts(arranged.base.app_home)
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
@@ -613,14 +579,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             ):
                 initialized = _initialize_approved_session(approved=approved, handoff=handoff)
 
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=expected.challenge_id,
-            )
+            durable = _read_challenge(arranged, expected)
             self.assertEqual(initialized.state, "cleanup_required")
             custody = handoff.claim_cleanup_required()
             self.assertIs(
@@ -686,8 +645,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
     def test_commit_exit_interrupt_recovers_pre_live_cleanup_and_terminal_projection(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             expected = approved._challenge
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             mark = (
@@ -712,14 +670,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             ):
                 result = _initialize_approved_session(approved=approved, handoff=handoff)
 
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=expected.challenge_id,
-            )
+            durable = _read_challenge(arranged, expected)
             self.assertEqual(result.state, "cleanup_required")
             self.assertIs(durable.state, SequentialRunSupervisedChallengeState.CONSUMED)
             cleanup = handoff.claim_cleanup_required()
@@ -739,8 +690,7 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             handoff.acknowledge_cleanup_terminal_projection(projected)
 
     def test_precommit_session_failure_requires_exact_handoff_abandon(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
+        with _approved_arrangement() as (arranged, approved):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with patch.object(
                 type(arranged.currentness),
@@ -754,12 +704,17 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             self.assertEqual(approved._state, "abandoned")
 
     def test_initialized_handoff_completion_retries_after_every_tail_phase(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            _arranged(Path(temporary)) as arranged,
+            ExitStack() as cleanup,
+        ):
             with _postapproval_clock(arranged):
                 initialized, handoff = _initialize(_approved(arranged))
             self.assertEqual(initialized.state, "initialized")
             live = handoff.claim_initialized()
             handoff.acknowledge_initialized(live)
+            cleanup.callback(live._revoke_after_execution)
             custody = live._session_tail_cleanup_backstop
             release = cleanup_service.release_live_computer_challenge_owner
 
@@ -827,36 +782,37 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             self.assertIsNone(arranged.currentness._transferred_cleanup_delegate)
 
     def test_cleanup_custody_is_redacted_local_and_creator_thread_affine(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged(Path(temporary)) as arranged,
-            _postapproval_clock(arranged),
-            patch.object(
-                SequentialResponseConstructionSessionInitializationHandoff,
-                "_publish_initialized",
-                side_effect=RuntimeError("publish failed"),
-            ),
-        ):
-            initialized, handoff = _initialize(
-                _approved(arranged),
-            )
+        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
+            with (
+                _postapproval_clock(arranged),
+                patch.object(
+                    SequentialResponseConstructionSessionInitializationHandoff,
+                    "_publish_initialized",
+                    side_effect=RuntimeError("publish failed"),
+                ),
+            ):
+                initialized, handoff = _initialize(_approved(arranged))
 
-        self.assertEqual(initialized.state, "cleanup_required")
-        custody = handoff.claim_cleanup_required()
-        handoff.acknowledge_cleanup_required(custody)
-        self.assertEqual(repr(custody), "<selected v2 session cleanup custody token=redacted>")
-        self.assertFalse(hasattr(custody, "__dict__"))
-        for operation in (copy, deepcopy, dumps):
-            with self.assertRaises(TypeError):
-                operation(custody)
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(
-                _settle_sequential_response_construction_session_cleanup,
-                custody,
-            )
-            with self.assertRaisesRegex(RuntimeError, "cleanup custody is unavailable"):
-                future.result()
-        self.assertTrue(_settle_sequential_response_construction_session_cleanup(custody))
+            self.assertEqual(initialized.state, "cleanup_required")
+            custody = handoff.claim_cleanup_required()
+            try:
+                handoff.acknowledge_cleanup_required(custody)
+                self.assertEqual(
+                    repr(custody), "<selected v2 session cleanup custody token=redacted>"
+                )
+                self.assertFalse(hasattr(custody, "__dict__"))
+                for operation in (copy, deepcopy, dumps):
+                    with self.assertRaises(TypeError):
+                        operation(custody)
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(
+                        _settle_sequential_response_construction_session_cleanup,
+                        custody,
+                    )
+                    with self.assertRaisesRegex(RuntimeError, "cleanup custody is unavailable"):
+                        future.result()
+            finally:
+                self.assertTrue(_settle_sequential_response_construction_session_cleanup(custody))
 
     def test_cross_family_inputs_never_enter_the_v2_transaction(self) -> None:
         result, _handoff = _initialize(object())
@@ -910,6 +866,25 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                             facts=facts,
                         )
                     )
+
+
+@contextmanager
+def _approved_arrangement():
+    with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
+        yield arranged, _approved(arranged)
+
+
+def _read_challenge(
+    arranged: _Arrangement, expected: SequentialRunResponseConstructionSupervisedChallenge
+):
+    return persistence.read_durable_sequential_run_response_construction_challenge(
+        app_home=arranged.base.app_home,
+        storage_provider=runtime_storage_provider(
+            arranged.base.app_home, arranged.mounted.loading_result
+        ),
+        expected_history=None,
+        challenge_id=expected.challenge_id,
+    )
 
 
 def _postapproval_clock(arranged: _Arrangement):
