@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -8,11 +8,9 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
-from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.application.dependencies import get_http_services, require_authority
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.transport.no_store import raise_http_error
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     sanitized_validation_errors,
@@ -466,37 +464,11 @@ def _maintenance_authorization_response(projection, *, source_plugin_id=None) ->
     return JSONResponse(content=content, headers=NO_STORE_HEADERS)
 
 
-def require_authority(services: HttpServices, authorization: list[str] | None) -> str:
-    verifier = services.local_http_command_authority_verifier
-    if verifier is None:
-        raise_http_error(503, "Local HTTP command authority verifier was not configured.")
-    if type(authorization) is not list or len(authorization) != 1:
-        raise_http_error(401, "Exactly one Authorization header is required.")
-    authorization_header = authorization[0]
-    if type(authorization_header) is not str:
-        raise_http_error(401, "Exactly one Authorization header is required.")
-    try:
-        authority = verifier.verify(authorization_header=authorization_header)
-        if type(authority) is not LocalHttpCommandAuthorityDecision:
-            raise TypeError
-    except Exception:
-        raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
-    if not authority.allowed:
-        raise_http_error(401, authority.reason)
-    if authority.authority_scope is None:
-        raise_http_error(503, "Local HTTP command authority scope was not configured.")
-    return authority.authority_scope
-
-
 def require_endpoint(services: HttpServices) -> RelevanceFederationEndpoint:
     endpoint = services.relevance_federation_endpoint
     if endpoint is None:
         raise_http_error(503, "Relevance-federation query service is unavailable.")
     return endpoint
-
-
-def raise_http_error(status_code: int, detail: str) -> NoReturn:
-    raise HTTPException(status_code=status_code, detail=detail, headers=NO_STORE_HEADERS)
 
 
 __all__ = ("router",)
