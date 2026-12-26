@@ -11,6 +11,9 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _revision,
     _text,
     _timestamp,
+    acquisition_fence,
+    settled_finalization,
+    target_growth_state,
 )
 from branespace.data_layer.common.relevance.current.projection_checks import (
     promotion_fences_match as _promotion_fences_match,
@@ -42,7 +45,6 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionRankingDescriptor,
-    RelevanceHostProjectionReadinessState,
     RelevanceHostProjectionValidationError,
     validate_relevance_host_projection_lifecycle_state,
 )
@@ -340,21 +342,9 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
         expected_acquisition_generation: int,
         now: str,
     ) -> RelevanceHostProjectionCoordinationRecord:
-        exact_state = validate_relevance_host_projection_lifecycle_state(expected_lifecycle_state)
-        if exact_state not in {
-            RelevanceHostProjectionLifecycleState.ACTIVE,
-            RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED,
-        }:
-            raise RelevanceHostProjectionValidationError(
-                "only active or promotion-reserved coordination can be acquired."
-            )
-        exact_generation = _revision(
-            "expected_acquisition_generation", expected_acquisition_generation
+        exact_state, exact_generation = acquisition_fence(
+            expected_lifecycle_state, expected_acquisition_generation
         )
-        if exact_generation == MAX_RELEVANCE_HOST_PROJECTION_REVISION:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection acquisition generation is exhausted."
-            )
         exact_now = _timestamp("now", now)
         row = self._connection.execute(
             f"""
@@ -437,16 +427,7 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
             raise RelevanceHostProjectionValidationError(
                 "host relevance projection target revision is exhausted."
             )
-        coverage = (
-            RelevanceHostProjectionCoverageState.PARTIAL
-            if current.checkpoint.coverage is RelevanceHostProjectionCoverageState.PARTIAL
-            else RelevanceHostProjectionCoverageState.LAGGING
-        )
-        readiness = (
-            RelevanceHostProjectionReadinessState.DEGRADED
-            if coverage is RelevanceHostProjectionCoverageState.PARTIAL
-            else RelevanceHostProjectionReadinessState.INDEXING
-        )
+        coverage, readiness = target_growth_state(current)
         row = self._connection.execute(
             f"""
             UPDATE relevance_host_projection_coordination
@@ -587,17 +568,7 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
             raise RelevanceHostProjectionValidationError(
                 "reserved relevance projection does not match the expected fence."
             )
-        checkpoint = current.checkpoint
-        if (
-            checkpoint.coverage is not RelevanceHostProjectionCoverageState.COMPLETE
-            or checkpoint.settled_operation_kind
-            is not RelevanceHostProjectionOperationKind.FINALIZE
-            or checkpoint.provider_receipt_digest is None
-            or current.inflight_operation is not None
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection promotion requires a settled finalization."
-            )
+        checkpoint = settled_finalization(current)
         row = self._connection.execute(
             f"""
             UPDATE relevance_host_projection_coordination
