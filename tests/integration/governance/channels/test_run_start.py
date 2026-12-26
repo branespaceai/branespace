@@ -34,9 +34,13 @@ from tests.integration.agents.function_tool_preparation.storage import (
 from tests.integration.agents.function_tool_preparation.storage import (
     test_profile,
 )
+from tests.integration.agents.function_tools.execution import test_model_moves
 from tests.integration.governance.channels import test_submission as fixture
 from tests.integration.models.context.agent_fixture import setup_context_worker
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as values
+
+# Catalog and installed-channel fixtures also stage their workers through this module.
+model_fixture = test_model_moves
 
 
 class RemoteRunStartTests(unittest.TestCase):
