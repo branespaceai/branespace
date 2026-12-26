@@ -131,11 +131,12 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
                 plugin_source_roots=(fixture.plugin_source_root,),
                 provider_id=PROVIDER_ID,
             )
+            provider_call_count = fixture.provider_call_count
 
         self.assertEqual(first.state, "ready")
         self.assertEqual(second.state, "ready")
         self.assertEqual(first.options, second.options)
-        self.assertEqual(fixture.provider_call_count, 0)
+        self.assertEqual(provider_call_count, 0)
 
     def test_missing_or_foreign_default_fails_before_callback_and_handler(self) -> None:
         with tempfile.TemporaryDirectory() as missing_tmpdir:
@@ -266,10 +267,12 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
                 selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
                 bound_connection_type_id=CONNECTION_TYPE_ID,
             )
-            first_settings = context.require_bound_connection_settings()
-            second_settings = context.require_bound_connection_settings()
-            self.assertIs(first_settings, second_settings)
-            context._invalidate_operation_scope()
+            try:
+                first_settings = context.require_bound_connection_settings()
+                second_settings = context.require_bound_connection_settings()
+                self.assertIs(first_settings, second_settings)
+            finally:
+                context._invalidate_operation_scope()
             with self.assertRaises(RuntimeConnectionResolutionError) as raised:
                 context.require_bound_connection_settings()
             self.assertEqual(str(raised.exception), "connection unavailable")
