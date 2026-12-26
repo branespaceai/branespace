@@ -139,6 +139,7 @@ class LocalMainConversationTests(unittest.TestCase):
                     command_origin="local_http",
                     storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
+            self.assertFalse(app_home.exists())
 
             with self.assertRaisesRegex(RuntimeError, "could not be recorded"):
                 ensure_local_main_conversation(
@@ -147,8 +148,7 @@ class LocalMainConversationTests(unittest.TestCase):
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
-
-        self.assertFalse(app_home.exists())
+            self.assertFalse(app_home.exists())
 
     def test_inspect_reports_ambiguous_valid_designations_without_selecting(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

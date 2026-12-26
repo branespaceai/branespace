@@ -157,10 +157,10 @@ class BranespaceCliTests(LocalCliTestCase):
                     "0",
                 ]
             )
+            self.assertFalse(app_home.exists())
 
         self.assertNotEqual(code, 0)
         self.assertEqual(stdout, "")
-        self.assertFalse(app_home.exists())
         self.assertIn("text-character-budget must be greater than zero.", stderr)
         self.assertNotIn(str(app_home), stderr)
 
@@ -249,10 +249,10 @@ class BranespaceCliTests(LocalCliTestCase):
             code, stdout, stderr = self.run_cli(
                 _main_window_args(app_home, "--mode", "older-before", "--before-cursor", "0")
             )
+            self.assertFalse(app_home.exists())
 
         self.assertNotEqual(code, 0)
         self.assertEqual(stdout, "")
-        self.assertFalse(app_home.exists())
         self.assertNotIn(str(app_home), stderr)
 
     def test_conversations_main_window_rejects_invalid_mode_without_echoing_value_or_home(
@@ -263,10 +263,10 @@ class BranespaceCliTests(LocalCliTestCase):
             bad_mode = f"{app_home}/older-before"
 
             code, stdout, stderr = self.run_cli(_main_window_args(app_home, "--mode", bad_mode))
+            self.assertFalse(app_home.exists())
 
         self.assertNotEqual(code, 0)
         self.assertEqual(stdout, "")
-        self.assertFalse(app_home.exists())
         self.assertNotIn(str(app_home), stderr)
         self.assertNotIn(bad_mode, stderr)
 
@@ -281,10 +281,10 @@ class BranespaceCliTests(LocalCliTestCase):
                 side_effect=ValueError("limit must not exceed 100."),
             ) as read_latest_window:
                 code, stdout, stderr = self.run_cli(_main_window_args(app_home, "--limit", "101"))
+            self.assertFalse(app_home.exists())
 
         self.assertNotEqual(code, 0)
         self.assertEqual(stdout, "")
-        self.assertFalse(app_home.exists())
         self.assertNotIn(str(app_home), stderr)
         self.assertIn("limit must not exceed 100.", stderr)
         read_latest_window.assert_not_called()
