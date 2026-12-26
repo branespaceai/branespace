@@ -272,10 +272,11 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 self.subTest(error_type=error_type.__name__),
                 _selection_fixture() as fixture,
             ):
-                with _fail_revalidation(error_type(_PRIVATE_SENTINELS[3])):
+                with _fail_revalidation(error_type(_PRIVATE_SENTINELS[3])) as validation:
                     result = fixture.write(_evidence(recall_attempted=False))
 
                 self.assertEqual(result.state, "unavailable")
+                self.assertEqual(validation.call_count, 2)
                 self.assertEqual(fixture.selection_events(), ())
 
     def test_body_transaction_unknown_does_not_resurrect_buried_fatal(self) -> None:
@@ -364,12 +365,13 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
             caught: BaseException | None = None
             try:
-                with _fail_revalidation(fatal):
+                with _fail_revalidation(fatal) as validation:
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
                 caught = exc
 
             self.assertIs(caught, fatal)
+            self.assertEqual(validation.call_count, 2)
             self.assertEqual(fixture.selection_events(), ())
 
     def test_commit_time_base_exception_identity_survives_unknown_commit_wrapper(self) -> None:
@@ -413,13 +415,14 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                     _faulted_selection_transactions(
                         fatal, mode="rollback", close_error=RuntimeError("close failure")
                     ),
-                    _fail_revalidation(),
+                    _fail_revalidation() as validation,
                 ):
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
                 caught = exc
 
             self.assertIs(caught, fatal)
+            self.assertEqual(validation.call_count, 2)
             self.assertEqual(fixture.selection_events(), ())
 
     def test_commit_time_base_exception_survives_failed_compensating_rollback(
