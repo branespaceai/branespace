@@ -4,16 +4,14 @@ import asyncio
 import copy
 import json
 import pickle
-import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier, Event, Lock, Thread
 from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.plan_admission as plan_admission
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _begin_memory_observe_profile_caller_construction,
     _begin_memory_recall_profile_caller_construction,
@@ -21,6 +19,7 @@ from branespace.app.services.memory.operation_authority.caller_operations import
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _MemoryObservePrebindingPlan,
+    _MemoryObservePrebindingSelection,
     _MemoryRecallPrebindingPlan,
 )
 from branespace.app.services.memory.operation_contracts.dtos import (
@@ -39,6 +38,7 @@ from branespace.app.services.memory.operation_coordination.active_generation.pla
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_plan_admission import (
     _admit_pin_recall,
@@ -71,8 +71,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
         from tests.support.memory.operations.operation_plans import _total_calls
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = None
             try:
                 captured = []
@@ -164,13 +163,9 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             finally:
                 if admitted is not None:
                     admitted._revoke()
-                asyncio.run(fixture.mounted_runtime.stop())
 
     def test_zero_one_and_many_lane_admissions_transfer_exactly_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-
+        with profile_fixtures._profile_fixture() as fixture:
             for count in (0, 1, 2):
                 with self.subTest(count=count):
                     admitted = _admit_recall(fixture, count=count)
@@ -179,32 +174,29 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                     if admitted.lanes:
                         with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                             admitted.lanes[0]._claim._claim_for_semantic_invocation()
-                    capsule = admitted._take_for_profile_coordination(
-                        **_recall_transfer_arguments(fixture, admitted)
-                    )
+                    capsule = _take_for_coordination(fixture, admitted)
                     self.assertIs(
                         type(capsule),
                         _VolatileMemoryProfilePlanCoordinationCapsule,
                     )
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        admitted._take_for_profile_coordination(
-                            **_recall_transfer_arguments(fixture, admitted)
-                        )
+                        _take_for_coordination(fixture, admitted)
                     capsule._revoke()
 
     def test_transfer_rejects_every_equal_or_wrong_custody_identity_and_revokes_lane(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-            second_mount = mount_plugin_runtime(
+        with (
+            profile_fixtures._profile_fixture() as fixture,
+            borrowed_mount(
+                fixture.mounted_runtime,
                 home=fixture.memory.app_home,
                 loading_result=fixture.runtime,
                 source_roots=(fixture.memory.source_root,),
-            )
-            self.addCleanup(lambda: asyncio.run(second_mount.stop()))
-
+            ) as second_mount,
+        ):
+            self.assertIsNot(second_mount, fixture.mounted_runtime)
+            self.assertIs(second_mount.loading_result, fixture.mounted_runtime.loading_result)
             mutations = {
                 "home": lambda admitted: {
                     "app_home": fixture.memory.app_home.parent,
@@ -226,7 +218,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             for name, mutate in mutations.items():
                 with self.subTest(name=name):
                     admitted = _admit_recall(fixture, count=1)
-                    arguments = _recall_transfer_arguments(fixture, admitted)
+                    arguments = _transfer_arguments(fixture, admitted)
                     arguments.update(mutate(admitted))
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                         admitted._take_for_profile_coordination(**arguments)
@@ -234,60 +226,36 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                         admitted.lanes[0]._claim._claim_for_semantic_invocation()
 
     def test_recall_and_observe_custody_cannot_be_crossed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             recall = _admit_recall(fixture, count=0)
-            observe = _admit_empty_observe(fixture)
+            observe = _admit_observe(fixture)
 
             self.assertIs(type(recall), _AdmittedMemoryRecallProfilePlan)
             self.assertIs(type(observe), _AdmittedMemoryObserveProfilePlan)
             self.assertFalse(hasattr(recall, "_claim_for_fanout"))
             self.assertFalse(hasattr(observe, "_claim_for_fanout"))
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                recall._take_for_profile_coordination(
-                    app_home=fixture.memory.app_home,
-                    plugin_source_roots=(fixture.memory.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    runtime=fixture.runtime,
-                    caller_activation=fixture.agent_activation,
-                    final_plan=observe.plan,  # type: ignore[arg-type]
-                )
+                recall._take_for_profile_coordination(**_transfer_arguments(fixture, observe))
 
-            capsule = observe._take_for_profile_coordination(
-                app_home=fixture.memory.app_home,
-                plugin_source_roots=(fixture.memory.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                runtime=fixture.runtime,
-                caller_activation=fixture.agent_activation,
-                final_plan=observe.plan,
-            )
+            capsule = _take_for_coordination(fixture, observe)
             capsule._revoke()
 
     def test_revocation_before_transfer_is_sticky_and_cascades_to_lane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = _admit_recall(fixture, count=1)
 
             admitted._revoke()
 
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                admitted._take_for_profile_coordination(
-                    **_recall_transfer_arguments(fixture, admitted)
-                )
+                _take_for_coordination(fixture, admitted)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted.lanes[0]._claim._claim_for_semantic_invocation()
 
     def test_capsule_revocation_cascades_to_its_exact_original_lanes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = _admit_recall(fixture, count=1)
             original_lane = admitted.lanes[0]
-            capsule = admitted._take_for_profile_coordination(
-                **_recall_transfer_arguments(fixture, admitted)
-            )
+            capsule = _take_for_coordination(fixture, admitted)
 
             object.__setattr__(admitted, "lanes", ())
             capsule._revoke()
@@ -296,10 +264,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                 original_lane._claim._claim_for_semantic_invocation()
 
     def test_transfer_revalidates_wrapper_lane_and_plan_structure_fail_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-
+        with profile_fixtures._profile_fixture() as fixture:
             mutations = {
                 "wrapper_lanes": lambda admitted: object.__setattr__(
                     admitted,
@@ -329,9 +294,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                     mutate(admitted)
 
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
-                        admitted._take_for_profile_coordination(
-                            **_recall_transfer_arguments(fixture, admitted)
-                        )
+                        _take_for_coordination(fixture, admitted)
                     self.assertEqual(
                         str(raised.exception),
                         "Memory active-generation pin unavailable.",
@@ -340,10 +303,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                         original_lane._claim._claim_for_semantic_invocation()
 
     def test_equal_copy_admission_evidence_substitution_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-
+        with profile_fixtures._profile_fixture() as fixture:
             mutations = {
                 "selection": lambda admission: object.__setattr__(
                     admission,
@@ -363,17 +323,16 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             }
             for name, mutate in mutations.items():
                 with self.subTest(name=name):
-                    admitted, admission = _admit_recall_with_captured_admission(
-                        fixture,
-                        count=1,
-                    )
+                    with _capture_recall_admissions() as captured:
+                        admitted = _admit_recall(fixture, count=1)
+                    if len(captured) != 1:
+                        raise AssertionError("expected one captured admission per Recall lane")
+                    admission = captured[0]
                     original_lane = admitted.lanes[0]
                     mutate(admission)
 
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        admitted._take_for_profile_coordination(
-                            **_recall_transfer_arguments(fixture, admitted)
-                        )
+                        _take_for_coordination(fixture, admitted)
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                         original_lane._claim._claim_for_semantic_invocation()
 
@@ -383,11 +342,16 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             "embedding_seal",
             "resolver_reference",
         ):
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _build_profile_pin_fixture(Path(tmpdir))
-                self.addCleanup(lambda current=fixture: asyncio.run(current.mounted_runtime.stop()))
+            with (
+                self.subTest(name=name),
+                profile_fixtures._profile_fixture(_build_profile_pin_fixture) as fixture,
+            ):
                 pin_fixtures._insert_active_generation(fixture.pin)
-                admitted, admission = _admit_pin_recall_with_captured_admission(fixture)
+                with _capture_recall_admissions() as captured:
+                    admitted = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
+                if len(captured) != 1:
+                    raise AssertionError("expected one captured active Recall admission")
+                admission = captured[0]
                 original_lane = admitted.lanes[0]
                 embedding_currentness = admission.embedding_currentness
                 self.assertEqual(len(embedding_currentness), 1)
@@ -423,10 +387,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                     original_lane._active_pin._reveal_for_same_provider_context()
 
     def test_two_lane_reorder_or_tuple_substitution_revokes_both_originals(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-
+        with profile_fixtures._profile_fixture() as fixture:
             for name, substitute in (
                 ("reversed", lambda lanes: tuple(reversed(lanes))),
                 ("equal_copy", lambda lanes: tuple(list(lanes))),
@@ -439,17 +400,13 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                     object.__setattr__(admitted, "lanes", replacement)
 
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        admitted._take_for_profile_coordination(
-                            **_recall_transfer_arguments(fixture, admitted)
-                        )
+                        _take_for_coordination(fixture, admitted)
                     for lane in original_lanes:
                         with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                             lane._claim._claim_for_semantic_invocation()
 
     def test_transfer_time_fatal_error_preserves_identity_and_revokes_lane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = _admit_recall(fixture, count=1)
             original_lane = admitted.lanes[0]
             fatal = _FatalProbe("profile coordination interruption")
@@ -462,9 +419,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                 ),
                 self.assertRaises(_FatalProbe) as raised,
             ):
-                admitted._take_for_profile_coordination(
-                    **_recall_transfer_arguments(fixture, admitted)
-                )
+                _take_for_coordination(fixture, admitted)
 
             self.assertIs(raised.exception, fatal)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
@@ -473,70 +428,30 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
     def test_nonzero_no_persistence_observe_transfers_without_generic_plan_claim(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-            admitted = _admit_no_persistence_observe(fixture)
+        with profile_fixtures._profile_fixture() as fixture:
+            admitted = _admit_observe(fixture, policy_id=_NO_PERSISTENCE_POLICY_ID)
 
             self.assertIs(type(admitted), _AdmittedMemoryObserveProfilePlan)
             self.assertEqual(len(admitted.lanes), 1)
             self.assertFalse(hasattr(admitted, "_claim_for_fanout"))
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted.lanes[0]._claim._claim_for_semantic_invocation()
-            capsule = admitted._take_for_profile_coordination(
-                app_home=fixture.memory.app_home,
-                plugin_source_roots=(fixture.memory.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                runtime=fixture.runtime,
-                caller_activation=fixture.agent_activation,
-                final_plan=admitted.plan,
-            )
+            capsule = _take_for_coordination(fixture, admitted)
             capsule._revoke()
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted.lanes[0]._claim._claim_for_semantic_invocation()
 
     def test_persistence_admitted_observe_consumes_raw_claim_before_transfer(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
-            selections = (
-                replace(
-                    fixture.observe_prebinding[0],
-                    policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                    limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                ),
-            )
-            claim = _begin_memory_observe_profile_caller_construction(
-                outer_prebinding=fixture.outer_prebinding,
-                selections=selections,
-            )
-            admitted = _admit_memory_observe_profile_plan(
-                home=fixture.memory.app_home,
-                plugin_source_roots=(fixture.memory.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                prebinding_plan=_MemoryObservePrebindingPlan(
-                    caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-                    selections=selections,
-                ),
-                admission_lease=claim._begin_plan_admission(selections=selections),
-            )
+        with profile_fixtures._profile_fixture() as fixture:
+            admitted = _admit_observe(fixture, policy_id=_PERSISTENCE_ADMITTED_POLICY_ID)
 
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted.lanes[0]._claim._claim_for_semantic_invocation()
-            capsule = admitted._take_for_profile_coordination(
-                app_home=fixture.memory.app_home,
-                plugin_source_roots=(fixture.memory.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                runtime=fixture.runtime,
-                caller_activation=fixture.agent_activation,
-                final_plan=admitted.plan,
-            )
+            capsule = _take_for_coordination(fixture, admitted)
             capsule._revoke()
 
     def test_capsule_revocation_also_revokes_an_exact_active_pin(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_pin_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture(_build_profile_pin_fixture) as fixture:
             pin_fixtures._insert_active_generation(fixture.pin)
             admitted = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
             active_pin = admitted.lanes[0]._active_pin
@@ -555,32 +470,21 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                 active_pin._reveal_for_same_provider_context()
 
     def test_capsule_constructor_requires_the_private_admission_guard(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = _admit_recall(fixture, count=0)
 
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 _VolatileMemoryProfilePlanCoordinationCapsule(
                     _guard=object(),
-                    app_home=fixture.memory.app_home,
-                    plugin_source_roots=(fixture.memory.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    runtime=fixture.runtime,
-                    caller_activation=fixture.agent_activation,
-                    final_plan=admitted.plan,
+                    **_transfer_arguments(fixture, admitted),
                     admissions=(),
                 )
 
-            capsule = admitted._take_for_profile_coordination(
-                **_recall_transfer_arguments(fixture, admitted)
-            )
+            capsule = _take_for_coordination(fixture, admitted)
             capsule._revoke()
 
     def test_parallel_transfer_returns_one_capsule_and_replay_poisons_it(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = _admit_recall(fixture, count=1)
             barrier = Barrier(2)
             result_lock = Lock()
@@ -588,11 +492,9 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             failures: list[BaseException] = []
 
             def transfer() -> None:
-                barrier.wait()
                 try:
-                    capsule = admitted._take_for_profile_coordination(
-                        **_recall_transfer_arguments(fixture, admitted)
-                    )
+                    barrier.wait()
+                    capsule = _take_for_coordination(fixture, admitted)
                 except BaseException as exc:
                     with result_lock:
                         failures.append(exc)
@@ -601,10 +503,16 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                         capsules.append(capsule)
 
             threads = tuple(Thread(target=transfer, daemon=True) for _ in range(2))
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(timeout=10)
+            try:
+                for thread in threads:
+                    thread.start()
+            except BaseException:
+                barrier.abort()
+                raise
+            finally:
+                for thread in threads:
+                    if thread.ident is not None:
+                        thread.join(timeout=10)
 
             self.assertTrue(all(not thread.is_alive() for thread in threads))
             self.assertEqual(len(capsules), 1)
@@ -615,9 +523,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             capsules[0]._revoke()
 
     def test_raw_claim_winning_bind_race_prevents_profile_admission_publication(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             selections = _profile_recall_selections(fixture, count=1)
             caller_claim = _begin_memory_recall_profile_caller_construction(
                 outer_prebinding=fixture.outer_prebinding,
@@ -661,25 +567,24 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                 except BaseException as error:
                     failures.append(error)
 
-            try:
-                with (
-                    patch.object(
-                        plan_admission,
-                        "_admit_memory_recall_profile_participant",
-                        side_effect=capture_lane,
-                    ),
-                    patch.object(capsule_type, "_bind", new=blocked_bind),
-                ):
-                    thread = Thread(target=admit)
-                    thread.start()
+            with (
+                patch.object(
+                    plan_admission,
+                    "_admit_memory_recall_profile_participant",
+                    side_effect=capture_lane,
+                ),
+                patch.object(capsule_type, "_bind", new=blocked_bind),
+            ):
+                thread = Thread(target=admit)
+                thread.start()
+                try:
                     self.assertTrue(bind_entered.wait(timeout=5))
                     self.assertEqual(len(captured_lanes), 1)
                     captured_lanes[0]._claim._claim_for_semantic_invocation()
+                finally:
                     release_bind.set()
                     thread.join(timeout=5)
-                    self.assertFalse(thread.is_alive())
-            finally:
-                release_bind.set()
+                self.assertFalse(thread.is_alive())
 
             self.assertEqual(admitted_plans, [])
             self.assertEqual(len(failures), 1)
@@ -690,48 +595,33 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
     def test_profile_admission_owners_and_capsule_are_opaque_and_nonserializable(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = profile_fixtures._build_fixture(Path(tmpdir))
-            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+        with profile_fixtures._profile_fixture() as fixture:
             admitted = _admit_recall(fixture, count=1)
             original_lane = admitted.lanes[0]
             provider_id = admitted.plan.participants[0].selection.provider_id
 
             self.assertNotIn(provider_id, repr(admitted))
             self.assertNotIn(str(fixture.memory.app_home), repr(admitted._claim))
-            for operation in (
-                lambda: copy.copy(admitted),
-                lambda: copy.deepcopy(admitted),
-                lambda: pickle.dumps(admitted),
-                lambda: json.dumps(admitted),
-            ):
-                with self.assertRaises(TypeError):
-                    operation()
+            self._assert_not_copyable_or_serializable(admitted)
 
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 replace(admitted)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 original_lane._claim._claim_for_semantic_invocation()
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                admitted._take_for_profile_coordination(
-                    **_recall_transfer_arguments(fixture, admitted)
-                )
+                _take_for_coordination(fixture, admitted)
 
             admitted = _admit_recall(fixture, count=1)
-            capsule = admitted._take_for_profile_coordination(
-                **_recall_transfer_arguments(fixture, admitted)
-            )
+            capsule = _take_for_coordination(fixture, admitted)
             self.assertNotIn(provider_id, repr(capsule))
             self.assertNotIn(str(fixture.memory.app_home), repr(capsule))
-            for operation in (
-                lambda: copy.copy(capsule),
-                lambda: copy.deepcopy(capsule),
-                lambda: pickle.dumps(capsule),
-                lambda: json.dumps(capsule),
-            ):
-                with self.assertRaises(TypeError):
-                    operation()
+            self._assert_not_copyable_or_serializable(capsule)
             capsule._revoke()
+
+    def _assert_not_copyable_or_serializable(self, owner):
+        for operation in (copy.copy, copy.deepcopy, pickle.dumps, json.dumps):
+            with self.assertRaises(TypeError):
+                operation(owner)
 
 
 def _admit_recall(
@@ -756,56 +646,38 @@ def _admit_recall(
     )
 
 
-def _admit_recall_with_captured_admission(
+@contextmanager
+def _capture_recall_admissions():
+    captured: list[Any] = []
+    original = plan_admission._admit_memory_recall_profile_participant
+
+    def capture(**kwargs: Any) -> Any:
+        admission = original(**kwargs)
+        captured.append(admission)
+        return admission
+
+    with patch.object(
+        plan_admission,
+        "_admit_memory_recall_profile_participant",
+        side_effect=capture,
+    ):
+        yield captured
+
+
+def _admit_observe(
     fixture: profile_fixtures._Fixture,
     *,
-    count: int,
-) -> tuple[_AdmittedMemoryRecallProfilePlan, Any]:
-    captured: list[Any] = []
-    original = plan_admission._admit_memory_recall_profile_participant
-
-    def capture(**kwargs: Any) -> Any:
-        admission = original(**kwargs)
-        captured.append(admission)
-        return admission
-
-    with patch.object(
-        plan_admission,
-        "_admit_memory_recall_profile_participant",
-        side_effect=capture,
-    ):
-        admitted = _admit_recall(fixture, count=count)
-    if len(captured) != count:
-        raise AssertionError("expected one captured admission per Recall lane")
-    return admitted, captured[0]
-
-
-def _admit_pin_recall_with_captured_admission(
-    fixture: Any,
-) -> tuple[_AdmittedMemoryRecallProfilePlan, Any]:
-    captured: list[Any] = []
-    original = plan_admission._admit_memory_recall_profile_participant
-
-    def capture(**kwargs: Any) -> Any:
-        admission = original(**kwargs)
-        captured.append(admission)
-        return admission
-
-    with patch.object(
-        plan_admission,
-        "_admit_memory_recall_profile_participant",
-        side_effect=capture,
-    ):
-        admitted = _admit_pin_recall(fixture, pin_fixtures.ACTIVE_SCOPE_ID)
-    if len(captured) != 1:
-        raise AssertionError("expected one captured active Recall admission")
-    return admitted, captured[0]
-
-
-def _admit_empty_observe(
-    fixture: profile_fixtures._Fixture,
+    policy_id: str | None = None,
 ) -> _AdmittedMemoryObserveProfilePlan:
-    selections = ()
+    selections: tuple[_MemoryObservePrebindingSelection, ...] = ()
+    if policy_id is not None:
+        selections = (
+            replace(
+                fixture.observe_prebinding[0],
+                policy=MemoryPolicyProfile(policy_id),
+                limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+            ),
+        )
     claim = _begin_memory_observe_profile_caller_construction(
         outer_prebinding=fixture.outer_prebinding,
         selections=selections,
@@ -822,35 +694,16 @@ def _admit_empty_observe(
     )
 
 
-def _admit_no_persistence_observe(
+def _take_for_coordination(
     fixture: profile_fixtures._Fixture,
-) -> _AdmittedMemoryObserveProfilePlan:
-    selections = (
-        replace(
-            fixture.observe_prebinding[0],
-            policy=MemoryPolicyProfile(_NO_PERSISTENCE_POLICY_ID),
-            limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-        ),
-    )
-    claim = _begin_memory_observe_profile_caller_construction(
-        outer_prebinding=fixture.outer_prebinding,
-        selections=selections,
-    )
-    return _admit_memory_observe_profile_plan(
-        home=fixture.memory.app_home,
-        plugin_source_roots=(fixture.memory.source_root,),
-        mounted_runtime=fixture.mounted_runtime,
-        prebinding_plan=_MemoryObservePrebindingPlan(
-            caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-            selections=selections,
-        ),
-        admission_lease=claim._begin_plan_admission(selections=selections),
-    )
+    admitted: _AdmittedMemoryRecallProfilePlan | _AdmittedMemoryObserveProfilePlan,
+) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+    return admitted._take_for_profile_coordination(**_transfer_arguments(fixture, admitted))
 
 
-def _recall_transfer_arguments(
+def _transfer_arguments(
     fixture: profile_fixtures._Fixture,
-    admitted: _AdmittedMemoryRecallProfilePlan,
+    admitted: _AdmittedMemoryRecallProfilePlan | _AdmittedMemoryObserveProfilePlan,
 ) -> dict[str, Any]:
     return {
         "app_home": fixture.memory.app_home,
