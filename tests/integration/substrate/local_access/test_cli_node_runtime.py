@@ -24,11 +24,32 @@ from branespace.data_layer.sqlite.database.manager import (
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     lifecycle_records_and_event_types,
+    plugin_source_args,
     write_manifest,
 )
 
 
 class BranespaceCliTests(LocalCliTestCase):
+    def _assert_maintenance_required(self, app_home: Path) -> None:
+        with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
+            code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("Selected Core schema requires explicit maintenance", stderr)
+        self.assertNotIn("branespace init", stderr)
+        run_server.assert_not_called()
+
+    def _rejected_shell_url(self, app_home: Path, shell_url: str) -> tuple[str, str]:
+        code, stdout, stderr = self.run_cli(
+            ["serve", "--home", str(app_home), "--shell-url", shell_url]
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("Starting Branespace HTTP server", stdout)
+        self.assertIn("shell_url", stderr)
+        self.assertNotIn("Traceback", stderr)
+        return stdout, stderr
+
     def test_init_accepts_an_existing_empty_owned_home(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             app_home = Path(temporary) / "selected"
@@ -199,13 +220,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.run_cli(["init", "--home", str(app_home)])
 
             code, stdout, stderr = self.run_cli(
-                [
-                    "doctor",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                ["doctor", "--home", str(app_home), "--plugin-source-root", str(plugin_source_root)]
             )
 
             self.assertEqual(code, 0)
@@ -312,41 +327,21 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(init_code, 0)
             self.assertEqual(init_stderr, "")
             self.assertIn("Applied migrations: 1", init_stdout)
-            self.assertEqual(
-                AgentSessionService(
-                    app_home=app_home,
-                    plugin_source_roots=(),
-                ).list_sessions(),
-                (),
-            )
+            with closing(AgentSessionService(app_home=app_home, plugin_source_roots=())) as service:
+                self.assertEqual(service.list_sessions(), ())
 
     def test_serve_refuses_changed_migration_history_before_server_composition(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            init_code, _, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0)
-            self.assertEqual(init_stderr, "")
+        with self.initialized_cli_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
                     f"UPDATE {MIGRATION_TABLE} SET checksum = ? WHERE version = '0024'",
                     ("0" * 64,),
                 )
 
-            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
-                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, "")
-            self.assertIn("Selected Core schema requires explicit maintenance", stderr)
-            self.assertNotIn("branespace init", stderr)
-            run_server.assert_not_called()
+            self._assert_maintenance_required(app_home)
 
     def test_serve_does_not_offer_init_for_an_unexpected_migration(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            init_code, _, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0)
-            self.assertEqual(init_stderr, "")
+        with self.initialized_cli_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
                     f"""
@@ -356,32 +351,14 @@ class BranespaceCliTests(LocalCliTestCase):
                     ("f" * 64,),
                 )
 
-            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
-                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, "")
-            self.assertIn("Selected Core schema requires explicit maintenance", stderr)
-            self.assertNotIn("branespace init", stderr)
-            run_server.assert_not_called()
+            self._assert_maintenance_required(app_home)
 
     def test_serve_does_not_offer_init_for_an_interior_migration_hole(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            init_code, _, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0)
-            self.assertEqual(init_stderr, "")
+        with self.initialized_cli_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(f"DELETE FROM {MIGRATION_TABLE} WHERE version = '0022'")
 
-            with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
-                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, "")
-            self.assertIn("Selected Core schema requires explicit maintenance", stderr)
-            self.assertNotIn("branespace init", stderr)
-            run_server.assert_not_called()
+            self._assert_maintenance_required(app_home)
 
     def test_serve_does_not_initialize_an_unrecognized_database_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -481,44 +458,23 @@ class BranespaceCliTests(LocalCliTestCase):
                 entrypoints={"python": "fixture_provider:register"},
             )
             self.run_cli(["init", "--home", str(app_home)])
+            target = (plugin_id, "--home", str(app_home))
+            sources = (
+                "--plugin-source-root",
+                str(first_plugin_source_root),
+                "--plugin-source-root",
+                str(second_plugin_source_root),
+            )
             install_code, _, install_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "install",
-                    plugin_id,
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(first_plugin_source_root),
-                    "--plugin-source-root",
-                    str(second_plugin_source_root),
-                ]
+                ["plugins", "install", *target, *sources]
             )
             self.assertEqual(install_code, 0)
             self.assertEqual(install_stderr, "")
-            enable_code, _, enable_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "enable",
-                    plugin_id,
-                    "--home",
-                    str(app_home),
-                ]
-            )
+            enable_code, _, enable_stderr = self.run_cli(["plugins", "enable", *target])
             self.assertEqual(enable_code, 0)
             self.assertEqual(enable_stderr, "")
             activate_code, activate_stdout, activate_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "activate",
-                    plugin_id,
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(first_plugin_source_root),
-                    "--plugin-source-root",
-                    str(second_plugin_source_root),
-                ]
+                ["plugins", "activate", *target, *sources]
             )
             self.assertEqual(activate_code, 0, activate_stdout + activate_stderr)
             self.assertEqual(activate_stderr, "")
@@ -532,17 +488,7 @@ class BranespaceCliTests(LocalCliTestCase):
 
             with patch("branespace.app.cli.main.run_server") as run_server:
                 run_server.return_value = 0
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "serve",
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(first_plugin_source_root),
-                        "--plugin-source-root",
-                        str(second_plugin_source_root),
-                    ]
-                )
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home), *sources])
 
             self.assertEqual(code, 0)
             self.assertIn("Starting Branespace HTTP server", stdout)
@@ -560,44 +506,20 @@ class BranespaceCliTests(LocalCliTestCase):
                 "--plugin-source-root",
                 str(second_plugin_source_root),
             )
+            resolved_target = (plugin_id, "--home", str(resolve_home(app_home)))
             self.assertIn(
                 shlex.join(
-                    (
-                        "branespace",
-                        "plugins",
-                        "install",
-                        plugin_id,
-                        "--home",
-                        str(resolve_home(app_home)),
-                        *source_root_args,
-                    )
+                    ("branespace", "plugins", "install", *resolved_target, *source_root_args)
                 ),
                 stderr,
             )
             self.assertIn(
-                shlex.join(
-                    (
-                        "branespace",
-                        "plugins",
-                        "enable",
-                        plugin_id,
-                        "--home",
-                        str(resolve_home(app_home)),
-                    )
-                ),
+                shlex.join(("branespace", "plugins", "enable", *resolved_target)),
                 stderr,
             )
             self.assertIn(
                 shlex.join(
-                    (
-                        "branespace",
-                        "plugins",
-                        "activate",
-                        plugin_id,
-                        "--home",
-                        str(resolve_home(app_home)),
-                        *source_root_args,
-                    )
+                    ("branespace", "plugins", "activate", *resolved_target, *source_root_args)
                 ),
                 stderr,
             )
@@ -623,15 +545,7 @@ class BranespaceCliTests(LocalCliTestCase):
             write_manifest(manifest_path, plugin_id=plugin_id, version="0.1.9")
             self.run_cli(["init", "--home", str(app_home)])
             install_code, _, install_stderr = self.run_cli(
-                [
-                    "plugins",
-                    "install",
-                    plugin_id,
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
+                plugin_source_args("install", app_home, plugin_source_root, plugin_id)
             )
             self.assertEqual(install_code, 0)
             self.assertEqual(install_stderr, "")
@@ -723,13 +637,7 @@ class BranespaceCliTests(LocalCliTestCase):
             with patch("branespace.app.cli.main.run_server") as run_server:
                 run_server.return_value = 0
                 code, stdout, stderr = self.run_cli(
-                    [
-                        "serve",
-                        "--home",
-                        str(app_home),
-                        "--shell-url",
-                        shell_url,
-                    ]
+                    ["serve", "--home", str(app_home), "--shell-url", shell_url]
                 )
 
             self.assertEqual(code, 0)
@@ -762,20 +670,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 "http://127.0.0.1:0/",
             ):
                 with self.subTest(shell_url=shell_url):
-                    code, stdout, stderr = self.run_cli(
-                        [
-                            "serve",
-                            "--home",
-                            str(app_home),
-                            "--shell-url",
-                            shell_url,
-                        ]
-                    )
-
-                    self.assertEqual(code, 1)
-                    self.assertIn("Starting Branespace HTTP server", stdout)
-                    self.assertIn("shell_url", stderr)
-                    self.assertNotIn("Traceback", stderr)
+                    stdout, stderr = self._rejected_shell_url(app_home, shell_url)
                     if shell_url.strip():
                         self.assertNotIn(shell_url, stderr)
                     self.assertNotIn("handoff-secret", stdout + stderr)
@@ -803,20 +698,7 @@ class BranespaceCliTests(LocalCliTestCase):
                     create_app.return_value = object()
                     uvicorn_run.return_value = None
 
-                    code, stdout, stderr = self.run_cli(
-                        [
-                            "serve",
-                            "--home",
-                            str(app_home),
-                            "--shell-url",
-                            shell_url,
-                        ]
-                    )
-
-                    self.assertEqual(code, 1)
-                    self.assertIn("Starting Branespace HTTP server", stdout)
-                    self.assertIn("shell_url", stderr)
-                    self.assertNotIn("Traceback", stderr)
+                    stdout, stderr = self._rejected_shell_url(app_home, shell_url)
                     self.assertNotIn(shell_url, stdout + stderr)
                     self.assertNotIn("example.com", stdout + stderr)
                     self.assertNotIn("192.168.1.10", stdout + stderr)
@@ -849,20 +731,7 @@ class BranespaceCliTests(LocalCliTestCase):
                     create_app.return_value = object()
                     uvicorn_run.return_value = None
 
-                    code, stdout, stderr = self.run_cli(
-                        [
-                            "serve",
-                            "--home",
-                            str(app_home),
-                            "--shell-url",
-                            shell_url,
-                        ]
-                    )
-
-                    self.assertEqual(code, 1)
-                    self.assertIn("Starting Branespace HTTP server", stdout)
-                    self.assertIn("shell_url", stderr)
-                    self.assertNotIn("Traceback", stderr)
+                    stdout, stderr = self._rejected_shell_url(app_home, shell_url)
                     self.assertNotIn("127.0.0.1", stderr)
                     self.assertNotIn("example.com", stderr)
                     self.assertNotIn("evil.com", stderr)
@@ -887,13 +756,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 ),
             ):
                 code, stdout, stderr = self.run_cli(
-                    [
-                        "serve",
-                        "--home",
-                        str(app_home),
-                        "--shell-url",
-                        "http://127.0.0.1:5173/",
-                    ]
+                    ["serve", "--home", str(app_home), "--shell-url", "http://127.0.0.1:5173/"]
                 )
 
             self.assertEqual(code, 1)
