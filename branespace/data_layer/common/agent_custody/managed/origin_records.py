@@ -9,6 +9,7 @@ from dataclasses import fields, replace
 
 from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
+    LOCAL_NODE_CONTEXT_RELATION,
     MANAGED_CONTEXT_JOINED,
     MANAGED_CONTEXT_LEFT,
     MANAGED_CONTEXT_OWNER_RELATION,
@@ -262,3 +263,21 @@ def read_node_binding_projection(store, row, first, recent, brane, local_princip
     store._history(binding, first[0], recent)
     store._graph(binding, brane, first[0].sequence)
     return binding
+
+
+def require_node_binding_relation(events, relations, binding, brane_event, before):
+    if len(relations) != 1 or relations[0].id != binding.context_relation_id:
+        raise LocalNodeBindingError("Local node context ownership is ambiguous.")
+    relation = relations[0]
+    relation_event = events.get_event(relation.source_event_id)
+    require_relation_fact(
+        relation,
+        relation_event,
+        relation_type=LOCAL_NODE_CONTEXT_RELATION,
+        participants=(
+            RelationParticipant("context", RelationTargetType.BRANE, binding.context_id, 1),
+            RelationParticipant("node_binding", RelationTargetType.BRANE, binding.binding_id, 2),
+        ),
+    )
+    if not brane_event.sequence < relation_event.sequence < before:
+        raise LocalNodeBindingError("Local node graph causality is inconsistent.")

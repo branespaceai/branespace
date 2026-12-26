@@ -7,6 +7,7 @@ from branespace.data_layer.common.agent_custody.managed.origin_records import (
     node_binding_values,
     read_node_binding_projection,
     require_node_binding_history,
+    require_node_binding_relation,
 )
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
@@ -34,11 +35,10 @@ from branespace.kernel.domain.governance.managed_identity import (
     _node_uuid,
     require_local_node_transition,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
-    require_relation_fact,
 )
 
 
@@ -191,20 +191,4 @@ class SQLServerLocalNodeBindingStore:
             relation_types=(LOCAL_NODE_CONTEXT_RELATION,),
             limit=2,
         )
-        if len(relations) != 1 or relations[0].id != binding.context_relation_id:
-            raise LocalNodeBindingError("Local node context ownership is ambiguous.")
-        relation = relations[0]
-        relation_event = events.get_event(relation.source_event_id)
-        require_relation_fact(
-            relation,
-            relation_event,
-            relation_type=LOCAL_NODE_CONTEXT_RELATION,
-            participants=(
-                RelationParticipant("context", RelationTargetType.BRANE, binding.context_id, 1),
-                RelationParticipant(
-                    "node_binding", RelationTargetType.BRANE, binding.binding_id, 2
-                ),
-            ),
-        )
-        if not brane_event.sequence < relation_event.sequence < before:
-            raise LocalNodeBindingError("Local node graph causality is inconsistent.")
+        require_node_binding_relation(events, relations, binding, brane_event, before)
