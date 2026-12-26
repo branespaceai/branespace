@@ -8,6 +8,14 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
+    SequentialRunComputerExecutionIntent,
+    SequentialRunComputerExecutionTerminal,
+    SequentialRunComputerExecutionValidationError,
+    create_intent_sequential_run_computer_operation,
+    validate_sequential_run_computer_execution_terminal_intent,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -249,6 +257,63 @@ def encode_canonical_json(value, *, ensure_ascii=False):
         ensure_ascii=ensure_ascii,
         allow_nan=False,
     )
+
+
+def _run_intent_matches_operation(event, *, intent, operation):
+    return (
+        create_intent_sequential_run_computer_operation(intent=intent, intent_event_id=event.id)
+        == operation
+    )
+
+
+def _reservation_matches_operation(row, *, operation):
+    return all(
+        row[column] == value
+        for column, value in (
+            ("physical_resource_lock_id", operation.payload["physical_resource_lock_id"]),
+            ("operation_schema_id", SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID),
+            ("operation_id", operation.operation_id),
+            ("reserved_at", operation.payload["created_at"]),
+        )
+    )
+
+
+def _run_intent_from_event(event: Event) -> SequentialRunComputerExecutionIntent:
+    try:
+        return SequentialRunComputerExecutionIntent(event.payload)
+    except SequentialRunComputerExecutionValidationError as exc:
+        raise ComputerExecutionPersistenceError(
+            "canonical run-delegated computer intent is invalid."
+        ) from exc
+
+
+def _run_terminal_clears_intent(
+    terminals: tuple[Event, ...],
+    *,
+    intent_event: Event,
+    intent: SequentialRunComputerExecutionIntent,
+    expected_actor_id: str | None,
+) -> bool:
+    candidates = tuple(
+        event for event in terminals if event.payload.get("operation_id") == intent.operation_id
+    )
+    if (
+        expected_actor_id is None
+        or intent_event.actor_id != expected_actor_id
+        or len(candidates) != 1
+    ):
+        return False
+    event = candidates[0]
+    if event.sequence <= intent_event.sequence or event.actor_id != expected_actor_id:
+        return False
+    try:
+        terminal = SequentialRunComputerExecutionTerminal(event.payload)
+        validate_sequential_run_computer_execution_terminal_intent(
+            terminal, intent=intent, intent_event_id=intent_event.id
+        )
+    except SequentialRunComputerExecutionValidationError:
+        return False
+    return True
 
 
 def recorded_job_actor(row, *, intent, intent_event: Event, read_created) -> str | None:

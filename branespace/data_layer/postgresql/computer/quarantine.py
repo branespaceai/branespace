@@ -6,7 +6,13 @@ from collections.abc import Iterator
 
 from psycopg import Error
 
-from branespace.data_layer.common.agent_custody.computer.execution_records import recorded_job_actor
+from branespace.data_layer.common.agent_custody.computer.execution_records import (
+    _reservation_matches_operation,
+    _run_intent_from_event,
+    _run_intent_matches_operation,
+    _run_terminal_clears_intent,
+    recorded_job_actor,
+)
 from branespace.data_layer.common.agent_custody.graph_sets.observations import (
     read_canonical_inventory,
 )
@@ -26,15 +32,11 @@ from branespace.data_layer.postgresql.computer.records import (
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
-    SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
-    SequentialRunComputerExecutionTerminal,
     SequentialRunComputerExecutionValidationError,
     SequentialRunComputerOperationRecord,
     SequentialRunComputerOperationState,
-    create_intent_sequential_run_computer_operation,
-    validate_sequential_run_computer_execution_terminal_intent,
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
@@ -72,25 +74,6 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 from . import records as _quarantine_records
 from .records import PostgreSQLComputerAdmissionReader
-
-
-def _run_intent_matches_operation(event, *, intent, operation):
-    return (
-        create_intent_sequential_run_computer_operation(intent=intent, intent_event_id=event.id)
-        == operation
-    )
-
-
-def _reservation_matches_operation(row, *, operation):
-    return all(
-        row[column] == value
-        for column, value in (
-            ("physical_resource_lock_id", operation.payload["physical_resource_lock_id"]),
-            ("operation_schema_id", SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID),
-            ("operation_id", operation.operation_id),
-            ("reserved_at", operation.payload["created_at"]),
-        )
-    )
 
 
 class PostgreSQLComputerQuarantineReader:
@@ -203,28 +186,17 @@ class PostgreSQLComputerQuarantineReader:
         for intent_event in self._canonical_events_in_fixed_pages(
             event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
         ):
-            intent = self._run_intent_from_event(intent_event)
+            intent = _run_intent_from_event(intent_event)
             expected_actor_id = self._run_intent_actor_from_job(
                 intent,
                 intent_event=intent_event,
             )
-            candidates = tuple(
-                terminal_event
-                for terminal_event in terminals
-                if terminal_event.payload.get("operation_id") == intent.operation_id
-            )
-            quarantines = (
-                expected_actor_id is None
-                or intent_event.actor_id != expected_actor_id
-                or len(candidates) != 1
-                or not self._run_terminal_clears_intent(
-                    candidates[0],
-                    intent_event=intent_event,
-                    intent=intent,
-                    expected_actor_id=expected_actor_id,
-                )
-            )
-            if quarantines:
+            if not _run_terminal_clears_intent(
+                terminals,
+                intent_event=intent_event,
+                intent=intent,
+                expected_actor_id=expected_actor_id,
+            ):
                 if excluded_operation is not None and _run_intent_matches_operation(
                     intent_event, intent=intent, operation=excluded_operation
                 ):
@@ -296,7 +268,7 @@ class PostgreSQLComputerQuarantineReader:
         for event in self._canonical_events_in_fixed_pages(
             event_type=SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE
         ):
-            intent = self._run_intent_from_event(event)
+            intent = _run_intent_from_event(event)
             if intent.operation_id == operation.operation_id:
                 matches.append((event, intent))
         if len(matches) != 1 or not _run_intent_matches_operation(
@@ -347,17 +319,6 @@ class PostgreSQLComputerQuarantineReader:
             raise ComputerExecutionPersistenceError(
                 "excluded run-delegated computer operation lacks its exact reservation."
             )
-
-    def _run_intent_from_event(
-        self,
-        event: Event,
-    ) -> SequentialRunComputerExecutionIntent:
-        try:
-            return SequentialRunComputerExecutionIntent(event.payload)
-        except SequentialRunComputerExecutionValidationError as exc:
-            raise ComputerExecutionPersistenceError(
-                "canonical run-delegated computer intent is invalid."
-            ) from exc
 
     def _run_intent_actor_from_job(
         self,
@@ -413,27 +374,6 @@ class PostgreSQLComputerQuarantineReader:
             )
             for row in rows
         )
-
-    def _run_terminal_clears_intent(
-        self,
-        event: Event,
-        *,
-        intent_event: Event,
-        intent: SequentialRunComputerExecutionIntent,
-        expected_actor_id: str,
-    ) -> bool:
-        if event.sequence <= intent_event.sequence or event.actor_id != expected_actor_id:
-            return False
-        try:
-            terminal = SequentialRunComputerExecutionTerminal(event.payload)
-            validate_sequential_run_computer_execution_terminal_intent(
-                terminal,
-                intent=intent,
-                intent_event_id=intent_event.id,
-            )
-        except SequentialRunComputerExecutionValidationError:
-            return False
-        return True
 
     def _canonical_events_in_fixed_pages(
         self,
