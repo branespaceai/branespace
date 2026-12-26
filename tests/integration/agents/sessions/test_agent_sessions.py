@@ -58,6 +58,14 @@ from tests.support.agents.runs.session_service import (
 )
 
 
+def _http_command(key: str) -> dict[str, str]:
+    return dict(
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        authority_scope=AUTHORITY_SCOPE,
+        idempotency_key=key,
+    )
+
+
 class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_standalone_creation_acknowledgement_survives_owner_close_failure(self):
         from dataclasses import replace
@@ -247,34 +255,22 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
     def test_session_rename_archive_and_restore_survive_reopen(self) -> None:
         with restartable_session_service() as (service, _, _, reopen):
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="metadata-create",
-            )
+            created = service.create_session(**_http_command("metadata-create"))
             session_id = created.session.session_id
             renamed = service.rename_session(
                 session_id=session_id,
                 title="Production investigation",
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="metadata-rename",
+                **_http_command("metadata-rename"),
             )
             archived = service.archive_session(
-                session_id=session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="metadata-archive",
+                session_id=session_id, **_http_command("metadata-archive")
             )
 
             reopened = reopen()
             visible = reopened.list_sessions()
             including_archived = reopened.list_sessions(include_archived=True)
             restored = reopened.restore_session(
-                session_id=session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="metadata-restore",
+                session_id=session_id, **_http_command("metadata-restore")
             )
 
         self.assertEqual(renamed.session.title, "Production investigation")
@@ -310,6 +306,15 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     **authority,
                     idempotency_key=f"delete-submit-{index}",
                 ).turn
+                archive_request = dict(
+                    session_id=session_id, **authority, idempotency_key=f"delete-archive-{index}"
+                )
+                cancel_request = dict(
+                    session_id=session_id,
+                    turn_id=submitted.turn_id,
+                    **authority,
+                    idempotency_key=f"delete-cancel-{index}",
+                )
                 if index == 0:
                     with self.assertRaisesRegex(AgentSessionConflict, "must be archived"):
                         service.delete_archived_session(
@@ -317,35 +322,17 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                             **authority,
                             idempotency_key="delete-active-rejected",
                         )
-                    service.archive_session(
-                        session_id=session_id,
-                        **authority,
-                        idempotency_key=f"delete-archive-{index}",
-                    )
+                    service.archive_session(**archive_request)
                     with self.assertRaisesRegex(AgentSessionBusy, "active turn"):
                         service.delete_archived_session(
                             session_id=session_id,
                             **authority,
                             idempotency_key="delete-busy-rejected",
                         )
-                    service.cancel_turn(
-                        session_id=session_id,
-                        turn_id=submitted.turn_id,
-                        **authority,
-                        idempotency_key=f"delete-cancel-{index}",
-                    )
+                    service.cancel_turn(**cancel_request)
                 else:
-                    service.cancel_turn(
-                        session_id=session_id,
-                        turn_id=submitted.turn_id,
-                        **authority,
-                        idempotency_key=f"delete-cancel-{index}",
-                    )
-                    service.archive_session(
-                        session_id=session_id,
-                        **authority,
-                        idempotency_key=f"delete-archive-{index}",
-                    )
+                    service.cancel_turn(**cancel_request)
+                    service.archive_session(**archive_request)
                 session_ids.append(session_id)
                 turn_ids.append(submitted.turn_id)
 
@@ -427,15 +414,10 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             service.cancel_turn(
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="delete-cleanup-cancel",
+                **_http_command("delete-cleanup-cancel"),
             )
             service.archive_session(
-                session_id=submitted.session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="delete-cleanup-archive",
+                session_id=submitted.session_id, **_http_command("delete-cleanup-archive")
             )
             objects = LocalObjectStore(root=service.app_home / "objects")
             body = message_content_bytes_from_text_blocks(submitted.submitted_text_blocks)
@@ -443,10 +425,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
             with patch.object(LocalObjectStore, "delete", side_effect=OSError("busy")) as remove:
                 deleted = service.delete_archived_session(
-                    session_id=submitted.session_id,
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="delete-cleanup-confirmed",
+                    session_id=submitted.session_id, **_http_command("delete-cleanup-confirmed")
                 )
 
             remove.assert_called_once_with(content_id)
@@ -470,20 +449,13 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 preset_revision=preset_revision,
                 suffix="queued-cancel",
             )
-            cancelled = service.cancel_turn(
+            cancel_request = dict(
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="queued-cancel-command",
+                **_http_command("queued-cancel-command"),
             )
-            duplicate = service.cancel_turn(
-                session_id=submitted.session_id,
-                turn_id=submitted.turn_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="queued-cancel-command",
-            )
+            cancelled = service.cancel_turn(**cancel_request)
+            duplicate = service.cancel_turn(**cancel_request)
             claimed = service.claim_next_turn(generation_id=new_worker_generation_id())
 
         self.assertEqual(cancelled.turn.state, AgentSessionTurnState.CANCELLED.value)
@@ -504,9 +476,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             requested = service.cancel_turn(
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="cancel-restart-command",
+                **_http_command("cancel-restart-command"),
             )
             recovered = service.reconcile_interrupted_turns()
             current = service.get_turn(
@@ -523,46 +493,27 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
     def test_acceptance_is_idempotent_busy_safe_and_restart_readable(self) -> None:
         with restartable_session_service() as (service, preset_id, preset_revision, reopen):
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="create-session-1",
-            )
-            duplicate_session = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="create-session-1",
-            )
-            submitted = service.submit_turn(
+            create_request = _http_command("create-session-1")
+            created = service.create_session(**create_request)
+            duplicate_session = service.create_session(**create_request)
+            turn = dict(
                 session_id=created.session.session_id,
                 preset_id=preset_id,
                 preset_revision=preset_revision,
                 model_id=None,
-                text_blocks=("Keep working after I close the browser.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="submit-turn-1",
             )
-            duplicate_turn = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
+            submit_request = dict(
+                **turn,
                 text_blocks=("Keep working after I close the browser.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="submit-turn-1",
+                **_http_command("submit-turn-1"),
             )
+            submitted = service.submit_turn(**submit_request)
+            duplicate_turn = service.submit_turn(**submit_request)
             with self.assertRaises(AgentSessionBusy):
                 service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    model_id=None,
+                    **turn,
                     text_blocks=("A concurrent turn must not overtake it.",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="submit-turn-2",
+                    **_http_command("submit-turn-2"),
                 )
 
             reopened_service = reopen()
@@ -626,11 +577,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
     def test_completed_legacy_turn_is_eligible_for_new_history_profile(self) -> None:
         with restartable_session_service() as (service, preset_id, preset_revision, reopen):
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="legacy-history-create",
-            )
+            created = service.create_session(**_http_command("legacy-history-create"))
             with (
                 patch(
                     "branespace.app.services.agents.sessions.personal.submission.AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
@@ -647,9 +594,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     preset_revision=preset_revision,
                     model_id=None,
                     text_blocks=("Legacy question",),
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="legacy-history-first",
+                    **_http_command("legacy-history-first"),
                 )
 
             self.assertEqual(legacy.turn.state, AgentSessionTurnState.QUEUED.value)
@@ -716,9 +661,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 preset_revision=preset_revision,
                 model_id=None,
                 text_blocks=("Current question",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="legacy-history-successor",
+                **_http_command("legacy-history-successor"),
             )
             successor_generation_id = new_worker_generation_id()
             successor_claimed = restarted.claim_next_turn(
