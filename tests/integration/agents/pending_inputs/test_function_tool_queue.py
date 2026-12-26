@@ -2,7 +2,7 @@
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from threading import Event
 from unittest.mock import patch
@@ -37,15 +37,19 @@ from tests.support.http.fakes import FakeAuthorityVerifier
 
 
 class QueuedFunctionToolHttpTests(unittest.TestCase):
-    def claimed_tool_request(self):
+    def _hosted_queue(self):
         f = worker.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(f.doCleanups)
+        f.addCleanup = self.enterContext(ExitStack()).callback
         f.setUp()
         session = AppAgentSessionEndpoint(service=f.f.f.sessions, worker=None)
         queue = AppPendingInputEndpoint(
             home=f.h.home, session=session, function_tools=f.endpoint, routing=None
         )
         self.addCleanup(queue.close)
+        return f, session, queue
+
+    def claimed_tool_request(self):
+        f, _, queue = self._hosted_queue()
         sid = f.f.f.session_id
         record = f.f.roles.profile.record
         queue.enqueue(
@@ -120,7 +124,7 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
 
     def test_routed_queue_receipt_is_readable_but_its_key_cannot_submit_or_cancel(self):
         f = routing_fixture.RoutingHttpTests()
-        self.addCleanup(f.doCleanups)
+        f.addCleanup = self.addCleanup
         f.setUp()
         persist_synthetic_router(f.f.service, f.f.profile)
         queue = AppPendingInputEndpoint(
@@ -142,12 +146,7 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         )
         queue._dispatch(queue.service.claim(f.f.session))
         self.assertTrue(f.f.started.wait(5))
-        f.f.release.set()
-        with f.f.owner._lock:
-            threads = [thread for _, thread, _ in f.f.owner._owners.values()]
-        for thread in threads:
-            thread.join(5)
-            self.assertFalse(thread.is_alive())
+        f.f.settle()
         final = f.f.owner.read_submission(
             session_id=f.f.session,
             idempotency_key="pending-input-" + input_id,
@@ -166,15 +165,8 @@ class QueuedFunctionToolHttpTests(unittest.TestCase):
         self.assertEqual(len(f.f.calls), 1)
 
     def test_queue_to_receipt_to_signed_mcp_approval_and_completed_turn(self):
-        f = worker.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(f.doCleanups)
-        f.setUp()
+        f, session, queue = self._hosted_queue()
         original_tools = f.endpoint
-        session = AppAgentSessionEndpoint(service=f.f.f.sessions, worker=None)
-        queue = AppPendingInputEndpoint(
-            home=f.h.home, session=session, function_tools=original_tools, routing=None
-        )
-        self.addCleanup(queue.close)
         client = TestClient(
             create_asgi_app(
                 services=replace(
