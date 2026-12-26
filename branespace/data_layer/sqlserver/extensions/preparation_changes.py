@@ -11,7 +11,9 @@ from branespace.data_layer.common.transactions.admission_rows import (
 from branespace.data_layer.common.transactions.admission_rows.preparation import (
     _head,
     character_payload_changes,
+    phase_pins,
     require_logical_read,
+    require_phase_cursor,
     require_session_read,
 )
 from branespace.data_layer.common.transactions.phase import (
@@ -194,23 +196,9 @@ class SQLServerProfilePreparationChangeReader:
 
         with self._lock:
             try:
-                revision, history = self._expected_revision, self._expected_history
-                identity = (
-                    revision.identity
-                    if revision is not None
-                    else (history.identity if history is not None else None)
+                revision, history, identity = phase_pins(
+                    self, cursor, require_pins, ProfilePreparationChangeCursor, CoreStoreIdentity
                 )
-                if (
-                    cursor is not None
-                    and type(cursor) is not ProfilePreparationChangeCursor
-                    or require_pins
-                    and type(identity) is not CoreStoreIdentity
-                    or identity is not None
-                    and identity.store_id != self._expected_store_id
-                    or history is not None
-                    and history.identity != identity
-                ):
-                    raise ValueError
                 with self._snapshot(protected=require_pins) as reader:
                     # SQLServer has no transaction READ ONLY mode. The closed
                     # supplied acquisition must preserve its verified DML witness.
@@ -226,16 +214,7 @@ class SQLServerProfilePreparationChangeReader:
                         require_observation(
                             observation, identity=identity, revision=revision, history=history
                         )
-                    if (
-                        observation.history.identity.store_id != self._expected_store_id
-                        or cursor is not None
-                        and (
-                            observation.cursor.sequence < cursor.sequence
-                            or (observation.cursor.store_id, observation.cursor.history_id)
-                            != (cursor.store_id, cursor.history_id)
-                        )
-                    ):
-                        raise ValueError
+                    require_phase_cursor(self, observation, cursor)
                 return frontier
             except BaseException as error:
                 with suppress(BaseException):

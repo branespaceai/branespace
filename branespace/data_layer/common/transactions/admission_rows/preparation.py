@@ -151,3 +151,38 @@ def character_payload_changes(current, rows, payload_rows, *, byte_limit):
         except ValueError, TypeError, KeyError:
             return reset("configuration_invalid")
     return ProfilePreparationChanges(current, frozenset(changed), False, None)
+
+
+def phase_pins(reader, cursor, require_pins, cursor_type, identity_type):
+    """Keep the caller’s exact native types and check pins before opening its snapshot."""
+    revision, history = reader._expected_revision, reader._expected_history
+    identity = (
+        revision.identity
+        if revision is not None
+        else (history.identity if history is not None else None)
+    )
+    if (
+        cursor is not None
+        and type(cursor) is not cursor_type
+        or require_pins
+        and type(identity) is not identity_type
+        or identity is not None
+        and identity.store_id != reader._expected_store_id
+        or history is not None
+        and history.identity != identity
+    ):
+        raise ValueError
+    return revision, history, identity
+
+
+def require_phase_cursor(reader, observation, cursor):
+    if (
+        observation.history.identity.store_id != reader._expected_store_id
+        or cursor is not None
+        and (
+            observation.cursor.sequence < cursor.sequence
+            or (observation.cursor.store_id, observation.cursor.history_id)
+            != (cursor.store_id, cursor.history_id)
+        )
+    ):
+        raise ValueError
