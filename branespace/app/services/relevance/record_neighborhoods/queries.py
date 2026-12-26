@@ -22,9 +22,6 @@ from branespace.app.services.extensions.domain_records.semantic_authorities impo
 from branespace.app.services.extensions.domain_records.semantic_snapshots import (
     read_domain_record_semantic_authority_snapshot,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    configuration_facts_for_home,
-)
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -81,7 +78,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
-from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -137,38 +133,6 @@ from .dtos import (
 )
 
 _ALLOWED_ORIGINS = frozenset((LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN))
-
-
-def _inspect_durable_plugin_runtime_identity(
-    *,
-    app_home: Path,
-    plugin_id: str,
-) -> ActivatedPluginManifestDigest | None:
-    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
-        configuration_facts_for_home(app_home)
-    )
-    if lifecycle_error is not None or activation_error is not None:
-        return None
-    records = tuple(record for record in lifecycle_records if record.plugin_id == plugin_id)
-    if len(records) != 1:
-        return None
-    record = records[0]
-    status = activation_statuses.get(plugin_id)
-    if (
-        record.state is not PluginLifecycleState.ENABLED
-        or status is None
-        or not status.activated
-        or status.version != record.version
-    ):
-        return None
-    try:
-        return ActivatedPluginManifestDigest(
-            plugin_id=plugin_id,
-            manifest_digest=status.manifest_digest,
-            runtime_artifact_revision=status.runtime_artifact_revision,
-        )
-    except TypeError, ValueError:
-        return None
 
 
 @dataclass(frozen=True, slots=True)

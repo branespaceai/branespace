@@ -9,9 +9,6 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any, Literal, Protocol
 
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    configuration_facts_for_home,
-)
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
 )
@@ -22,7 +19,6 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
-from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.permissions import RiskClass
 
 from .dtos import (
@@ -174,47 +170,6 @@ class _ProviderSelection:
     provider: SpatialSemanticNeighborhoodProvider | None = None
     runtime_snapshot: PluginRuntimeLoadingResult | None = None
     runtime_route: object | None = None
-
-
-def _inspect_durable_plugin_runtime_identity(
-    *,
-    app_home: Path,
-    plugin_id: str,
-) -> ActivatedPluginManifestDigest | None:
-    """Read current durable admission without remounting or importing a plugin.
-
-    A running process may retain an immutable handler snapshot after another
-    local process disables or replaces the plugin.  That snapshot remains
-    executable code, but it no longer has durable lifecycle authority.  Join
-    the current lifecycle record and latest activation event to the exact
-    loaded artifact identity so a query fails closed immediately on drift.
-    """
-
-    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
-        configuration_facts_for_home(app_home)
-    )
-    if lifecycle_error is not None or activation_error is not None:
-        return None
-    records = tuple(record for record in lifecycle_records if record.plugin_id == plugin_id)
-    if len(records) != 1:
-        return None
-    record = records[0]
-    status = activation_statuses.get(plugin_id)
-    if (
-        record.state is not PluginLifecycleState.ENABLED
-        or status is None
-        or not status.activated
-        or status.version != record.version
-    ):
-        return None
-    try:
-        return ActivatedPluginManifestDigest(
-            plugin_id=plugin_id,
-            manifest_digest=status.manifest_digest,
-            runtime_artifact_revision=status.runtime_artifact_revision,
-        )
-    except TypeError, ValueError:
-        return None
 
 
 def _validate_deadline(value: float) -> None:
