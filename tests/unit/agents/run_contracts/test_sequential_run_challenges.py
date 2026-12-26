@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import pickle
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from threading import Barrier
 from unittest.mock import patch
 
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
@@ -67,6 +65,7 @@ from tests.support.agents.sequential.challenge_vectors import (
     plan_payload as _plan_payload,
 )
 from tests.support.computer.resources.descriptors import _descriptor
+from tests.unit.agents.run_contracts import _challenge_token_custody as threads
 
 _TOKEN_TEXT = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _DIGEST_2 = "sha256:" + ("2" * 64)
@@ -355,57 +354,13 @@ class SequentialRunChallengeTests(unittest.TestCase):
 
     def test_token_custody_rejects_every_cross_thread_access_before_owner_claim(self) -> None:
         custody, consumed = _consumable_token_custody()
-
-        def attempt_foreign_access() -> tuple[type[Exception], ...]:
-            failures: list[type[Exception]] = []
-            for operation in (
-                lambda: custody.challenge_id,
-                lambda: custody.prepare_result,
-                lambda: custody.claimed,
-                lambda: custody.validate_snapshot(consumed),
-                lambda: custody.claim_consumed(consumed),
-            ):
-                try:
-                    operation()
-                except Exception as error:
-                    failures.append(type(error))
-            return tuple(failures)
-
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            failures = executor.submit(attempt_foreign_access).result()
-
-        self.assertEqual(failures, (RuntimeError,) * 5)
-        self.assertFalse(custody.claimed)
-        self.assertEqual(
-            custody.claim_consumed(consumed).challenge_token_transport_value,
-            _TOKEN_TEXT,
-        )
+        threads.assert_foreign_access_rejected(self, custody, consumed, _TOKEN_TEXT)
 
     def test_token_custody_serializes_concurrent_claims_to_exactly_one_winner(self) -> None:
         owner_identity = 987654321
         with patch.object(custody_module, "get_ident", return_value=owner_identity):
             custody, consumed = _consumable_token_custody()
-            barrier = Barrier(2)
-
-            def claim() -> object:
-                barrier.wait()
-                try:
-                    return custody.claim_consumed(consumed)
-                except Exception as error:
-                    return error
-
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                results = tuple(executor.map(lambda _: claim(), range(2)))
-
-            claims = tuple(result for result in results if not isinstance(result, Exception))
-            failures = tuple(result for result in results if isinstance(result, Exception))
-            self.assertEqual(len(claims), 1)
-            self.assertEqual(len(failures), 1)
-            self.assertIsInstance(
-                failures[0],
-                SequentialRunChallengeValidationError,
-            )
-            self.assertTrue(custody.claimed)
+            threads.assert_single_winner(self, custody, consumed)
 
     def test_wrong_exact_phrase_and_deny_invalidate_without_launch_ids(self) -> None:
         packet, _, result, prepared = _fixture()
