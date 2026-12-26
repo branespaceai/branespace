@@ -425,6 +425,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         inputs = _runtime_inputs(profile)
         first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         participant = _participant(harness, inputs, "ai.fixture.native")
+        disabled = False
         with (
             PreparationObservations.for_profile(profile) as owner,
             self.assertRaises(ValueError),
@@ -432,14 +433,16 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
             owner.host_runtime((participant,)) as observed,
         ):
             participant._require_current(**inputs, runtime_observation=observed)
-            disable_plugin(
+            disabled = disable_plugin(
                 home=harness.home,
                 plugin_id="ai.fixture.native",
                 plugin_source_roots=(harness.root,),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 storage_provider=owner.provider,
-            )
+            ).changed
             participant._require_current(**inputs, runtime_observation=observed)
+            self.fail("Host refresh accepted the revoked participant")
+        self.assertTrue(disabled)
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
@@ -452,6 +455,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         inputs = _runtime_inputs(profile)
         first = _participant(harness, inputs, profile.record.document.agent_provider_plugin_id)
         participant = _participant(harness, inputs, "ai.fixture.native")
+        returncode = None
         with (
             PreparationObservations.for_profile(profile) as owner,
             self.assertRaises(ValueError),
@@ -459,7 +463,7 @@ class FunctionToolRuntimeObservationTests(CatalogPublicationChecks, unittest.Tes
         ):
             with owner.host_runtime((participant,)):
                 pass
-            subprocess.run(
+            returncode = subprocess.run(
                 (
                     sys.executable,
                     "-c",
@@ -479,10 +483,12 @@ with select_core_storage(Path(sys.argv[1])) as selected:
                 check=True,
                 capture_output=True,
                 timeout=15,
-            )
+            ).returncode
             # The callback edge deliberately gets no host observation. It must
             # observe another process's commit, even while the host cut is open.
             participant._require_current(**inputs)
+            self.fail("Callback accepted the participant revoked by another process")
+        self.assertEqual(returncode, 0)
         self.assertEqual(harness.requests(), [])
 
     def test_host_scope_refresh_failure_closes_preparation(self):
