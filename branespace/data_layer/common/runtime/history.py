@@ -8,6 +8,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_BRANE_TYPE,
+    CORE_ANCHOR_ENROLLED_EVENT,
     CORE_ANCHOR_RELATION,
     CORE_HISTORY_BRANE_TYPE,
     CORE_HISTORY_RELATION,
@@ -132,3 +133,27 @@ def _receipt_graph(store, event, receipt_id, brane_type, relation_type):
     ):
         raise CoreStorageUnavailable("Core history canonical graph is unavailable.")
     return created, relations[0]
+
+
+def _already_enrolled(current, enrollment):
+    if current.identity != enrollment.identity:
+        raise CoreStorageUnavailable("Core anchor initialization differs.")
+    if current.anchor_id is None:
+        return False
+    if (current.anchor_id, current.anchor_digest) != (
+        enrollment.anchor_id,
+        enrollment.anchor_digest,
+    ):
+        raise CoreStorageUnavailable("Core anchor was already enrolled differently.")
+    return True
+
+
+def _publish_anchor(store, enrollment):
+    return store._publish(
+        enrollment,
+        receipt_id=enrollment.anchor_id,
+        kind="anchor",
+        event_type=CORE_ANCHOR_ENROLLED_EVENT,
+        brane_type=CORE_ANCHOR_BRANE_TYPE,
+        relation_type=CORE_ANCHOR_RELATION,
+    )

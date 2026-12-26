@@ -3,9 +3,11 @@
 from uuid import UUID, uuid5
 
 from branespace.data_layer.common.runtime.history import (
+    _already_enrolled,
     _inspect_enrolled_history,
     _parse,
     _participants,
+    _publish_anchor,
     _receipt_graph,
     _require_history_admission,
 )
@@ -29,7 +31,6 @@ from branespace.kernel.domain.substrate.branes import (
     BRANE_EVENT_SOURCE,
 )
 from branespace.kernel.domain.substrate.storage import (
-    CORE_ANCHOR_BRANE_TYPE,
     CORE_ANCHOR_ENROLLED_EVENT,
     CORE_ANCHOR_RELATION,
     CORE_HISTORY_BRANE_TYPE,
@@ -266,24 +267,10 @@ class SQLServerHistoryStore:
         if type(enrollment) is not CoreAnchorEnrollment:
             raise CoreStorageUnavailable("Core anchor enrollment is invalid.")
         current = self._inspect(enrollment.identity.store_id)
-        if current.identity != enrollment.identity:
-            raise CoreStorageUnavailable("Core anchor initialization differs.")
-        if current.anchor_id is not None:
-            if (current.anchor_id, current.anchor_digest) != (
-                enrollment.anchor_id,
-                enrollment.anchor_digest,
-            ):
-                raise CoreStorageUnavailable("Core anchor was already enrolled differently.")
+        if _already_enrolled(current, enrollment):
             return current
         with self._transactions.savepoint():
-            return self._publish(
-                enrollment,
-                receipt_id=enrollment.anchor_id,
-                kind="anchor",
-                event_type=CORE_ANCHOR_ENROLLED_EVENT,
-                brane_type=CORE_ANCHOR_BRANE_TYPE,
-                relation_type=CORE_ANCHOR_RELATION,
-            )
+            return _publish_anchor(self, enrollment)
 
     def publish(self, transition, *, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
