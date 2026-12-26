@@ -4,6 +4,7 @@ from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
     RoutingReadAdapter,
     one_attempt,
     relation_fields,
+    require_routing_target,
 )
 from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
 from branespace.data_layer.common.transactions.phase import repository_write
@@ -281,39 +282,7 @@ class SQLServerRoutingAttemptStore:
                 self._create_relation(current, "turn", current.turn_id, event.id)
             return self.get(current.attempt_id)
 
-    def require_target(
-        self,
-        *,
-        attempt_id,
-        session_id,
-        family,
-        preset_id,
-        preset_revision,
-        submitted_content_object_id,
-        idempotency_key,
-        scope=None,
-    ):
-        self._writer(scope)
-        active = self.active_for_conversation(session_id)
-        if attempt_id is None:
-            if active is not None:
-                raise RoutingAttemptConflict("routing_conversation_busy")
-            return None
-        record = self.get(attempt_id)
-        if (
-            record is None
-            or record != active
-            or record.state != "dispatching"
-            or record.cancellation_requested
-            or (record.session_id != session_id)
-            or (record.selected_target.family != family)
-            or (record.selected_target.preset_id != preset_id)
-            or (record.selected_target.preset_revision != preset_revision)
-            or (record.submitted_content_object_id != submitted_content_object_id)
-            or (record.target_idempotency_key != idempotency_key)
-        ):
-            raise RoutingAttemptConflict("routing_target_admission_invalid")
-        return record
+    require_target = require_routing_target
 
     def _append(self, record):
         return self._events.append(
