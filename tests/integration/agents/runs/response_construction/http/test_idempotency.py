@@ -53,6 +53,14 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 from tests.support.substrate.home import initialized_home
 
+_CONSTRUCTION_MODULE = (
+    "branespace.app.services.agents.runs.sequential.http.construction.idempotency"
+)
+_RESERVE_COMMAND = f"{_CONSTRUCTION_MODULE}.reserve_command_idempotency"
+_COMPLETE_COMMAND = f"{_CONSTRUCTION_MODULE}.complete_command_idempotency"
+_READ_COMMAND = f"{_CONSTRUCTION_MODULE}.read_command_idempotency"
+_FAIL_COMMAND = f"{_CONSTRUCTION_MODULE}.fail_command_idempotency"
+
 NOW = "2026-08-02T12:00:00Z"
 LATER = "2026-08-02T12:00:01Z"
 AFTER_EXPIRY = "2026-08-03T12:00:01Z"
@@ -86,6 +94,18 @@ def construction_input(
     }
     payload.update(changes)
     return SequentialHttpConstructionStartIdempotencyInput(payload)
+
+
+@contextmanager
+def reserved_construction(idempotency_key: str):
+    with selected_storage() as (home, storage_provider):
+        coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
+        reservation = coordinator.reserve_construction_start(
+            value=construction_input(),
+            idempotency_key=idempotency_key,
+            now=NOW,
+        )
+        yield home, coordinator, reservation
 
 
 def v1_start_input() -> SequentialHttpStartIdempotencyInput:
@@ -136,7 +156,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
             with (
                 patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.reserve_command_idempotency",
+                    _RESERVE_COMMAND,
                     side_effect=CommandIdempotencyCommandError(
                         "PRIVATE_PATH_CANARY /private/database.sqlite3"
                     ),
@@ -161,10 +181,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         with selected_storage() as (home, storage_provider):
             coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
             with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.reserve_command_idempotency",
-                    return_value=object(),
-                ),
+                patch(_RESERVE_COMMAND, return_value=object()),
                 self.assertRaises(SequentialHttpIdempotencyUnavailableError) as captured,
             ):
                 coordinator.reserve_construction_start(
@@ -222,20 +239,10 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertNotIn(value.response_construction_display_digest, repr(fresh))
 
     def test_release_claim_requires_completed_cas_and_fresh_exact_readback(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            reservation = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="release-key",
-                now=NOW,
-            )
-            with patch(
-                "branespace.app.services.agents.runs.sequential.http.construction.idempotency.read_command_idempotency",
-                wraps=read_command_idempotency,
-            ) as strict_read:
+        with reserved_construction("release-key") as (home, coordinator, reservation):
+            with patch(_READ_COMMAND, wraps=read_command_idempotency) as strict_read:
                 evidence = coordinator.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
+                    reservation=reservation, now=LATER
                 )
             persisted = read_record(home, reservation)
 
@@ -267,25 +274,15 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 SequentialHttpIdempotencyValidationError,
                 "belongs to another coordinator",
             ):
-                other.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
-                )
+                other.claim_construction_start_release(reservation=reservation, now=LATER)
             released = coordinator.claim_construction_start_release(
-                reservation=reservation,
-                now=LATER,
+                reservation=reservation, now=LATER
             )
 
         self.assertTrue(released.release_claim_proven)
 
     def test_known_failure_cas_is_strictly_read_and_cannot_follow_release(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            reservation = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="failure-key",
-                now=NOW,
-            )
+        with reserved_construction("failure-key") as (home, coordinator, reservation):
             evidence = coordinator.fail_construction_start(
                 reservation=reservation,
                 failure_state=(
@@ -317,15 +314,10 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_FAILED,
             AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_FAILED,
         ):
-            with self.subTest(state=state), selected_storage() as (home, storage_provider):
-                coordinator = SequentialHttpIdempotencyCoordinator(
-                    storage_provider=storage_provider
-                )
-                reservation = coordinator.reserve_construction_start(
-                    value=construction_input(),
-                    idempotency_key="invalid-failure-state",
-                    now=NOW,
-                )
+            with (
+                self.subTest(state=state),
+                reserved_construction("invalid-failure-state") as (home, coordinator, reservation),
+            ):
                 with self.assertRaisesRegex(
                     SequentialHttpIdempotencyValidationError,
                     "not a known pre-claim failure",
@@ -336,42 +328,27 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                         now=LATER,
                     )
                 released = coordinator.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
+                    reservation=reservation, now=LATER
                 )
                 self.assertTrue(released.release_claim_proven)
 
     def test_commit_outcome_unknown_burns_attempt_and_never_reads_or_falls_back(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            reservation = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="commit-unknown",
-                now=NOW,
-            )
+        with reserved_construction("commit-unknown") as (home, coordinator, reservation):
 
             def commit_then_raise(**kwargs):
                 complete_command_idempotency(**kwargs)
                 raise CommandIdempotencyCommandError("private database outcome")
 
             with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.complete_command_idempotency",
-                    side_effect=commit_then_raise,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.read_command_idempotency",
-                ) as strict_read,
+                patch(_COMPLETE_COMMAND, side_effect=commit_then_raise),
+                patch(_READ_COMMAND) as strict_read,
             ):
                 uncertain = coordinator.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
+                    reservation=reservation, now=LATER
                 )
             persisted = read_record(home, reservation)
             with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.fail_command_idempotency"
-                ) as fail,
+                patch(_FAIL_COMMAND) as fail,
                 self.assertRaises(SequentialHttpIdempotencyValidationError),
             ):
                 coordinator.fail_construction_start(
@@ -389,20 +366,12 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         fail.assert_not_called()
 
     def test_readback_error_after_completed_cas_is_unproven_and_burns_attempt(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            reservation = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="readback-error",
-                now=NOW,
-            )
+        with reserved_construction("readback-error") as (home, coordinator, reservation):
             with patch(
-                "branespace.app.services.agents.runs.sequential.http.construction.idempotency.read_command_idempotency",
-                side_effect=CommandIdempotencyCommandError("private read path"),
+                _READ_COMMAND, side_effect=CommandIdempotencyCommandError("private read path")
             ):
                 uncertain = coordinator.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
+                    reservation=reservation, now=LATER
                 )
             persisted = read_record(home, reservation)
             with self.assertRaises(SequentialHttpIdempotencyValidationError):
@@ -421,24 +390,15 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         for drift_point in ("returning", "readback"):
             with (
                 self.subTest(drift_point=drift_point),
-                selected_storage() as (home, storage_provider),
+                reserved_construction(f"{drift_point}-drift") as (home, coordinator, reservation),
             ):
-                coordinator = SequentialHttpIdempotencyCoordinator(
-                    storage_provider=storage_provider
-                )
-                reservation = coordinator.reserve_construction_start(
-                    value=construction_input(),
-                    idempotency_key=f"{drift_point}-drift",
-                    now=NOW,
-                )
-
                 if drift_point == "returning":
 
                     def complete_then_drift(**kwargs):
                         completed = complete_command_idempotency(**kwargs)
                         return replace(completed, updated_at="2026-08-02T12:00:02Z")
 
-                    target = "complete_command_idempotency"
+                    target = _COMPLETE_COMMAND
                     side_effect = complete_then_drift
                 else:
 
@@ -447,16 +407,12 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                         assert completed is not None
                         return replace(completed, updated_at="2026-08-02T12:00:02Z")
 
-                    target = "read_command_idempotency"
+                    target = _READ_COMMAND
                     side_effect = read_then_drift
 
-                with patch(
-                    f"branespace.app.services.agents.runs.sequential.http.construction.idempotency.{target}",
-                    side_effect=side_effect,
-                ):
+                with patch(target, side_effect=side_effect):
                     uncertain = coordinator.claim_construction_start_release(
-                        reservation=reservation,
-                        now=LATER,
+                        reservation=reservation, now=LATER
                     )
                 persisted = read_record(home, reservation)
 
@@ -465,20 +421,13 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 self.assertEqual(persisted.state, CommandIdempotencyRecordState.COMPLETED)
 
     def test_concurrent_terminal_attempts_have_one_proven_winner(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            reservation = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="terminal-race",
-                now=NOW,
-            )
+        with reserved_construction("terminal-race") as (home, coordinator, reservation):
             barrier = Barrier(2)
 
             def release():
                 barrier.wait()
                 return coordinator.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
+                    reservation=reservation, now=LATER
                 )
 
             def fail():
@@ -518,21 +467,14 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         )
 
     def test_pruned_and_replaced_row_makes_stale_release_unproven(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            stale = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="expiry-replacement",
-                now=NOW,
-            )
+        with reserved_construction("expiry-replacement") as (home, coordinator, stale):
             replacement = coordinator.reserve_construction_start(
                 value=construction_input(),
                 idempotency_key="expiry-replacement",
                 now=AFTER_EXPIRY,
             )
             uncertain = coordinator.claim_construction_start_release(
-                reservation=stale,
-                now=AFTER_EXPIRY_LATER,
+                reservation=stale, now=AFTER_EXPIRY_LATER
             )
             persisted = read_record(home, replacement)
 
@@ -544,31 +486,20 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
         self.assertEqual(persisted.created_at, AFTER_EXPIRY)
 
     def test_mutated_evidence_rejects_before_registry_write(self) -> None:
-        with selected_storage() as (home, storage_provider):
-            coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
-            reservation = coordinator.reserve_construction_start(
-                value=construction_input(),
-                idempotency_key="mutated-evidence",
-                now=NOW,
-            )
+        with reserved_construction("mutated-evidence") as (home, coordinator, reservation):
             object.__setattr__(
                 reservation,
                 "_requested_at",
                 "PRIVATE_PATH_CANARY /private/database.sqlite3",
             )
             with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.complete_command_idempotency"
-                ) as complete,
+                patch(_COMPLETE_COMMAND) as complete,
                 self.assertRaisesRegex(
                     SequentialHttpIdempotencyValidationError,
                     "cannot be reconstructed",
                 ) as captured,
             ):
-                coordinator.claim_construction_start_release(
-                    reservation=reservation,
-                    now=LATER,
-                )
+                coordinator.claim_construction_start_release(reservation=reservation, now=LATER)
 
         complete.assert_not_called()
         self.assertIsNone(captured.exception.__cause__)
@@ -583,18 +514,13 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             coordinator = SequentialHttpIdempotencyCoordinator(storage_provider=storage_provider)
             forged = object.__new__(SequentialHttpConstructionIdempotencyReservationEvidence)
             with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.construction.idempotency.complete_command_idempotency"
-                ) as complete,
+                patch(_COMPLETE_COMMAND) as complete,
                 self.assertRaisesRegex(
                     SequentialHttpIdempotencyValidationError,
                     "cannot be reconstructed",
                 ) as captured,
             ):
-                coordinator.claim_construction_start_release(
-                    reservation=forged,
-                    now=LATER,
-                )
+                coordinator.claim_construction_start_release(reservation=forged, now=LATER)
 
         complete.assert_not_called()
         self.assertIsNone(captured.exception.__cause__)
@@ -608,9 +534,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 idempotency_key="v1-control",
                 now=NOW,
             )
-            with patch(
-                "branespace.app.services.agents.runs.sequential.http.construction.idempotency.read_command_idempotency"
-            ) as v2_read:
+            with patch(_READ_COMMAND) as v2_read:
                 evidence = coordinator.finalize_start(
                     reservation=reservation,
                     outcome=SequentialHttpStartFreshOutcome.SUCCEEDED,
