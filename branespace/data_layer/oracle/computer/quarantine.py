@@ -8,7 +8,6 @@ from oracledb import Error
 
 from branespace.data_layer.common.agent_custody.computer import execution_records
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
-    _admitted_intent_fact,
     _quarantine_locks_before_reservations,
     _require_active_run_intent,
     _reservation_matches_operation,
@@ -16,9 +15,6 @@ from branespace.data_layer.common.agent_custody.computer.execution_records impor
     _run_intent_matches_operation,
     _run_projection_locks,
     _run_terminal_clears_intent,
-    _terminal_evidence_for_operation,
-    _terminal_validation_inputs,
-    _validate_terminal_evidence,
     recorded_job_actor,
 )
 from branespace.data_layer.common.agent_custody.graph_sets.observations import (
@@ -34,7 +30,6 @@ from branespace.data_layer.oracle.computer.records import (
     _RUN_OPERATION_COLUMNS_SQL,
     _canonical_event_from_row,
     _operation_from_row,
-    _require_uuid,
 )
 from branespace.data_layer.oracle.database.event_queries import EXECUTION_LOOKUPS
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -52,23 +47,9 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
     COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
-    COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-    ComputerExecutionFactValidationError,
-    ComputerExecutionIntentFact,
-    ComputerExecutionTerminalFact,
-)
-from branespace.kernel.domain.computer.executions.execution_intent_facts import (
-    parse_computer_execution_intent_fact,
-    validate_computer_execution_intent_operation,
 )
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
-)
-from branespace.kernel.domain.computer.executions.execution_terminal_facts import (
-    parse_computer_execution_terminal_fact,
-)
-from branespace.kernel.domain.computer.executions.supervision_primitives import (
-    ComputerExecutionOperationState,
 )
 from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE, RUNTIME_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import Event
@@ -142,7 +123,6 @@ class OracleComputerQuarantineReader:
         return tuple(dict.fromkeys(locks))
 
     _canonical_intent_evidence = execution_records._canonical_intent_evidence
-
     _canonical_run_quarantining_locks = execution_records._canonical_run_quarantining_locks
 
     def _unresolved_run_lock(self, intent_event, *, terminals, excluded_operation):
@@ -317,23 +297,7 @@ class OracleComputerQuarantineReader:
         )
         return None if row is None else _operation_from_row(row)
 
-    def _operation_is_quarantining(
-        self,
-        operation: ComputerExecutionOperationRecord,
-        *,
-        intent: ComputerExecutionIntentFact,
-        intent_event_id: str,
-    ) -> bool:
-        try:
-            validate_computer_execution_intent_operation(
-                intent, operation=operation, intent_event_id=intent_event_id
-            )
-        except ComputerExecutionFactValidationError:
-            return True
-        return (
-            operation.state is ComputerExecutionOperationState.INTENT_RECORDED
-            or not self._terminal_projection_is_proven(operation, intent=intent)
-        )
+    _operation_is_quarantining = execution_records._operation_is_quarantining
 
     def _raise_for_orphan_operation_projection(self) -> None:
         row = native_row(
@@ -348,53 +312,12 @@ class OracleComputerQuarantineReader:
                 "computer execution operation lacks canonical intent evidence."
             )
 
-    def _intent_fact_from_event(self, event: Event) -> ComputerExecutionIntentFact:
-        intent_event_id = _require_uuid("intent_event_id", event.id)
-        challenge_id = _require_uuid("intent challenge_id", event.payload.get("challenge_id"))
-        authority_id = _require_uuid("intent authority_id", event.payload.get("authority_id"))
-        challenge = self._admission_records.get_challenge(challenge_id)
-        authority = self._admission_records.get_authority(authority_id)
-        return _admitted_intent_fact(
-            event,
-            intent_event_id,
-            challenge=challenge,
-            authority=authority,
-            parse_intent=parse_computer_execution_intent_fact,
-        )
-
-    def validate_terminal_fact(
-        self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact
-    ) -> None:
-        if operation.terminal_event_id is None:
-            raise ComputerExecutionPersistenceError(
-                "terminal operation lacks its canonical event identity."
-            )
-        intent_event, evidence = _terminal_validation_inputs(self, operation, intent)
-        _validate_terminal_evidence(
-            evidence, intent_event=intent_event, intent=intent, operation=operation
-        )
-
-    def canonical_terminal_evidence_for_operation(
-        self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact
-    ) -> tuple[tuple[Event, ComputerExecutionTerminalFact], ...]:
-        return _terminal_evidence_for_operation(
-            self._canonical_events_in_fixed_pages(
-                event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE
-            ),
-            operation=operation,
-            intent=intent,
-            require_uuid=_require_uuid,
-            parse_terminal=parse_computer_execution_terminal_fact,
-        )
-
-    def _terminal_projection_is_proven(
-        self, operation: ComputerExecutionOperationRecord, *, intent: ComputerExecutionIntentFact
-    ) -> bool:
-        try:
-            self.validate_terminal_fact(operation=operation, intent=intent)
-        except ComputerExecutionPersistenceError:
-            return False
-        return True
+    _intent_fact_from_event = execution_records._intent_fact_from_event
+    validate_terminal_fact = execution_records.validate_terminal_fact
+    canonical_terminal_evidence_for_operation = (
+        execution_records.canonical_terminal_evidence_for_operation
+    )
+    _terminal_projection_is_proven = execution_records._terminal_projection_is_proven
 
     def _required_event(
         self, event_id: str, *, expected_type: str, expected_actor_id: str

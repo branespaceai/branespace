@@ -34,9 +34,14 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+    COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
     ComputerExecutionFactValidationError,
     ComputerExecutionIntentFact,
     ComputerExecutionTerminalFact,
+)
+from branespace.kernel.domain.computer.executions.execution_intent_facts import (
+    parse_computer_execution_intent_fact,
+    validate_computer_execution_intent_operation,
 )
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
@@ -44,6 +49,7 @@ from branespace.kernel.domain.computer.executions.execution_operations import (
     revalidate_computer_execution_operation_record,
 )
 from branespace.kernel.domain.computer.executions.execution_terminal_facts import (
+    parse_computer_execution_terminal_fact,
     validate_computer_execution_terminal_operation,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
@@ -55,6 +61,7 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
     revalidate_computer_supervised_challenge,
 )
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    ComputerExecutionOperationState,
     ComputerExecutionSupervisionValidationError,
 )
 from branespace.kernel.domain.substrate.events import Event, EventValidationError
@@ -281,6 +288,77 @@ def _validate_terminal_evidence(
         raise ComputerExecutionPersistenceError(
             "terminal operation lacks its exact canonical fact."
         ) from exc
+
+
+def _operation_is_quarantining(
+    self,
+    operation: ComputerExecutionOperationRecord,
+    *,
+    intent: ComputerExecutionIntentFact,
+    intent_event_id: str,
+) -> bool:
+    try:
+        validate_computer_execution_intent_operation(
+            intent, operation=operation, intent_event_id=intent_event_id
+        )
+    except ComputerExecutionFactValidationError:
+        return True
+    return (
+        operation.state is ComputerExecutionOperationState.INTENT_RECORDED
+        or not self._terminal_projection_is_proven(operation, intent=intent)
+    )
+
+
+def _intent_fact_from_event(self, event: Event) -> ComputerExecutionIntentFact:
+    intent_event_id = _require_uuid("intent_event_id", event.id)
+    challenge_id = _require_uuid("intent challenge_id", event.payload.get("challenge_id"))
+    authority_id = _require_uuid("intent authority_id", event.payload.get("authority_id"))
+    challenge = self._admission_records.get_challenge(challenge_id)
+    authority = self._admission_records.get_authority(authority_id)
+    return _admitted_intent_fact(
+        event,
+        intent_event_id,
+        challenge=challenge,
+        authority=authority,
+        parse_intent=parse_computer_execution_intent_fact,
+    )
+
+
+def validate_terminal_fact(
+    self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact
+) -> None:
+    if operation.terminal_event_id is None:
+        raise ComputerExecutionPersistenceError(
+            "terminal operation lacks its canonical event identity."
+        )
+    intent_event, evidence = _terminal_validation_inputs(self, operation, intent)
+    _validate_terminal_evidence(
+        evidence, intent_event=intent_event, intent=intent, operation=operation
+    )
+
+
+def canonical_terminal_evidence_for_operation(
+    self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact
+) -> tuple[tuple[Event, ComputerExecutionTerminalFact], ...]:
+    return _terminal_evidence_for_operation(
+        self._canonical_events_in_fixed_pages(
+            event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE
+        ),
+        operation=operation,
+        intent=intent,
+        require_uuid=_require_uuid,
+        parse_terminal=parse_computer_execution_terminal_fact,
+    )
+
+
+def _terminal_projection_is_proven(
+    self, operation: ComputerExecutionOperationRecord, *, intent: ComputerExecutionIntentFact
+) -> bool:
+    try:
+        self.validate_terminal_fact(operation=operation, intent=intent)
+    except ComputerExecutionPersistenceError:
+        return False
+    return True
 
 
 def _canonical_intent_evidence(self) -> tuple[tuple[Event, ComputerExecutionIntentFact], ...]:
