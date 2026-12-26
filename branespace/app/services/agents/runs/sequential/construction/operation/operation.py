@@ -498,7 +498,7 @@ class _PreparedSequentialResponseConstructionOperation:
     def _evaluate_with_sink(self, sink_adapter: object) -> ConstructionFlowOutcome:
         with self._lock:
             if self._consumed:
-                self = None  # type: ignore[assignment]
+                del self, sink_adapter
                 raise SequentialResponseConstructionOperationConsumed
             self._consumed = True
             outcome: ConstructionFlowOutcome | None = None
@@ -550,15 +550,20 @@ def _prepare_sequential_response_construction_operation(
     execution: SequentialAgentRunExecutionResult,
     destination: object,
 ) -> None:
-    prepared = _prepare_admitted_sequential_response_construction_operation(
-        live_custody=live_custody,
-        execution=execution,
-        origin_admission=_LOCAL_CLI_ADMISSION,
-        http_release_authority=None,
-        operation_destination=destination,
-    )
-    if prepared is not None:
-        raise SequentialResponseConstructionOperationUnavailable from None
+    try:
+        if (
+            _prepare_admitted_sequential_response_construction_operation(
+                live_custody=live_custody,
+                execution=execution,
+                origin_admission=_LOCAL_CLI_ADMISSION,
+                http_release_authority=None,
+                operation_destination=destination,
+            )
+            is not None
+        ):
+            raise SequentialResponseConstructionOperationUnavailable from None
+    finally:
+        del live_custody, execution, destination
 
 
 def _prepare_local_http_sequential_response_construction_operation(
@@ -578,19 +583,24 @@ def _prepare_local_http_sequential_response_construction_operation(
     ):
         del live_custody, execution, http_release_authority, destination
         raise SequentialResponseConstructionOperationUnavailable from None
-    destination._require_operation_factory_inputs(
-        live=live_custody,
-        release_custody=http_release_authority,
-    )
-    prepared = _prepare_admitted_sequential_response_construction_operation(
-        live_custody=live_custody,
-        execution=execution,
-        origin_admission=_LOCAL_HTTP_ADMISSION,
-        http_release_authority=http_release_authority,
-        operation_destination=destination,
-    )
-    if prepared is not None:
-        raise SequentialResponseConstructionOperationUnavailable from None
+    try:
+        destination._require_operation_factory_inputs(
+            live=live_custody,
+            release_custody=http_release_authority,
+        )
+        if (
+            _prepare_admitted_sequential_response_construction_operation(
+                live_custody=live_custody,
+                execution=execution,
+                origin_admission=_LOCAL_HTTP_ADMISSION,
+                http_release_authority=http_release_authority,
+                operation_destination=destination,
+            )
+            is not None
+        ):
+            raise SequentialResponseConstructionOperationUnavailable from None
+    finally:
+        del live_custody, execution, destination, http_release_authority
 
 
 def _prepare_admitted_sequential_response_construction_operation(
@@ -756,6 +766,8 @@ def _prepare_admitted_sequential_response_construction_operation(
             return None
         failed = True
     if failed or operation is None:
+        del publication_live, operation_destination
+        inspection_reader = None
         live_custody = None  # type: ignore[assignment]
         http_release_authority = None
         http_command_input = None
