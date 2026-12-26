@@ -1,8 +1,5 @@
 """Plugin lifecycle projection in the caller's MySQL transaction."""
 
-import hashlib
-from datetime import UTC, datetime, timedelta
-
 from branespace.data_layer.common.authorization_journal.source.provenance import (
     activation_dependencies,
     read_activation_configuration,
@@ -10,12 +7,14 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
 from branespace.data_layer.common.runtime.plugin_lifecycle import (
     ACTIVATION_FACT_COLUMNS,
     ACTIVATION_FACT_FROM,
+    _changed,
+    _plugin_key,
+    _record,
+    _replacement_successor,
     decode_activation_rows,
 )
 from branespace.data_layer.mysql.database.statements import execute, ordered_text_keys, row, rows
 from branespace.kernel.domain.extensions.plugins import (
-    PluginLifecycleRecord,
-    PluginLifecycleState,
     PluginLifecycleValidationError,
     validate_durable_plugin_lifecycle_state,
     validate_lifecycle_identifier,
@@ -84,13 +83,7 @@ class MySQLPluginLifecycleStore:
         self._transactions.require_writable(self._connection)
         values = _release(plugin_id, name, version, source_root, manifest_path)
         current = self._required(plugin_id)
-        # Replacement is a later release even when two writes share the same
-        # millisecond. Compare native UTC strings to the exact successor value.
-        successor = (
-            (datetime.fromisoformat(current.updated_at).astimezone(UTC) + timedelta(milliseconds=1))
-            .isoformat(timespec="milliseconds")
-            .replace("+00:00", "Z")
-        )
+        successor = _replacement_successor(current)
         parameters = {key: value for key, value in values.items() if key != "plugin_id"}
         _changed(
             execute(
@@ -168,10 +161,6 @@ class MySQLPluginLifecycleStore:
         return value
 
 
-def _plugin_key(plugin_id):
-    return hashlib.sha256(plugin_id.encode("utf-8")).digest()
-
-
 def _inventory_key(record):
     plugin_id = validate_lifecycle_identifier("plugin_id", record["plugin_id"])
     if record["plugin_key"] != _plugin_key(plugin_id):
@@ -189,24 +178,6 @@ def _release(plugin_id, name, version, source_root, manifest_path):
         "source_root": validate_lifecycle_string("source_root", source_root),
         "manifest_path": validate_lifecycle_string("manifest_path", manifest_path),
     }
-
-
-def _changed(count):
-    if count != 1:
-        raise PluginLifecycleValidationError("plugin lifecycle projection is unavailable.")
-
-
-def _record(record):
-    return PluginLifecycleRecord(
-        plugin_id=record["plugin_id"],
-        name=record["name"],
-        version=record["version"],
-        source_root=record["source_root"],
-        manifest_path=record["manifest_path"],
-        state=PluginLifecycleState(record["state"]),
-        installed_at=record["installed_at"],
-        updated_at=record["updated_at"],
-    )
 
 
 def activation_facts_query(*, plugin_ids=None):
