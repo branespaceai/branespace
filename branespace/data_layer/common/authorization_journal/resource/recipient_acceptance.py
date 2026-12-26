@@ -1,4 +1,4 @@
-"""Shared recipient acceptance checks and event replay for the server database adapters."""
+"""Shared recipient acceptance checks and event replay for the storage adapters."""
 
 from __future__ import annotations
 
