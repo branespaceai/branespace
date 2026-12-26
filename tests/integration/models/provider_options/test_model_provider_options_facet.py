@@ -484,12 +484,10 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
             ("activation_error", {"activation_error": "PRIVATE activation detail"}),
             ("selected_provider_contribution", None),
         )
+        fixture = self.enterContext(_options_fixture())
+        healthy_runtime = self.enterContext(fixture.load_runtime())
         for name, overrides in health_cases:
-            with (
-                self.subTest(name=name),
-                _options_fixture() as fixture,
-                fixture.load_runtime() as healthy_runtime,
-            ):
+            with self.subTest(name=name):
                 if overrides is None:
                     unhealthy_runtime = replace(
                         healthy_runtime,

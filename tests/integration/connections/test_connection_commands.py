@@ -374,22 +374,22 @@ class ConnectionCommandTests(unittest.TestCase):
                 "unknown secret ref requirement",
             ),
         )
+        app_home = self.enterContext(active_openai_home())
+        before = last_event_sequence(app_home)
         for settings, secret_refs, message in invalid_cases:
-            with (
-                self.subTest(message=message),
-                active_openai_home() as app_home,
-                self.assertRaisesRegex(ConnectionCommandError, message),
-            ):
-                create_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    display_name="OpenAI personal",
-                    settings=settings,
-                    secret_refs=secret_refs,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ConnectionCommandError, message):
+                    create_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
+                        home=app_home,
+                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                        display_name="OpenAI personal",
+                        settings=settings,
+                        secret_refs=secret_refs,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+                self.assertEqual(read_events_after(app_home, before), ())
 
     def test_connection_settings_reject_explicitly_permitted_secret_like_fields(self) -> None:
         schema = closed_object_schema(
