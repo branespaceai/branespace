@@ -12,6 +12,8 @@ from oracledb import Connection, Error
 from branespace.data_layer.common.agent_custody.tool_invocations import checks
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
+    expected_tool_moves,
+    next_call_ordinal,
     require_new_move_prefix,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
@@ -702,26 +704,16 @@ class OracleToolInvocationStore:
         previous = read_invocation_history(
             self, rows, dialect="oracle", implementations=_READBACK_READERS
         )
-        for record in previous:
-            if (
-                record is None
-                or record.settlement is None
-                or record.settlement["recovery"] == "stop"
-                or (record.reservation.payload["limits"] != limits)
-                or (nonce is not None and record.reservation.payload["nonce"] == nonce)
-                or (
-                    tuple(
-                        record.reservation.approval.payload[key]
-                        for key in ("job_id", "run_id", "worker_generation")
-                    )
-                    != (job_id, run_id, worker_generation)
-                )
-                or (record.reservation.approval.payload["proposal_id"] == proposal_id)
-            ):
-                raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
-        expected_moves = {record.reservation.payload["move_id"] for record in previous}
-        if pending_move_id is not None:
-            expected_moves.add(pending_move_id)
+        expected_moves = expected_tool_moves(
+            previous,
+            limits=limits,
+            nonce=nonce,
+            job_id=job_id,
+            run_id=run_id,
+            worker_generation=worker_generation,
+            proposal_id=proposal_id,
+            pending_move_id=pending_move_id,
+        )
         moves, run, job = read_budget_parents(
             self,
             run_id,
@@ -747,33 +739,13 @@ class OracleToolInvocationStore:
         actual_moves = {move.id for move in moves if move.move_type == TOOL_INVOCATION_MOVE_TYPE}
         if expected_moves != actual_moves:
             raise ToolInvocationPersistenceError("tool_run_move_prefix_unconfirmed")
-        selected = [
-            item
-            for item in previous
-            if item.reservation.approval.payload["saved_profile_tool_binding_digest"]
-            == binding_digest
-        ]
-        if any(
-            item.settlement["recovery"] in ("tool_disabled_for_run", "user_action_required")
-            for item in selected
-        ):
-            raise ToolInvocationPersistenceError("tool_disabled_for_run")
-        per_tool = next(
-            (item for item in limits["per_tool"] if item["binding_digest"] == binding_digest), None
+        return next_call_ordinal(
+            previous,
+            binding_digest=binding_digest,
+            limits=limits,
+            argument_bytes=argument_bytes,
+            result_limit_bytes=result_limit_bytes,
         )
-        if per_tool is None:
-            raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
-        for records, bounds in ((previous, limits), (selected, per_tool)):
-            if (
-                len(records) + 1 > bounds["maximum_calls"]
-                or sum(item.reservation.payload["argument_bytes"] for item in records)
-                + argument_bytes
-                > bounds["maximum_argument_bytes"]
-                or sum(item.settlement["result_bytes"] for item in records) + result_limit_bytes
-                > bounds["maximum_result_bytes"]
-            ):
-                raise ToolInvocationPersistenceError("tool_run_budget_exhausted")
-        return len(previous) + 1
 
     @contextmanager
     def _read_boundary(self) -> Iterator[None]:

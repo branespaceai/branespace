@@ -39,3 +39,57 @@ def checked_run_limits(limits, argument_bytes, result_limit_bytes):
     ):
         raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
     return limits.payload
+
+
+def expected_tool_moves(
+    previous, *, limits, nonce, job_id, run_id, worker_generation, proposal_id, pending_move_id
+):
+    for record in previous:
+        if (
+            record is None
+            or record.settlement is None
+            or record.settlement["recovery"] == "stop"
+            or record.reservation.payload["limits"] != limits
+            or (nonce is not None and record.reservation.payload["nonce"] == nonce)
+            or tuple(
+                record.reservation.approval.payload[key]
+                for key in ("job_id", "run_id", "worker_generation")
+            )
+            != (job_id, run_id, worker_generation)
+            or record.reservation.approval.payload["proposal_id"] == proposal_id
+        ):
+            raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
+    expected_moves = {record.reservation.payload["move_id"] for record in previous}
+    if pending_move_id is not None:
+        expected_moves.add(pending_move_id)
+    return expected_moves
+
+
+def next_call_ordinal(
+    previous, *, binding_digest, limits, argument_bytes, result_limit_bytes
+) -> int:
+    selected = [
+        item
+        for item in previous
+        if item.reservation.approval.payload["saved_profile_tool_binding_digest"] == binding_digest
+    ]
+    if any(
+        item.settlement["recovery"] in ("tool_disabled_for_run", "user_action_required")
+        for item in selected
+    ):
+        raise ToolInvocationPersistenceError("tool_disabled_for_run")
+    per_tool = next(
+        (item for item in limits["per_tool"] if item["binding_digest"] == binding_digest), None
+    )
+    if per_tool is None:
+        raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
+    for records, bounds in ((previous, limits), (selected, per_tool)):
+        if (
+            len(records) + 1 > bounds["maximum_calls"]
+            or sum(item.reservation.payload["argument_bytes"] for item in records) + argument_bytes
+            > bounds["maximum_argument_bytes"]
+            or sum(item.settlement["result_bytes"] for item in records) + result_limit_bytes
+            > bounds["maximum_result_bytes"]
+        ):
+            raise ToolInvocationPersistenceError("tool_run_budget_exhausted")
+    return len(previous) + 1
