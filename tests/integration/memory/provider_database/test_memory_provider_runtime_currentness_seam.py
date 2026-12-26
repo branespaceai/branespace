@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.memory.operation_coordination.plans.currentness as plans_currentness_1
-import branespace.app.services.memory.operation_coordination.plans.preparation as plans_preparation_2
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
+import branespace.app.services.memory.operation_coordination.plans.currentness as plans_currentness
+import branespace.app.services.memory.operation_coordination.plans.preparation as plans_preparation
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
 )
@@ -17,6 +17,7 @@ from branespace.app.services.memory.provider_databases import queries
 from branespace.app.services.memory.provider_databases.queries import (
     MemoryProviderDatabaseFacetUnavailable,
 )
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     _activation,
@@ -57,32 +58,18 @@ class _LoggedStaticIdentityNoise:
 
 class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
     def test_cross_provider_route_seal_substitution_is_rejected(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
+        with tempfile.TemporaryDirectory() as tmpdir, _model_only(Path(tmpdir)) as fixture:
             currentness = []
             for provider_number in (1, 2):
-                source, evidence = _profile_route_and_provider(
-                    fixture,
-                    capability_name="memory.recall",
-                    contract_identity=_recall_contract_identity(),
-                    provider_id=_provider_id(provider_number, "recall"),
-                )
-                currentness.append(
-                    plans_currentness_1._capture_memory_provider_runtime_currentness(
-                        home=fixture.app_home,
-                        plugin_source_roots=(fixture.source_root,),
-                        runtime_snapshot=fixture.runtime,
-                        source=source,
-                        evidence=evidence,
-                    )
-                )
+                source, evidence = _recall_route(fixture, _provider_id(provider_number, "recall"))
+                currentness.append(_capture(fixture, fixture.runtime, source, evidence))
 
             substituted = replace(
                 currentness[0],
                 _runtime_route=currentness[1]._runtime_route,
             )
             with self.assertRaises(MemoryOperationPlanError):
-                plans_currentness_1._revalidate_memory_provider_runtime_currentness(
+                plans_currentness._revalidate_memory_provider_runtime_currentness(
                     runtime_snapshot=fixture.runtime,
                     currentness=substituted,
                 )
@@ -90,36 +77,22 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_profile_helpers_reject_home_or_source_root_substitution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_model_only_caller_fixture(root / "selected")
-            unrelated = _build_model_only_caller_fixture(root / "unrelated")
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            _model_only(Path(tmpdir) / "selected") as fixture,
+            _model_only(Path(tmpdir) / "unrelated") as unrelated,
+        ):
             selection = _recall_selection(fixture, provider_number=1, ordinal=0)
-            source, evidence = _profile_route_and_provider(
-                fixture,
-                capability_name="memory.recall",
-                contract_identity=_recall_contract_identity(),
-                provider_id=selection.provider_id,
-            )
-            currentness = plans_currentness_1._capture_memory_provider_runtime_currentness(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime_snapshot=fixture.runtime,
-                source=source,
-                evidence=evidence,
-            )
+            source, evidence = _recall_route(fixture, selection.provider_id)
+            currentness = _capture(fixture, fixture.runtime, source, evidence)
             caller_activation = _activation(fixture, CALLER_PLUGIN_ID)
 
-            substitutions = (
-                (unrelated.app_home, (fixture.source_root,)),
-                (fixture.app_home, (unrelated.source_root,)),
-            )
-            for home, roots in substitutions:
+            for home, roots in _host_substitutions(fixture, unrelated):
                 with (
                     self.subTest(home=home, roots=roots),
                     self.assertRaises(MemoryOperationPlanError),
                 ):
-                    plans_preparation_2._prepare_memory_recall_profile_participant(
+                    plans_preparation._prepare_memory_recall_profile_participant(
                         home=home,
                         plugin_source_roots=roots,
                         runtime_snapshot=fixture.runtime,
@@ -136,71 +109,50 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
     def test_profile_database_rejects_currentness_host_substitution_before_lifecycle(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_model_only_caller_fixture(root / "selected")
-            unrelated = _build_model_only_caller_fixture(root / "unrelated")
-            source, evidence = _profile_route_and_provider(
-                fixture,
-                capability_name="memory.recall",
-                contract_identity=_recall_contract_identity(),
-                provider_id=_provider_id(1, "recall"),
-            )
-            currentness = plans_currentness_1._capture_memory_provider_runtime_currentness(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime_snapshot=fixture.runtime,
-                source=source,
-                evidence=evidence,
-            )
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            _model_only(Path(tmpdir) / "selected") as fixture,
+            _model_only(Path(tmpdir) / "unrelated") as unrelated,
+        ):
+            source, evidence = _recall_route(fixture, _provider_id(1, "recall"))
+            currentness = _capture(fixture, fixture.runtime, source, evidence)
             caller_activation = _activation(fixture, CALLER_PLUGIN_ID)
             digest = "sha256:" + ("d" * 64)
-            substitutions = (
-                (unrelated.app_home, (fixture.source_root,)),
-                (fixture.app_home, (unrelated.source_root,)),
-            )
-            for home, roots in substitutions:
-                mounted = mount_plugin_runtime(
-                    home=home,
-                    loading_result=fixture.runtime,
-                    source_roots=roots,
-                )
-                with (
-                    self.subTest(home=home, roots=roots),
-                    patch.object(
-                        queries,
-                        "_memory_database_configuration_facts",
-                        side_effect=AssertionError("host substitution reached configuration"),
-                    ) as configuration,
-                    self.assertRaises(MemoryProviderDatabaseFacetUnavailable),
-                ):
-                    queries._prepare_memory_profile_active_generation_pin_database(
-                        home=home,
-                        plugin_source_roots=roots,
-                        mounted_runtime=mounted,
-                        caller_plugin_id=CALLER_PLUGIN_ID,
-                        caller_activated_manifest_digest=caller_activation.manifest_digest,
-                        provider_currentness=currentness,
-                        participant_ordinal=0,
-                        participant_required=True,
-                        memory_scope_digest=digest,
-                        recipient_digest=digest,
-                        downstream_flow_digest=digest,
-                        policy_digest=digest,
-                        limits_digest=digest,
-                        operation_nonce="61339dcf-5944-428d-88ba-39777613497e",
-                    )
-                configuration.assert_not_called()
+            for home, roots in _host_substitutions(fixture, unrelated):
+                with borrowed_mount(
+                    fixture.runtime, home=home, loading_result=fixture.runtime, source_roots=roots
+                ) as mounted:
+                    self.assertIs(mounted.loading_result, fixture.runtime)
+                    with (
+                        self.subTest(home=home, roots=roots),
+                        patch.object(
+                            queries,
+                            "_memory_database_configuration_facts",
+                            side_effect=AssertionError("host substitution reached configuration"),
+                        ) as configuration,
+                        self.assertRaises(MemoryProviderDatabaseFacetUnavailable),
+                    ):
+                        queries._prepare_memory_profile_active_generation_pin_database(
+                            home=home,
+                            plugin_source_roots=roots,
+                            mounted_runtime=mounted,
+                            caller_plugin_id=CALLER_PLUGIN_ID,
+                            caller_activated_manifest_digest=caller_activation.manifest_digest,
+                            provider_currentness=currentness,
+                            participant_ordinal=0,
+                            participant_required=True,
+                            memory_scope_digest=digest,
+                            recipient_digest=digest,
+                            downstream_flow_digest=digest,
+                            policy_digest=digest,
+                            limits_digest=digest,
+                            operation_nonce="61339dcf-5944-428d-88ba-39777613497e",
+                        )
+                    configuration.assert_not_called()
 
     def test_selected_load_result_requires_the_exact_outer_sidecar_object(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
-            source, evidence = _profile_route_and_provider(
-                fixture,
-                capability_name="memory.recall",
-                contract_identity=_recall_contract_identity(),
-                provider_id=_provider_id(1, "recall"),
-            )
+        with tempfile.TemporaryDirectory() as tmpdir, _model_only(Path(tmpdir)) as fixture:
+            source, evidence = _recall_route(fixture, _provider_id(1, "recall"))
             selected_sidecar = next(
                 sidecar
                 for sidecar in fixture.runtime.provider_contract_sidecars
@@ -208,11 +160,7 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
                 and sidecar.capability_name == evidence.provider.capability_name
                 and sidecar.contract_digest == evidence.provider_contract.contract_digest
             )
-            selected_load_result = next(
-                result
-                for result in fixture.runtime.plugin_results
-                if result.plugin_id == evidence.provider.provider_plugin_id
-            )
+            selected_load_result = _selected_load_result(fixture, evidence)
             equal_copy = replace(selected_sidecar)
             self.assertEqual(equal_copy, selected_sidecar)
             self.assertIsNot(equal_copy, selected_sidecar)
@@ -232,25 +180,13 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
             )
 
             with self.assertRaises(MemoryOperationPlanError):
-                plans_currentness_1._capture_memory_provider_runtime_currentness(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    runtime_snapshot=altered_runtime,
-                    source=source,
-                    evidence=evidence,
-                )
+                _capture(fixture, altered_runtime, source, evidence)
 
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_wrong_type_exact_static_identity_fails_without_dynamic_access(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
-            source, evidence = _profile_route_and_provider(
-                fixture,
-                capability_name="memory.recall",
-                contract_identity=_recall_contract_identity(),
-                provider_id=_provider_id(1, "recall"),
-            )
+        with tempfile.TemporaryDirectory() as tmpdir, _model_only(Path(tmpdir)) as fixture:
+            source, evidence = _recall_route(fixture, _provider_id(1, "recall"))
             calls: list[str] = []
             wrong_type = _LoggedStaticIdentityNoise(calls)
             type(wrong_type).provider_id = evidence.provider.provider_id
@@ -262,31 +198,15 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
             )
 
             with self.assertRaises(MemoryOperationPlanError):
-                plans_currentness_1._capture_memory_provider_runtime_currentness(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    runtime_snapshot=noisy_runtime,
-                    source=source,
-                    evidence=evidence,
-                )
+                _capture(fixture, noisy_runtime, source, evidence)
 
             self.assertEqual(calls, [])
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_hostile_unrelated_runtime_noise_is_ignored_without_callbacks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
-            source, evidence = _profile_route_and_provider(
-                fixture,
-                capability_name="memory.recall",
-                contract_identity=_recall_contract_identity(),
-                provider_id=_provider_id(1, "recall"),
-            )
-            selected_load_result = next(
-                result
-                for result in fixture.runtime.plugin_results
-                if result.plugin_id == evidence.provider.provider_plugin_id
-            )
+        with tempfile.TemporaryDirectory() as tmpdir, _model_only(Path(tmpdir)) as fixture:
+            source, evidence = _recall_route(fixture, _provider_id(1, "recall"))
+            selected_load_result = _selected_load_result(fixture, evidence)
             hostile = _HostileUnrelatedRouteEntry()
             noisy_load_result = replace(
                 selected_load_result,
@@ -312,14 +232,8 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
                 ),
             )
 
-            currentness = plans_currentness_1._capture_memory_provider_runtime_currentness(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime_snapshot=noisy_runtime,
-                source=source,
-                evidence=evidence,
-            )
-            plans_currentness_1._revalidate_memory_provider_runtime_currentness(
+            currentness = _capture(fixture, noisy_runtime, source, evidence)
+            plans_currentness._revalidate_memory_provider_runtime_currentness(
                 runtime_snapshot=noisy_runtime,
                 currentness=currentness,
             )
@@ -328,19 +242,9 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
             self.assertFalse((Path(tmpdir) / "model-only-caller-provider-calls.log").exists())
 
     def test_wrong_type_unrelated_load_result_ids_are_ignored_without_equality(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_model_only_caller_fixture(Path(tmpdir))
-            source, evidence = _profile_route_and_provider(
-                fixture,
-                capability_name="memory.recall",
-                contract_identity=_recall_contract_identity(),
-                provider_id=_provider_id(1, "recall"),
-            )
-            selected_load_result = next(
-                result
-                for result in fixture.runtime.plugin_results
-                if result.plugin_id == evidence.provider.provider_plugin_id
-            )
+        with tempfile.TemporaryDirectory() as tmpdir, _model_only(Path(tmpdir)) as fixture:
+            source, evidence = _recall_route(fixture, _provider_id(1, "recall"))
+            selected_load_result = _selected_load_result(fixture, evidence)
             hostile = _HostileUnrelatedIdentifier()
             noisy_load_result = replace(
                 selected_load_result,
@@ -355,19 +259,54 @@ class MemoryProviderRuntimeCurrentnessSeamTests(unittest.TestCase):
                 ),
             )
 
-            currentness = plans_currentness_1._capture_memory_provider_runtime_currentness(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime_snapshot=noisy_runtime,
-                source=source,
-                evidence=evidence,
-            )
-            plans_currentness_1._revalidate_memory_provider_runtime_currentness(
+            currentness = _capture(fixture, noisy_runtime, source, evidence)
+            plans_currentness._revalidate_memory_provider_runtime_currentness(
                 runtime_snapshot=noisy_runtime,
                 currentness=currentness,
             )
 
             self.assertEqual(_total_calls(fixture), 0)
+
+
+@contextmanager
+def _model_only(root: Path):
+    fixture = _build_model_only_caller_fixture(root)
+    with fixture.runtime:
+        yield fixture
+
+
+def _recall_route(fixture, provider_id):
+    return _profile_route_and_provider(
+        fixture,
+        capability_name="memory.recall",
+        contract_identity=_recall_contract_identity(),
+        provider_id=provider_id,
+    )
+
+
+def _capture(fixture, runtime_snapshot, source, evidence):
+    return plans_currentness._capture_memory_provider_runtime_currentness(
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        runtime_snapshot=runtime_snapshot,
+        source=source,
+        evidence=evidence,
+    )
+
+
+def _host_substitutions(fixture, unrelated):
+    return (
+        (unrelated.app_home, (fixture.source_root,)),
+        (fixture.app_home, (unrelated.source_root,)),
+    )
+
+
+def _selected_load_result(fixture, evidence):
+    return next(
+        result
+        for result in fixture.runtime.plugin_results
+        if result.plugin_id == evidence.provider.provider_plugin_id
+    )
 
 
 if __name__ == "__main__":
