@@ -20,6 +20,7 @@ from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.models.embedding import bindings
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
@@ -90,11 +91,36 @@ class _LoggedGetattributeNoise:
         return "ai.branespace.fixture.dynamic_noise"
 
 
+@contextmanager
+def _profile_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield _build_profile_embedding_fixture(Path(tmpdir))
+
+
+@contextmanager
+def _profile_runtime():
+    with _profile_fixture() as fixture, _runtime(fixture) as runtime:
+        yield fixture, runtime
+
+
+@contextmanager
+def _mounted_runtime(fixture):
+    runtime = _runtime(fixture)
+    with runtime_result_handoff(runtime, owned=True):
+        mounted = mount_plugin_runtime(
+            home=fixture.app_home,
+            loading_result=runtime,
+            source_roots=(fixture.plugin_source_root,),
+        )
+    try:
+        yield mounted
+    finally:
+        asyncio.run(mounted.stop())
+
+
 class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_replaced_options_resolver_is_rejected_before_any_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
+        with _profile_runtime() as (fixture, runtime):
             selected = _selected_options_resolver(runtime)
             original_capture = bindings._capture_profile_scoped_model_embedding_route_currentness
             replacement_calls = 0
@@ -110,10 +136,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 object.__setattr__(
                     runtime,
                     "model_provider_option_resolvers",
-                    tuple(
-                        replacement if candidate is selected else candidate
-                        for candidate in runtime.model_provider_option_resolvers
-                    ),
+                    _replacing(runtime.model_provider_option_resolvers, selected, replacement),
                 )
                 return route
 
@@ -135,9 +158,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_route_is_captured_before_the_single_options_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
+        with _profile_runtime() as (fixture, runtime):
             original_resolver = _selected_options_resolver(runtime)
             selected_handler = _selected_handler(runtime)
             calls: list[str] = []
@@ -148,10 +169,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 object.__setattr__(
                     runtime,
                     "provider_handlers",
-                    tuple(
-                        replacement if item is selected_handler else item
-                        for item in runtime.provider_handlers
-                    ),
+                    _replacing(runtime.provider_handlers, selected_handler, replacement),
                 )
                 return original_resolver.resolve(query, context)
 
@@ -170,17 +188,8 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             self.assertEqual(calls, ["options"])
 
     def test_success_invokes_options_once_and_revalidation_invokes_none(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
-            original_resolver = _selected_options_resolver(runtime)
-            calls: list[str] = []
-
-            def counting_resolver(query: Any, context: Any) -> Any:
-                calls.append("options")
-                return original_resolver.resolve(query, context)
-
-            runtime = _with_options_resolver(runtime, resolver=counting_resolver)
+        with _profile_runtime() as (fixture, runtime):
+            runtime, calls = _counting_options_runtime(runtime)
             binding, seal = _resolve_profile(fixture, runtime)
 
             self.assertEqual(binding.provider_id, FIXTURE_PROVIDER_ID)
@@ -234,12 +243,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_selected_handler_and_options_resolver_callable_drift_fails(self) -> None:
         cases = ("handler", "options_resolver")
         for case in cases:
-            with (
-                self.subTest(case=case),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = self.enterContext(_runtime(fixture))
+            with self.subTest(case=case), _profile_runtime() as (fixture, runtime):
                 _, seal = _resolve_profile(fixture, runtime)
 
                 if case == "handler":
@@ -260,113 +264,47 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                 _assert_revalidation_denied(self, fixture, runtime, seal)
 
     def test_selected_handler_and_options_equal_reference_replacement_fails(self) -> None:
-        cases = ("handler", "options_resolver")
-        for case in cases:
-            with (
-                self.subTest(case=case),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = self.enterContext(_runtime(fixture))
-                _, seal = _resolve_profile(fixture, runtime)
-
-                if case == "handler":
-                    selected = _selected_handler(runtime)
-                    replacement = replace(selected)
-                    runtime = replace(
-                        runtime,
-                        provider_handlers=tuple(
-                            replacement if item is selected else item
-                            for item in runtime.provider_handlers
-                        ),
-                    )
-                else:
-                    selected = _selected_options_resolver(runtime)
-                    replacement = replace(selected)
-                    runtime = replace(
-                        runtime,
-                        model_provider_option_resolvers=tuple(
-                            replacement if item is selected else item
-                            for item in runtime.model_provider_option_resolvers
-                        ),
-                    )
-
-                _assert_revalidation_denied(self, fixture, runtime, seal)
+        cases = (
+            ("handler", "provider_handlers", _selected_handler),
+            ("options_resolver", "model_provider_option_resolvers", _selected_options_resolver),
+        )
+        self._check_equal_replacements(cases)
 
     def test_selected_static_runtime_route_replacement_fails(self) -> None:
         cases = (
-            "provider",
-            "authority",
-            "caller_activation",
-            "provider_activation",
-            "sidecar",
-            "load_result",
+            ("provider", "active_capabilities", _selected_provider),
+            ("authority", "model_embedding_authorities", _selected_authority),
+            (
+                "caller_activation",
+                "activated_manifest_digests",
+                lambda runtime: _selected_activation(runtime, FIXTURE_CALLER_PLUGIN_ID),
+            ),
+            (
+                "provider_activation",
+                "activated_manifest_digests",
+                lambda runtime: _selected_activation(runtime, FIXTURE_PROVIDER_PLUGIN_ID),
+            ),
+            ("sidecar", "provider_contract_sidecars", _selected_sidecar),
+            ("load_result", "plugin_results", _selected_load_result),
         )
-        for case in cases:
-            with (
-                self.subTest(case=case),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = self.enterContext(_runtime(fixture))
+        self._check_equal_replacements(cases)
+
+    def _check_equal_replacements(self, cases):
+        for case, field, select in cases:
+            with self.subTest(case=case), _profile_runtime() as (fixture, runtime):
                 _, seal = _resolve_profile(fixture, runtime)
-
+                selected = select(runtime)
+                replacement = replace(selected)
                 if case == "provider":
-                    selected = _selected_provider(runtime)
-                    runtime = replace(
-                        runtime,
-                        active_capabilities=_registry_with_selected(
-                            replace(selected),
-                        ),
-                    )
-                elif case == "authority":
-                    selected = _selected_authority(runtime)
-                    runtime = replace(
-                        runtime,
-                        model_embedding_authorities=tuple(
-                            replace(selected) if item is selected else item
-                            for item in runtime.model_embedding_authorities
-                        ),
-                    )
-                elif case in {"caller_activation", "provider_activation"}:
-                    selected_plugin_id = (
-                        FIXTURE_CALLER_PLUGIN_ID
-                        if case == "caller_activation"
-                        else FIXTURE_PROVIDER_PLUGIN_ID
-                    )
-                    selected = _selected_activation(runtime, selected_plugin_id)
-                    runtime = replace(
-                        runtime,
-                        activated_manifest_digests=tuple(
-                            replace(selected) if item is selected else item
-                            for item in runtime.activated_manifest_digests
-                        ),
-                    )
-                elif case == "sidecar":
-                    selected = _selected_sidecar(runtime)
-                    runtime = replace(
-                        runtime,
-                        provider_contract_sidecars=tuple(
-                            replace(selected) if item is selected else item
-                            for item in runtime.provider_contract_sidecars
-                        ),
-                    )
+                    value = _registry_with_selected(replacement)
                 else:
-                    selected = _selected_load_result(runtime)
-                    runtime = replace(
-                        runtime,
-                        plugin_results=tuple(
-                            replace(selected) if item is selected else item
-                            for item in runtime.plugin_results
-                        ),
-                    )
-
-                _assert_revalidation_denied(self, fixture, runtime, seal)
+                    value = _replacing(getattr(runtime, field), selected, replacement)
+                changed = replace(runtime, **{field: value})
+                _assert_revalidation_denied(self, fixture, changed, seal)
 
     def test_unpublished_runtime_cannot_resolve_profile_options(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = replace(self.enterContext(_runtime(fixture)), _publication_metadata=None)
+        with _profile_runtime() as (fixture, runtime):
+            runtime = replace(runtime, _publication_metadata=None)
             calls = []
             runtime = _with_options_resolver(
                 runtime, resolver=lambda _query, _context: calls.append("options")
@@ -376,9 +314,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             self.assertEqual(calls, [])
 
     def test_unrelated_valid_and_hostile_runtime_entries_do_not_deny(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
+        with _profile_runtime() as (fixture, runtime):
             noisy_runtime = _with_unrelated_route_noise(runtime)
             _, seal = _resolve_profile(fixture, noisy_runtime)
 
@@ -390,84 +326,64 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             _assert_revalidation_denied(self, fixture, replace(noisy_runtime), seal)
 
     def test_wrong_type_runtime_noise_is_only_inspected_statically(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
-            mounted = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=runtime,
-                source_roots=(fixture.plugin_source_root,),
-            )
-            self.assertIsNone(mounted._published_currentness)
-            calls: list[str] = []
-            noise = (_LoggedPropertyNoise(calls), _LoggedGetattributeNoise(calls))
-            tuple_fields = (
-                "activated_manifest_digests",
-                "provider_contract_sidecars",
-                "provider_handlers",
-                "plugin_results",
-                "model_embedding_authorities",
-                "model_provider_option_resolvers",
-            )
-            originals = {
-                field_name: object.__getattribute__(runtime, field_name)
-                for field_name in tuple_fields
-            }
-            selected_load_result = next(
-                result
-                for result in runtime.plugin_results
-                if result.plugin_id == FIXTURE_PROVIDER_PLUGIN_ID
-            )
-            original_nested_sidecars = selected_load_result.provider_contract_sidecars
-            try:
-                for field_name in tuple_fields:
+        with _profile_fixture() as fixture:
+            with _mounted_runtime(fixture) as mounted:
+                runtime = mounted.loading_result
+                self.assertIsNone(mounted._published_currentness)
+                calls: list[str] = []
+                noise = (_LoggedPropertyNoise(calls), _LoggedGetattributeNoise(calls))
+                tuple_fields = (
+                    "activated_manifest_digests",
+                    "provider_contract_sidecars",
+                    "provider_handlers",
+                    "plugin_results",
+                    "model_embedding_authorities",
+                    "model_provider_option_resolvers",
+                )
+                originals = {
+                    field_name: object.__getattribute__(runtime, field_name)
+                    for field_name in tuple_fields
+                }
+                selected_load_result = _selected_load_result(runtime)
+                original_nested_sidecars = selected_load_result.provider_contract_sidecars
+                try:
+                    for field_name in tuple_fields:
+                        object.__setattr__(
+                            runtime,
+                            field_name,
+                            (*originals[field_name], *noise),
+                        )
                     object.__setattr__(
-                        runtime,
-                        field_name,
-                        (*originals[field_name], *noise),
+                        selected_load_result,
+                        "provider_contract_sidecars",
+                        (*original_nested_sidecars, *noise),
                     )
-                object.__setattr__(
-                    selected_load_result,
-                    "provider_contract_sidecars",
-                    (*original_nested_sidecars, *noise),
-                )
 
-                _, seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    runtime_snapshot=runtime,
-                    caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                    provider_id=FIXTURE_PROVIDER_ID,
-                    model_id=FIXTURE_MODEL_ID,
-                    host_revalidate=lambda: None,
-                    mounted_runtime=mounted,
-                )
-                bindings._revalidate_profile_scoped_model_embedding_operation_binding(
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    runtime_snapshot=runtime,
-                    seal=seal,
-                )
-            finally:
-                for field_name, original in originals.items():
-                    object.__setattr__(runtime, field_name, original)
-                object.__setattr__(
-                    selected_load_result,
-                    "provider_contract_sidecars",
-                    original_nested_sidecars,
-                )
-                asyncio.run(mounted.stop())
+                    _, seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
+                        **_profile_inputs(fixture, runtime),
+                        host_revalidate=lambda: None,
+                        mounted_runtime=mounted,
+                    )
+                    bindings._revalidate_profile_scoped_model_embedding_operation_binding(
+                        plugin_source_roots=(fixture.plugin_source_root,),
+                        runtime_snapshot=runtime,
+                        seal=seal,
+                    )
+                finally:
+                    for field_name, original in originals.items():
+                        object.__setattr__(runtime, field_name, original)
+                    object.__setattr__(
+                        selected_load_result,
+                        "provider_contract_sidecars",
+                        original_nested_sidecars,
+                    )
 
             self.assertEqual(calls, [])
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_global_source_uncertainty_denies_revalidation(self) -> None:
         for field_name in ("source_error_count", "source_conflict_count"):
-            with (
-                self.subTest(field_name=field_name),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                fixture = _build_profile_embedding_fixture(Path(tmpdir))
-                runtime = self.enterContext(_runtime(fixture))
+            with self.subTest(field_name=field_name), _profile_runtime() as (fixture, runtime):
                 _, seal = _resolve_profile(fixture, runtime)
                 uncertain = replace(runtime, **{field_name: 1})
 
@@ -476,17 +392,8 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
     def test_duplicate_selected_provider_id_across_plugins_denies_before_callback(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
-            original_resolver = _selected_options_resolver(runtime)
-            calls: list[str] = []
-
-            def counting_resolver(query: Any, context: Any) -> Any:
-                calls.append("options")
-                return original_resolver.resolve(query, context)
-
-            runtime = _with_options_resolver(runtime, resolver=counting_resolver)
+        with _profile_runtime() as (fixture, runtime):
+            runtime, calls = _counting_options_runtime(runtime)
             registry = _registry_with_selected(
                 _selected_provider(runtime),
                 unrelated_provider_id="ai.branespace.fixture.decoy",
@@ -508,17 +415,10 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
             self.assertEqual(calls, [])
 
     def test_generic_bindings_preserve_the_selected_profile_target_without_effects(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = self.enterContext(_runtime(fixture))
+        with _profile_runtime() as (fixture, runtime):
             expected, _ = _resolve_profile(fixture, runtime)
             arguments = dict(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                runtime_snapshot=runtime,
-                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                provider_id=FIXTURE_PROVIDER_ID,
-                model_id=FIXTURE_MODEL_ID,
+                **_profile_inputs(fixture, runtime),
                 storage_provider=runtime._publication_metadata.storage_provider,
             )
             resolved = bindings.resolve_model_embedding_binding(**arguments)
@@ -530,37 +430,22 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
 
 class EmbeddingPreparationOwnerTests(unittest.TestCase):
     def setUp(self):
-        temporary = self.enterContext(tempfile.TemporaryDirectory())
-        self.fixture = _build_profile_embedding_fixture(Path(temporary))
-        self.runtime = self.enterContext(_runtime(self.fixture))
-        self.roots = (self.fixture.plugin_source_root,)
+        self.fixture = self.enterContext(_profile_fixture())
+        self.mounted = self.enterContext(_mounted_runtime(self.fixture))
+        self.runtime = self.mounted.loading_result
+        self.inputs = _profile_inputs(self.fixture, self.runtime)
+        self.roots = self.inputs["plugin_source_roots"]
         self.provider = self.runtime._publication_metadata.storage_provider
-        self.mounted = mount_plugin_runtime(
-            home=self.fixture.app_home,
-            loading_result=self.runtime,
-            source_roots=self.roots,
-        )
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
 
     def capture(self):
         return bindings._capture_profile_scoped_model_embedding_route_currentness(
-            home=self.fixture.app_home,
-            plugin_source_roots=self.roots,
-            runtime_snapshot=self.runtime,
-            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-            provider_id=FIXTURE_PROVIDER_ID,
-            model_id=FIXTURE_MODEL_ID,
+            **self.inputs,
             mounted_runtime=self.mounted,
         )
 
     def resolved(self):
         return bindings._resolve_profile_scoped_model_embedding_operation_binding(
-            home=self.fixture.app_home,
-            plugin_source_roots=self.roots,
-            runtime_snapshot=self.runtime,
-            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-            provider_id=FIXTURE_PROVIDER_ID,
-            model_id=FIXTURE_MODEL_ID,
+            **self.inputs,
             host_revalidate=lambda: None,
             mounted_runtime=self.mounted,
         )
@@ -676,14 +561,20 @@ class EmbeddingPreparationOwnerTests(unittest.TestCase):
         self.assertEqual(self.fixture.provider_call_count, 0)
 
 
-def _resolve_profile(fixture: ModelEmbeddingProviderFixture, runtime: Any):
-    return bindings._resolve_profile_scoped_model_embedding_operation_binding(
+def _profile_inputs(fixture: ModelEmbeddingProviderFixture, runtime: Any):
+    return dict(
         home=fixture.app_home,
         plugin_source_roots=(fixture.plugin_source_root,),
         runtime_snapshot=runtime,
         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
         provider_id=FIXTURE_PROVIDER_ID,
         model_id=FIXTURE_MODEL_ID,
+    )
+
+
+def _resolve_profile(fixture: ModelEmbeddingProviderFixture, runtime: Any):
+    return bindings._resolve_profile_scoped_model_embedding_operation_binding(
+        **_profile_inputs(fixture, runtime),
         host_revalidate=lambda: None,
     )
 
@@ -753,19 +644,28 @@ def _selected_load_result(runtime: Any) -> PluginRuntimeLoadResult:
     )
 
 
+def _replacing(items, selected, replacement):
+    return tuple(replacement if item is selected else item for item in items)
+
+
+def _counting_options_runtime(runtime):
+    original = _selected_options_resolver(runtime)
+    calls: list[str] = []
+
+    def counting_resolver(query: Any, context: Any) -> Any:
+        calls.append("options")
+        return original.resolve(query, context)
+
+    return _with_options_resolver(runtime, resolver=counting_resolver), calls
+
+
 def _with_options_resolver(runtime: Any, *, resolver: Any):
     selected = _selected_options_resolver(runtime)
-    replacement = ModelProviderOptionsResolverReference(
-        provider_id=selected.provider_id,
-        provider_plugin_id=selected.provider_plugin_id,
-        capability_name=selected.capability_name,
-        resolver=resolver,
-    )
+    replacement = replace(selected, resolver=resolver)
     return replace(
         runtime,
-        model_provider_option_resolvers=tuple(
-            replacement if item is selected else item
-            for item in runtime.model_provider_option_resolvers
+        model_provider_option_resolvers=_replacing(
+            runtime.model_provider_option_resolvers, selected, replacement
         ),
     )
 
