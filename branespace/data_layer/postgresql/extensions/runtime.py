@@ -12,6 +12,8 @@ from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.runtime.runtime_rows import (
     _decode_payload,
     _encode_payload,
+    _job_record,
+    _move_record,
     _require_inspection_limit,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
@@ -334,14 +336,7 @@ def _materialize_runtime_rows(label, rows, mapper):
 
 
 def _job(row) -> Job:
-    return Job(
-        id=row["id"],
-        job_type=row["job_type"],
-        state=JobState(row["state"]),
-        payload=_decode_payload(row["payload_json"]),
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
+    return _job_record(row, _decode_payload)
 
 
 def _run(row) -> Run:
@@ -355,16 +350,7 @@ def _run(row) -> Run:
 
 
 def _move(row) -> Move:
-    return Move(
-        id=row["id"],
-        run_id=row["run_id"],
-        sequence=row["sequence"],
-        move_type=row["move_type"],
-        state=MoveState(row["state"]),
-        payload=_decode_payload(row["payload_json"]),
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
+    return _move_record(row, _decode_payload)
 
 
 _INITIAL_RUNTIME_IMPLEMENTATIONS = (

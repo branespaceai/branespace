@@ -7,6 +7,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from branespace.kernel.domain.extensions.runtime import (
+    Job,
+    JobState,
+    Move,
+    MoveState,
     Run,
     RunState,
     RuntimeValidationError,
@@ -63,6 +67,30 @@ def _run(record) -> Run:
         id=record["id"],
         job_id=record["job_id"],
         state=RunState(record["state"]),
+        created_at=record["created_at"],
+        updated_at=record["updated_at"],
+    )
+
+
+def _job_record(record, decode_payload) -> Job:
+    return Job(
+        id=record["id"],
+        job_type=record["job_type"],
+        state=JobState(record["state"]),
+        payload=decode_payload(record["payload_json"]),
+        created_at=record["created_at"],
+        updated_at=record["updated_at"],
+    )
+
+
+def _move_record(record, decode_payload) -> Move:
+    return Move(
+        id=record["id"],
+        run_id=record["run_id"],
+        sequence=record["sequence"],
+        move_type=record["move_type"],
+        state=MoveState(record["state"]),
+        payload=decode_payload(record["payload_json"]),
         created_at=record["created_at"],
         updated_at=record["updated_at"],
     )

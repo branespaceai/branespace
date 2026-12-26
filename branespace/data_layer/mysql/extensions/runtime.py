@@ -15,7 +15,9 @@ from branespace.data_layer.common.runtime import runtime_rows
 from branespace.data_layer.common.runtime.runtime_rows import (
     _decode_payload,
     _encode_payload,
+    _job_record,
     _materialize_runtime_rows,
+    _move_record,
     _require_inspection_limit,
     _run,
 )
@@ -359,27 +361,11 @@ class MySQLRuntimeStore:
 
 
 def _job(record) -> Job:
-    return Job(
-        id=record["id"],
-        job_type=record["job_type"],
-        state=JobState(record["state"]),
-        payload=_decode_payload(record["payload_json"]),
-        created_at=record["created_at"],
-        updated_at=record["updated_at"],
-    )
+    return _job_record(record, _decode_payload)
 
 
 def _move(record) -> Move:
-    return Move(
-        id=record["id"],
-        run_id=record["run_id"],
-        sequence=record["sequence"],
-        move_type=record["move_type"],
-        state=MoveState(record["state"]),
-        payload=_decode_payload(record["payload_json"]),
-        created_at=record["created_at"],
-        updated_at=record["updated_at"],
-    )
+    return _move_record(record, _decode_payload)
 
 
 _INITIAL_RUNTIME_IMPLEMENTATIONS = (
