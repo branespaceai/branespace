@@ -157,6 +157,12 @@ class _AttemptStream(io.BytesIO):
         self.write_calls = 0
         self.flush_calls = 0
 
+    def execute(self, operation):
+        return _execute_local_cli_sequential_response_construction(
+            operation=operation,
+            output=LocalCliSequentialResponseConstructionOutput(self),
+        )
+
     def write(self, value: bytes) -> int:
         self.write_calls += 1
         if self.mode == "unknown":
@@ -377,16 +383,20 @@ class _OperationFixture:
                     execution=self.execution,
                     http_release_authority=http_release_authority,  # type: ignore[arg-type]
                 )
-            owner = _open_local_cli_sequential_response_construction_production_execution_owner()
-            owner._deposit_initialized_live(custody)
-            owner._publish_initialized_live()
-            self._bind_local_cli_operation_root(owner)
+            owner = self.cli_owner(custody)
             _prepare_sequential_response_construction_operation(
                 live_custody=custody,
                 execution=self.execution,
                 destination=owner._result_destination,
             )
             return owner._result_destination._claim_operation(source=owner)
+
+    def cli_owner(self, custody):
+        owner = _open_local_cli_sequential_response_construction_production_execution_owner()
+        owner._deposit_initialized_live(custody)
+        owner._publish_initialized_live()
+        self._bind_local_cli_operation_root(owner)
+        return owner
 
     def _bind_local_cli_operation_root(self, owner):
         gates = ComputerExecutionProcessGates()
@@ -494,10 +504,7 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
             with self.subTest(mode=mode), closing(_OperationFixture()) as fixture:
                 stream = _AttemptStream(mode=mode)
                 operation = fixture.operation()
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=operation,
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                )
+                completion = stream.execute(operation)
 
                 with _assert_private_error(
                     self,
@@ -571,10 +578,7 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
             stream = _AttemptStream()
             operation = fixture.operation()
 
-            completion = _execute_local_cli_sequential_response_construction(
-                operation=operation,
-                output=LocalCliSequentialResponseConstructionOutput(stream),
-            )
+            completion = stream.execute(operation)
 
             result = _result_from_stream(stream)
             self.assertIs(

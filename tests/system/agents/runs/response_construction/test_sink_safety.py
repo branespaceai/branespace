@@ -84,10 +84,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
             operation = fixture.operation()
             handler = inspect.unwrap(fixture.preflight.operators[0]._handler_callable)
             with patch.dict(handler.__globals__, {"_HTTP_URL_SPAN": _ExplodingSpan()}):
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=operation,
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                )
+                completion = stream.execute(operation)
 
             result = _result_from_stream(stream)
             self._assert_withheld(completion, result)
@@ -100,10 +97,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
             custody = fixture.live_custody()
             stream = _AttemptStream()
             operation = fixture.operation(live_custody=custody)
-            completion = _execute_local_cli_sequential_response_construction(
-                operation=operation,
-                output=LocalCliSequentialResponseConstructionOutput(stream),
-            )
+            completion = stream.execute(operation)
             self.assertIs(
                 completion.state,
                 LocalCliSequentialResponseConstructionCompletionState.RELEASED,
@@ -126,10 +120,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
             first = _execute_local_cli_sequential_response_construction(
                 operation=operation, output=first_output
             )
-            second = _execute_local_cli_sequential_response_construction(
-                operation=operation,
-                output=LocalCliSequentialResponseConstructionOutput(second_stream),
-            )
+            second = second_stream.execute(operation)
             third = _execute_local_cli_sequential_response_construction(
                 operation=operation, output=first_output
             )
@@ -167,10 +158,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 raise _CanaryError(PRIVATE_CANARY)
 
             with patch.object(operation_module._PreparedConstructionFlow, "evaluate", new=explode):
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=withheld,
-                    output=LocalCliSequentialResponseConstructionOutput(withheld_stream),
-                )
+                completion = withheld_stream.execute(withheld)
             result = _result_from_stream(withheld_stream)
             self._assert_withheld(completion, result)
             self.assertNotIn(PRIVATE_CANARY.encode(), withheld_stream.getvalue())
@@ -197,10 +185,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 "_LocalCliSequentialResponseConstructionSink",
                 side_effect=_CanaryError(PRIVATE_CANARY),
             ):
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=operation,
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                )
+                completion = stream.execute(operation)
 
             result = _result_from_stream(stream)
             self._assert_withheld(completion, result)

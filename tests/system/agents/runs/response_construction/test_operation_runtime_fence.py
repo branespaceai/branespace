@@ -2,23 +2,17 @@ from __future__ import annotations
 
 import inspect
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.cli.sequential.sequential_response_construction_output import (
-    LocalCliSequentialResponseConstructionOutput,
-)
 from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletionState,
-    _execute_local_cli_sequential_response_construction,
 )
 from branespace.app.services.agents.runs.sequential.construction.operation import (
     source as source_module,
 )
 from branespace.app.services.agents.runs.sequential.construction.operation.operation import (
     _prepare_sequential_response_construction_operation,
-)
-from branespace.app.services.agents.runs.sequential.construction.production.execution import (
-    _open_local_cli_sequential_response_construction_production_execution_owner,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
@@ -43,25 +37,21 @@ class SequentialResponseConstructionOperationRuntimeFenceTests(unittest.TestCase
     def test_local_cli_factory_publication_survives_return_loss_and_rejects_foreign_root(
         self,
     ) -> None:
-        fixture = _OperationFixture()
-        custody = fixture.live_custody()
-        owner = _open_local_cli_sequential_response_construction_production_execution_owner()
-        owner._deposit_initialized_live(custody)
-        owner._publish_initialized_live()
-        fixture._bind_local_cli_operation_root(owner)
-        destination = owner._result_destination
-        destination_type = type(destination)
-        real_publish = destination_type._publish_operation
-        interrupted = False
+        with closing(_OperationFixture()) as fixture:
+            custody = fixture.live_custody()
+            owner = fixture.cli_owner(custody)
+            destination = owner._result_destination
+            destination_type = type(destination)
+            real_publish = destination_type._publish_operation
+            interrupted = False
 
-        def publish_then_interrupt(self, *, live):
-            nonlocal interrupted
-            real_publish(self, live=live)
-            if not interrupted:
-                interrupted = True
-                raise KeyboardInterrupt(PRIVATE_CANARY)
+            def publish_then_interrupt(self, *, live):
+                nonlocal interrupted
+                real_publish(self, live=live)
+                if not interrupted:
+                    interrupted = True
+                    raise KeyboardInterrupt(PRIVATE_CANARY)
 
-        try:
             with (
                 patch.object(
                     source_module,
@@ -81,45 +71,35 @@ class SequentialResponseConstructionOperationRuntimeFenceTests(unittest.TestCase
                         destination=destination,
                     )
                 )
+            self.assertTrue(interrupted)
             operation = destination._claim_operation(source=owner)
             self.assertIs(operation, destination._claim_operation(source=owner))
 
-            foreign_owner = (
-                _open_local_cli_sequential_response_construction_production_execution_owner()
-            )
-            foreign_owner._deposit_initialized_live(custody)
-            foreign_owner._publish_initialized_live()
-            fixture._bind_local_cli_operation_root(foreign_owner)
+            foreign_owner = fixture.cli_owner(custody)
             with self.assertRaises(TypeError):
                 foreign_owner._result_destination._deposit_operation(
                     live=custody,
                     operation=operation,
                 )
-        finally:
-            fixture.close()
 
     def test_zero_stage_releases_exact_v2_result_from_one_source_snapshot(self) -> None:
-        fixture = _OperationFixture()
-        stream = _AttemptStream()
-        observed_commitments: list[str] = []
-        original = source_module.agent_run_sequential_response_source_result_commitment
+        with closing(_OperationFixture()) as fixture:
+            stream = _AttemptStream()
+            observed_commitments: list[str] = []
+            original = source_module.agent_run_sequential_response_source_result_commitment
 
-        def commit(response: AgentRunSequentialResponse):
-            commitment = original(response)
-            observed_commitments.append(commitment.value)
-            return commitment
+            def commit(response: AgentRunSequentialResponse):
+                commitment = original(response)
+                observed_commitments.append(commitment.value)
+                return commitment
 
-        try:
             operation = fixture.operation()
             with patch.object(
                 source_module,
                 "agent_run_sequential_response_source_result_commitment",
                 new=commit,
             ):
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=operation,
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                )
+                completion = stream.execute(operation)
 
             result = _result_from_stream(stream)
             self.assertIs(
@@ -145,27 +125,21 @@ class SequentialResponseConstructionOperationRuntimeFenceTests(unittest.TestCase
             self.assertEqual(operation._sink_plan.stages, ())
             self.assertEqual(operation._sink_execution_id.value, RUN_ID)
             self.assertFalse(_reachable_canary(operation))
-        finally:
-            fixture.close()
 
     def test_repeated_provider_runs_32_distinct_stages_once_in_exact_order(self) -> None:
-        fixture = _OperationFixture(text="seed", provider_ids=(PROVIDER_ID,) * 32)
-        stream = _AttemptStream()
-        observed: list[str] = []
+        with closing(_OperationFixture(text="seed", provider_ids=(PROVIDER_ID,) * 32)) as fixture:
+            stream = _AttemptStream()
+            observed: list[str] = []
 
-        class _OrderedSpan:
-            def sub(self, _replacement: str, text: str) -> str:
-                observed.append(text)
-                return f"{text}|{len(observed)}"
+            class _OrderedSpan:
+                def sub(self, _replacement: str, text: str) -> str:
+                    observed.append(text)
+                    return f"{text}|{len(observed)}"
 
-        try:
             operation = fixture.operation()
             handler = inspect.unwrap(fixture.preflight.operators[0]._handler_callable)
             with patch.dict(handler.__globals__, {"_HTTP_URL_SPAN": _OrderedSpan()}):
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=operation,
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                )
+                completion = stream.execute(operation)
 
             expected_inputs: list[str] = []
             current = "seed"
@@ -190,27 +164,23 @@ class SequentialResponseConstructionOperationRuntimeFenceTests(unittest.TestCase
                     for stage in operation._sink_plan.stages
                 )
             )
-        finally:
-            fixture.close()
 
     def test_malformed_provider_output_withholds_without_sink_content(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY, provider_ids=(PROVIDER_ID,))
-        stream = _AttemptStream()
-        observed: list[str] = []
+        with closing(
+            _OperationFixture(text=PRIVATE_CANARY, provider_ids=(PROVIDER_ID,))
+        ) as fixture:
+            stream = _AttemptStream()
+            observed: list[str] = []
 
-        class _EmptyTextSpan:
-            def sub(self, _replacement: str, text: str) -> str:
-                observed.append(text)
-                return ""
+            class _EmptyTextSpan:
+                def sub(self, _replacement: str, text: str) -> str:
+                    observed.append(text)
+                    return ""
 
-        try:
             operation = fixture.operation()
             handler = inspect.unwrap(fixture.preflight.operators[0]._handler_callable)
             with patch.dict(handler.__globals__, {"_HTTP_URL_SPAN": _EmptyTextSpan()}):
-                completion = _execute_local_cli_sequential_response_construction(
-                    operation=operation,
-                    output=LocalCliSequentialResponseConstructionOutput(stream),
-                )
+                completion = stream.execute(operation)
 
             result = _result_from_stream(stream)
             self.assertIs(
@@ -225,20 +195,14 @@ class SequentialResponseConstructionOperationRuntimeFenceTests(unittest.TestCase
             self.assertIsNone(result.disclosure)
             self.assertNotIn(PRIVATE_CANARY.encode(), stream.getvalue())
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        finally:
-            fixture.close()
 
     def test_zero_stage_stop_before_x0_emits_only_content_free_withheld(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        stream = _AttemptStream()
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
+            stream = _AttemptStream()
             operation = fixture.operation()
             fixture.runtime.stop()
 
-            completion = _execute_local_cli_sequential_response_construction(
-                operation=operation,
-                output=LocalCliSequentialResponseConstructionOutput(stream),
-            )
+            completion = stream.execute(operation)
 
             result = _result_from_stream(stream)
             self.assertIs(
@@ -252,8 +216,6 @@ class SequentialResponseConstructionOperationRuntimeFenceTests(unittest.TestCase
             self.assertIsNone(result.disclosure)
             self.assertNotIn(PRIVATE_CANARY.encode(), stream.getvalue())
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        finally:
-            fixture.close()
 
 
 if __name__ == "__main__":
