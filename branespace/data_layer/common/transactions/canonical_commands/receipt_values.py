@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
+    CommandIdempotencyReservationResult,
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
@@ -18,6 +19,33 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def _new_reservation(
+    *,
+    scope: CommandIdempotencyScope,
+    idempotency_key: str,
+    request_digest: str,
+    selected_provider_id: str | None,
+    invocation_id: str | None,
+    now: str,
+    expires_at: str,
+) -> CommandIdempotencyRecord:
+    return CommandIdempotencyRecord(
+        scope=scope,
+        idempotency_key=idempotency_key,
+        request_digest=request_digest,
+        state=CommandIdempotencyRecordState.IN_PROGRESS,
+        selected_provider_id=selected_provider_id,
+        invocation_id=invocation_id,
+        trace_event_id=None,
+        trace_event_sequence=None,
+        failure_category=None,
+        failure_reason=None,
+        created_at=now,
+        updated_at=now,
+        expires_at=expires_at,
+    )
 
 
 # SQLite and PostgreSQL bind each scope column, storing absent text as an empty string.
@@ -155,6 +183,30 @@ _SCOPE_FIELDS = (
     "requested_provider_id",
     "profile_namespace",
 )
+
+
+_DUPLICATES = {
+    CommandIdempotencyRecordState.IN_PROGRESS: (
+        CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS
+    ),
+    CommandIdempotencyRecordState.COMPLETED: CommandIdempotencyReservationState.DUPLICATE_COMPLETED,
+    CommandIdempotencyRecordState.FAILED: CommandIdempotencyReservationState.DUPLICATE_FAILED,
+}
+
+
+def _indexed_duplicate(
+    existing: CommandIdempotencyRecord, record: CommandIdempotencyRecord
+) -> CommandIdempotencyReservationResult:
+    conflict = existing.request_digest != record.request_digest
+    return CommandIdempotencyReservationResult(
+        state=CommandIdempotencyReservationState.CONFLICT
+        if conflict
+        else _DUPLICATES[existing.state],
+        record=existing,
+        reason="idempotency key reused for different request."
+        if conflict
+        else "idempotency key already has matching request.",
+    )
 
 
 def _indexed_record(stored, scope, idempotency_key) -> CommandIdempotencyRecord | None:

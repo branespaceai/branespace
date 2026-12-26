@@ -16,6 +16,7 @@ from branespace.data_layer.common.transactions.canonical_commands.receipt_values
     _canonical_timestamp,
     _column_record,
     _duplicate_reservation_state,
+    _new_reservation,
     _normalize_optional_text,
     _optional_to_db,
     _scope_key,
@@ -230,19 +231,13 @@ class SQLiteCommandIdempotencyRegistry:
             raise CommandIdempotencyValidationError(
                 "expires_at must be later than now for a reservation."
             )
-        record = CommandIdempotencyRecord(
+        record = _new_reservation(
             scope=scope,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
-            state=CommandIdempotencyRecordState.IN_PROGRESS,
             selected_provider_id=selected_provider_id,
             invocation_id=invocation_id,
-            trace_event_id=None,
-            trace_event_sequence=None,
-            failure_category=None,
-            failure_reason=None,
-            created_at=normalized_now,
-            updated_at=normalized_now,
+            now=normalized_now,
             expires_at=normalized_expires_at,
         )
         self._prune_expired(now=record.updated_at)

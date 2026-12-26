@@ -18,7 +18,9 @@ from branespace.data_layer.common.transactions.canonical_commands.command_receip
 )
 from branespace.data_layer.common.transactions.canonical_commands.receipt_values import (
     _SCOPE_FIELDS,
+    _indexed_duplicate,
     _indexed_record,
+    _new_reservation,
     _parameters,
     _storage_key,
     _validate_expected_reservation,
@@ -42,15 +44,6 @@ from branespace.kernel.domain.governance.command_idempotency import (
 _RECEIPT_CLOBS = frozenset(
     (*_SCOPE_FIELDS[:-1], "selected_provider_id", "invocation_id", "trace_event_id")
 )
-_DUPLICATES = {
-    CommandIdempotencyRecordState.IN_PROGRESS: (
-        CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS
-    ),
-    CommandIdempotencyRecordState.COMPLETED: CommandIdempotencyReservationState.DUPLICATE_COMPLETED,
-    CommandIdempotencyRecordState.FAILED: CommandIdempotencyReservationState.DUPLICATE_FAILED,
-}
-
-
 _RECEIPT_OPERATIONS = MappingProxyType(
     {
         "prune": "DELETE FROM command_idempotency WHERE expires_at <= :now",
@@ -147,19 +140,13 @@ class OracleCommandIdempotencyRegistry:
             raise CommandIdempotencyValidationError(
                 "expires_at must be later than now for a reservation."
             )
-        record = CommandIdempotencyRecord(
+        record = _new_reservation(
             scope=scope,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
-            state=CommandIdempotencyRecordState.IN_PROGRESS,
             selected_provider_id=selected_provider_id,
             invocation_id=invocation_id,
-            trace_event_id=None,
-            trace_event_sequence=None,
-            failure_category=None,
-            failure_reason=None,
-            created_at=normalized_now,
-            updated_at=normalized_now,
+            now=normalized_now,
             expires_at=normalized_expires,
         )
         self._write(
@@ -174,16 +161,7 @@ class OracleCommandIdempotencyRegistry:
         )
         existing = self.get(scope=scope, idempotency_key=record.idempotency_key)
         if inserted == 0 and existing is not None:
-            conflict = existing.request_digest != record.request_digest
-            return CommandIdempotencyReservationResult(
-                state=CommandIdempotencyReservationState.CONFLICT
-                if conflict
-                else _DUPLICATES[existing.state],
-                record=existing,
-                reason="idempotency key reused for different request."
-                if conflict
-                else "idempotency key already has matching request.",
-            )
+            return _indexed_duplicate(existing, record)
         if inserted != 1 or existing != record:
             raise CommandIdempotencyValidationError("command receipt readback is inconsistent.")
         return CommandIdempotencyReservationResult(
