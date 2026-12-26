@@ -4,7 +4,7 @@ import asyncio
 import os
 import threading
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -137,17 +137,22 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
                     raise AssertionError("Synthetic preparation never released")
             return Prepared()
 
+        patches = self.enterContext(ExitStack())
+        self.held_slots = ExitStack()
+        self.addAsyncCleanup(self.close_owner)
         for target, value in (
             ("ManagedQueueClient", Client),
             ("read_active_local_node_binding", lambda **kwargs: self.node),
             ("prepare_managed_input", prepare),
         ):
-            patcher = patch.object(owner_module, target, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.addCleanup(self.release.set)
-        self.addCleanup(self.list_release.set)
-        self.addAsyncCleanup(self.owner.close)
+            patches.enter_context(patch.object(owner_module, target, value))
+
+    async def close_owner(self):
+        # Release fixture waits without yielding to another claim before shutdown.
+        self.list_release.set()
+        self.release.set()
+        self.held_slots.close()
+        await self.owner.close()
 
     async def step(self):
         async with self.sessions.claim_queue(self.arm) as claim:
@@ -250,7 +255,13 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_disarmed_or_replaced_arm_after_head_read_never_prepares(self):
         self.block_list = True
         task = asyncio.create_task(self.step())
-        await asyncio.wait_for(self.list_entered.wait(), 2)
+        try:
+            await asyncio.wait_for(self.list_entered.wait(), 2)
+        except BaseException:
+            # This direct probe is outside the owner roster and still blocked on list.
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            raise
         self.owner._arms[self.key] = object()
         self.list_release.set()
         with self.assertRaises(ManagedClientError):
@@ -286,11 +297,11 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_update_hold_fences_a_worker_waiting_for_capacity(self):
         for _ in range(4):
             await self.owner._capacity.acquire()
+            self.held_slots.callback(self.owner._capacity.release)
         self.owner._start(self.key)
         await asyncio.sleep(0)
         hold = self.owner.pause_for_update()
-        for _ in range(4):
-            self.owner._capacity.release()
+        self.held_slots.close()
         await asyncio.sleep(0.02)
         self.assertTrue(self.owner.update_pause_settled(hold))
         self.assertEqual(self.sessions.claimed, 0)
