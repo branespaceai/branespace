@@ -1,55 +1,30 @@
 """Fresh, bounded canonical identity facts; no permission result is retained."""
 
+from branespace.data_layer.common.authorization_journal.identity import (
+    _COLUMNS,
+    _MAX_ROWS,
+    _group_records,
+    _one,
+    _record,
+    _scope_facts,
+)
+from branespace.data_layer.common.authorization_journal.identity import (
+    _ROLES as _ROLES,
+)
 from branespace.data_layer.mysql.database.statements import rows
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.kernel.domain.governance.identity import (
     LOCAL_IDENTITY_EVENT_TYPE,
     LOCAL_OPERATOR_BINDING,
-    PRINCIPAL_BRANE_TYPE,
-    PRIVATE_SPACE_BRANE_TYPE,
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
     LocalIdentity,
     LocalIdentityUnavailable,
     PrincipalScope,
     ResourceAuthorityError,
 )
-from branespace.kernel.domain.substrate.branes import (
-    Brane,
-    Relation,
-    RelationParticipant,
-    RelationTargetType,
-)
 from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
     require_local_identity_fact,
-    require_relation_fact,
 )
-
-_COLUMNS = {
-    "b": (
-        "local_binding",
-        "principal_id",
-        "private_space_id",
-        "ownership_relation_id",
-        "source_event_id",
-    ),
-    "e": ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at"),
-    "n": ("id", "brane_type", "source_event_id", "created_at"),
-    "r": ("id", "relation_type", "source_event_id", "created_at", "weight", "schema_version"),
-    "p": ("relation_id", "position", "role", "target_type", "target_id"),
-}
-_ROLES = (
-    "binding",
-    "local_event",
-    "principal",
-    "principal_event",
-    "space",
-    "space_event",
-    "owner",
-    "owner_event",
-    "participant",
-)
-_MAX_ROWS = 15
 
 
 def _limit(statement, count):
@@ -275,71 +250,6 @@ def _groups(connection, *, scope=None):
         parameters.update(principal_id=scope.principal_id, private_space_id=scope.private_space_id)
     records = rows(connection, _LOCAL if scope is None else _SCOPE, parameters)
     return _group_records(records)
-
-
-def _group_records(records):
-    if len(records) > _MAX_ROWS:
-        raise ResourceAuthorityError("Private identity evidence exceeds its bound.")
-    grouped = {role: [] for role in _ROLES}
-    for row in records:
-        role = row["record_role"]
-        if role not in grouped:
-            raise ResourceAuthorityError("Private identity evidence is invalid.")
-        grouped[role].append(row)
-    return grouped
-
-
-def _record(row, prefix):
-    return {name: row[prefix + "_" + name] for name in _COLUMNS[prefix]}
-
-
-def _one(grouped, role):
-    if len(grouped[role]) != 1:
-        raise ResourceAuthorityError("Private identity evidence is missing or ambiguous.")
-    return grouped[role][0]
-
-
-def _scope_facts(grouped, scope):
-    sequences = []
-    for role, expected, kind in (
-        ("principal", scope.principal_id, PRINCIPAL_BRANE_TYPE),
-        ("space", scope.private_space_id, PRIVATE_SPACE_BRANE_TYPE),
-    ):
-        brane = Brane(**_record(_one(grouped, role), "n"))
-        event = _event(_record(_one(grouped, role + "_event"), "e"))
-        if brane.id != expected:
-            raise ResourceAuthorityError("Private identity evidence belongs to another scope.")
-        require_brane_fact(brane, event, brane_type=kind)
-        sequences.append(event.sequence)
-    record = _record(_one(grouped, "owner"), "r")
-    participants = tuple(_record(row, "p") for row in grouped["participant"])
-    if len(participants) != 2 or any(row["relation_id"] != record["id"] for row in participants):
-        raise ResourceAuthorityError("Private space ownership participants are invalid.")
-    relation = Relation(
-        **record,
-        participants=tuple(
-            RelationParticipant(
-                row["role"],
-                RelationTargetType(row["target_type"]),
-                row["target_id"],
-                row["position"],
-            )
-            for row in sorted(participants, key=lambda row: row["position"])
-        ),
-    )
-    event = _event(_record(_one(grouped, "owner_event"), "e"))
-    require_relation_fact(
-        relation,
-        event,
-        relation_type=PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-        participants=(
-            RelationParticipant("owner", RelationTargetType.BRANE, scope.principal_id, 1),
-            RelationParticipant("space", RelationTargetType.BRANE, scope.private_space_id, 2),
-        ),
-    )
-    if any(sequence >= event.sequence for sequence in sequences):
-        raise ResourceAuthorityError("Private space ownership precedes its canonical identities.")
-    return relation, event
 
 
 def _decode_local_groups(grouped):

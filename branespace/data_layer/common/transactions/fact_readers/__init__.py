@@ -208,6 +208,7 @@ class FactComponents:
             statement,
             cursor_records,
         )
+        from branespace.data_layer.common.authorization_journal import identity as identity_facts
         from branespace.data_layer.common.authorization_journal.resource import permissions
         from branespace.data_layer.common.runtime import history as history_facts
         from branespace.data_layer.common.transactions import admission, query_parts
@@ -222,6 +223,7 @@ class FactComponents:
                 history,
                 history_facts,
                 identity,
+                identity_facts,
                 heads,
                 grants,
                 plugins,
