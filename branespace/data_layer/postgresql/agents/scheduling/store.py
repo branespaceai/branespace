@@ -8,6 +8,7 @@ from branespace.data_layer.common.agent_custody.scheduling.inventory import (
     occurrence_rows,
     schedule_rows,
 )
+from branespace.data_layer.common.agent_custody.scheduling.record_reads import projected_record
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
@@ -299,11 +300,7 @@ class PostgreSQLScheduleStore:
                 previous = self.db.execute(
                     f"SELECT * FROM {table} WHERE {key} = %s", (getattr(current, key),)
                 ).fetchone()
-                previous = (
-                    None
-                    if previous is None
-                    else cls(**{field: previous[field] for field in cls.__dataclass_fields__})
-                )
+                previous = None if previous is None else projected_record(cls, previous)
                 require_schedule_transition(current, previous)
                 with repository_write(self, scope):
                     self._project(current, row["id"])

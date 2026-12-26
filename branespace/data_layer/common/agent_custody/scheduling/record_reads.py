@@ -154,12 +154,16 @@ def validated_definition(row, event):
     return value
 
 
+def projected_record(cls, row):
+    return cls(**{field: row[field] for field in cls.__dataclass_fields__})
+
+
 def validated_record(store, cls, kind, row, latest, brane):
     if row is None and latest is None and brane is None:
         return None
     if row is None or latest is None or brane is None or latest["id"] != row["latest_event_id"]:
         raise ScheduleConflict("Schedule projection does not match canonical state.")
-    value = cls(**{field: row[field] for field in cls.__dataclass_fields__})
+    value = projected_record(cls, row)
     if store._event(row["latest_event_id"], kind).payload != value.payload():
         raise ScheduleConflict("Schedule projection does not match canonical state.")
     require_brane_fact(
