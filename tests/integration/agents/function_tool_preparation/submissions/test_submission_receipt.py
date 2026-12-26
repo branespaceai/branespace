@@ -52,7 +52,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 class FunctionToolSubmissionReceiptTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolHostedWebEndpointTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
         self.endpoint, self.h = self.f.endpoint, self.f.h
         self.session_id, self.key = self.f.f.f.session_id, self.f.f.f.key
@@ -358,7 +358,7 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
 class FunctionToolSubmissionReceiptBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.f = http_fixture.FunctionToolWebHttpBoundaryTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
         self.path = f"{self.f.turn_path}/submission"
 

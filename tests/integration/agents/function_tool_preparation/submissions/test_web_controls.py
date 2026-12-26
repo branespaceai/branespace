@@ -308,7 +308,7 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
 class FunctionToolWebAttachmentTests(unittest.TestCase):
     def test_actual_http_turn_preserves_imported_attachment_through_mcp_and_model(self):
         fixture = FunctionToolWebHttpWorkerTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         original = profile_fixture.FunctionToolProfilePreparationTests.harness
         with patch.object(
             profile_fixture.FunctionToolProfilePreparationTests,

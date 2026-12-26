@@ -87,7 +87,7 @@ def require_source(test, prepared, roles, blocks=None):
 class FunctionToolTurnContextTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolInitialAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp(with_context=False)
         self.f.owner.authorize(self.f.owner.grants.inspect())
         self.sessions = AgentSessionService(
@@ -355,7 +355,7 @@ class FunctionToolTurnContextTests(unittest.TestCase):
 class FunctionToolTurnHistoryTests(unittest.TestCase):
     def test_completed_pair_is_context_and_current_text_remains_the_exact_goal(self):
         run = run_fixture.FunctionToolCoordinatorTests()
-        self.addCleanup(run.doCleanups)
+        run.addCleanup = self.addCleanup
         from tests.integration.models.context.agent_fixture import setup_context_worker
 
         setup_context_worker(

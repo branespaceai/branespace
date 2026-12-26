@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -45,7 +45,8 @@ from tests.integration.agents.function_tool_preparation.submissions import (
 class FunctionToolSubmissionCurrentnessTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolSubmissionTests()
-        self.addCleanup(self.f.doCleanups)
+        # Keep later Web role cleanups grouped after the DNS patch exits.
+        self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp()
         self.h = self.f.f.harness
         self.before_jobs = self.h.store.list_jobs()
