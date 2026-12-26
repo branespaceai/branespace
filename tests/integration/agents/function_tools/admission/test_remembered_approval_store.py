@@ -50,7 +50,7 @@ OTHER_PROFILE = "preset_" + "b" * 32
 class RememberedApprovalStoreTests(unittest.TestCase):
     def setUp(self):
         self.fixture = fixture.ToolOperationApprovalStoreTests()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.addCleanup = self.addCleanup
         bindings = SavedToolBindingSet((SavedToolBinding(remote_binding_payload()),))
         with patch.object(
             fixture, "approval_payload", lambda: approval_payload(bindings, origin="local.cli")

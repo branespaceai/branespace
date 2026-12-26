@@ -50,12 +50,11 @@ def execution_approval_payload(bindings):
 class TypedRememberedApprovalStoreTests(unittest.TestCase):
     def configure(self, *, typed=True):
         f = fixture.ToolInvocationJournalTests()
-        self.addCleanup(f.doCleanups)
+        f.addCleanup = self.addCleanup
         migrations = manager.load_migrations()
-        selected = migrations
         configure = fixture.ToolInvocationJournalTests.configure
         with (
-            patch.object(manager, "load_migrations", return_value=selected),
+            patch.object(manager, "load_migrations", return_value=migrations),
             patch.object(
                 fixture,
                 "typed_binding_payload",
@@ -141,46 +140,35 @@ class TypedRememberedApprovalStoreTests(unittest.TestCase):
         f, migrations = self.configure(typed=False)
         record = self.first_consent(f, typed=False)
         derived = self.next_derived(f, record)
-        before_rows = tuple(
-            tuple(row)
-            for row in f.connection.execute(
-                "SELECT * FROM agent_tool_operation_approvals ORDER BY approval_id"
-            )
-        )
-        self.assertEqual({row[3] for row in before_rows}, {"approved", "consumed"})
-        before_events = tuple(
-            tuple(row) for row in f.connection.execute("SELECT * FROM events ORDER BY sequence")
-        )
-        index_before = f.connection.execute(
-            "SELECT sql FROM sqlite_master WHERE name='agent_tool_one_pending_approval_per_run'"
-        ).fetchone()[0]
-        self.assertEqual(
-            manager.run_migrations(f.connection, migrations),
-            0,
-        )
-        self.assertEqual(
-            tuple(
+
+        def approval_rows():
+            return tuple(
                 tuple(row)
                 for row in f.connection.execute(
                     "SELECT * FROM agent_tool_operation_approvals ORDER BY approval_id"
                 )
-            ),
-            before_rows,
-        )
-        self.assertEqual(
-            tuple(
+            )
+
+        def event_rows():
+            return tuple(
                 tuple(row) for row in f.connection.execute("SELECT * FROM events ORDER BY sequence")
-            ),
-            before_events,
-        )
+            )
+
+        def pending_index():
+            return f.connection.execute(
+                "SELECT sql FROM sqlite_master WHERE name='agent_tool_one_pending_approval_per_run'"
+            ).fetchone()[0]
+
+        before_rows = approval_rows()
+        self.assertEqual({row[3] for row in before_rows}, {"approved", "consumed"})
+        before_events = event_rows()
+        index_before = pending_index()
+        self.assertEqual(manager.run_migrations(f.connection, migrations), 0)
+        self.assertEqual(approval_rows(), before_rows)
+        self.assertEqual(event_rows(), before_events)
         self.assertEqual(f.store._remembered.get(record.payload["consent_id"]), record)
         self.assertEqual(f.store.get_by_id(derived.payload["approval_id"]), derived)
-        self.assertEqual(
-            f.connection.execute(
-                "SELECT sql FROM sqlite_master WHERE name='agent_tool_one_pending_approval_per_run'"
-            ).fetchone()[0],
-            index_before,
-        )
+        self.assertEqual(pending_index(), index_before)
         self.assertEqual(f.connection.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(manager.run_migrations(f.connection, migrations), 0)
         duplicate = ToolOperationApproval(derived.payload | {"approval_id": str(uuid4())})

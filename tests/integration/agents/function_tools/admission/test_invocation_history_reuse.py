@@ -2,7 +2,7 @@
 
 import sqlite3
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -198,8 +198,8 @@ def _trace(connection):
 class ToolInvocationHistoryReuseTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.ToolInvocationJournalTests()
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
         self.seal = self.f.reserve()
         self.record = self.f.journal.inspect(self.seal)
         self.identity = self.record.reservation.payload["invocation_id"]
@@ -262,17 +262,22 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             payload=payload,
         )
 
-    def test_malformed_canonical_lineage_is_not_hidden(self):
-        self.store.get(self.identity)
-        malformed = self._malformed_dispatch()
+    @contextmanager
+    def assert_damaged_dispatch_rejected(self):
         # Simulate damaged canonical history beyond the normal append-time guard.
         with (
             patch.object(event_store, "project_resource_event", return_value=None),
             self.f.transactions.transaction(),
         ):
-            self._append_dispatch(malformed)
+            yield
         with self.assertRaises(ToolInvocationPersistenceError):
             self.store.get(self.identity)
+
+    def test_malformed_canonical_lineage_is_not_hidden(self):
+        self.store.get(self.identity)
+        malformed = self._malformed_dispatch()
+        with self.assert_damaged_dispatch_rejected():
+            self._append_dispatch(malformed)
 
     def test_normal_append_rejects_malformed_and_duplicate_dispatch(self):
         malformed = self._malformed_dispatch()
@@ -339,14 +344,8 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
     def test_duplicate_canonical_lineage_is_not_hidden(self):
         dispatched = self.f.journal.mark_dispatch_started(self.seal)
         self.store.get(self.identity)
-        # Simulate damaged canonical history beyond the normal append-time guard.
-        with (
-            patch.object(event_store, "project_resource_event", return_value=None),
-            self.f.transactions.transaction(),
-        ):
+        with self.assert_damaged_dispatch_rejected():
             self._append_dispatch(dispatched.dispatch)
-        with self.assertRaises(ToolInvocationPersistenceError):
-            self.store.get(self.identity)
 
     def test_returned_graph_cannot_mutate_retained_history(self):
         first = self.store.get(self.identity)
@@ -402,7 +401,7 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
 class DerivedToolInvocationHistoryReuseTests(unittest.TestCase):
     def test_remembered_approval_brane_is_a_fresh_dependency(self):
         builder = remembered_fixture.TypedRememberedApprovalStoreTests()
-        self.addCleanup(builder.doCleanups)
+        builder.addCleanup = self.addCleanup
         f, _ = builder.configure()
         consent = builder.first_consent(f)
         approved = builder.next_derived(f, consent)
@@ -428,8 +427,8 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         from tests.integration.agents.function_tools.storage.test_journal import SQLiteJournalTests
 
         self.owner = SQLiteJournalTests()
+        self.owner.addCleanup = self.enterContext(ExitStack()).callback
         self.owner.setUp()
-        self.addCleanup(self.owner.doCleanups)
         self.owner.arrange()
         self.seal = self.owner.reserve()
         self.record = self.owner.journal.inspect(self.seal)
@@ -561,8 +560,8 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
 class PendingReviewRawInputsTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.ToolInvocationJournalTests()
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
 
     def test_ordinary_review_reads_one_prefix_and_one_set_for_all_prior_calls(self):
         for prior in range(3):
@@ -770,9 +769,8 @@ class PendingReviewRawInputsTests(unittest.TestCase):
     def test_foreign_runtime_reader_declines_before_any_raw_input(self):
         from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 
-        connection = sqlite3.connect(":memory:")
-        foreign = SQLiteRuntimeStore(connection)
-        connection.close()
+        with closing(sqlite3.connect(":memory:")) as connection:
+            foreign = SQLiteRuntimeStore(connection)
         with (
             self.assertRaises(ToolInvocationPersistenceError),
             self.f.run_storage.write("fixture.pending.foreign") as phase,
