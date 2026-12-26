@@ -1,4 +1,4 @@
-"""Ordered storage fields for sequential saved profile documents."""
+"""Ordered storage fields for saved presets."""
 
 COMMON_DOCUMENT_COLUMNS = (
     "display_name",
@@ -40,6 +40,13 @@ def document_arguments(row, document_fields):
         for field in document_fields
         if field.name
         not in {"computer_selection_id", "function_tool_bindings", "execution_profile"}
+    }
+
+
+def preset_metadata(row):
+    return {
+        name: row[name]
+        for name in ("preset_id", "revision", "status", "created_at", "updated_at", "deleted_at")
     }
 
 

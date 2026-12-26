@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import asdict
 
+from branespace.data_layer.common.sequential.preset_fields import preset_metadata
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.data_layer.oracle.substrate.events import _event
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -248,17 +249,7 @@ def _active(preset_id, document, revision, created_at, updated_at):
 
 def _record(value):
     return AgentRunCompositionPresetRecord(
-        **{
-            name: value[name]
-            for name in (
-                "preset_id",
-                "revision",
-                "status",
-                "created_at",
-                "updated_at",
-                "deleted_at",
-            )
-        },
+        **preset_metadata(value),
         document=AgentRunCompositionPresetDocument(**{name: value[name] for name in _COLUMNS}),
     )
 
