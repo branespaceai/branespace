@@ -110,6 +110,8 @@ class SelectedLaunchContract(
         result = self.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(result.response["move_count"], 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertTrue(self.custody._closed)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
         self.assertEqual(len(self.source.requests()), 1)
@@ -318,15 +320,6 @@ class SelectedLaunchContract(
         self.assertEqual(revoked, [True])
         self.assertEqual(self.source.requests(), [])
         self.assertTrue(custody._closed)
-
-    def test_admitted_profile_reads_preserve_public_preparation_and_launch(self):
-        result = self.launch()
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(result.response["move_count"], 1)
-        self.assertEqual(len(self.source.requests()), 1)
-        self.assertTrue(self.custody._closed)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
 
     def test_skill_catalog_and_read_have_selected_content_free_provenance(self):
         result = self.launch()
