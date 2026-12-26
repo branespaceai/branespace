@@ -2,7 +2,6 @@
 
 from branespace.data_layer.common.agent_custody.managed import input_operations
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
-    input_link_matches,
     reviewed_turn_matches,
 )
 from branespace.data_layer.postgresql.governance.identity.enrolled_nodes import (
@@ -22,7 +21,6 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_RELATION,
     CONTROL_EVENT,
     PendingInputControl,
-    input_relation_id,
     require_uuid,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
@@ -33,7 +31,6 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
-from branespace.kernel.domain.substrate.branes import RelationTargetType
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
 _ACTIVE = "('pending', 'dispatching', 'running', 'applied', 'held')"
@@ -296,27 +293,10 @@ class PostgreSQLPendingInputStore:
             values.append(None if row is None else _event(row))
         return tuple(values)
 
-    def _input_fact(self, event, capture):
-        if (
-            event.source != INPUT_SOURCE
-            or event.actor_id != capture.authority_scope.principal_scope.principal_id
-            or event.payload.get("input_id") != capture.input_id
-            or event.payload.get("session_id") != capture.session_id
-        ):
-            raise PendingInputConflict("Managed queue input authority is invalid.")
+    _input_fact = input_operations._input_fact
 
     def _input_graph(self, record, first, latest):
-        brane = self._branes.get_brane(record.input_id)
-        if brane is None or brane.brane_type != INPUT_BRANE or brane.source_event_id != first.id:
-            raise PendingInputConflict("Managed queue brane provenance is invalid.")
-        self._require_relation(
-            record.input_id,
-            "conversation",
-            "conversation",
-            record.session_id,
-            RelationTargetType.BRANE,
-            first.id,
-        )
+        input_operations.require_input_brane(self, record, first)
         content = self._connection.execute(
             "SELECT e.* FROM relations r JOIN events e ON e.id = r.source_event_id "
             "JOIN relation_participants i ON i.relation_id = r.id AND i.role = 'input' "
@@ -330,38 +310,7 @@ class PostgreSQLPendingInputStore:
         if content is None:
             raise PendingInputConflict("Managed queue content relation is unavailable.")
         content = _event(content)
-        if (
-            content.event_type != INPUT_EVENT
-            or content.source != INPUT_SOURCE
-            or not input_link_matches(content, record, first, latest)
-            or content.payload.get("command_object_id") != record.command_object_id
-        ):
-            raise PendingInputConflict("Managed queue content provenance is invalid.")
-        content_record = PendingInput(**dict(content.payload))
-        self._require_relation(
-            record.input_id,
-            "content:" + str(content_record.revision),
-            "content",
-            record.command_object_id,
-            RelationTargetType.OBJECT,
-            content.id,
-            relation_type="core.conversation.pending_input.content",
-        )
-        if record.turn_id is not None:
-            relation = self._relations.get_relation(input_relation_id(record.input_id, "turn"))
-            event = None if relation is None else self._events.get_event(relation.source_event_id)
-            if (
-                event is None
-                or event.event_type != INPUT_EVENT
-                or event.source != INPUT_SOURCE
-                or not input_link_matches(event, record, first, latest)
-                or event.payload.get("turn_id") != record.turn_id
-                or event.payload.get("state") != "running"
-            ):
-                raise PendingInputConflict("Managed queue turn provenance is invalid.")
-            self._require_relation(
-                record.input_id, "turn", "turn", record.turn_id, RelationTargetType.BRANE, event.id
-            )
+        input_operations.require_input_links(self, record, first, latest, content)
 
     _require_relation = input_operations._require_relation
     _create_relation = input_operations._create_relation

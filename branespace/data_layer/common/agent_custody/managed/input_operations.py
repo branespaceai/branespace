@@ -5,6 +5,7 @@ from dataclasses import replace
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
     control_matches,
     head_matches,
+    input_link_matches,
     input_matches,
     review_required,
 )
@@ -23,6 +24,7 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
+    INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
@@ -189,6 +191,65 @@ def require_head(
     ):
         raise PendingInputConflict("Managed queue head belongs to another enrolled node.")
     return PendingInputHead(items[0], control, capture, scope)
+
+
+def _input_fact(self, event, capture):
+    if (
+        event.source != INPUT_SOURCE
+        or event.actor_id != capture.authority_scope.principal_scope.principal_id
+        or event.payload.get("input_id") != capture.input_id
+        or event.payload.get("session_id") != capture.session_id
+    ):
+        raise PendingInputConflict("Managed queue input authority is invalid.")
+
+
+def require_input_brane(store, record, first):
+    brane = store._branes.get_brane(record.input_id)
+    if brane is None or brane.brane_type != INPUT_BRANE or brane.source_event_id != first.id:
+        raise PendingInputConflict("Managed queue brane provenance is invalid.")
+    store._require_relation(
+        record.input_id,
+        "conversation",
+        "conversation",
+        record.session_id,
+        RelationTargetType.BRANE,
+        first.id,
+    )
+
+
+def require_input_links(store, record, first, latest, content):
+    if (
+        content.event_type != INPUT_EVENT
+        or content.source != INPUT_SOURCE
+        or not input_link_matches(content, record, first, latest)
+        or content.payload.get("command_object_id") != record.command_object_id
+    ):
+        raise PendingInputConflict("Managed queue content provenance is invalid.")
+    content_record = PendingInput(**dict(content.payload))
+    store._require_relation(
+        record.input_id,
+        "content:" + str(content_record.revision),
+        "content",
+        record.command_object_id,
+        RelationTargetType.OBJECT,
+        content.id,
+        relation_type="core.conversation.pending_input.content",
+    )
+    if record.turn_id is not None:
+        relation = store._relations.get_relation(input_relation_id(record.input_id, "turn"))
+        event = None if relation is None else store._events.get_event(relation.source_event_id)
+        if (
+            event is None
+            or event.event_type != INPUT_EVENT
+            or event.source != INPUT_SOURCE
+            or not input_link_matches(event, record, first, latest)
+            or event.payload.get("turn_id") != record.turn_id
+            or event.payload.get("state") != "running"
+        ):
+            raise PendingInputConflict("Managed queue turn provenance is invalid.")
+        store._require_relation(
+            record.input_id, "turn", "turn", record.turn_id, RelationTargetType.BRANE, event.id
+        )
 
 
 def _require_relation(
