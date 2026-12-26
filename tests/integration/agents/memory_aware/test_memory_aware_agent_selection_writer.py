@@ -89,8 +89,7 @@ _PRIVATE_SENTINELS = (
 
 class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
     def test_confirmed_write_owns_one_phase_and_validates_exact_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             transaction_states: list[bool] = []
             original = memory_aware_selection.validate_agent_run_running_prefix
 
@@ -177,8 +176,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 self.assertEqual(len(fixture.facts().memory_recall_events), 2)
 
     def test_duplicate_write_is_known_unavailable_and_never_duplicates_selection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             evidence = _evidence(recall_attempted=True)
 
             first = fixture.write(evidence)
@@ -190,8 +188,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(len(fixture.selection_events()), 1)
 
     def test_malformed_evidence_and_foreign_lifecycle_append_nothing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             malformed = replace(
                 _evidence(recall_attempted=False),
                 selected_reference_count=2,
@@ -214,56 +211,18 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(fixture.selection_events(), ())
 
     def test_failed_in_transaction_revalidation_rolls_back_as_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
-            original = memory_aware_selection.validate_agent_run_running_prefix
-            calls = 0
-
-            def fail_after_append(**kwargs):
-                nonlocal calls
-                calls += 1
-                if calls == 2:
-                    return AgentRunFactValidationResult(
-                        validation_state="unavailable",
-                        reason_code="agent_run_facts_unavailable",
-                        errors=(),
-                    )
-                return original(**kwargs)
-
-            with patch.object(
-                memory_aware_selection,
-                "validate_agent_run_running_prefix",
-                new=fail_after_append,
-            ):
+        with _selection_fixture() as fixture:
+            with _fail_revalidation() as validation:
                 result = fixture.write(_evidence(recall_attempted=False))
 
             self.assertEqual(result.state, "unavailable")
-            self.assertEqual(calls, 2)
+            self.assertEqual(validation.call_count, 2)
             self.assertEqual(fixture.selection_events(), ())
 
     def test_unprovable_rollback_is_outcome_unknown_even_when_event_is_absent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
-            original = memory_aware_selection.validate_agent_run_running_prefix
-            calls = 0
-
-            def fail_after_append(**kwargs):
-                nonlocal calls
-                calls += 1
-                if calls == 2:
-                    return AgentRunFactValidationResult(
-                        validation_state="unavailable",
-                        reason_code="agent_run_facts_unavailable",
-                        errors=(),
-                    )
-                return original(**kwargs)
-
+        with _selection_fixture() as fixture:
             with (
-                patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    new=fail_after_append,
-                ),
+                _fail_revalidation(),
                 patch.object(
                     SQLiteUnitOfWork,
                     "require_rolled_back",
@@ -276,8 +235,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(fixture.selection_events(), ())
 
     def test_preappend_failure_stays_unavailable_without_rollback_proof(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             append = SQLiteEventStore.append
 
             with (
@@ -312,29 +270,9 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         ):
             with (
                 self.subTest(error_type=error_type.__name__),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _selection_fixture() as fixture,
             ):
-                fixture = _Fixture.create(Path(tmpdir), recall_required=())
-                original = memory_aware_selection.validate_agent_run_running_prefix
-                calls = 0
-
-                def fail_after_append(
-                    *,
-                    error_type=error_type,
-                    original=original,
-                    **kwargs,
-                ):
-                    nonlocal calls
-                    calls += 1
-                    if calls == 2:
-                        raise error_type(_PRIVATE_SENTINELS[3])
-                    return original(**kwargs)
-
-                with patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    new=fail_after_append,
-                ):
+                with _fail_revalidation(error_type(_PRIVATE_SENTINELS[3])):
                     result = fixture.write(_evidence(recall_attempted=False))
 
                 self.assertEqual(result.state, "unavailable")
@@ -348,9 +286,8 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         ):
             with (
                 self.subTest(error_type=error_type.__name__),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _selection_fixture() as fixture,
             ):
-                fixture = _Fixture.create(Path(tmpdir), recall_required=())
                 buried_fatal = BaseException(_PRIVATE_SENTINELS[3])
                 intermediate = RuntimeError("ordinary intermediate failure")
                 intermediate.__cause__ = buried_fatal
@@ -376,8 +313,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
     def test_lost_commit_or_cleanup_acknowledgement_withholds_receipt(self) -> None:
         for mode in ("commit_after", "cleanup"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _Fixture.create(Path(tmpdir), recall_required=())
+            with self.subTest(mode=mode), _selection_fixture() as fixture:
                 failure = RuntimeError("synthetic storage acknowledgement loss")
                 with _faulted_selection_transactions(
                     failure, mode=mode, close_error=failure if mode == "cleanup" else None
@@ -411,8 +347,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 self.assertNotIn(private_detail, repr(result))
 
     def test_pretransaction_failure_is_known_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             with patch.object(
                 SQLiteUnitOfWork,
                 "transaction",
@@ -424,26 +359,12 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(fixture.selection_events(), ())
 
     def test_base_exception_identity_survives_rollback_after_append(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
-            original = memory_aware_selection.validate_agent_run_running_prefix
+        with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            calls = 0
-
-            def interrupt_after_append(**kwargs):
-                nonlocal calls
-                calls += 1
-                if calls == 2:
-                    raise fatal
-                return original(**kwargs)
 
             caught: BaseException | None = None
             try:
-                with patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    new=interrupt_after_append,
-                ):
+                with _fail_revalidation(fatal):
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
                 caught = exc
@@ -452,8 +373,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(fixture.selection_events(), ())
 
     def test_commit_time_base_exception_identity_survives_unknown_commit_wrapper(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
             fatal.__context__ = BaseException("decoy fatal context")
 
@@ -468,8 +388,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(len(fixture.selection_events()), 1)
 
     def test_recovered_commit_fatal_survives_connection_close_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
 
             caught: BaseException | None = None
@@ -485,22 +404,8 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(len(fixture.selection_events()), 1)
 
     def test_recovered_rollback_fatal_survives_connection_close_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_validate = memory_aware_selection.validate_agent_run_running_prefix
-            calls = 0
-
-            def fail_after_append(**kwargs):
-                nonlocal calls
-                calls += 1
-                if calls == 2:
-                    return AgentRunFactValidationResult(
-                        validation_state="unavailable",
-                        reason_code="agent_run_facts_unavailable",
-                        errors=(),
-                    )
-                return original_validate(**kwargs)
 
             caught: BaseException | None = None
             try:
@@ -508,11 +413,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                     _faulted_selection_transactions(
                         fatal, mode="rollback", close_error=RuntimeError("close failure")
                     ),
-                    patch.object(
-                        memory_aware_selection,
-                        "validate_agent_run_running_prefix",
-                        new=fail_after_append,
-                    ),
+                    _fail_revalidation(),
                 ):
                     fixture.write(_evidence(recall_attempted=False))
             except BaseException as exc:
@@ -524,8 +425,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
     def test_commit_time_base_exception_survives_failed_compensating_rollback(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+        with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
 
             caught: BaseException | None = None
@@ -544,6 +444,35 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             _AgentRunMemorySelectionWriteResult(state="confirmed", selection_event=None)
         with self.assertRaises(ValueError):
             _AgentRunMemorySelectionWriteResult(state="unsupported", selection_event=None)
+
+
+@contextmanager
+def _selection_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield _Fixture.create(Path(tmpdir), recall_required=())
+
+
+@contextmanager
+def _fail_revalidation(failure: BaseException | None = None):
+    original = memory_aware_selection.validate_agent_run_running_prefix
+
+    def validate(**kwargs):
+        if validation.call_count == 2:
+            if failure is not None:
+                raise failure
+            return AgentRunFactValidationResult(
+                validation_state="unavailable",
+                reason_code="agent_run_facts_unavailable",
+                errors=(),
+            )
+        return original(**kwargs)
+
+    with patch.object(
+        memory_aware_selection,
+        "validate_agent_run_running_prefix",
+        side_effect=validate,
+    ) as validation:
+        yield validation
 
 
 @contextmanager
