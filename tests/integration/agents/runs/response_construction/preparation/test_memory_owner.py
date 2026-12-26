@@ -8,7 +8,7 @@ import types
 import unittest
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
@@ -149,10 +149,7 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                 )
 
     def test_bound_owner_is_exact_v2_thread_affine_and_content_separated(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_bound(Path(temporary)) as arranged,
-        ):
+        with _arranged_bound() as arranged:
             owner = arranged.owner
             self.assertIs(type(owner), SequentialResponseConstructionBoundMemoryInitialOwner)
             self.assertIs(owner.prepare_result, arranged.prepare_result)
@@ -166,21 +163,13 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                 owner,
             )
             self.assertEqual(
-                owner.inspect_for_consumption(
-                    challenge=arranged.challenge,
-                    prepare_result=arranged.prepare_result,
-                    binding=arranged.binding,
-                    authority_scope=arranged.authority_scope,
-                ),
+                owner.inspect_for_consumption(**_consumption_inputs(arranged, arranged.challenge)),
                 "current",
             )
             with ThreadPoolExecutor(max_workers=1) as executor:
                 wrong_thread = executor.submit(
                     owner.inspect_for_consumption,
-                    challenge=arranged.challenge,
-                    prepare_result=arranged.prepare_result,
-                    binding=arranged.binding,
-                    authority_scope=arranged.authority_scope,
+                    **_consumption_inputs(arranged, arranged.challenge),
                 ).result()
             self.assertEqual(wrong_thread, "memory_owner_unavailable")
             self.assertEqual(owner._state, "ready")  # noqa: SLF001
@@ -211,10 +200,7 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                 self.assertNotIn(value, provider_frame)
 
     def test_exact_v2_claim_transfers_once_and_cross_family_values_reject(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_bound(Path(temporary)) as arranged,
-        ):
+        with _arranged_bound() as arranged:
             _, _, v1_result, v1_challenge = _v1_challenge_fixture()
             v1_bytes = canonical_json_bytes(v1_result.to_transport_payload())
             validate_sequential_run_challenge_prepare_result(
@@ -255,27 +241,12 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
             session = _initialize_session(arranged, approved=approved)
             consumed, claim = _consume(arranged, approved=approved, session=session)
             self.assertEqual(
-                arranged.owner.inspect_for_consumption(
-                    challenge=approved,
-                    prepare_result=arranged.prepare_result,
-                    binding=arranged.binding,
-                    authority_scope=arranged.authority_scope,
-                ),
+                arranged.owner.inspect_for_consumption(**_consumption_inputs(arranged, approved)),
                 "current",
             )
-            arranged.owner.claim_for_consumption(
-                challenge=approved,
-                prepare_result=arranged.prepare_result,
-                binding=arranged.binding,
-                authority_scope=arranged.authority_scope,
-            )
+            arranged.owner.claim_for_consumption(**_consumption_inputs(arranged, approved))
             with self.assertRaises(RuntimeError):
-                arranged.owner.claim_for_consumption(
-                    challenge=approved,
-                    prepare_result=arranged.prepare_result,
-                    binding=arranged.binding,
-                    authority_scope=arranged.authority_scope,
-                )
+                arranged.owner.claim_for_consumption(**_consumption_inputs(arranged, approved))
             v1_claim = object.__new__(SequentialRunConsumedChallengeClaim)
             with self.assertRaises(RuntimeError):
                 arranged.owner.transfer_after_readback(
@@ -374,19 +345,11 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                     runtime._revoke_before_execution_custody()  # noqa: SLF001
 
     def test_initial_transfer_cleanup_retains_each_failure_for_retry(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_bound(Path(temporary)) as arranged,
-        ):
+        with _arranged_bound() as arranged:
             approved = _approve(arranged)
             session = _initialize_session(arranged, approved=approved)
             _consumed, claim = _consume(arranged, approved=approved, session=session)
-            arranged.owner.claim_for_consumption(
-                challenge=approved,
-                prepare_result=arranged.prepare_result,
-                binding=arranged.binding,
-                authority_scope=arranged.authority_scope,
-            )
+            arranged.owner.claim_for_consumption(**_consumption_inputs(arranged, approved))
             fence = arranged.owner._generation_fence  # noqa: SLF001
             recall = arranged.owner._recall_owner  # noqa: SLF001
             capsule = recall._PreparedMemoryProfileCoordination__capsule  # noqa: SLF001
@@ -395,6 +358,7 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                     0
                 ].semantic_claim
             )
+            release_fence = type(fence)._release_for_sequential_response_construction_cleanup  # noqa: SLF001
             revoke_semantic_claim = type(semantic_claim)._revoke  # noqa: SLF001
             semantic_attempts = 0
 
@@ -413,8 +377,8 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                     type(fence),
                     "_release_for_sequential_response_construction_cleanup",
                     autospec=True,
-                    side_effect=[RuntimeError("fence"), None],
-                ),
+                    side_effect=RuntimeError("fence"),
+                ) as release,
                 patch.object(
                     type(semantic_claim),
                     "_revoke",
@@ -427,8 +391,20 @@ class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
                 self.assertIs(custody._recall_owner, recall)  # noqa: SLF001
                 self.assertIsNone(custody._observe_owner)  # noqa: SLF001
                 self.assertIs(custody._generation_fence, fence)  # noqa: SLF001
+                release.assert_called_once_with(fence)
+                release.side_effect = release_fence
                 custody.revoke_before_runtime_transfer()
+            self.assertTrue(fence._released)  # noqa: SLF001
             self.assertEqual(custody._state, "revoked")  # noqa: SLF001
+
+
+def _consumption_inputs(arranged: _BoundArrangement, challenge):
+    return dict(
+        challenge=challenge,
+        prepare_result=arranged.prepare_result,
+        binding=arranged.binding,
+        authority_scope=arranged.authority_scope,
+    )
 
 
 def _run_custody(
@@ -439,12 +415,7 @@ def _run_custody(
     approved = _approve(arranged)
     session = _initialize_session(arranged, approved=approved)
     _consumed, claim = _consume(arranged, approved=approved, session=session)
-    arranged.owner.claim_for_consumption(
-        challenge=approved,
-        prepare_result=arranged.prepare_result,
-        binding=arranged.binding,
-        authority_scope=arranged.authority_scope,
-    )
+    arranged.owner.claim_for_consumption(**_consumption_inputs(arranged, approved))
     return arranged.owner.transfer_after_readback(consumed_claim=claim), session
 
 
@@ -458,13 +429,18 @@ def _read_challenge_id(
 
 
 @contextmanager
-def _arranged_bound(root: Path, *, acknowledge_source: bool = True) -> Iterator[_BoundArrangement]:
-    with sequential_runtime_fixture(
-        root,
-        handler_source=_SOURCE,
-        memory_mode="bound",
-        consumed_challenge_token=_TOKEN,
-    ) as base:
+def _arranged_bound(
+    root: Path | None = None, *, acknowledge_source: bool = True
+) -> Iterator[_BoundArrangement]:
+    with (
+        tempfile.TemporaryDirectory() if root is None else nullcontext(root) as directory,
+        sequential_runtime_fixture(
+            Path(directory),
+            handler_source=_SOURCE,
+            memory_mode="bound",
+            consumed_challenge_token=_TOKEN,
+        ) as base,
+    ):
         runtime = base.mounted_runtime.loading_result
         facet = next(
             candidate
@@ -768,8 +744,7 @@ def _assert_exception_graph_excludes(
             exceptions.append(current.__context__)
         traceback = current.__traceback__
         while traceback is not None:
-            filename = traceback.tb_frame.f_code.co_filename.replace("\\", "/")
-            if "/branespace/branespace/" in filename:
+            if traceback.tb_frame.f_globals.get("__name__", "").startswith("branespace."):
                 _assert_private_graph_excludes(
                     test,
                     roots=tuple(traceback.tb_frame.f_locals.values()),
