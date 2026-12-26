@@ -75,6 +75,41 @@ from tests.support.substrate.home import sqlite_storage_provider
 ARGUMENTS = {"document_id": "private-request-marker"}
 
 
+def unsigned_proof(prepared, *, actor_id, authority_scope, shell_origin):
+    return {
+        "schema_id": TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
+        "schema_version": 1,
+        "target_kind": "tool_operation",
+        "decision": "approve",
+        **{
+            key: prepared.payload[key]
+            for key in (
+                "presenter_session_id",
+                "approval_id",
+                "challenge_id",
+                "canonical_request_digest",
+                "trusted_rendering_digest",
+            )
+        },
+        "fingerprint": prepared.payload["trusted_rendering_digest"].removeprefix("sha256:")[:16],
+        "actor_id": actor_id,
+        "authority_scope": authority_scope,
+        "shell_origin": shell_origin,
+        "issued_at": NOW,
+        "expires_at": DEADLINE,
+        "presenter_nonce": prepared.payload["nonce"],
+    }
+
+
+def sign_proof(key, unsigned):
+    preimage = (TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + "\0").encode(
+        "ascii"
+    ) + canonical_json_bytes(unsigned)
+    return ToolOperationPresenterProof(
+        unsigned | {"mac": "hmac-sha256:" + hmac.digest(key, preimage, "sha256").hex()}
+    )
+
+
 class ToolInvocationJournalTests(unittest.TestCase):
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
@@ -151,31 +186,23 @@ class ToolInvocationJournalTests(unittest.TestCase):
         approved = self.approve()
         return self.journal.reserve(approval=approved, arguments=ARGUMENTS)
 
-    def available_call_ordinal(self, **overrides):
+    def call_ordinal_inputs(self):
         approval = self.prepared.payload
-        return SQLiteToolInvocationStore(
-            self.connection, transactions=self.transactions
-        ).available_call_ordinal(
-            **(
-                {
-                    key: approval[key]
-                    for key in (
-                        "job_id",
-                        "run_id",
-                        "worker_generation",
-                        "source_model_move_id",
-                        "proposal_id",
-                    )
-                }
-                | dict(
-                    binding_digest=self.bindings.bindings[0].digest,
-                    limits=self.limits,
-                    argument_bytes=len(canonical_json_bytes(ARGUMENTS)),
-                    result_limit_bytes=65_536,
-                )
-                | overrides
-            )
-        )
+        return {
+            "job_id": approval["job_id"],
+            "run_id": approval["run_id"],
+            "worker_generation": approval["worker_generation"],
+            "source_model_move_id": approval["source_model_move_id"],
+            "proposal_id": approval["proposal_id"],
+            "binding_digest": self.bindings.bindings[0].digest,
+            "limits": self.limits,
+            "argument_bytes": len(canonical_json_bytes(ARGUMENTS)),
+            "result_limit_bytes": 65_536,
+        }
+
+    def available_call_ordinal(self, **overrides):
+        store = SQLiteToolInvocationStore(self.connection, transactions=self.transactions)
+        return store.available_call_ordinal(**(self.call_ordinal_inputs() | overrides))
 
     def test_operation_review_reads_next_ordinal_without_approval_move_or_budget_consumption(self):
         before = self.events.list_events()
@@ -200,20 +227,13 @@ class ToolInvocationJournalTests(unittest.TestCase):
 
     def test_operation_review_rejects_orphan_tool_move_as_unconfirmed_history(self):
         with self.transactions.transaction() as scope:
-            move = self.runtime.create_move_in_current_transaction(
-                scope=scope,
-                run_id=self.parents["run_id"],
+            store_fixture.complete_move(
+                self.runtime,
+                scope,
+                self.parents["run_id"],
                 move_type=TOOL_INVOCATION_MOVE_TYPE,
-                payload={"schema_version": 1},
                 actor_id="local.node.operator",
             )
-            for state in (MoveState.RUNNING, MoveState.COMPLETED):
-                self.runtime.transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=move.id,
-                    state=state,
-                    actor_id="local.node.operator",
-                )
         self.next_proposal()
         before = self.events.list_events()
         with self.assertRaisesRegex(
@@ -276,38 +296,10 @@ class ToolInvocationJournalTests(unittest.TestCase):
             authority_scope=authority,
             host_generation_id=self.parents["worker_generation"],
         )
-        unsigned = {
-            "schema_id": TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
-            "schema_version": 1,
-            "target_kind": "tool_operation",
-            "decision": "approve",
-            **{
-                key: self.prepared.payload[key]
-                for key in (
-                    "presenter_session_id",
-                    "approval_id",
-                    "challenge_id",
-                    "canonical_request_digest",
-                    "trusted_rendering_digest",
-                )
-            },
-            "fingerprint": self.prepared.payload["trusted_rendering_digest"].removeprefix(
-                "sha256:"
-            )[:16],
-            "actor_id": actor,
-            "authority_scope": authority,
-            "shell_origin": origin,
-            "issued_at": NOW,
-            "expires_at": DEADLINE,
-            "presenter_nonce": self.prepared.payload["nonce"],
-        }
-        mac = hmac.digest(
-            key,
-            (TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + "\0").encode("ascii")
-            + canonical_json_bytes(unsigned),
-            "sha256",
+        unsigned = unsigned_proof(
+            self.prepared, actor_id=actor, authority_scope=authority, shell_origin=origin
         )
-        proof = ToolOperationPresenterProof(unsigned | {"mac": "hmac-sha256:" + mac.hex()})
+        proof = sign_proof(key, unsigned)
 
         def decide(expected, replacement, now):
             with self.transactions.transaction() as scope:
@@ -340,17 +332,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
 
     def next_proposal(self):
         with self.transactions.transaction() as scope:
-            move = self.runtime.create_move_in_current_transaction(
-                scope=scope,
-                run_id=self.parents["run_id"],
-                move_type="agent.run.model_inference.v1",
-                payload={"schema_version": 1},
-                actor_id="local.node.operator",
-            )
-            for state in (MoveState.RUNNING, MoveState.COMPLETED):
-                self.runtime.transition_move_in_current_transaction(
-                    scope=scope, move_id=move.id, state=state, actor_id="local.node.operator"
-                )
+            move = store_fixture.complete_move(self.runtime, scope, self.parents["run_id"])
         self.prepared = ToolOperationApproval(
             self.prepared.payload
             | {
@@ -762,6 +744,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
             PreparationObservations,
         )
 
+        approved = self.approve()
         # Use the selected connection owner/change clock, not this legacy
         # fixture's deliberately unowned standalone SQLite provider.
         self.journal.close()
@@ -804,12 +787,10 @@ class ToolInvocationJournalTests(unittest.TestCase):
                     for kind in reads
                 )
 
-        return reads, checked
+        return approved, reads, checked, checked()
 
     def test_closed_invocation_keeps_checked_catalog_and_grant_facts(self):
-        approved = self.approve()
-        reads, checked = self._prompt_domain_facts()
-        before = checked()
+        approved, reads, checked, before = self._prompt_domain_facts()
         seal = self.journal.reserve(approval=approved, arguments=ARGUMENTS)
         self.assertEqual(checked(), before)
         self.assertEqual(reads, {"catalog": 1, "authorization": 1})
@@ -824,9 +805,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.assertEqual(self.currentness.call_count, 3)
 
     def test_currentness_callback_write_is_not_classified_as_invocation_custody(self):
-        approved = self.approve()
-        reads, checked = self._prompt_domain_facts()
-        before = checked()
+        approved, reads, checked, before = self._prompt_domain_facts()
 
         def write_unclassified(scope, approval, *, phase):
             phase.session.events.append(
@@ -845,9 +824,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.assertEqual(reads, {"catalog": 2, "authorization": 2})
 
     def test_failed_closed_invocation_discards_checked_domains_and_rolls_back(self):
-        approved = self.approve()
-        reads, checked = self._prompt_domain_facts()
-        before = checked()
+        approved, reads, checked, before = self._prompt_domain_facts()
         from branespace.data_layer.common.agent_custody.tool_invocations import commands
 
         apply = commands._apply
@@ -871,9 +848,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
     def test_substituted_invocation_writer_cannot_preserve_changed_connection_facts(self):
         from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 
-        approved = self.approve()
-        reads, checked = self._prompt_domain_facts()
-        before = checked()
+        approved, reads, checked, before = self._prompt_domain_facts()
         original = SQLiteToolInvocationStore.create_reserved
 
         def changed(store, **arguments):
@@ -897,9 +872,8 @@ class ToolInvocationJournalTests(unittest.TestCase):
         from branespace.data_layer.sqlite.agents.delegations import tool_invocations
         from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 
-        approved = self.approve()
-        reads, checked = self._prompt_domain_facts()
-        before, connection, changed_once = checked(), [], []
+        approved, reads, checked, before = self._prompt_domain_facts()
+        connection, changed_once = [], []
         self.currentness.side_effect = lambda *args, phase, **kwargs: connection.append(
             phase.session._connection
         )
@@ -928,9 +902,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
     def test_substituted_oauth_fence_helper_disables_command_preservation(self):
         from branespace.data_layer.sqlite.governance.authorizations import resource_use
 
-        approved = self.approve()
-        reads, checked = self._prompt_domain_facts()
-        before = checked()
+        approved, reads, checked, before = self._prompt_domain_facts()
         with patch.object(
             resource_use, "prepare_resource_fences", wraps=resource_use.prepare_resource_fences
         ):

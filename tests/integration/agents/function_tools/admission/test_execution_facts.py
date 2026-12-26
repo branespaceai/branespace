@@ -18,7 +18,6 @@ from branespace.app.services.agents.tools.authority import admission as admissio
 from branespace.app.services.agents.tools.authority import execution_facts as facts_module
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
-    FunctionToolLeafScope,
     FunctionToolRunAdmission,
 )
 from branespace.app.services.agents.tools.authority.execution_facts import (
@@ -34,15 +33,12 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.disclosure import (
     sequential_function_tool_context_egress_scope_v5,
-)
-from branespace.kernel.domain.tools.agent.authority.read_authority import (
-    TypedToolReadAuthorityScope,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
@@ -53,6 +49,9 @@ from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.tools.agent.test_run_approvals import approval_payload
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
+from tests.integration.agents.function_tools.admission import (
+    test_operation_approval_store as store_fixture,
+)
 from tests.integration.agents.function_tools.admission import test_run_admission as fixture
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _initialize,
@@ -158,9 +157,7 @@ class FunctionToolExecutionFactsTests(unittest.TestCase):
                 require_function_tool_execution_facts(binding, candidate)
 
 
-class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
-    authority_rows = fixture.FunctionToolRunAdmissionTests.authority_rows
-
+class FunctionToolExecutionFactsAdmissionTests(fixture.RunAdmissionFixture, unittest.TestCase):
     def setUp(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         initialize_selected_core(home)
@@ -175,67 +172,10 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
                 events=phase.session.events,
                 transactions=phase.session.transactions,
             )
-            job = runtime.create_job_in_current_transaction(
-                scope=phase.scope,
-                job_type="agent.run.v1",
-                payload={"schema_version": 1},
-                actor_id="local.node.operator",
-            )
-            runtime.transition_job_in_current_transaction(
-                scope=phase.scope,
-                job_id=job.id,
-                state=JobState.RUNNING,
-                actor_id="local.node.operator",
-            )
-            run = runtime.create_run_in_current_transaction(
-                scope=phase.scope,
-                job_id=job.id,
-                actor_id="local.node.operator",
-            )
-            runtime.transition_run_in_current_transaction(
-                scope=phase.scope,
-                run_id=run.id,
-                state=RunState.RUNNING,
-                actor_id="local.node.operator",
-            )
-            move = runtime.create_move_in_current_transaction(
-                scope=phase.scope,
-                run_id=run.id,
-                move_type="agent.run.model_inference.v1",
-                payload={"schema_version": 1},
-                actor_id="local.node.operator",
-            )
-            for state in (MoveState.RUNNING, MoveState.COMPLETED):
-                runtime.transition_move_in_current_transaction(
-                    scope=phase.scope,
-                    move_id=move.id,
-                    state=state,
-                    actor_id="local.node.operator",
-                )
+            parents = store_fixture.create_approval_parents(runtime, phase.scope)
             phase.session.transactions.accept_phase_owned_writes(phase.scope)
-        self.prepared = ToolOperationApproval(
-            approval_payload()
-            | {
-                "job_id": job.id,
-                "run_id": run.id,
-                "source_model_move_id": move.id,
-            }
-        )
-        self.outer, self.bindings, self.evidence = fixture.registered_evidence()
-        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
-        self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
-        self.calls = []
-        self.boundary_failure = False
-        self.gate = self.new_gate()
-        self.addCleanup(self.gate.close)
-
-    def current_boundary(self, scope, selected_bindings, *, phase):
-        self.run_storage.require_phase(phase, scope=scope)
-        self.assertTrue(set(selected_bindings) <= {item.digest for item in self.bindings.bindings})
-        self.calls.append("outer_worker_and_selected_provider_currentness")
-        if self.boundary_failure:
-            raise ValueError("private-boundary-diagnostic")
-        return self.evidence
+        self.prepared = ToolOperationApproval(approval_payload() | parents)
+        self.arrange_admission()
 
     def grant(self):
         with self.run_storage.write("fixture_grants") as phase:
@@ -244,17 +184,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
                 events=phase.session.events,
                 transactions=phase.session.transactions,
             )
-            for capability, risk, authority in self.authority_rows():
-                grants.grant_in_current_transaction(
-                    scope=phase.scope,
-                    caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
-                    capability_name=capability,
-                    risk_class=risk,
-                    authority_scope_schema_id=authority.schema_id,
-                    authority_scope=authority.payload,
-                    authority_scope_digest=authority.digest,
-                    actor_id="fixture.operator",
-                )
+            self.grant_authorities(grants, phase.scope)
             phase.session.transactions.accept_phase_owned_writes(phase.scope)
 
     def derive(self):
@@ -262,18 +192,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
             return self.gate.derive_requirements(phase=phase, scope=phase.scope)
 
     def new_gate(self, execution_facts=None):
-        return FunctionToolRunAdmission(
-            binding=self.outer,
-            job_id=self.prepared.payload["job_id"],
-            run_id=self.prepared.payload["run_id"],
-            worker_generation=self.prepared.payload["worker_generation"],
-            leaf_scopes=(self.leaf,),
-            read_initial_boundary=self.current_boundary,
-            read_current_boundary=self.current_boundary,
-            execution_facts=execution_facts,
-            storage=self.run_storage,
-            expected_history=self.history,
-        )
+        return FunctionToolRunAdmission(**self.gate_inputs(), execution_facts=execution_facts)
 
     def use_admitted_facts(self):
         facts = admit_function_tool_execution_facts(self.outer)

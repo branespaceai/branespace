@@ -39,6 +39,48 @@ from tests.contract.tools.agent.test_run_approvals import (
 from tests.support.substrate.home import sqlite_session
 
 
+def complete_move(
+    runtime,
+    scope,
+    run_id,
+    *,
+    move_type="agent.run.model_inference.v1",
+    actor_id="local.node.operator",
+):
+    move = runtime.create_move_in_current_transaction(
+        scope=scope,
+        run_id=run_id,
+        move_type=move_type,
+        payload={"schema_version": 1},
+        actor_id=actor_id,
+    )
+    for state in (MoveState.RUNNING, MoveState.COMPLETED):
+        runtime.transition_move_in_current_transaction(
+            scope=scope, move_id=move.id, state=state, actor_id=actor_id
+        )
+    return move
+
+
+def create_approval_parents(runtime, scope):
+    job = runtime.create_job_in_current_transaction(
+        scope=scope,
+        job_type="agent.run.v1",
+        payload={"schema_version": 1},
+        actor_id="local.node.operator",
+    )
+    runtime.transition_job_in_current_transaction(
+        scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
+    )
+    run = runtime.create_run_in_current_transaction(
+        scope=scope, job_id=job.id, actor_id="local.node.operator"
+    )
+    runtime.transition_run_in_current_transaction(
+        scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
+    )
+    move = complete_move(runtime, scope, run.id)
+    return {"job_id": job.id, "run_id": run.id, "source_model_move_id": move.id}
+
+
 class ToolOperationApprovalStoreTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -61,44 +103,8 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
             self.connection, transactions=self.transactions
         )
         with self.transactions.transaction() as scope:
-            job = self.runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type="agent.run.v1",
-                payload={"schema_version": 1},
-                actor_id="local.node.operator",
-            )
-            self.runtime.transition_job_in_current_transaction(
-                scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id="local.node.operator"
-            )
-            run = self.runtime.create_run_in_current_transaction(
-                scope=scope, job_id=job.id, actor_id="local.node.operator"
-            )
-            self.runtime.transition_run_in_current_transaction(
-                scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id="local.node.operator"
-            )
-            move = self.runtime.create_move_in_current_transaction(
-                scope=scope,
-                run_id=run.id,
-                move_type="agent.run.model_inference.v1",
-                payload={"schema_version": 1},
-                actor_id="local.node.operator",
-            )
-            self.runtime.transition_move_in_current_transaction(
-                scope=scope,
-                move_id=move.id,
-                state=MoveState.RUNNING,
-                actor_id="local.node.operator",
-            )
-            self.runtime.transition_move_in_current_transaction(
-                scope=scope,
-                move_id=move.id,
-                state=MoveState.COMPLETED,
-                actor_id="local.node.operator",
-            )
-        self.prepared = ToolOperationApproval(
-            approval_payload()
-            | {"job_id": job.id, "run_id": run.id, "source_model_move_id": move.id}
-        )
+            parents = create_approval_parents(self.runtime, scope)
+        self.prepared = ToolOperationApproval(approval_payload() | parents)
 
     def create(self):
         with self.transactions.transaction() as scope:

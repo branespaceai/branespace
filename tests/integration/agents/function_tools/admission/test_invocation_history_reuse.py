@@ -3,7 +3,7 @@
 import sqlite3
 import unittest
 from contextlib import closing, contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,15 +24,52 @@ from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals im
 from branespace.data_layer.sqlite.substrate.events import store as event_store
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantStatus,
+    scoped_authority_scope_digest,
+)
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
     tool_invocation_dispatch_fact,
 )
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 from tests.integration.agents.function_tools.admission import test_invocation_journal as fixture
+from tests.integration.agents.function_tools.admission import (
+    test_operation_approval_store as store_fixture,
+)
 from tests.integration.agents.function_tools.admission import (
     test_typed_remembered_approval_store as remembered_fixture,
 )
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
+
+
+def _grant_pair(session, schema, payloads):
+    from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+
+    service = ScopedPermissionGrantService(
+        grants=session.scoped_permissions,
+        events=session.events,
+        transactions=session,
+    )
+    grants = []
+    for payload in payloads:
+        grants.append(
+            service.grant(
+                caller_plugin_id="fixture.agent",
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=schema,
+                authority_scope=payload,
+                authority_scope_digest=scoped_authority_scope_digest(payload),
+                actor_id="fixture.operator",
+            ).to_grant()
+        )
+    return service, grants
 
 
 class ScopedGrantReadbackContract:
@@ -40,39 +77,14 @@ class ScopedGrantReadbackContract:
 
     def test_grant_pair_rechecks_retained_heads_after_projection_only_mutation(self):
         from branespace.data_layer.common.transactions.fact_readers import FactComponents
-        from branespace.kernel.domain.governance.permissions import RiskClass
-        from branespace.kernel.domain.governance.scoped_permissions import (
-            scoped_authority_scope_digest,
-        )
-        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
 
         self.arrange_retained_runtime()
-        grants = []
         with self.provider.session() as session:
-            service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions,
-                events=session.events,
-                transactions=session,
+            _, grants = _grant_pair(
+                session,
+                "fixture.grant.v1",
+                ({"provider_id": "fixture.model"}, {"provider_id": "fixture.context"}),
             )
-            for name in ("fixture.model", "fixture.context"):
-                payload = {"provider_id": name}
-                grants.append(
-                    service.grant(
-                        caller_plugin_id="fixture.agent",
-                        capability_name="model.infer",
-                        risk_class=RiskClass.HIGH,
-                        authority_scope_schema_id="fixture.grant.v1",
-                        authority_scope=payload,
-                        authority_scope_digest=scoped_authority_scope_digest(payload),
-                        actor_id="fixture.operator",
-                    ).to_grant()
-                )
         grants.append(
             replace(
                 grants[0],
@@ -109,8 +121,6 @@ class ScopedGrantReadbackContract:
                             grants=tuple(grants),
                         )
                     )
-                from dataclasses import asdict
-
                 with meter.enabled(), meter.measure("individual"):
                     for grant, expected in zip(grants, results[-1], strict=True):
                         self.assertEqual(
@@ -175,6 +185,16 @@ class ScopedGrantReadbackContract:
             )
 
 
+@contextmanager
+def _trace(connection):
+    statements = []
+    connection.set_trace_callback(statements.append)
+    try:
+        yield statements
+    finally:
+        connection.set_trace_callback(None)
+
+
 class ToolInvocationHistoryReuseTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.ToolInvocationJournalTests()
@@ -189,12 +209,8 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
         observations = []
         records = []
         for _ in range(2):
-            statements = []
-            self.f.connection.set_trace_callback(statements.append)
-            try:
+            with _trace(self.f.connection) as statements:
                 records.append(self.store.get(self.identity))
-            finally:
-                self.f.connection.set_trace_callback(None)
             self.assertEqual(statements[0], "BEGIN")
             self.assertEqual(statements[-1], "ROLLBACK")
             receipts = [sql for sql in statements if "inv_read_invocation AS (" in sql]
@@ -222,12 +238,8 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             self.store.get("not-a-correlation-id")
 
     def test_actual_lineage_read_uses_its_existing_identity_index(self):
-        reads = []
-        self.f.connection.set_trace_callback(reads.append)
-        try:
+        with _trace(self.f.connection) as reads:
             self.assertEqual(self.store.get(self.identity), self.record)
-        finally:
-            self.f.connection.set_trace_callback(None)
         (sql,) = [sql for sql in reads if "inv_read_invocation AS (" in sql]
         plan = self.f.connection.execute("EXPLAIN QUERY PLAN " + sql).fetchall()
         self.assertTrue(
@@ -235,47 +247,41 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             [row["detail"] for row in plan],
         )
 
-    def test_malformed_canonical_lineage_is_not_hidden(self):
-        self.store.get(self.identity)
+    def _malformed_dispatch(self):
         malformed = dict(
             tool_invocation_dispatch_fact(self.record.reservation, dispatched_at=fixture.NOW)
         )
         malformed["dispatched_at"] = "invalid-timestamp"
+        return malformed
+
+    def _append_dispatch(self, payload):
+        self.f.events.append(
+            event_type=TOOL_INVOCATION_DISPATCH_EVENT,
+            source=TOOL_INVOCATION_EVENT_SOURCE,
+            actor_id=self.record.reservation.approval.actor_id,
+            payload=payload,
+        )
+
+    def test_malformed_canonical_lineage_is_not_hidden(self):
+        self.store.get(self.identity)
+        malformed = self._malformed_dispatch()
         # Simulate damaged canonical history beyond the normal append-time guard.
         with (
             patch.object(event_store, "project_resource_event", return_value=None),
             self.f.transactions.transaction(),
         ):
-            self.f.events.append(
-                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=self.record.reservation.approval.actor_id,
-                payload=malformed,
-            )
+            self._append_dispatch(malformed)
         with self.assertRaises(ToolInvocationPersistenceError):
             self.store.get(self.identity)
 
     def test_normal_append_rejects_malformed_and_duplicate_dispatch(self):
-        malformed = dict(
-            tool_invocation_dispatch_fact(self.record.reservation, dispatched_at=fixture.NOW)
-        )
-        malformed["dispatched_at"] = "invalid-timestamp"
+        malformed = self._malformed_dispatch()
         with self.assertRaises(OAuthResourceUseUnavailable), self.f.transactions.transaction():
-            self.f.events.append(
-                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=self.record.reservation.approval.actor_id,
-                payload=malformed,
-            )
+            self._append_dispatch(malformed)
         self.assertEqual(self.store.get(self.identity), self.record)
         dispatched = self.f.journal.mark_dispatch_started(self.seal)
         with self.assertRaises(OAuthResourceUseUnavailable), self.f.transactions.transaction():
-            self.f.events.append(
-                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=self.record.reservation.approval.actor_id,
-                payload=dispatched.dispatch,
-            )
+            self._append_dispatch(dispatched.dispatch)
         self.assertEqual(self.store.get(self.identity), dispatched)
 
     def test_rolled_back_warm_dispatch_is_not_reused(self):
@@ -338,12 +344,7 @@ class ToolInvocationHistoryReuseTests(unittest.TestCase):
             patch.object(event_store, "project_resource_event", return_value=None),
             self.f.transactions.transaction(),
         ):
-            self.f.events.append(
-                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=self.record.reservation.approval.actor_id,
-                payload=dispatched.dispatch,
-            )
+            self._append_dispatch(dispatched.dispatch)
         with self.assertRaises(ToolInvocationPersistenceError):
             self.store.get(self.identity)
 
@@ -440,12 +441,8 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         )
 
     def test_native_receipt_acquires_lineage_and_all_dependencies_in_one_read(self):
-        statements = []
-        self.connection.set_trace_callback(statements.append)
-        try:
+        with _trace(self.connection) as statements:
             self.assertEqual(self.store.get(self.identity), self.record)
-        finally:
-            self.connection.set_trace_callback(None)
         reads = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))]
         self.assertEqual(len(reads), 1)
 
@@ -568,10 +565,6 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
 
     def test_ordinary_review_reads_one_prefix_and_one_set_for_all_prior_calls(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
         for prior in range(3):
             with self.subTest(prior=prior), self.f.run_storage.read("fixture.ordinal") as phase:
                 meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
@@ -589,10 +582,6 @@ class PendingReviewRawInputsTests(unittest.TestCase):
                 self.f.next_proposal()
 
     def test_proposal_history_and_grants_share_one_query_and_decode_in_order(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with (
             self.f.run_storage.read("fixture.pending.combined") as phase,
@@ -610,8 +599,6 @@ class PendingReviewRawInputsTests(unittest.TestCase):
 
     @contextmanager
     def inputs(self, phase, *, grants=None):
-        from branespace.kernel.domain.governance.permissions import RiskClass
-        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
         if grants is None:
             grants = (
@@ -635,23 +622,7 @@ class PendingReviewRawInputsTests(unittest.TestCase):
             yield inputs
 
     def available(self, store):
-        value = self.f.prepared.payload
-        return store.available_call_ordinal(
-            **{
-                name: value[name]
-                for name in (
-                    "job_id",
-                    "run_id",
-                    "worker_generation",
-                    "source_model_move_id",
-                    "proposal_id",
-                )
-            },
-            binding_digest=self.f.bindings.bindings[0].digest,
-            limits=self.f.limits,
-            argument_bytes=len(fixture.canonical_json_bytes(fixture.ARGUMENTS)),
-            result_limit_bytes=65_536,
-        )
+        return store.available_call_ordinal(**self.f.call_ordinal_inputs())
 
     def test_unsettled_history_refuses_before_malformed_later_parent(self):
         self.f.reserve()
@@ -677,20 +648,13 @@ class PendingReviewRawInputsTests(unittest.TestCase):
 
         with self.f.transactions.transaction() as scope:
             for _ in range(65):
-                move = self.f.runtime.create_move_in_current_transaction(
-                    scope=scope,
-                    run_id=self.f.parents["run_id"],
+                move = store_fixture.complete_move(
+                    self.f.runtime,
+                    scope,
+                    self.f.parents["run_id"],
                     move_type="agent.run.model_inference.v1",
-                    payload={"schema_version": 1},
                     actor_id="fixture.operator",
                 )
-                for state in (MoveState.RUNNING, MoveState.COMPLETED):
-                    self.f.runtime.transition_move_in_current_transaction(
-                        scope=scope,
-                        move_id=move.id,
-                        state=state,
-                        actor_id="fixture.operator",
-                    )
         self.f.prepared = ToolOperationApproval(
             self.f.prepared.payload | {"source_model_move_id": move.id}
         )
@@ -704,38 +668,13 @@ class PendingReviewRawInputsTests(unittest.TestCase):
             self.assertEqual(len(inputs.history.moves()), 66)
 
     def test_first_grant_refusal_does_not_decode_a_later_malformed_grant(self):
-        from dataclasses import asdict
 
-        from branespace.kernel.domain.governance.permissions import RiskClass
-        from branespace.kernel.domain.governance.scoped_permissions import (
-            ScopedPermissionGrantStatus,
-            scoped_authority_scope_digest,
-        )
-        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-
-        grants = []
         with self.f.provider.session() as writer:
-            service = ScopedPermissionGrantService(
-                grants=writer.scoped_permissions,
-                events=writer.events,
-                transactions=writer,
+            service, grants = _grant_pair(
+                writer,
+                "fixture.pending.v1",
+                ({"fixture": "first"}, {"fixture": "later"}),
             )
-            for name in ("first", "later"):
-                payload = {"fixture": name}
-                grants.append(
-                    service.grant(
-                        caller_plugin_id="fixture.agent",
-                        capability_name="model.infer",
-                        risk_class=RiskClass.HIGH,
-                        authority_scope_schema_id="fixture.pending.v1",
-                        authority_scope=payload,
-                        authority_scope_digest=scoped_authority_scope_digest(payload),
-                        actor_id="fixture.operator",
-                    ).to_grant()
-                )
             service.revoke(**asdict(grants[0]), actor_id="fixture.operator")
         self.f.connection.execute(
             "UPDATE scoped_permission_grants SET authority_scope_json=? WHERE authority_scope_digest=?",

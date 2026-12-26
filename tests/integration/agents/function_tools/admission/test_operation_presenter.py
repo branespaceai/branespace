@@ -17,7 +17,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterValidationError,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_proof import (
-    TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
@@ -26,6 +25,9 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from tests.contract.tools.agent.test_run_approvals import DEADLINE, ISSUED, NOW, OTHER_IDENTITY
+from tests.integration.agents.function_tools.admission import (
+    test_invocation_journal as journal_fixture,
+)
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as store_fixture,
 )
@@ -85,40 +87,15 @@ class ToolOperationPresenterTests(unittest.TestCase):
             self.prepared.payload | {"presenter_session_id": session.presenter_session_id}
         )
         store_fixture.ToolOperationApprovalStoreTests.create(self)
-        self.unsigned = {
-            "schema_id": TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
-            "schema_version": 1,
-            "target_kind": "tool_operation",
-            "decision": "approve",
-            **{
-                key: self.prepared.payload[key]
-                for key in (
-                    "presenter_session_id",
-                    "approval_id",
-                    "challenge_id",
-                    "canonical_request_digest",
-                    "trusted_rendering_digest",
-                )
-            },
-            "fingerprint": self.prepared.payload["trusted_rendering_digest"].removeprefix(
-                "sha256:"
-            )[:16],
-            "actor_id": session.actor_id,
-            "authority_scope": session.authority_scope,
-            "shell_origin": session.shell_origin,
-            "issued_at": NOW,
-            "expires_at": DEADLINE,
-            "presenter_nonce": self.prepared.payload["nonce"],
-        }
+        self.unsigned = journal_fixture.unsigned_proof(
+            self.prepared,
+            actor_id=session.actor_id,
+            authority_scope=session.authority_scope,
+            shell_origin=session.shell_origin,
+        )
 
     def proof(self, **changes):
-        unsigned = self.unsigned | changes
-        preimage = (TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + "\0").encode(
-            "ascii"
-        ) + canonical_json_bytes(unsigned)
-        return ToolOperationPresenterProof(
-            unsigned | {"mac": "hmac-sha256:" + hmac.digest(self.key, preimage, "sha256").hex()}
-        )
+        return journal_fixture.sign_proof(self.key, self.unsigned | changes)
 
     def cas(self, expected, replacement, now):
         with self.transactions.transaction() as scope:

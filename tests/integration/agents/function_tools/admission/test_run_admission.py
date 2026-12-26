@@ -371,11 +371,8 @@ def registered_evidence(
     )
 
 
-class FunctionToolRunAdmissionTests(unittest.TestCase):
-    create = store_fixture.ToolOperationApprovalStoreTests.create
-
-    def setUp(self):
-        store_fixture.ToolOperationApprovalStoreTests.setUp(self)
+class RunAdmissionFixture:
+    def arrange_admission(self):
         self.outer, self.bindings, self.evidence = registered_evidence()
         from branespace.kernel.domain.tools.agent.authority.read_authority import (
             TypedToolReadAuthorityScope,
@@ -387,14 +384,9 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         self.boundary_failure = False
         self.gate = self.new_gate()
         self.addCleanup(self.gate.close)
-        self.grants = SQLiteScopedPermissionGrantStore(self.connection)
 
-    def new_gate(self):
-        selected = select_core_storage(self.home)
-        self.addCleanup(selected.close)
-        self.run_storage = RunStorage(selected.conversation_storage(), self.history)
-        self.addCleanup(self.run_storage.close)
-        return FunctionToolRunAdmission(
+    def gate_inputs(self):
+        return dict(
             binding=self.outer,
             job_id=self.prepared.payload["job_id"],
             run_id=self.prepared.payload["run_id"],
@@ -422,23 +414,44 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             ("model.infer", RiskClass.HIGH, self.gate.context_egress_scope),
         )
 
+    def grant_authorities(self, grants, scope, *, omit=(), omit_scopes=(), caller=None):
+        for capability, risk, authority in self.authority_rows():
+            if capability not in omit and authority.schema_id not in omit_scopes:
+                grants.grant_in_current_transaction(
+                    scope=scope,
+                    caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
+                    capability_name=capability,
+                    risk_class=risk,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope=authority.payload,
+                    authority_scope_digest=authority.digest,
+                    actor_id="fixture.operator",
+                )
+
+
+class FunctionToolRunAdmissionTests(RunAdmissionFixture, unittest.TestCase):
+    create = store_fixture.ToolOperationApprovalStoreTests.create
+
+    def setUp(self):
+        store_fixture.ToolOperationApprovalStoreTests.setUp(self)
+        self.arrange_admission()
+        self.grants = SQLiteScopedPermissionGrantStore(self.connection)
+
+    def new_gate(self):
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.run_storage = RunStorage(selected.conversation_storage(), self.history)
+        self.addCleanup(self.run_storage.close)
+        return FunctionToolRunAdmission(**self.gate_inputs())
+
     def grant(self, *, omit=(), omit_scopes=(), caller=None):
         with self.transactions.transaction() as transaction_scope:
             grants = ScopedPermissionGrantService(
                 grants=self.grants, events=self.storage.events, transactions=self.transactions
             )
-            for capability, risk, authority in self.authority_rows():
-                if capability not in omit and authority.schema_id not in omit_scopes:
-                    grants.grant_in_current_transaction(
-                        scope=transaction_scope,
-                        caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
-                        capability_name=capability,
-                        risk_class=risk,
-                        authority_scope_schema_id=authority.schema_id,
-                        authority_scope=authority.payload,
-                        authority_scope_digest=authority.digest,
-                        actor_id="fixture.operator",
-                    )
+            self.grant_authorities(
+                grants, transaction_scope, omit=omit, omit_scopes=omit_scopes, caller=caller
+            )
 
     def derive(self):
         with self.run_storage.read("fixture_derive") as phase:

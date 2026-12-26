@@ -29,6 +29,9 @@ from tests.integration.agents.function_tools.authority_contracts.invocation_read
 )
 from tests.integration.agents.function_tools.storage import test_currentness as currentness_fixture
 from tests.integration.agents.function_tools.storage import test_journal as journal_fixture
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 
 
 class SQLiteInvocationReadbackTests(InvocationReadbackContract, unittest.TestCase):
@@ -37,10 +40,6 @@ class SQLiteInvocationReadbackTests(InvocationReadbackContract, unittest.TestCas
     parameter = "?"
 
     def test_committed_invocation_and_approval_each_use_one_fresh_statement(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
         expected = self.reserved_record()
         invocation = expected.reservation.payload["invocation_id"]
         approval = expected.reservation.approval.payload["approval_id"]
@@ -97,6 +96,25 @@ class PostgreSQLInvocationReadbackTests(InvocationReadbackContract, unittest.Tes
     def arrange_retained_runtime(self):
         PostgreSQLBindingObservationTests.setUp(self)
         PostgreSQLBindingObservationTests.selected_arrange(self)
+
+
+def _append_event(session, event_type):
+    session.events.append(event_type=event_type, source="fixture", actor_id=None, payload={})
+
+
+@contextmanager
+def _published_sources(sample, publication):
+    from branespace.app.services.agents.tools.authority import binding_observation
+
+    with (
+        patch.object(
+            binding_observation,
+            "_eligible",
+            return_value=(sample.live, sample.profile, sample.tools),
+        ),
+        patch.object(binding_observation, "_borrow_published_runtime_sources", publication),
+    ):
+        yield
 
 
 class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.TestCase):
@@ -184,9 +202,7 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 self.assertIsNone(
                     borrowed_source_inputs(transfer.acquired, transfer.tools[0]._catalog)
                 )
-            phase.session.events.append(
-                event_type="fixture.lookup_mutation", source="fixture", actor_id=None, payload={}
-            )
+            _append_event(phase.session, "fixture.lookup_mutation")
             transfer.require_native()
 
     def test_equal_proof_reuses_raw_facts_and_expires(self):
@@ -206,10 +222,6 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             self.assertEqual(self.provider.connection_owner.state().active, 0)
 
     def test_unchanged_writer_binding_proof_reads_one_clock_per_owned_phase(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
         self.arrange_runtime()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         proofs, clocks = [], []
@@ -217,12 +229,7 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
             for ordinal in range(2):
                 if ordinal:
                     with self.provider.session() as other, other.transaction():
-                        other.events.append(
-                            event_type="fixture.binding_clock_changed",
-                            source="fixture",
-                            actor_id=None,
-                            payload={},
-                        )
+                        _append_event(other, "fixture.binding_clock_changed")
                 with (
                     meter.measure(f"entry-{ordinal}"),
                     self.run_storage.write("fixture_binding_proof_counts") as phase,
@@ -294,12 +301,7 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                     transfer = self.make_transfer(phase)
                     if mode == "savepoint":
                         phase.session._connection.execute("SAVEPOINT test_transfer")
-                    phase.session.events.append(
-                        event_type="fixture.mcp.transfer",
-                        actor_id=None,
-                        source="fixture",
-                        payload={},
-                    )
+                    _append_event(phase.session, "fixture.mcp.transfer")
                     if mode == "savepoint":
                         phase.session._connection.execute("ROLLBACK TO test_transfer")
                         phase.session._connection.execute("RELEASE test_transfer")
@@ -365,14 +367,7 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 calls.append("fresh-after")
 
             with (
-                patch(
-                    "branespace.app.services.agents.tools.authority.binding_observation._eligible",
-                    return_value=(sample.live, sample.profile, sample.tools),
-                ),
-                patch(
-                    "branespace.app.services.agents.tools.authority.binding_observation._borrow_published_runtime_sources",
-                    publication,
-                ),
+                _published_sources(sample, publication),
                 binding_observation_transfer(
                     sample.owner, object(), phase, phase.scope, ("tool",), result_release=False
                 ) as transfer,
@@ -399,14 +394,7 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 calls.append("fence-exit")
 
             with (
-                patch(
-                    "branespace.app.services.agents.tools.authority.binding_observation._eligible",
-                    return_value=(sample.live, sample.profile, sample.tools),
-                ),
-                patch(
-                    "branespace.app.services.agents.tools.authority.binding_observation._borrow_published_runtime_sources",
-                    incomplete,
-                ),
+                _published_sources(sample, incomplete),
                 patch.object(
                     phase.session,
                     "observe_core_writer_reads",
@@ -443,22 +431,13 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
                 yield object()
 
             with (
-                patch(
-                    "branespace.app.services.agents.tools.authority.binding_observation._eligible",
-                    return_value=(sample.live, sample.profile, sample.tools),
-                ),
-                patch(
-                    "branespace.app.services.agents.tools.authority.binding_observation._borrow_published_runtime_sources",
-                    complete,
-                ),
+                _published_sources(sample, complete),
                 binding_observation_transfer(
                     sample.owner, object(), phase, phase.scope, ("tool",), result_release=False
                 ) as transfer,
             ):
                 transfer.for_leaf()
-                phase.session.events.append(
-                    event_type="fixture.mcp.exit", actor_id=None, source="fixture", payload={}
-                )
+                _append_event(phase.session, "fixture.mcp.exit")
         self.assertEqual(self.event_rows(), before)
 
     def test_original_dispatch_rejects_foreign_receivers_and_replacement(self):
@@ -545,12 +524,7 @@ class InvocationParentObservationTests(
                     connection = phase.session._connection
                     if rollback:
                         connection.execute("SAVEPOINT configuration_callback")
-                    phase.session.events.append(
-                        event_type="fixture.configuration_callback",
-                        source="fixture",
-                        actor_id=None,
-                        payload={},
-                    )
+                    _append_event(phase.session, "fixture.configuration_callback")
                     if rollback:
                         connection.execute("ROLLBACK TO configuration_callback")
                         connection.execute("RELEASE configuration_callback")
