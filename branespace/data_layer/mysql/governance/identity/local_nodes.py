@@ -5,6 +5,7 @@ from pymysql import Connection
 from branespace.data_layer.common.agent_custody.managed.origin_records import (
     node_binding_from_row,
     node_binding_values,
+    read_node_binding_projection,
     require_node_binding_history,
 )
 from branespace.data_layer.mysql.database.event_queries import (
@@ -27,7 +28,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     LocalManagedNodeBinding,
     LocalNodeBindingError,
     _node_uuid,
-    require_local_node_context,
     require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -56,22 +56,7 @@ class MySQLLocalNodeBindingStore:
             self._events(binding_id, first=False),
         )
         brane = MySQLBraneStore(self._connection, self._transactions).get_brane(binding_id)
-        if record is None and (not first) and (not recent) and (brane is None):
-            return None
-        if record is None or len(first) != 1 or (not recent) or (brane is None):
-            raise LocalNodeBindingError("Local node projection needs repair.")
-        binding = self._record(record)
-        if binding.local_principal_id != local_principal_id or any(
-            (record[key] != value for key, value in self._values(binding).items())
-        ):
-            raise LocalNodeBindingError("Local node projection differs from canonical custody.")
-        context = self._contexts.get(binding.context_id, local_principal_id=local_principal_id)
-        require_local_node_context(binding, context)
-        if binding.context_revision > context.revision:
-            raise LocalNodeBindingError("Local node context revision is inconsistent.")
-        self._history(binding, first[0], recent)
-        self._graph(binding, brane, first[0].sequence)
-        return binding
+        return read_node_binding_projection(self, record, first, recent, brane, local_principal_id)
 
     def for_context(
         self, context_id: str, *, local_principal_id: str

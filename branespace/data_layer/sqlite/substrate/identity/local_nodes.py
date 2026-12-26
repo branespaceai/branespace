@@ -1,8 +1,11 @@
 """Canonical personal-node enrollment custody on the caller's SQLite transaction."""
 
 import sqlite3
-from dataclasses import replace
 
+from branespace.data_layer.common.agent_custody.managed.origin_records import (
+    read_node_binding_projection,
+    require_node_binding_history,
+)
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json, encode_canonical_json
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
@@ -10,7 +13,6 @@ from branespace.data_layer.sqlite.substrate.identity.contexts import SQLiteManag
 from branespace.data_layer.sqlite.substrate.identity.store import SQLiteLocalIdentityStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE
 from branespace.kernel.domain.governance.managed_identity import (
     LOCAL_NODE_BRANE_TYPE,
     LOCAL_NODE_CONTEXT_RELATION,
@@ -19,7 +21,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     LocalManagedNodeBinding,
     LocalNodeBindingError,
     _node_uuid,
-    require_local_node_context,
     require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -44,22 +45,7 @@ class SQLiteLocalNodeBindingStore:
         first = self._events(binding_id, first=True)
         recent = self._events(binding_id, first=False)
         brane = SQLiteBraneStore(self._connection).get_brane(binding_id)
-        if row is None and not first and not recent and brane is None:
-            return None
-        if row is None or len(first) != 1 or not recent or brane is None:
-            raise LocalNodeBindingError("Local node projection needs repair.")
-        binding = self._record(row)
-        if binding.local_principal_id != local_principal_id or any(
-            row[key] != value for key, value in self._values(binding).items()
-        ):
-            raise LocalNodeBindingError("Local node projection differs from canonical custody.")
-        context = self._contexts.get(binding.context_id, local_principal_id=local_principal_id)
-        require_local_node_context(binding, context)
-        if binding.context_revision > context.revision:
-            raise LocalNodeBindingError("Local node context revision is inconsistent.")
-        self._history(binding, first[0], recent)
-        self._graph(binding, brane, first[0].sequence)
-        return binding
+        return read_node_binding_projection(self, row, first, recent, brane, local_principal_id)
 
     def for_context(self, context_id: str, *, local_principal_id: str):
         self._owner(local_principal_id)
@@ -158,41 +144,7 @@ class SQLiteLocalNodeBindingStore:
 
     @staticmethod
     def _history(binding, first, recent):
-        initial = LocalManagedNodeBinding.from_payload(
-            first.payload, prepared_event_id=first.id, source_event_id=first.id
-        )
-        expected = replace(
-            binding,
-            context_revision=initial.context_revision,
-            vault_confirmed=False,
-            state="prepared",
-            node_id=None,
-            node_revision=None,
-            revision=1,
-            prepared_event_id=first.id,
-            source_event_id=first.id,
-        )
-        if (
-            initial != expected
-            or initial.context_revision > binding.context_revision
-            or first.id != binding.prepared_event_id
-            or first.source != IDENTITY_EVENT_SOURCE
-            or recent[0].source != IDENTITY_EVENT_SOURCE
-            or recent[0].id != binding.source_event_id
-            or recent[0].payload != binding.payload()
-            or len(recent) != min(binding.revision, 2)
-        ):
-            raise LocalNodeBindingError("Local node canonical history is inconsistent.")
-        if binding.revision == 1:
-            if recent[0] != first:
-                raise LocalNodeBindingError("Local node preparation is ambiguous.")
-            return
-        previous = LocalManagedNodeBinding.from_payload(
-            recent[1].payload, prepared_event_id=first.id, source_event_id=recent[1].id
-        )
-        if recent[1].source != IDENTITY_EVENT_SOURCE or first.sequence > recent[1].sequence:
-            raise LocalNodeBindingError("Local node transition provenance is inconsistent.")
-        require_local_node_transition(previous, binding, recent[0].event_type)
+        return require_node_binding_history(binding, first, recent)
 
     def _graph(self, binding, brane, before):
         events = SQLiteEventStore(self._connection)

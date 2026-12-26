@@ -18,6 +18,7 @@ from branespace.kernel.domain.governance.managed_identity import (
     LocalNodeBindingError,
     ManagedContextConfiguration,
     ManagedContextError,
+    require_local_node_context,
     require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -242,3 +243,22 @@ def require_node_binding_history(binding, first, recent):
     if recent[1].source != IDENTITY_EVENT_SOURCE or first.sequence > recent[1].sequence:
         raise LocalNodeBindingError("Local node transition provenance is inconsistent.")
     require_local_node_transition(previous, binding, recent[0].event_type)
+
+
+def read_node_binding_projection(store, row, first, recent, brane, local_principal_id):
+    if row is None and not first and not recent and brane is None:
+        return None
+    if row is None or len(first) != 1 or not recent or brane is None:
+        raise LocalNodeBindingError("Local node projection needs repair.")
+    binding = store._record(row)
+    if binding.local_principal_id != local_principal_id or any(
+        row[key] != value for key, value in store._values(binding).items()
+    ):
+        raise LocalNodeBindingError("Local node projection differs from canonical custody.")
+    context = store._contexts.get(binding.context_id, local_principal_id=local_principal_id)
+    require_local_node_context(binding, context)
+    if binding.context_revision > context.revision:
+        raise LocalNodeBindingError("Local node context revision is inconsistent.")
+    store._history(binding, first[0], recent)
+    store._graph(binding, brane, first[0].sequence)
+    return binding
