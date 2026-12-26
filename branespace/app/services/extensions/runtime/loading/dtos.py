@@ -102,21 +102,7 @@ class ProviderHandlerReference:
     )
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "provider_id",
-            require_non_empty("provider_id", self.provider_id),
-        )
-        object.__setattr__(
-            self,
-            "provider_plugin_id",
-            require_non_empty("provider_plugin_id", self.provider_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "capability_name",
-            require_non_empty("capability_name", self.capability_name),
-        )
+        _normalize_provider_capability(self)
         if not callable(self.handler):
             raise TypeError("provider handler must be callable.")
         if self.model_request_preparer is not None:
@@ -281,21 +267,7 @@ class ModelProviderOptionsResolverReference:
     resolver: ModelProviderOptionsResolver = field(repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "provider_id",
-            require_non_empty("provider_id", self.provider_id),
-        )
-        object.__setattr__(
-            self,
-            "provider_plugin_id",
-            require_non_empty("provider_plugin_id", self.provider_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "capability_name",
-            require_non_empty("capability_name", self.capability_name),
-        )
+        _normalize_provider_capability(self)
         validate_model_provider_options_resolver(self.resolver)
 
     def resolve(self, query: Any, context: Any) -> Any:
@@ -313,21 +285,7 @@ class ModelProviderAccountCatalogResolverReference:
     resolver: ModelProviderAccountCatalogResolver = field(repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "provider_id",
-            require_non_empty("provider_id", self.provider_id),
-        )
-        object.__setattr__(
-            self,
-            "provider_plugin_id",
-            require_non_empty("provider_plugin_id", self.provider_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "capability_name",
-            require_non_empty("capability_name", self.capability_name),
-        )
+        _normalize_provider_capability(self)
         validate_model_provider_account_catalog_resolver(self.resolver)
 
     def resolve(self, query: Any, context: Any) -> Any:
@@ -345,21 +303,7 @@ class MemoryActiveGenerationPinResolverReference:
     resolver: MemoryActiveGenerationPinResolver = field(repr=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "provider_id",
-            require_non_empty("provider_id", self.provider_id),
-        )
-        object.__setattr__(
-            self,
-            "provider_plugin_id",
-            require_non_empty("provider_plugin_id", self.provider_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "capability_name",
-            require_non_empty("capability_name", self.capability_name),
-        )
+        _normalize_provider_capability(self)
         validate_memory_active_generation_pin_resolver(self.resolver)
 
     def resolve(self, query: Any, context: Any) -> Any:
@@ -628,6 +572,27 @@ def require_non_empty(field_name: str, value: str) -> str:
     if type(value) is not str or value != value.strip() or not value:
         raise ValueError(f"{field_name} must not be empty or padded.")
     return value
+
+
+def _normalize_provider_capability(
+    reference: ProviderHandlerReference
+    | ModelProviderOptionsResolverReference
+    | ModelProviderAccountCatalogResolverReference
+    | MemoryActiveGenerationPinResolverReference,
+) -> None:
+    object.__setattr__(
+        reference, "provider_id", require_non_empty("provider_id", reference.provider_id)
+    )
+    object.__setattr__(
+        reference,
+        "provider_plugin_id",
+        require_non_empty("provider_plugin_id", reference.provider_plugin_id),
+    )
+    object.__setattr__(
+        reference,
+        "capability_name",
+        require_non_empty("capability_name", reference.capability_name),
+    )
 
 
 def validate_staged_module_name(value: str) -> str:
