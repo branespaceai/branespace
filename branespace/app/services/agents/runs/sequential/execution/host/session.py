@@ -500,6 +500,12 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             )
         with self._lock:
             durable_ordinal = self._callback_protocol.next_durable_ordinal_locked()
+        attempt = _CallbackAttempt(
+            operation="computer_execution",
+            semantic_ordinal=operation_ordinal,
+            role="computer_execution",
+            durable_ordinal=durable_ordinal,
+        )
         callback = self._computer_callback
         try:
             result = callback.invoke(
@@ -508,42 +514,30 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             )
         except SequentialComputerCallbackUnavailable as exc:
             return self._callback_protocol.finish_failure(
-                operation="computer_execution",
-                semantic_ordinal=operation_ordinal,
-                role="computer_execution",
+                **attempt,
                 reason=exc.reason_code,
                 failure_code=exc.failure_code,
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         except SequentialMoveOutcomeUnknown:
             return self._callback_protocol.finish_failure(
-                operation="computer_execution",
-                semantic_ordinal=operation_ordinal,
-                role="computer_execution",
+                **attempt,
                 reason="outcome_unknown",
                 outcome_unknown=True,
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         except SequentialMoveLifecycleUnavailable:
             return self._callback_protocol.finish_failure(
-                operation="computer_execution",
-                semantic_ordinal=operation_ordinal,
-                role="computer_execution",
+                **attempt,
                 reason="unavailable",
                 failure_code="binding_or_authority_changed",
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         except Exception:
             return self._callback_protocol.finish_failure(
-                operation="computer_execution",
-                semantic_ordinal=operation_ordinal,
-                role="computer_execution",
+                **attempt,
                 reason="outcome_unknown",
                 outcome_unknown=True,
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         terminal_move = _callback_terminal_move(callback)
@@ -556,12 +550,9 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             or terminal_move.state is not MoveState.COMPLETED
         ):
             return self._callback_protocol.finish_failure(
-                operation="computer_execution",
-                semantic_ordinal=operation_ordinal,
-                role="computer_execution",
+                **attempt,
                 reason="outcome_unknown",
                 outcome_unknown=True,
-                durable_ordinal=durable_ordinal,
                 terminal_move=terminal_move,
             )
         result.observe_delivery(
@@ -658,46 +649,38 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                     reason="unavailable",
                 )
             durable_ordinal = self._callback_protocol.next_durable_ordinal_locked()
+        attempt = _CallbackAttempt(
+            operation=operation,
+            semantic_ordinal=operation_ordinal,
+            role=operation,
+            durable_ordinal=durable_ordinal,
+        )
         try:
             returned = invoke()
         except SequentialMoveOutcomeUnknown:
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
+                **attempt,
                 reason="outcome_unknown",
                 outcome_unknown=True,
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         except SequentialNativeToolCallbackUnavailable as exc:
             outcome_unknown = exc.reason_code == "outcome_unknown"
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
+                **attempt,
                 reason=exc.reason_code,
                 outcome_unknown=outcome_unknown,
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         except SequentialMoveLifecycleUnavailable:
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
-                reason="unavailable",
-                durable_ordinal=durable_ordinal,
-                terminal_move=_callback_terminal_move(callback),
+                **attempt, reason="unavailable", terminal_move=_callback_terminal_move(callback)
             )
         except Exception:
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
+                **attempt,
                 reason="outcome_unknown",
                 outcome_unknown=True,
-                durable_ordinal=durable_ordinal,
                 terminal_move=_callback_terminal_move(callback),
             )
         terminal_move = _callback_terminal_move(callback)
@@ -708,33 +691,20 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
             durable_ordinal=durable_ordinal,
         ):
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
+                **attempt,
                 reason="outcome_unknown",
                 outcome_unknown=True,
-                durable_ordinal=durable_ordinal,
                 terminal_move=terminal_move,
             )
         try:
             result = validate(returned)
         except Exception:
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
-                reason="response_invalid",
-                durable_ordinal=durable_ordinal,
-                terminal_move=terminal_move,
+                **attempt, reason="response_invalid", terminal_move=terminal_move
             )
         if terminal_move.state is not MoveState.COMPLETED:
             return self._callback_protocol.finish_failure(
-                operation=operation,
-                semantic_ordinal=operation_ordinal,
-                role=operation,
-                reason="response_invalid",
-                durable_ordinal=durable_ordinal,
-                terminal_move=terminal_move,
+                **attempt, reason="response_invalid", terminal_move=terminal_move
             )
         self._settled_context.record(operation, operation_ordinal, terminal_move, request, result)
         return self._callback_protocol.finish_success(
