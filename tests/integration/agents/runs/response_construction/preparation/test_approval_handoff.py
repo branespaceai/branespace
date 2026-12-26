@@ -22,9 +22,6 @@ from branespace.app.services.agents.runs.sequential.construction.initial import 
 from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge as challenge_service,
 )
-from branespace.app.services.agents.runs.sequential.construction.initial import (
-    challenge_persistence as persistence,
-)
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     ApprovedSequentialRunResponseConstructionInitialChallenge,
     SequentialRunResponseConstructionInitialChallengeResult,
@@ -36,7 +33,6 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -51,6 +47,7 @@ from tests.integration.agents.runs.response_construction.preparation.test_initia
     _arranged,
     _destination,
     _present,
+    _read_challenge,
     _Terminal,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
@@ -90,14 +87,7 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
                                 terminal=terminal,
                                 destination=destination,
                             )
-                durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                    app_home=arranged.base.app_home,
-                    storage_provider=runtime_storage_provider(
-                        arranged.base.app_home, arranged.mounted.loading_result
-                    ),
-                    expected_history=None,
-                    challenge_id=arranged.prepared.challenge.challenge_id,
-                )
+                durable = _read_challenge(arranged, arranged.prepared.challenge)
                 self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
                 self.assertEqual(terminal.calls, 1)
                 self.assertIn(destination._state, {"deposited", "published"})

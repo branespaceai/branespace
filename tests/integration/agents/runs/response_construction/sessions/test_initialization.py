@@ -54,7 +54,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.consumpt
 from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_response_construction_consumed_challenge,
 )
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -70,7 +69,6 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
-    SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
@@ -85,6 +83,7 @@ from tests.integration.agents.runs.response_construction.preparation.test_initia
     _Arrangement,
     _lifecycle_counts,
     _present,
+    _read_challenge,
     _Terminal,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_memory_owner import (
@@ -872,19 +871,6 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 def _approved_arrangement():
     with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
         yield arranged, _approved(arranged)
-
-
-def _read_challenge(
-    arranged: _Arrangement, expected: SequentialRunResponseConstructionSupervisedChallenge
-):
-    return persistence.read_durable_sequential_run_response_construction_challenge(
-        app_home=arranged.base.app_home,
-        storage_provider=runtime_storage_provider(
-            arranged.base.app_home, arranged.mounted.loading_result
-        ),
-        expected_history=None,
-        challenge_id=expected.challenge_id,
-    )
 
 
 def _postapproval_clock(arranged: _Arrangement):

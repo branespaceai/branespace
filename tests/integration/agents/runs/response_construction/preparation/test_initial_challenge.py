@@ -92,6 +92,7 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     new_sequential_run_response_construction_challenge_packet,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
@@ -353,14 +354,7 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                     terminal=terminal,
                     destination=_destination(),
                 )
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=arranged.prepared.challenge.challenge_id,
-            )
+            durable = _read_challenge(arranged, arranged.prepared.challenge)
 
             self.assertIs(
                 result.state, SequentialRunResponseConstructionInitialChallengeState.UNAVAILABLE
@@ -408,14 +402,7 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                     terminal=_Terminal(True),
                     destination=_destination(),
                 )
-            durable = persistence.read_durable_sequential_run_response_construction_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.mounted.loading_result
-                ),
-                expected_history=None,
-                challenge_id=arranged.prepared.challenge.challenge_id,
-            )
+            durable = _read_challenge(arranged, arranged.prepared.challenge)
 
             self.assertIs(
                 result.state, SequentialRunResponseConstructionInitialChallengeState.UNAVAILABLE
@@ -731,6 +718,19 @@ def _prepare_result(
         }
     )
     return build_sequential_run_response_construction_prepare_result(packet, plan)
+
+
+def _read_challenge(
+    arranged: _Arrangement, expected: SequentialRunResponseConstructionSupervisedChallenge
+):
+    return persistence.read_durable_sequential_run_response_construction_challenge(
+        app_home=arranged.base.app_home,
+        storage_provider=runtime_storage_provider(
+            arranged.base.app_home, arranged.mounted.loading_result
+        ),
+        expected_history=None,
+        challenge_id=expected.challenge_id,
+    )
 
 
 def _destination() -> ApprovedSequentialRunResponseConstructionInitialChallenge:
