@@ -10,6 +10,7 @@ from uuid import RFC_4122, UUID
 
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
     SequentialRunComputerExecutionTerminal,
     SequentialRunComputerExecutionValidationError,
@@ -385,6 +386,24 @@ def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list
         reader._run_intent_recorded_projection_locks(excluded_operation=excluded_operation)
     )
     return locks
+
+
+def _require_active_run_intent(reader, operation, *, event, intent) -> None:
+    """Check the matched intent's Job actor and reject any terminal before exclusion."""
+    expected_actor = reader._run_intent_actor_from_job(intent, intent_event=event)
+    if (
+        expected_actor is None
+        or event.actor_id != expected_actor
+        or any(
+            terminal.payload.get("operation_id") == operation.operation_id
+            for terminal in reader._canonical_events_in_fixed_pages(
+                event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE
+            )
+        )
+    ):
+        raise ComputerExecutionPersistenceError(
+            "excluded run-delegated computer intent lineage is not active and exact."
+        )
 
 
 def _run_intent_matches_operation(event, *, intent, operation):

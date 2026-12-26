@@ -9,6 +9,7 @@ from oracledb import Error
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
     _admitted_intent_fact,
     _quarantine_locks_before_reservations,
+    _require_active_run_intent,
     _reservation_matches_operation,
     _run_intent_from_event,
     _run_intent_matches_operation,
@@ -246,20 +247,7 @@ class OracleComputerQuarantineReader:
                 "excluded run-delegated computer operation lacks exact canonical intent."
             )
         event, intent = matches[0]
-        expected_actor = self._run_intent_actor_from_job(intent, intent_event=event)
-        if (
-            expected_actor is None
-            or event.actor_id != expected_actor
-            or any(
-                terminal.payload.get("operation_id") == operation.operation_id
-                for terminal in self._canonical_events_in_fixed_pages(
-                    event_type=SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE
-                )
-            )
-        ):
-            raise ComputerExecutionPersistenceError(
-                "excluded run-delegated computer intent lineage is not active and exact."
-            )
+        _require_active_run_intent(self, operation, event=event, intent=intent)
         rows = native_rows(
             self._connection,
             "SELECT schema_id, schema_version, operation_id, invocation_id, job_id, run_id, move_id, "
