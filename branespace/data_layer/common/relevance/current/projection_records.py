@@ -211,6 +211,32 @@ def checkpoint_values(
     )
 
 
+def provider_outcome_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    operation: RelevanceHostProjectionOperation,
+    target_lifecycle: RelevanceHostProjectionLifecycleState,
+    terminal_provider_outcome: str,
+    outcome_digest: str,
+    now: str,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> tuple[str | int | None, ...]:
+    return (
+        target_lifecycle.value,
+        terminal_provider_outcome,
+        outcome_digest,
+        now if target_lifecycle is RelevanceHostProjectionLifecycleState.INVALIDATED else None,
+        now,
+        current.job_id,
+        current.authorization_digest,
+        acquisition,
+        checkpoint,
+        target,
+        *_inflight_values(operation),
+    )
+
+
 def promotion_values(
     current: RelevanceHostProjectionCoordinationRecord,
     now: str,

@@ -13,6 +13,7 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 from branespace.data_layer.common.relevance.current.projection_records import (
     checkpoint_values,
     opening_values,
+    provider_outcome_values,
 )
 from branespace.data_layer.mysql.database.mutations import mutate_returning
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
@@ -438,30 +439,16 @@ def record_terminal_provider_recovery_outcome(
             "NULL)) AND terminal_provider_outcome IS NULL AND "
             "terminal_provider_outcome_digest IS NULL"
         ),
-        (
-            target_lifecycle.value,
+        provider_outcome_values(
+            current,
+            operation,
+            target_lifecycle,
             terminal_provider_outcome,
             outcome_digest,
-            exact_now
-            if target_lifecycle is RelevanceHostProjectionLifecycleState.INVALIDATED
-            else None,
             exact_now,
-            current.job_id,
-            current.authorization_digest,
             exact_acquisition,
             exact_checkpoint,
             exact_target,
-            operation.operation_id,
-            operation.operation_kind.value,
-            operation.opening_acquisition_generation,
-            operation.opening_checkpoint_revision,
-            operation.opening_target_revision,
-            operation.target_generation_digest,
-            operation.base_generation_digest,
-            operation.target_corpus_revision,
-            operation.from_revision,
-            operation.through_revision,
-            operation.batch_digest,
         ),
         select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(6)s",
         select_bindings=("6",),
