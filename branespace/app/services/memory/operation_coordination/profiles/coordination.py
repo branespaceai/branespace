@@ -55,7 +55,6 @@ from branespace.app.services.memory.operation_coordination.profiles.routes impor
     _ordered_lane_custodies_route,
     _prepare_memory_profile_plan_coordinations_for_execution_identity,
     _revalidate_prepared_coordination_route,
-    _revalidate_retired_coordination_route,
 )
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
@@ -432,43 +431,6 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
             ):
                 raise _unavailable()
         return capsule
-
-    def _revalidate_profile_pair_currentness_seal(
-        self,
-        *,
-        snapshot: tuple[object, ...],
-        phase: str,
-    ) -> None:
-        if phase not in {"ready", "claimed", "retired_terminal"}:
-            raise _unavailable()
-        live_phase = phase in {"ready", "claimed"}
-        expected_state = phase if live_phase else "revoked"
-        # Join the exact sealed pair before the full runtime check. The local
-        # capsule reference only fences custody across that check; it does not
-        # carry currentness into another inspection or across a callback.
-        capsule = self.__require_profile_pair_currentness_snapshot(
-            snapshot=snapshot,
-            expected_state=expected_state,
-        )
-        if live_phase:
-            self.__revalidate_snapshot(expected_state=expected_state)
-        else:
-            _revalidate_retired_coordination_route(
-                capsule=capsule,
-                guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
-                prepared_owner=self,
-                execution_identity=snapshot[4],  # type: ignore[arg-type]
-                plan=snapshot[5],  # type: ignore[arg-type]
-                legacy_backed=self.__legacy_backed,
-            )
-        if (
-            self.__require_profile_pair_currentness_snapshot(
-                snapshot=snapshot,
-                expected_state=expected_state,
-            )
-            is not capsule
-        ):
-            raise _unavailable()
 
     def __require_profile_pair_currentness_snapshot(
         self,

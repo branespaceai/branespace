@@ -386,33 +386,6 @@ def _ordered_lane_custodies_route(
     )
 
 
-def _revalidate_retired_coordination_route(
-    *,
-    capsule: _VolatileMemoryProfilePlanCoordinationCapsule,
-    guard: object,
-    prepared_owner: object,
-    execution_identity: _MemoryProfileCallerExecutionIdentity,
-    plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-    legacy_backed: bool,
-) -> None:
-    if legacy_backed:
-        binding, authority_scope = _legacy_pair(execution_identity, plan)
-        capsule._revalidate_retired_profile_coordination_currentness(
-            _guard=guard,
-            prepared_owner=prepared_owner,
-            binding=binding,
-            authority_scope=authority_scope,
-            final_plan=plan,
-        )
-        return
-    capsule._revalidate_retired_profile_coordination_currentness_execution_identity(
-        _guard=guard,
-        prepared_owner=prepared_owner,
-        execution_identity=execution_identity,
-        final_plan=plan,
-    )
-
-
 def _legacy_pair(
     execution_identity: _MemoryProfileCallerExecutionIdentity,
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
