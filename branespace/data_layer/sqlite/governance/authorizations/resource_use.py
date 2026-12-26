@@ -7,11 +7,12 @@ second mutable lease table would permit their lifetimes to diverge.
 from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     OAuthResourceUseUnavailable,
+    checked_recipient_rejection,
+    checked_tool_closure,
     require_idle_resource_uses,
     require_rejection_receipt,
     require_resource_state,
     require_tool_custody_closure,
-    tool_custody_closure_receipt,
 )
 from branespace.data_layer.common.authorization_journal.source.provenance import resource_binding
 from branespace.data_layer.common.transactions.canonical_commands import (
@@ -36,9 +37,6 @@ from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
     RECIPIENT_ACCEPTANCE_EVENTS,
-)
-from branespace.kernel.services.connections.oauth._journals.resource_use import (
-    recipient_rejection_receipt,
 )
 
 
@@ -129,11 +127,7 @@ def invalidate_tool_recipient(database, transactions, *, scope, expected, requir
     current = SQLiteToolInvocationStore(database, transactions=transactions).get(
         expected.reservation.payload["invocation_id"]
     )
-    if current != expected or current.dispatch is None or current.settlement is not None:
-        raise OAuthResourceUseUnavailable
-    payload = recipient_rejection_receipt(current)
-    if not callable(require_evidence) or require_evidence(current) is not None:
-        raise OAuthResourceUseUnavailable
+    payload = checked_recipient_rejection(current, expected, require_evidence)
     transactions.require_active_for_connection(scope, connection=database)
     if (
         SQLiteToolInvocationStore(database, transactions=transactions).get(
@@ -214,12 +208,7 @@ def close_tool_credential_custody(
     current = SQLiteToolInvocationStore(database, transactions=transactions).get(
         expected.reservation.payload["invocation_id"]
     )
-    if current != expected or not callable(require_evidence):
-        raise OAuthResourceUseUnavailable
-    try:
-        payload = tool_custody_closure_receipt(current, closure_method=closure_method)
-    except ValueError, KeyError, TypeError:
-        raise OAuthResourceUseUnavailable from None
+    payload = checked_tool_closure(current, expected, closure_method, require_evidence)
     existing = inspect_tool_custody_closure(
         database, transactions, payload["invocation_id"], required=False
     )

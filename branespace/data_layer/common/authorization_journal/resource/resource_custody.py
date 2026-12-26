@@ -209,6 +209,25 @@ def tool_custody_closure_receipt(operation, *, closure_method):
     )
 
 
+def checked_recipient_rejection(current, expected, require_evidence):
+    if current != expected or current.dispatch is None or current.settlement is not None:
+        raise OAuthResourceUseUnavailable
+    payload = recipient_rejection_receipt(current)
+    if not callable(require_evidence) or require_evidence(current) is not None:
+        raise OAuthResourceUseUnavailable
+    return payload
+
+
+def checked_tool_closure(current, expected, closure_method, require_evidence):
+    if current != expected or not callable(require_evidence):
+        raise OAuthResourceUseUnavailable
+    try:
+        payload = tool_custody_closure_receipt(current, closure_method=closure_method)
+    except ValueError, KeyError, TypeError:
+        raise OAuthResourceUseUnavailable from None
+    return payload
+
+
 def require_rejection_receipt(operation, event):
     if (
         operation is None
