@@ -7,10 +7,12 @@ from unittest.mock import patch
 
 from branespace.app.services.agents.sessions import (
     AgentSessionConflict,
+    AgentSessionCreateResult,
     AgentSessionNotFound,
+    AgentSessionService,
     AgentSessionUnavailable,
 )
-from branespace.app.services.artifacts import import_artifact
+from branespace.app.services.artifacts import ArtifactImportResult, import_artifact
 from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
     CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
@@ -45,27 +47,45 @@ from tests.support.agents.runs.session_service import (
 )
 
 
+def _create_session(service: AgentSessionService, key: str) -> AgentSessionCreateResult:
+    return service.create_session(
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        authority_scope=AUTHORITY_SCOPE,
+        idempotency_key=key,
+    )
+
+
+def _import_image(
+    service: AgentSessionService, display_name: str, content: bytes
+) -> ArtifactImportResult:
+    return import_artifact(
+        home=service.app_home,
+        plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+        content=content,
+        display_name=display_name,
+        media_type="image/png",
+        command_origin="local.cli",
+        actor_id="local.node.operator",
+    )
+
+
+def _imported_attachment(artifact: ArtifactImportResult) -> AgentSessionTurnAttachment:
+    return AgentSessionTurnAttachment(
+        position=1,
+        artifact_id=artifact.artifact_id,
+        artifact_version_id=artifact.version_id,
+        content_object_id=artifact.content_object_id,
+        display_name=artifact.display_name,
+        media_type=artifact.media_type,
+        size_bytes=artifact.content_size_bytes,
+    )
+
+
 class DurableAgentSessionServiceTests(unittest.TestCase):
     def test_input_origin_is_exact_per_conversation_and_survives_reopen(self) -> None:
         with restartable_session_service() as (service, preset_id, preset_revision, reopen):
-            artifact = import_artifact(
-                home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-                content=b"image bytes",
-                display_name="photo.png",
-                media_type="image/png",
-                command_origin="local.cli",
-                actor_id="local.node.operator",
-            )
-            attachment = AgentSessionTurnAttachment(
-                position=1,
-                artifact_id=artifact.artifact_id,
-                artifact_version_id=artifact.version_id,
-                content_object_id=artifact.content_object_id,
-                display_name=artifact.display_name,
-                media_type=artifact.media_type,
-                size_bytes=artifact.content_size_bytes,
-            )
+            artifact = _import_image(service, "photo.png", b"image bytes")
+            attachment = _imported_attachment(artifact)
 
             def submit(session_id: str, key: str):
                 return service.submit_turn(
@@ -81,11 +101,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     idempotency_key=key,
                 ).turn
 
-            first_session = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="origin-session",
-            ).session.session_id
+            first_session = _create_session(service, "origin-session").session.session_id
             first = submit(first_session, "origin-first")
             self.assertTrue(first.attachments[0].is_first_appearance)
             service.cancel_turn(
@@ -108,11 +124,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 .attachments[0]
                 .is_first_appearance
             )
-            other_session = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="origin-other-session",
-            ).session.session_id
+            other_session = _create_session(service, "origin-other-session").session.session_id
             self.assertTrue(
                 submit(other_session, "origin-other").attachments[0].is_first_appearance
             )
@@ -127,11 +139,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
     def test_historical_artifact_turn_publishes_reopens_and_reads_exact_pdf(self) -> None:
         with restartable_session_service() as (service, preset_id, preset_revision, reopen):
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="artifact-create",
-            )
+            created = _create_session(service, "artifact-create")
             with (
                 patch(
                     "branespace.app.services.agents.sessions.personal.submission.AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
@@ -316,67 +324,32 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
     ) -> None:
         with restartable_session_service() as (service, preset_id, preset_revision, reopen):
             content = b"exact private attachment bytes"
-            imported = import_artifact(
-                home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-                content=content,
-                display_name="evidence.png",
-                media_type="image/png",
-                command_origin="local.cli",
-                actor_id="local.node.operator",
-            )
-            foreign = import_artifact(
-                home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-                content=b"foreign private attachment bytes",
-                display_name="foreign.png",
-                media_type="image/png",
-                command_origin="local.cli",
-                actor_id="local.node.operator",
-            )
-            attachment = AgentSessionTurnAttachment(
-                position=1,
-                artifact_id=imported.artifact_id,
-                artifact_version_id=imported.version_id,
-                content_object_id=imported.content_object_id,
-                display_name=imported.display_name,
-                media_type=imported.media_type,
-                size_bytes=imported.content_size_bytes,
-            )
-            created = service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="contextual-create",
-            )
-            with self.assertRaisesRegex(
-                AgentSessionConflict,
-                "confirmation must match the accepted attachments",
-            ):
-                service.submit_turn(
+            imported = _import_image(service, "evidence.png", content)
+            foreign = _import_image(service, "foreign.png", b"foreign private attachment bytes")
+            attachment = _imported_attachment(imported)
+            created = _create_session(service, "contextual-create")
+
+            def submit(*, confirmed: bool, key: str):
+                return service.submit_turn(
                     session_id=created.session.session_id,
                     preset_id=preset_id,
                     preset_revision=preset_revision,
                     model_id=None,
                     text_blocks=("Inspect this evidence.",),
                     attachments=(attachment,),
-                    attachment_egress_confirmed=False,
+                    attachment_egress_confirmed=confirmed,
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                     authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key="contextual-unconfirmed",
+                    idempotency_key=key,
                 )
 
-            submitted = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Inspect this evidence.",),
-                attachments=(attachment,),
-                attachment_egress_confirmed=True,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="contextual-confirmed",
-            )
+            with self.assertRaisesRegex(
+                AgentSessionConflict,
+                "confirmation must match the accepted attachments",
+            ):
+                submit(confirmed=False, key="contextual-unconfirmed")
+
+            submitted = submit(confirmed=True, key="contextual-confirmed")
             generation_id = new_worker_generation_id()
             claimed = service.claim_next_turn(generation_id=generation_id)
             self.assertIsNotNone(claimed)
@@ -391,22 +364,20 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 session_id=created.session.session_id,
                 turn_id=submitted.turn.turn_id,
             )
-            attachment_content = reopened_service.read_artifact_content(
-                session_id=created.session.session_id,
-                turn_id=submitted.turn.turn_id,
-                artifact_version_id=attachment.artifact_version_id,
+
+            def read_content(turn_id: str, version_id: str):
+                return reopened_service.read_artifact_content(
+                    session_id=created.session.session_id,
+                    turn_id=turn_id,
+                    artifact_version_id=version_id,
+                )
+
+            attachment_content = read_content(
+                submitted.turn.turn_id, attachment.artifact_version_id
             )
             with self.assertRaises(AgentSessionNotFound):
-                reopened_service.read_artifact_content(
-                    session_id=created.session.session_id,
-                    turn_id=submitted.turn.turn_id,
-                    artifact_version_id=foreign.version_id,
-                )
-            other = reopened_service.create_session(
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="contextual-foreign-session",
-            )
+                read_content(submitted.turn.turn_id, foreign.version_id)
+            other = _create_session(reopened_service, "contextual-foreign-session")
             foreign_turn = reopened_service.submit_turn(
                 session_id=other.session.session_id,
                 preset_id=preset_id,
@@ -418,11 +389,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="contextual-foreign-turn",
             ).turn
             with self.assertRaises(AgentSessionNotFound):
-                reopened_service.read_artifact_content(
-                    session_id=created.session.session_id,
-                    turn_id=foreign_turn.turn_id,
-                    artifact_version_id=attachment.artifact_version_id,
-                )
+                read_content(foreign_turn.turn_id, attachment.artifact_version_id)
             with closing(connect_database(database_path(service.app_home))) as connection:
                 relations = SQLiteRelationStore(connection)
                 input_relations = relations.list_relations_for_target_by_types(
@@ -445,11 +412,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                         ),
                     )
             with self.assertRaises(AgentSessionUnavailable) as drifted:
-                reopened_service.read_artifact_content(
-                    session_id=created.session.session_id,
-                    turn_id=submitted.turn.turn_id,
-                    artifact_version_id=attachment.artifact_version_id,
-                )
+                read_content(submitted.turn.turn_id, attachment.artifact_version_id)
             reopened_service.archive_session(
                 session_id=created.session.session_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -457,11 +420,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="contextual-content-archive",
             )
             with self.assertRaises(AgentSessionNotFound):
-                reopened_service.read_artifact_content(
-                    session_id=created.session.session_id,
-                    turn_id=submitted.turn.turn_id,
-                    artifact_version_id=attachment.artifact_version_id,
-                )
+                read_content(submitted.turn.turn_id, attachment.artifact_version_id)
 
         self.assertEqual(
             claimed.execution_profile,
