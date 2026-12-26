@@ -3,13 +3,12 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import (
-    PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
@@ -22,9 +21,7 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOptionsError,
     ModelProviderOptionsResult,
     inspect_model_provider_option,
-    list_model_provider_options,
     list_model_provider_options_from_mounted_runtime,
-    resolve_model_provider_option,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (
@@ -43,7 +40,7 @@ from tests.support.models.provider_options import (
     _available_embedding_option,
     _build_fixture,
     _event_types,
-    _OptionsFixture,
+    _options_fixture,
     _resolver_body,
 )
 
@@ -82,8 +79,7 @@ def _registration_context() -> RuntimeRegistrationContext:
 
 @contextmanager
 def _mounted_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture = _build_fixture(Path(tmpdir))
+    with _options_fixture() as fixture:
         mounted = load_and_mount_plugin_runtime(
             home=fixture.app_home,
             plugin_source_roots=(fixture.plugin_source_root,),
@@ -92,26 +88,6 @@ def _mounted_fixture():
             yield fixture, mounted
         finally:
             asyncio.run(mounted.stop())
-
-
-def _list_options(fixture: _OptionsFixture) -> ModelProviderOptionsResult:
-    return list_model_provider_options(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        provider_id=PROVIDER_ID,
-    )
-
-
-def _resolve_option(
-    fixture: _OptionsFixture, runtime: PluginRuntimeLoadingResult, model_id: str
-) -> ModelProviderOption:
-    return resolve_model_provider_option(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        runtime_snapshot=runtime,
-        provider_id=PROVIDER_ID,
-        model_id=model_id,
-    )
 
 
 class ModelProviderOptionsRegistrationTests(unittest.TestCase):
@@ -174,17 +150,14 @@ class ModelProviderOptionsRegistrationTests(unittest.TestCase):
     ) -> None:
         global EXTERNAL_RESOLVER_CALL_COUNT
         EXTERNAL_RESOLVER_CALL_COUNT = 0
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(
-                Path(tmpdir),
-                resolver_source=(
-                    "from tests.integration.models.provider_options.test_model_provider_options_facet import "
-                    "external_options_resolver as resolve_options\n"
-                ),
-                resolver_is_complete_source=True,
-            )
-
-            result = _list_options(fixture)
+        with _options_fixture(
+            resolver_source=(
+                "from tests.integration.models.provider_options.test_model_provider_options_facet import "
+                "external_options_resolver as resolve_options\n"
+            ),
+            resolver_is_complete_source=True,
+        ) as fixture:
+            result = fixture.list_options()
 
         self.assertIs(type(result), ModelProviderOptionsResult)
         self.assertEqual(result.state, "unavailable")
@@ -234,16 +207,10 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         self.assertEqual(result.options, ())
 
     def test_list_returns_bounded_closed_host_derived_embedding_options(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _options_fixture() as fixture:
             before_events = _event_types(fixture.app_home)
 
-            result = list_model_provider_options(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                provider_id=PROVIDER_ID,
-                max_options=7,
-            )
+            result = fixture.list_options(max_options=7)
 
             after_events = _event_types(fixture.app_home)
             query_log = fixture.query_log()
@@ -280,11 +247,8 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         self.assertEqual(before_events, after_events)
 
     def test_exact_resolution_passes_one_selector_and_never_substitutes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _build_fixture(Path(tmpdir))
-            runtime = resources.enter_context(fixture.load_runtime())
-
-            option = _resolve_option(fixture, runtime, MODEL_ID)
+        with _options_fixture() as fixture, fixture.load_runtime() as runtime:
+            option = fixture.resolve_option(runtime, MODEL_ID)
             self.assertEqual(option.model_id, MODEL_ID)
             self.assertEqual(
                 fixture.query_log(),
@@ -293,7 +257,7 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
 
             fixture.clear_query_log()
             with self.assertRaises(ModelProviderOptionsError) as raised:
-                _resolve_option(fixture, runtime, OTHER_MODEL_ID)
+                fixture.resolve_option(runtime, OTHER_MODEL_ID)
             substitution_query_log = fixture.query_log()
             provider_call_count = fixture.provider_call_count
 
@@ -306,17 +270,12 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         self.assertEqual(provider_call_count, 0)
 
     def test_exact_inspection_treats_a_substituted_model_as_trusted_rejection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _build_fixture(
-                Path(tmpdir),
-                resolver_body=_resolver_body(
-                    return_source=(
-                        "return _envelope([_available_option(model_id='fixture-embedding-2')])"
-                    )
-                ),
-            )
-            runtime = resources.enter_context(fixture.load_runtime())
-
+        with (
+            _options_fixture(
+                return_source="return _envelope([_available_option(model_id='fixture-embedding-2')])"
+            ) as fixture,
+            fixture.load_runtime() as runtime,
+        ):
             inspection = inspect_model_provider_option(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
@@ -334,17 +293,10 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         self.assertIsNone(inspection.option)
 
     def test_list_rejects_invalid_bounds_before_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with _options_fixture() as fixture:
             for value in (0, -1, 257, True):
                 with self.subTest(max_options=value):
-                    result = list_model_provider_options(
-                        home=fixture.app_home,
-                        plugin_source_roots=(fixture.plugin_source_root,),
-                        provider_id=PROVIDER_ID,
-                        max_options=value,
-                    )
+                    result = fixture.list_options(max_options=value)
                     self.assertEqual(result.state, "unavailable")
                     self.assertEqual(result.reason, _UNAVAILABLE_REASON)
                     self.assertEqual(result.options, ())
@@ -403,18 +355,8 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
             ),
         }
         for name, return_source in invalid_outputs.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _build_fixture(
-                    Path(tmpdir),
-                    resolver_body=_resolver_body(return_source=return_source),
-                )
-
-                result = list_model_provider_options(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    provider_id=PROVIDER_ID,
-                    max_options=1 if name == "over_bound" else 2,
-                )
+            with self.subTest(name=name), _options_fixture(return_source=return_source) as fixture:
+                result = fixture.list_options(max_options=1 if name == "over_bound" else 2)
 
                 self.assertEqual(result.state, "unavailable")
                 self.assertEqual(result.reason, _UNAVAILABLE_REASON)
@@ -423,30 +365,20 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
                 self.assertEqual(fixture.provider_call_count, 0)
 
     def test_invalid_provider_selector_never_escapes_its_bound_into_the_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _options_fixture() as fixture:
             for provider_id in ("x" * 1_000_000, "invalid\ud800selector"):
                 with self.subTest(provider_id_length=len(provider_id)):
-                    result = list_model_provider_options(
-                        home=fixture.app_home,
-                        plugin_source_roots=(fixture.plugin_source_root,),
-                        provider_id=provider_id,
-                    )
+                    result = fixture.list_options(provider_id=provider_id)
                     self.assertEqual(result.state, "unavailable")
                     self.assertEqual(result.requested_provider_id, "unavailable")
                     self.assertEqual(result.options, ())
 
     def test_inference_option_forbids_embedding_target(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(
-                Path(tmpdir),
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                resolver_body=_resolver_body(
-                    return_source="return _envelope([_available_option()])",
-                ),
-            )
-
-            result = _list_options(fixture)
+        with _options_fixture(
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            return_source="return _envelope([_available_option()])",
+        ) as fixture:
+            result = fixture.list_options()
             provider_call_count = fixture.provider_call_count
 
         self.assertEqual(result.capability_name, MODEL_INFER_CAPABILITY_NAME)
@@ -482,7 +414,7 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
                         return_source=result_source,
                     ),
                 )
-                result = _list_options(fixture)
+                result = fixture.list_options()
                 self.assertEqual(result.state, expected_state)
                 self.assertEqual(fixture.provider_call_count, 0)
                 if expected_state == "ready":
@@ -497,13 +429,11 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
             "return _envelope([{'model_id': MODEL_ID, 'availability': 'available', "
             "'resolved_target': None}])"
         )
-        with tempfile.TemporaryDirectory() as inference_tmpdir:
-            inference = _build_fixture(
-                Path(inference_tmpdir),
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                resolver_body=_resolver_body(return_source=inference_source),
-            )
-            inference_result = _list_options(inference)
+        with _options_fixture(
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            return_source=inference_source,
+        ) as inference:
+            inference_result = inference.list_options()
 
         self.assertEqual(inference_result.state, "ready")
         self.assertEqual(len(inference_result.options), 1)
@@ -515,15 +445,13 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
             "return _envelope([{'model_id': MODEL_ID, 'availability': 'unavailable', "
             "'resolved_target': None}])"
         )
-        with tempfile.TemporaryDirectory() as unavailable_tmpdir, ExitStack() as resources:
-            unavailable = _build_fixture(
-                Path(unavailable_tmpdir),
-                resolver_body=_resolver_body(return_source=unavailable_source),
-            )
-            unavailable_result = _list_options(unavailable)
-            runtime = resources.enter_context(unavailable.load_runtime())
-            with self.assertRaises(ModelProviderOptionsError) as raised:
-                _resolve_option(unavailable, runtime, MODEL_ID)
+        with _options_fixture(return_source=unavailable_source) as unavailable:
+            unavailable_result = unavailable.list_options()
+            with (
+                unavailable.load_runtime() as runtime,
+                self.assertRaises(ModelProviderOptionsError) as raised,
+            ):
+                unavailable.resolve_option(runtime, MODEL_ID)
 
         self.assertEqual(unavailable_result.state, "ready")
         self.assertEqual(len(unavailable_result.options), 1)
@@ -533,13 +461,13 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
 
     def test_callback_exception_is_sanitized_for_list_and_exact_resolution(self) -> None:
         leaky_body = "raise RuntimeError('OPENAI_API_KEY raw-secret /tmp/private/provider.json')"
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _build_fixture(Path(tmpdir), resolver_body=leaky_body)
-
-            result = _list_options(fixture)
-            runtime = resources.enter_context(fixture.load_runtime())
-            with self.assertRaises(ModelProviderOptionsError) as raised:
-                _resolve_option(fixture, runtime, MODEL_ID)
+        with _options_fixture(resolver_body=leaky_body) as fixture:
+            result = fixture.list_options()
+            with (
+                fixture.load_runtime() as runtime,
+                self.assertRaises(ModelProviderOptionsError) as raised,
+            ):
+                fixture.resolve_option(runtime, MODEL_ID)
 
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(result.reason, _UNAVAILABLE_REASON)
@@ -559,11 +487,9 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         for name, overrides in health_cases:
             with (
                 self.subTest(name=name),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as resources,
+                _options_fixture() as fixture,
+                fixture.load_runtime() as healthy_runtime,
             ):
-                fixture = _build_fixture(Path(tmpdir))
-                healthy_runtime = resources.enter_context(fixture.load_runtime())
                 if overrides is None:
                     unhealthy_runtime = replace(
                         healthy_runtime,
@@ -592,9 +518,9 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
                     "load_plugin_runtime_providers",
                     return_value=unhealthy_runtime,
                 ):
-                    listed = _list_options(fixture)
+                    listed = fixture.list_options()
                     with self.assertRaises(ModelProviderOptionsError) as raised:
-                        _resolve_option(fixture, unhealthy_runtime, MODEL_ID)
+                        fixture.resolve_option(unhealthy_runtime, MODEL_ID)
 
                 self.assertEqual(listed.state, "unavailable")
                 self.assertEqual(listed.reason, _UNAVAILABLE_REASON)
@@ -608,9 +534,7 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
     def test_provider_with_an_additional_valid_contract_sidecar_remains_queryable(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _build_fixture(Path(tmpdir))
-            runtime = resources.enter_context(fixture.load_runtime())
+        with _options_fixture() as fixture, fixture.load_runtime() as runtime:
             canonical_sidecar = next(
                 sidecar
                 for sidecar in runtime.provider_contract_sidecars
@@ -633,8 +557,8 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
                 "load_plugin_runtime_providers",
                 return_value=runtime_with_additional_sidecar,
             ):
-                listed = _list_options(fixture)
-                exact = _resolve_option(fixture, runtime_with_additional_sidecar, MODEL_ID)
+                listed = fixture.list_options()
+                exact = fixture.resolve_option(runtime_with_additional_sidecar, MODEL_ID)
 
             self.assertEqual(listed.state, "ready")
             self.assertEqual([option.model_id for option in listed.options], [MODEL_ID])
@@ -642,7 +566,7 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_artifact_owned_bound_method_resolver_remains_queryable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+        with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             query_log_path = root / "options-queries.log"
             resolver_source = f"""
@@ -664,12 +588,11 @@ resolve_options = ArtifactOwnedOptionsResolver().resolve
                 resolver_source=resolver_source,
                 resolver_is_complete_source=True,
             )
-            runtime = resources.enter_context(fixture.load_runtime())
-
-            listed = _list_options(fixture)
-            exact = _resolve_option(fixture, runtime, MODEL_ID)
-            query_log = fixture.query_log()
-            provider_call_count = fixture.provider_call_count
+            with fixture.load_runtime() as runtime:
+                listed = fixture.list_options()
+                exact = fixture.resolve_option(runtime, MODEL_ID)
+                query_log = fixture.query_log()
+                provider_call_count = fixture.provider_call_count
 
         self.assertEqual(listed.state, "ready")
         self.assertEqual([option.model_id for option in listed.options], [MODEL_ID])

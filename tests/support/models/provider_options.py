@@ -2,18 +2,26 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 import textwrap
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
 from branespace.app.services.governance.connections.lifecycle.commands import (
     create_connection,
     set_global_default_connection,
+)
+from branespace.app.services.models.provider_options import (
+    ModelProviderOption,
+    ModelProviderOptionsResult,
+    list_model_provider_options,
+    resolve_model_provider_option,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
@@ -97,6 +105,39 @@ class _OptionsFixture:
             home=self.app_home,
             plugin_source_roots=(self.plugin_source_root,),
         )
+
+    def list_options(
+        self, *, provider_id: str = PROVIDER_ID, **limits: int
+    ) -> ModelProviderOptionsResult:
+        return list_model_provider_options(
+            home=self.app_home,
+            plugin_source_roots=(self.plugin_source_root,),
+            provider_id=provider_id,
+            **limits,
+        )
+
+    def resolve_option(
+        self, runtime: PluginRuntimeLoadingResult, model_id: str
+    ) -> ModelProviderOption:
+        return resolve_model_provider_option(
+            home=self.app_home,
+            plugin_source_roots=(self.plugin_source_root,),
+            runtime_snapshot=runtime,
+            provider_id=PROVIDER_ID,
+            model_id=model_id,
+        )
+
+
+@contextmanager
+def _options_fixture(*, return_source: str | None = None, **settings):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        if return_source is None:
+            yield _build_fixture(root, **settings)
+        else:
+            yield _build_fixture(
+                root, **settings, resolver_body=_resolver_body(return_source=return_source)
+            )
 
 
 def _build_fixture(
