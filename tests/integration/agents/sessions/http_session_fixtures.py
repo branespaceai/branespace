@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from starlette.datastructures import QueryParams
@@ -33,6 +34,9 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 from tests.support.agents.runs.session_facts import begin_canonical_agent_run
 from tests.support.http.fakes import StaticStatusService
 
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
+
 PATH = "/api/v1/agent-sessions"
 
 
@@ -43,6 +47,40 @@ PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000a48"
 
 
 SHELL_ORIGIN = "http://127.0.0.1:5173"
+
+
+@contextmanager
+def _http_service():
+    from fastapi.testclient import TestClient
+
+    from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
+    from tests.support.agents.runs.session_service import managed_session_service
+
+    with managed_session_service() as (service, preset_id, revision), ExitStack() as clients:
+
+        def open_client(endpoint=None, *, verifier=None):
+            if endpoint is None:
+                endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            app = route_app(endpoint, verifier=verifier)
+            return clients.enter_context(closing(TestClient(app)))
+
+        yield service, {"preset_id": preset_id, "preset_revision": revision}, open_client
+
+
+def _headers(key: str):
+    return {**AUTHORIZATION, "Idempotency-Key": key}
+
+
+def _create_session(client: TestClient, key: str):
+    return client.post(PATH, headers=_headers(key), json={})
+
+
+def _text_turn(preset, text: str, *, model_id: str | None = None):
+    return {
+        **preset,
+        "model_id": model_id,
+        "goal": [{"type": "text", "text": text}],
+    }
 
 
 def submit_historical_artifact_turn(client, path, *, headers, json):

@@ -1,21 +1,16 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import ExitStack, closing
-
-from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,
     PATH,
-    route_app,
+    _create_session,
+    _http_service,
 )
 from tests.integration.agents.sessions.test_sequential_session_acceptance import _bound_preset
-from tests.support.agents.runs.session_service import (
-    AUTHORITY_SCOPE,
-    managed_session_service,
-)
+from tests.support.agents.runs.session_service import AUTHORITY_SCOPE
 
 SHELL_ORIGIN = "http://127.0.0.1:5173"
 REQUEST_PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000148"
@@ -27,10 +22,7 @@ class HttpSequentialPresenterPreflightTests(unittest.TestCase):
     def test_unavailable_presenter_rejects_before_acceptance_and_exact_retry_is_stable(
         self,
     ) -> None:
-        with (
-            managed_session_service() as (service, preset_id, preset_revision),
-            ExitStack() as clients,
-        ):
+        with _http_service() as (service, preset, open_client):
             sequential = _bound_preset(service, display_name="Standard agent", tools_profile=False)
             control = _PresenterControl()
             endpoint = AppAgentSessionEndpoint(
@@ -38,16 +30,11 @@ class HttpSequentialPresenterPreflightTests(unittest.TestCase):
                 worker=None,
                 sequential_control=control,
             )
-            client = clients.enter_context(closing(TestClient(route_app(endpoint))))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "presenter-preflight-create"},
-                json={},
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "presenter-preflight-create")
             session_id = created.json()["session"]["session_id"]
             body = {
-                "preset_id": preset_id,
-                "preset_revision": preset_revision,
+                **preset,
                 "sequential_preset_id": sequential.preset_id,
                 "sequential_preset_revision": sequential.revision,
                 "model_id": None,
@@ -60,27 +47,16 @@ class HttpSequentialPresenterPreflightTests(unittest.TestCase):
                 "Branespace-Presenter-Session-Id": REQUEST_PRESENTER_SESSION_ID,
             }
 
-            unavailable = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers=headers,
-                json=body,
-            )
+            url = f"{PATH}/{session_id}/turns"
+            unavailable = client.post(url, headers=headers, json=body)
             after_rejection = service.get_session(session_id=session_id)
 
             control.current_presenter_session_id = CURRENT_PRESENTER_SESSION_ID
-            accepted = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers=headers,
-                json=body,
-            )
+            accepted = client.post(url, headers=headers, json=body)
             control.current_presenter_session_id = None
-            duplicate = client.post(
-                f"{PATH}/{session_id}/turns",
-                headers=headers,
-                json=body,
-            )
+            duplicate = client.post(url, headers=headers, json=body)
             changed_selector = client.post(
-                f"{PATH}/{session_id}/turns",
+                url,
                 headers={
                     **headers,
                     "Branespace-Presenter-Session-Id": ROTATED_PRESENTER_SESSION_ID,
@@ -88,7 +64,7 @@ class HttpSequentialPresenterPreflightTests(unittest.TestCase):
                 json=body,
             )
             fresh_unavailable = client.post(
-                f"{PATH}/{session_id}/turns",
+                url,
                 headers={
                     **headers,
                     "Idempotency-Key": "presenter-preflight-fresh-submit",

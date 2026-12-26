@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import unittest
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -19,9 +19,13 @@ from tests.integration.agents.sessions.http_session_fixtures import (
     PATH,
     PRESENTER_SESSION_ID,
     SHELL_ORIGIN,
+    _create_session,
     _FailIfCalledEndpoint,
+    _headers,
+    _http_service,
     _RecordingTurnSubmitEndpoint,
     _SequentialControl,
+    _text_turn,
     _Verifier,
     begin_historical_artifact_run,
     route_app,
@@ -37,33 +41,12 @@ from tests.support.agents.runs.session_service import (
 )
 
 
-@contextmanager
-def _http_service():
-    with managed_session_service() as (service, preset_id, revision), ExitStack() as clients:
-
-        def open_client(endpoint=None, *, verifier=None):
-            if endpoint is None:
-                endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            app = route_app(endpoint, verifier=verifier)
-            return clients.enter_context(closing(TestClient(app)))
-
-        yield service, {"preset_id": preset_id, "preset_revision": revision}, open_client
-
-
-def _headers(key: str):
-    return {**AUTHORIZATION, "Idempotency-Key": key}
-
-
 def _presenter_headers(key: str):
     return {
         **_headers(key),
         "Origin": SHELL_ORIGIN,
         "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID,
     }
-
-
-def _create_session(client: TestClient, key: str):
-    return client.post(PATH, headers=_headers(key), json={})
 
 
 @contextmanager
@@ -85,14 +68,6 @@ def _recording_client(key: str):
         recording = _RecordingTurnSubmitEndpoint(projection)
         client = open_client(recording)
         yield client, recording, f"{PATH}/{created.session.session_id}/turns", preset
-
-
-def _text_turn(preset, text: str, *, model_id: str | None = None):
-    return {
-        **preset,
-        "model_id": model_id,
-        "goal": [{"type": "text", "text": text}],
-    }
 
 
 def _sequential_body(preset):
