@@ -218,12 +218,7 @@ class SQLServerScheduleStore:
                     limit=MAX_SCHEDULES + 1,
                 )
             )
-            if len(rows) > MAX_SCHEDULES:
-                raise ScheduleConflict("Schedule inventory exceeds its bound.")
-            values = tuple(self.get(row["identity"]) for row in rows)
-            if any(value is None or value.state == "deleted" for value in values):
-                raise ScheduleConflict("Schedule inventory is inconsistent.")
-            return values
+            return record_reads.schedule_inventory(self, rows, limit=MAX_SCHEDULES)
 
     def occurrences(self, schedule_id=None, *, active=False, limit=100, turn_id=None):
         if type(active) is not bool or type(limit) is not int or (not 1 <= limit <= 100):
@@ -260,25 +255,9 @@ class SQLServerScheduleStore:
                 )
             ) as rows,
         ):
-            values = []
-            for row in rows:
-                value = self.occurrence(row["identity"])
-                if (
-                    value is None
-                    or (active and value.state not in {"claimed", "running"})
-                    or (turn_id is not None and value.turn_id != turn_id)
-                    or (
-                        schedule_id is not None
-                        and self.definition(value.definition_id)["schedule_id"] != schedule_id
-                    )
-                ):
-                    raise ScheduleConflict("Occurrence inventory is inconsistent.")
-                if active and not self.definition_is_current(value.definition_id):
-                    continue
-                values.append(value)
-                if active and len(values) > limit:
-                    raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
-            return tuple(values)
+            return record_reads.occurrence_inventory(
+                self, rows, schedule_id=schedule_id, active=active, limit=limit, turn_id=turn_id
+            )
 
     _current_intake = record_reads._current_intake
 

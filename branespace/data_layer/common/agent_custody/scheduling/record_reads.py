@@ -204,6 +204,37 @@ def occurrence(self, occurrence_id):
     )
 
 
+def schedule_inventory(store, rows, *, limit):
+    if len(rows) > limit:
+        raise ScheduleConflict("Schedule inventory exceeds its bound.")
+    values = tuple(store.get(row["identity"]) for row in rows)
+    if any(value is None or value.state == "deleted" for value in values):
+        raise ScheduleConflict("Schedule inventory is inconsistent.")
+    return values
+
+
+def occurrence_inventory(store, rows, *, schedule_id, active, limit, turn_id):
+    values = []
+    for row in rows:
+        value = store.occurrence(row["identity"])
+        if (
+            value is None
+            or (active and value.state not in {"claimed", "running"})
+            or (turn_id is not None and value.turn_id != turn_id)
+            or (
+                schedule_id is not None
+                and store.definition(value.definition_id)["schedule_id"] != schedule_id
+            )
+        ):
+            raise ScheduleConflict("Occurrence inventory is inconsistent.")
+        if active and not store.definition_is_current(value.definition_id):
+            continue
+        values.append(value)
+        if active and len(values) > limit:
+            raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
+    return tuple(values)
+
+
 def conversation_deleted(self, session_id):
     with self._snapshot():
         return self._references.conversation(session_id)["deletion_event_id"] is not None
