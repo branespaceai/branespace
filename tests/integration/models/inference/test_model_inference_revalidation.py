@@ -34,8 +34,11 @@ from tests.support.models.inference_provider import (
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
+    delegated_model_inputs,
     grant_model_infer,
     install_delegation_fixtures,
+    install_single_model,
+    model_inputs,
     model_request,
     write_model_caller_fixture,
     write_model_provider_fixture,
@@ -231,15 +234,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.downstream_call_log_path = root / "downstream-model-provider-calls.log"
 
     def _delegated_inputs(self):
-        return dict(
-            home=self.app_home,
-            caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            payload=model_request("hello context"),
-            provider_id=MODEL_PROVIDER_ID,
-            downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-            plugin_source_roots=(self.plugin_source_root,),
-        )
+        return delegated_model_inputs(self.app_home, self.plugin_source_root, "hello context")
 
     def _prepare_delegated(self, runtimes: ExitStack):
         write_model_provider_fixture(
@@ -430,26 +425,17 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with ExitStack() as runtimes:
-            write_model_provider_fixture(
+            install_single_model(
+                self.app_home,
                 self.plugin_source_root,
-                call_log_path=self.call_log_path,
+                self.call_log_path,
                 context_aware_binding_context=True,
-            )
-            write_model_caller_fixture(self.plugin_source_root)
-            install_enable_activate_plugin(
-                self.app_home, MODEL_PROVIDER_PLUGIN_ID, self.plugin_source_root
-            )
-            install_enable_activate_plugin(
-                self.app_home, MODEL_CALLER_PLUGIN_ID, self.plugin_source_root
             )
             grant_model_infer(self.app_home)
             prepared = prepare_model_inference_provider_invocation(
-                home=self.app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("hello context"),
-                provider_id=MODEL_PROVIDER_ID,
-                plugin_source_roots=(self.plugin_source_root,),
+                **model_inputs(
+                    self.app_home, self.plugin_source_root, model_request("hello context")
+                )
             )
             runtimes.enter_context(prepared.runtime_loading_result)
             primary = ModelInferenceProviderBindingContextBinding(
@@ -556,14 +542,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertFalse(self.downstream_call_log_path.exists())
 
     def test_invalid_model_infer_payload_short_circuits_before_provider(self) -> None:
-        write_model_provider_fixture(self.plugin_source_root, call_log_path=self.call_log_path)
-        write_model_caller_fixture(self.plugin_source_root)
-        install_enable_activate_plugin(
-            self.app_home, MODEL_PROVIDER_PLUGIN_ID, self.plugin_source_root
-        )
-        install_enable_activate_plugin(
-            self.app_home, MODEL_CALLER_PLUGIN_ID, self.plugin_source_root
-        )
+        install_single_model(self.app_home, self.plugin_source_root, self.call_log_path)
         grant_model_infer(self.app_home)
         payload = {
             "schema_version": 1,
@@ -577,12 +556,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         }
 
         traced = invoke_model_inference_with_trace(
-            home=self.app_home,
-            caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            payload=payload,
-            provider_id=MODEL_PROVIDER_ID,
-            plugin_source_roots=(self.plugin_source_root,),
+            **model_inputs(self.app_home, self.plugin_source_root, payload)
         )
 
         invocation = traced.invocation_result
@@ -595,27 +569,13 @@ class ModelInferenceInvocationTests(unittest.TestCase):
     def test_invalid_model_infer_response_maps_to_response_invalid_without_secret_leakage(
         self,
     ) -> None:
-        write_model_provider_fixture(
-            self.plugin_source_root,
-            call_log_path=self.call_log_path,
-            invalid_response=True,
-        )
-        write_model_caller_fixture(self.plugin_source_root)
-        install_enable_activate_plugin(
-            self.app_home, MODEL_PROVIDER_PLUGIN_ID, self.plugin_source_root
-        )
-        install_enable_activate_plugin(
-            self.app_home, MODEL_CALLER_PLUGIN_ID, self.plugin_source_root
+        install_single_model(
+            self.app_home, self.plugin_source_root, self.call_log_path, invalid_response=True
         )
         grant_model_infer(self.app_home)
 
         traced = invoke_model_inference_with_trace(
-            home=self.app_home,
-            caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            payload=model_request("hello model"),
-            provider_id=MODEL_PROVIDER_ID,
-            plugin_source_roots=(self.plugin_source_root,),
+            **model_inputs(self.app_home, self.plugin_source_root, model_request("hello model"))
         )
 
         invocation = traced.invocation_result

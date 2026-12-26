@@ -21,9 +21,11 @@ from tests.support.models.inference_provider import (
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
+    delegated_model_inputs,
     delegating_model_home,
     grant_model_infer,
     grant_scoped_model_infer,
+    model_inputs,
     model_request,
     write_model_caller_fixture,
     write_model_provider_fixture,
@@ -44,12 +46,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("no downstream"),
-                provider_id=MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **model_inputs(app_home, plugin_source_root, model_request("no downstream")),
             )
             primary_call_log_exists = primary_call_log_path.exists()
             downstream_call_log_exists = downstream_call_log_path.exists()
@@ -73,13 +70,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("override denied"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(app_home, plugin_source_root, "override denied"),
             )
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
             downstream_call_log_exists = downstream_call_log_path.exists()
@@ -100,13 +91,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("model override denied"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(app_home, plugin_source_root, "model override denied"),
             )
 
             self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
@@ -143,13 +128,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("original caller lacks downstream grant"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(
+                    app_home, plugin_source_root, "original caller lacks downstream grant"
+                ),
             )
 
             self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
@@ -170,13 +151,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             grant_model_infer(app_home)
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("delegator lacks grant"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(app_home, plugin_source_root, "delegator lacks grant"),
             )
             traces = list_capability_invocation_traces(
                 storage_provider=sqlite_storage_provider(app_home), home=app_home
@@ -231,13 +206,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("nested denied"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(app_home, plugin_source_root, "nested denied"),
             )
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
             downstream_call_log_exists = downstream_call_log_path.exists()

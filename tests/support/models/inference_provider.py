@@ -53,6 +53,24 @@ def model_request(text: str = "hello") -> dict[str, object]:
     }
 
 
+def model_inputs(home: Path, source: Path, payload, **downstream):
+    return dict(
+        home=home,
+        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        payload=payload,
+        provider_id=MODEL_PROVIDER_ID,
+        **downstream,
+        plugin_source_roots=(source,),
+    )
+
+
+def delegated_model_inputs(home: Path, source: Path, text: str):
+    return model_inputs(
+        home, source, model_request(text), downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID
+    )
+
+
 def grant_model_infer(
     app_home: Path,
     *,
@@ -443,6 +461,13 @@ def write_model_caller_fixture(source_root: Path) -> Path:
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
+
+
+def install_single_model(home: Path, source: Path, calls: Path, **provider_options) -> None:
+    write_model_provider_fixture(source, call_log_path=calls, **provider_options)
+    write_model_caller_fixture(source)
+    install_enable_activate_plugin(home, MODEL_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_plugin(home, MODEL_CALLER_PLUGIN_ID, source)
 
 
 def delegating_model_home(root: Path, **primary_options) -> tuple[Path, Path, Path, Path]:

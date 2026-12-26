@@ -54,10 +54,13 @@ from tests.support.models.inference_provider import (
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
+    delegated_model_inputs,
     delegating_model_home,
     grant_model_infer,
     grant_scoped_model_infer,
     install_delegation_fixtures,
+    install_single_model,
+    model_inputs,
     model_request,
     write_model_caller_fixture,
     write_model_provider_fixture,
@@ -72,10 +75,7 @@ def _single_model_home(root: Path) -> tuple[Path, Path, Path]:
     home = initialized_home(root)
     source = root / "plugins"
     calls = root / "model-provider-calls.log"
-    write_model_provider_fixture(source, call_log_path=calls)
-    write_model_caller_fixture(source)
-    install_enable_activate_plugin(home, MODEL_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_plugin(home, MODEL_CALLER_PLUGIN_ID, source)
+    install_single_model(home, source, calls)
     return home, source, calls
 
 
@@ -164,12 +164,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 ),
             ):
                 prepared = prepare_model_inference_provider_invocation(
-                    home=app_home,
-                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("one default generation"),
-                    provider_id=MODEL_PROVIDER_ID,
-                    plugin_source_roots=(plugin_source_root,),
+                    **model_inputs(
+                        app_home, plugin_source_root, model_request("one default generation")
+                    ),
                 )
                 runtimes.enter_context(prepared.runtime_loading_result)
                 result = invoke_prepared_model_inference_provider(prepared)
@@ -189,12 +186,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 )
             )
             prepared = prepare_model_inference_provider_invocation(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("one runtime generation"),
-                provider_id=MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **model_inputs(
+                    app_home, plugin_source_root, model_request("one runtime generation")
+                ),
                 runtime_loading_result=runtime_generation,
             )
             with patch.object(
@@ -211,12 +205,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("blocked"),
-                provider_id=MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **model_inputs(app_home, plugin_source_root, model_request("blocked")),
             )
             self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
             self.assertEqual(traced.trace_state, "recorded")
@@ -238,12 +227,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 "model": {"requested_model_id": "deterministic.echo"},
             }
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=payload,
-                provider_id=MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **model_inputs(app_home, plugin_source_root, payload),
             )
 
             invocation = traced.invocation_result
@@ -262,12 +246,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             grant_model_infer(app_home)
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("hello model"),
-                provider_id=MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **model_inputs(app_home, plugin_source_root, model_request("hello model")),
             )
 
             invocation = traced.invocation_result
@@ -346,13 +325,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
             traced = invoke_model_inference_with_trace(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("hello context"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(app_home, plugin_source_root, "hello context"),
             )
             call_log_text = call_log_path.read_text(encoding="utf-8")
             downstream_call_log_exists = downstream_call_log_path.exists()
@@ -408,13 +381,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 ),
             ):
                 prepared = prepare_model_inference_provider_invocation(
-                    home=app_home,
-                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("delegated hello"),
-                    provider_id=MODEL_PROVIDER_ID,
-                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    plugin_source_roots=(plugin_source_root,),
+                    **delegated_model_inputs(app_home, plugin_source_root, "delegated hello"),
                     runtime_loading_result=runtime_generation,
                     storage_provider=provider,
                 )
@@ -431,13 +398,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 side_effect=invoke_with_runtime_capture,
             ):
                 traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request("delegated hello"),
-                    provider_id=MODEL_PROVIDER_ID,
-                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    plugin_source_roots=(plugin_source_root,),
+                    **delegated_model_inputs(app_home, plugin_source_root, "delegated hello"),
                     runtime_loading_result=runtime_generation,
                 )
             traces = list_capability_invocation_traces(
@@ -544,13 +505,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             prepared = prepare_model_inference_provider_invocation(
-                home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("adversarial child"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+                **delegated_model_inputs(app_home, plugin_source_root, "adversarial child"),
             )
             runtimes.enter_context(prepared.runtime_loading_result)
             invoker = model_inference_commands.bound_model_inference_invoker_from_prepared(prepared)
@@ -625,13 +580,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     )
                 with persistence_failure as failed_persistence:
                     traced = invoke_model_inference_with_trace(
-                        home=app_home,
-                        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        payload=model_request(f"{failure_kind} persistence failure"),
-                        provider_id=MODEL_PROVIDER_ID,
-                        downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                        plugin_source_roots=(plugin_source_root,),
+                        **delegated_model_inputs(
+                            app_home, plugin_source_root, f"{failure_kind} persistence failure"
+                        ),
                     )
 
                 self.assertEqual(
@@ -665,13 +616,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 )
 
                 traced = invoke_model_inference_with_trace(
-                    home=app_home,
-                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload=model_request(name),
-                    provider_id=MODEL_PROVIDER_ID,
-                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    plugin_source_roots=(plugin_source_root,),
+                    **delegated_model_inputs(app_home, plugin_source_root, name),
                 )
                 request = traced.invocation_result.request_envelope
                 assert request is not None
