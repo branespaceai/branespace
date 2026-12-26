@@ -27,6 +27,9 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
     selected_registration,
     selection_relation,
 )
+from branespace.data_layer.common.authorization_journal.source.selection_operations import (
+    publish_selection,
+)
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
 )
@@ -65,7 +68,6 @@ from branespace.kernel.services.connections.oauth._journals.selection_events imp
     SELECTION_EVENTS,
     SELECTION_PUBLISHED_EVENT,
     replay_selection_event,
-    selection_event,
     selection_head,
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
@@ -150,49 +152,9 @@ class MySQLAuthorizationRegistrationSelectionStore:
     audit = selection_operations.audit
 
     def publish(self, *, scope, expected, selection):
-        with self._mutation(scope):
-            kind, payload = selection_event(expected, selection)
-            original = self._publication(selection.payload["selection_id"])
-            if original is not None:
-                if original.payload != payload:
-                    raise RegistrationSelectionConflict
-                if self.get_selection(selection.payload["selection_id"]) != selection:
-                    raise RegistrationSelectionUnavailable
-                return selection
-            if self.get_slot(expected.slot_digest) != expected:
-                raise RegistrationSelectionConflict
-            self._require_current_parents(selection)
-            if self._require_choice_current(selection, scope) is not None:
-                raise RegistrationSelectionConflict
-            event = self._events.append(
-                event_type=kind,
-                source=SELECTION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            self._ensure_graph(selection, event, rebuild=False)
-            replacement, _ = replay_selection_event(expected, kind, payload)
-            self._write_pointer(replacement, event.id)
-            if self.get_selection(selection.payload["selection_id"]) != selection:
-                raise RegistrationSelectionUnavailable
-            return selection
+        return publish_selection(self, scope, expected, selection, from_append=False)
 
-    def clear(self, *, scope, expected):
-        with self._mutation(scope):
-            kind, payload = selection_event(expected)
-            if self.get_slot(expected.slot_digest) != expected:
-                raise RegistrationSelectionConflict
-            event = self._events.append(
-                event_type=kind,
-                source=SELECTION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            cleared, _ = replay_selection_event(expected, kind, payload)
-            self._write_pointer(cleared, event.id)
-            if self.get_slot(expected.slot_digest) != cleared:
-                raise RegistrationSelectionUnavailable
-            return cleared
+    clear = selection_operations.clear
 
     def rebuild(self, *, scope, slot_digest):
         with self._mutation(scope):
