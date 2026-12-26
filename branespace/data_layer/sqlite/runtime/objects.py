@@ -1,6 +1,5 @@
 """Database content and physical artifact references in one native snapshot."""
 
-import json
 from contextlib import closing
 
 from branespace.data_layer.common.agent_custody.context_currentness.backup import (
@@ -10,8 +9,10 @@ from branespace.data_layer.common.runtime.objects import (
     _INPUT_CONTENT,
     _checked_input_revision,
     _participant,
+    _require_input_content,
     _require_input_provenance,
     _require_input_relation,
+    _require_message_content,
 )
 from branespace.data_layer.common.tool_results.content import capture_tool_result_relations
 from branespace.data_layer.sqlite.agents.scheduling.backup import capture_schedule_object_relations
@@ -31,9 +32,6 @@ from branespace.data_layer.sqlite.substrate.identity.store import (
 )
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.inputs.ordinary import OrdinaryCommand, command_kind
-from branespace.kernel.domain.agents.inputs.routing import RoutingCommand
-from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     input_relation_id,
@@ -46,13 +44,8 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
 )
-from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.branes import RelationTargetType
-from branespace.kernel.domain.substrate.message_content import (
-    MESSAGE_CONTENT_SCHEMA_ID,
-    message_content_payload_from_bytes,
-)
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.branes.identity_facts import (
@@ -342,46 +335,9 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             ):
                 raise CoreStorageUnavailable("Backup steering target is outside its conversation.")
         if relation.relation_type == _MESSAGE_CONTENT:
-            try:
-                raw = content_store.read(
-                    brane_id=message.id,
-                    schema_id=MESSAGE_CONTENT_SCHEMA_ID,
-                    object_id=ObjectId(object_id),
-                    max_bytes=2**31 - 1,
-                )
-                if raw is None:
-                    raise ValueError
-                message_content_payload_from_bytes(raw)
-            except OSError, ValueError:
-                raise CoreStorageUnavailable(
-                    "Backup message database content is unavailable."
-                ) from None
+            _require_message_content(content_store, message, object_id)
         else:
-            try:
-                raw = content_store.read(
-                    brane_id=record.input_id,
-                    schema_id=schema,
-                    object_id=ObjectId(object_id),
-                    max_bytes=2_000_000,
-                )
-                if raw is None:
-                    raise ValueError
-                if schema == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
-                    if record.mode == "steer":
-                        SteeringInputCommand.from_bytes(raw)
-                    else:
-                        kind = command_kind(json.loads(raw))
-                        parser = {
-                            "ordinary_text": OrdinaryCommand,
-                            "ordinary": OrdinaryCommand,
-                            "function_tools": FunctionToolCommand,
-                            "routing": RoutingCommand,
-                        }[kind]
-                        parser.from_bytes(raw)
-            except OSError, ValueError:
-                raise CoreStorageUnavailable(
-                    "Backup input database content is unavailable."
-                ) from None
+            _require_input_content(content_store, record, schema, object_id)
         admitted_content.add((conversation_id, object_id))
     if retained_content:
         raise CoreStorageUnavailable("Backup retained content graph is incomplete.")
