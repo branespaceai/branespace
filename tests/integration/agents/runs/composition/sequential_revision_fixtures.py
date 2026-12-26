@@ -92,78 +92,79 @@ def _seed_busy_revision(home, preset_id):
     )
     from branespace.kernel.services.branes.service import BraneRegistryService
 
-    provider = select_core_storage(home).conversation_storage()
-    conversation_id = create_session(
-        app_home=home,
-        storage_provider=provider,
-        clock=lambda: datetime(2026, 10, 6, 12, tzinfo=UTC),
-        authority_scope="preset-revision-fixture",
-        idempotency_key=str(uuid4()),
-        actor_id="local.node.operator",
-        origin="local.http",
-    ).session.session_id
-    with provider.session() as session, session.transaction() as scope:
-        preset = session.sequential_presets.get(preset_id)
-        doc = preset.document
-        graph = BraneRegistryService(
-            branes=session.branes,
-            relations=session.relations,
-            events=session.events,
-            transactions=session,
-        )
-        ids = (conversation_id,) + tuple(
-            graph.create_brane_in_current_transaction(
-                scope=scope,
-                brane_type=kind,
-                actor_id="local.node.operator",
-            ).id
-            for kind in ("core.conversation.turn", "core.message")
-        )
-        selection = AgentSessionTurnSelection(
-            preset.preset_id,
-            preset.revision,
-            doc.display_name,
-            doc.agent_provider_id,
-            doc.agent_provider_plugin_id,
-            doc.model_provider_id,
-            doc.model_provider_plugin_id,
-            doc.model_id,
-        )
-        profile = sequential_preset_execution_profile(doc)
-        common = dict(
-            turn_id=ids[1],
-            conversation_id=ids[0],
-            submitted_message_id=ids[2],
-            submitted_content_object_id="a" * 64,
-            command_origin="local.http",
-            execution_profile=profile,
-            web_presenter_session_id=str(uuid4()),
-        )
-        payload = {
-            **common,
-            **{k: v for k, v in asdict(selection).items() if k != "preset_display_name"},
-        }
-        event = session.events.append(
-            event_type="kernel.conversation.turn.accepted",
-            source=AGENT_SESSION_TURN_EVENT_SOURCE,
+    with select_core_storage(home) as selected:
+        provider = selected.conversation_storage()
+        conversation_id = create_session(
+            app_home=home,
+            storage_provider=provider,
+            clock=lambda: datetime(2026, 10, 6, 12, tzinfo=UTC),
+            authority_scope="preset-revision-fixture",
+            idempotency_key=str(uuid4()),
             actor_id="local.node.operator",
-            payload=accepted_turn_event_payload(payload),
-        )
-        record = AgentSessionTurnRecord(
-            **common,
-            selection=selection,
-            state="queued",
-            revision=1,
-            accepted_event_id=event.id,
-            accepted_event_sequence=event.sequence,
-            latest_event_id=event.id,
-            latest_event_sequence=event.sequence,
-            reason_code="accepted",
-            reason="Synthetic queued fixture.",
-            created_at="2026-10-06T12:00:00.000Z",
-            updated_at="2026-10-06T12:00:00.000Z",
-        )
-        return session.turns.insert_queued(record)
+            origin="local.http",
+        ).session.session_id
+        with provider.session() as session, session.transaction() as scope:
+            preset = session.sequential_presets.get(preset_id)
+            doc = preset.document
+            graph = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session,
+            )
+            ids = (conversation_id,) + tuple(
+                graph.create_brane_in_current_transaction(
+                    scope=scope,
+                    brane_type=kind,
+                    actor_id="local.node.operator",
+                ).id
+                for kind in ("core.conversation.turn", "core.message")
+            )
+            selection = AgentSessionTurnSelection(
+                preset.preset_id,
+                preset.revision,
+                doc.display_name,
+                doc.agent_provider_id,
+                doc.agent_provider_plugin_id,
+                doc.model_provider_id,
+                doc.model_provider_plugin_id,
+                doc.model_id,
+            )
+            profile = sequential_preset_execution_profile(doc)
+            common = dict(
+                turn_id=ids[1],
+                conversation_id=ids[0],
+                submitted_message_id=ids[2],
+                submitted_content_object_id="a" * 64,
+                command_origin="local.http",
+                execution_profile=profile,
+                web_presenter_session_id=str(uuid4()),
+            )
+            payload = {
+                **common,
+                **{k: v for k, v in asdict(selection).items() if k != "preset_display_name"},
+            }
+            event = session.events.append(
+                event_type="kernel.conversation.turn.accepted",
+                source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload=accepted_turn_event_payload(payload),
+            )
+            record = AgentSessionTurnRecord(
+                **common,
+                selection=selection,
+                state="queued",
+                revision=1,
+                accepted_event_id=event.id,
+                accepted_event_sequence=event.sequence,
+                latest_event_id=event.id,
+                latest_event_sequence=event.sequence,
+                reason_code="accepted",
+                reason="Synthetic queued fixture.",
+                created_at="2026-10-06T12:00:00.000Z",
+                updated_at="2026-10-06T12:00:00.000Z",
+            )
+            return session.turns.insert_queued(record)
 
 
 def _cancel_busy_revision(home, record):
@@ -174,7 +175,8 @@ def _cancel_busy_revision(home, record):
     )
 
     with (
-        select_core_storage(home).conversation_storage().session() as session,
+        select_core_storage(home) as selected,
+        selected.conversation_storage().session() as session,
         session.transaction(),
     ):
         event = session.events.append(
