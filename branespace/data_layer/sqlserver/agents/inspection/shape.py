@@ -4,7 +4,10 @@ from typing import Any
 
 from pyodbc import Connection
 
-from branespace.data_layer.common.sequential.move_aggregate import move_aggregate_error
+from branespace.data_layer.common.sequential.move_aggregate import (
+    move_aggregate_error,
+    outer_shape_matches,
+)
 from branespace.data_layer.sqlserver.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
@@ -381,47 +384,13 @@ def _outer_shape_is_valid(
             )
         ),
     )
-    model_count = aggregate["model_moves"]
-    memory_count = aggregate["memory_moves"]
-    computer_count = aggregate["computer_moves"]
-    native_tool_count = aggregate["image_generation_moves"] + aggregate["web_search_moves"]
-    terminal_native_tool_count = (
-        aggregate["completed_native_tool_moves"] + aggregate["failed_native_tool_moves"]
-    )
-    completed_count = aggregate["completed"]
-    memory_outcomes = memory["outcomes"]
-    memory_outcome_valid = (
-        memory_outcomes == aggregate["completed_memory_moves"]
-        if aggregate["completed_memory_moves"] or aggregate["running_memory_moves"]
-        else memory_outcomes <= memory_count
-    )
-    return bool(
-        model["selections"] == model_count
-        and model["intents"] == model_count
-        and (model["selection_moves"] == model_count)
-        and (model["intent_moves"] == model_count)
-        and (model["foreign_rows"] == 0)
-        and (memory["intents"] == memory_count)
-        and (memory["operations"] == memory_count)
-        and memory_outcome_valid
-        and (computer["intents"] == computer_count)
-        and (computer["terminals"] == aggregate["completed_computer_moves"])
-        and (computer["intent_moves"] == computer_count)
-        and (computer["terminal_moves"] == aggregate["completed_computer_moves"])
-        and (computer["foreign_rows"] == 0)
-        and (native_intents["intents"] == native_tool_count)
-        and (native_intents["intent_moves"] == native_tool_count)
-        and (native_intents["foreign_rows"] == 0)
-        and (native_traces["traces"] == terminal_native_tool_count)
-        and (native_traces["trace_moves"] == terminal_native_tool_count)
-        and (native_traces["foreign_rows"] == 0)
-        and (computer_operations["total"] == computer_count)
-        and (computer_operations["distinct_operations"] == computer_count)
-        and (computer_operations["distinct_moves"] == computer_count)
-        and (computer_operations["terminal_recorded"] == aggregate["completed_computer_moves"])
-        and (computer_operations["intent_recorded"] == aggregate["running_computer_moves"])
-        and (computer_operations["invalid_rows"] == 0)
-        and (relation["relation_count"] == completed_count)
-        and (relation["noncompleted"] == 0)
-        and (relation["wrong_role"] == 0)
+    return outer_shape_matches(
+        aggregate,
+        model=model,
+        memory=memory,
+        computer=computer,
+        native_intents=native_intents,
+        native_traces=native_traces,
+        computer_operations=computer_operations,
+        relation=relation,
     )
