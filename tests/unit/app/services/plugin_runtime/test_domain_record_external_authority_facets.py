@@ -61,22 +61,12 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
         )
         self.assertEqual(descriptor.data_egress_class, "user_owned_remote")
         with self.assertRaises(ValueError):
-            DomainRecordExternalAuthorityDescriptor(
-                mode_id="remote",
-                provider_id=PROVIDER_ID,
-                provider_plugin_id=PLUGIN_ID,
-                data_egress_class="local_process",
-                connection_type_id=CONNECTION_TYPE_ID,
-            )
+            _descriptor(data_egress_class="local_process")
 
     def test_registration_accepts_one_exact_context_provider(self) -> None:
         context = _context()
 
-        context.declare_domain_record_external_authority(
-            mode_id="remote",
-            provider_id=PROVIDER_ID,
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        _declare(context)
 
         self.assertEqual(context.domain_record_external_authorities, (_descriptor(),))
         authorities, error = typed_domain_record_external_authorities_from_context(context)
@@ -104,41 +94,19 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
         )
         for risk, handler in cases:
             with self.subTest(risk=risk, handler=handler.__name__):
-                context = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
-                context.provide_capability(
-                    provider_id=PROVIDER_ID,
-                    capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                    risk_class=risk,
-                    handler=handler,
-                )
+                context = _context(risk=risk, handler=handler)
                 with self.assertRaises(CapabilityRegistrationError):
-                    context.declare_domain_record_external_authority(
-                        mode_id="remote",
-                        provider_id=PROVIDER_ID,
-                        connection_type_id=CONNECTION_TYPE_ID,
-                    )
+                    _declare(context)
                 self.assertEqual(context.domain_record_external_authorities, ())
 
         context = _context()
-        context.declare_domain_record_external_authority(
-            mode_id="remote",
-            provider_id=PROVIDER_ID,
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        _declare(context)
         with self.assertRaises(CapabilityRegistrationError):
-            context.declare_domain_record_external_authority(
-                mode_id="remote_2",
-                provider_id=PROVIDER_ID,
-                connection_type_id=CONNECTION_TYPE_ID,
-            )
+            _declare(context, mode_id="remote_2")
 
     def test_runtime_contract_requires_exact_manifest_provider_handler_and_sidecar(self) -> None:
         context = _context()
-        context.declare_domain_record_external_authority(
-            mode_id="remote",
-            provider_id=PROVIDER_ID,
-            connection_type_id=CONNECTION_TYPE_ID,
-        )
+        _declare(context)
 
         error = validate_domain_record_external_authority_runtime_contract(
             _activated(),
@@ -155,15 +123,7 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
             (
                 "wrong connection",
                 (_sidecar(),),
-                (
-                    DomainRecordExternalAuthorityDescriptor(
-                        mode_id="remote",
-                        provider_id=PROVIDER_ID,
-                        provider_plugin_id=PLUGIN_ID,
-                        data_egress_class="user_owned_remote",
-                        connection_type_id="example.other_database",
-                    ),
-                ),
+                (_descriptor(connection_type_id="example.other_database"),),
             ),
         ):
             with self.subTest(label=label):
@@ -178,24 +138,34 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
                 )
 
 
-def _context() -> RuntimeRegistrationContext:
+def _declare(context, *, mode_id="remote") -> None:
+    context.declare_domain_record_external_authority(
+        mode_id=mode_id,
+        provider_id=PROVIDER_ID,
+        connection_type_id=CONNECTION_TYPE_ID,
+    )
+
+
+def _context(*, risk=RiskClass.HIGH, handler=context_handler) -> RuntimeRegistrationContext:
     context = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
     context.provide_capability(
         provider_id=PROVIDER_ID,
         capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-        risk_class=RiskClass.HIGH,
-        handler=context_handler,
+        risk_class=risk,
+        handler=handler,
     )
     return context
 
 
-def _descriptor() -> DomainRecordExternalAuthorityDescriptor:
+def _descriptor(
+    *, data_egress_class="user_owned_remote", connection_type_id=CONNECTION_TYPE_ID
+) -> DomainRecordExternalAuthorityDescriptor:
     return DomainRecordExternalAuthorityDescriptor(
         mode_id="remote",
         provider_id=PROVIDER_ID,
         provider_plugin_id=PLUGIN_ID,
-        data_egress_class="user_owned_remote",
-        connection_type_id=CONNECTION_TYPE_ID,
+        data_egress_class=data_egress_class,
+        connection_type_id=connection_type_id,
     )
 
 
