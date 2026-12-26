@@ -7,7 +7,10 @@ from contextlib import contextmanager
 
 from pyodbc import Connection, Error
 
-from branespace.data_layer.common.agent_custody.tool_invocations import approval_evidence
+from branespace.data_layer.common.agent_custody.tool_invocations import (
+    approval_evidence,
+    approval_operations,
+)
 from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     final_approval_snapshot,
     read_approval_snapshot,
@@ -168,50 +171,9 @@ class SQLServerToolOperationApprovalStore:
                 raise ToolApprovalPersistenceError("approval_event_lineage_missing")
             return event_id
 
-    def create_prepared(
-        self, *, scope: TransactionScope, approval: ToolOperationApproval
-    ) -> ToolOperationApproval:
-        return self._create(scope=scope, approval=approval, delegated=False)
-
-    def create_delegated_approved(self, *, scope, approval):
-        """Derive an operation from published initial consent, without a new human decision."""
-        return self._create(scope=scope, approval=approval, delegated=True)
-
-    def _create(self, *, scope, approval, delegated):
-        with self._mutation(scope):
-            if (
-                type(approval) is not ToolOperationApproval
-                or approval.derived != delegated
-                or approval.payload["state"] != ("approved" if delegated else "prepared")
-            ):
-                raise ToolApprovalPersistenceError("approval_initial_state_invalid")
-            existing = self.get_by_id(approval.payload["approval_id"])
-            if existing is not None:
-                _, _, first = self._lineage(approval.payload["approval_id"])
-                event = self._events.get_event(first)
-                if event is None or event.payload["record_digest"] != approval.digest:
-                    raise ToolApprovalCompareAndSetError("approval_identity_reused")
-                return existing
-            self._require_live_parents(approval)
-            if approval.delegated:
-                self._delegations.require_available(approval, now=approval.payload["issued_at"])
-            if approval.remembered:
-                self._remembered.require_operation(approval, current=True)
-            event = self._events.append(
-                event_type=TOOL_APPROVAL_EVENT_TYPE,
-                source=TOOL_APPROVAL_EVENT_SOURCE,
-                actor_id=approval.actor_id,
-                payload=tool_approval_transition_fact(
-                    None, approval, transitioned_at=approval.payload["issued_at"]
-                ),
-            )
-            self._branes.create_brane(
-                brane_id=approval.payload["approval_id"],
-                brane_type=approval.payload["schema_id"],
-                source_event_id=event.id,
-            )
-            self._insert_projection(approval, event.id)
-            return self._readback(approval)
+    create_prepared = approval_operations.create_prepared
+    create_delegated_approved = approval_operations.create_delegated_approved
+    _create = approval_operations.create
 
     def compare_and_set(
         self,
