@@ -93,12 +93,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
 
         with _ready_options(options) as query:
-            availability = inspect_sequential_agent_run_composition_preset_availability(
-                preset,
-                home=Path("/tmp/branespace-test"),
-                plugin_source_roots=(Path("/tmp/plugins"),),
-                mounted_runtime=runtime,
-            )
+            availability = _inspect(preset, runtime, plugins=True)
 
         self.assertEqual(
             availability.state,
@@ -142,21 +137,9 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
                 side_effect=resolve_tool,
             ),
         ):
-            configured = inspect_sequential_agent_run_composition_preset_availability(
-                preset,
-                home=Path("/tmp/branespace-test"),
-                plugin_source_roots=(Path("/tmp/plugins"),),
-                mounted_runtime=runtime,
-                vault=vault,
-            )
+            configured = _inspect(preset, runtime, plugins=True, vault=vault)
             vault.present = False
-            missing = inspect_sequential_agent_run_composition_preset_availability(
-                preset,
-                home=Path("/tmp/branespace-test"),
-                plugin_source_roots=(Path("/tmp/plugins"),),
-                mounted_runtime=runtime,
-                vault=vault,
-            )
+            missing = _inspect(preset, runtime, plugins=True, vault=vault)
 
         self.assertEqual(configured.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE)
         self.assertEqual(missing.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE)
@@ -173,12 +156,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
 
         with _ready_options(options):
-            availability = inspect_sequential_agent_run_composition_preset_availability(
-                preset,
-                home=Path("/tmp/branespace-test"),
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-            )
+            availability = _inspect(preset, runtime)
 
         self.assertEqual(
             availability.state,
@@ -196,12 +174,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
 
         with _ready_options(options):
-            availability = inspect_sequential_agent_run_composition_preset_availability(
-                preset,
-                home=Path("/tmp/branespace-test"),
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-            )
+            availability = _inspect(preset, runtime)
 
         self.assertEqual(availability.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE)
         self.assertEqual(availability.reason, COMPUTER_UNAVAILABLE_REASON)
@@ -232,12 +205,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
                 ),
             ) as prepare,
         ):
-            availability = inspect_sequential_agent_run_composition_preset_availability(
-                preset,
-                home=Path("/tmp/branespace-test"),
-                plugin_source_roots=(Path("/tmp/plugins"),),
-                mounted_runtime=runtime,
-            )
+            availability = _inspect(preset, runtime, plugins=True)
 
         self.assertEqual(
             availability.state,
@@ -253,6 +221,16 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
             memory_observe_provider_id=preset.memory_observe_provider_id,
             memory_scope_id=preset.memory_scope_id,
         )
+
+
+def _inspect(preset, runtime, *, plugins=False, **kwargs):
+    return inspect_sequential_agent_run_composition_preset_availability(
+        preset,
+        home=Path("/tmp/branespace-test"),
+        plugin_source_roots=(Path("/tmp/plugins"),) if plugins else (),
+        mounted_runtime=runtime,
+        **kwargs,
+    )
 
 
 def _runtime(preset: SequentialAgentRunCompositionPresetResultV5) -> SimpleNamespace:
