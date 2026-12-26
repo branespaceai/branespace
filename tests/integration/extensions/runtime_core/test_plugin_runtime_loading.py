@@ -556,8 +556,11 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="missing_db_runtime:register",
             )
 
-            with self.assertRaises(CoreStorageUnavailable):
-                load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,))
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,)),
+            ):
+                self.fail("loaded a plugin runtime without a home")
             self.assertFalse(import_marker.exists())
             self.assertFalse(app_home.exists())
 
