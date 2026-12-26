@@ -3,13 +3,7 @@
 import asyncio
 import json
 
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
 from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
@@ -123,26 +117,12 @@ class TypedSelectionFixture(SelectionFixture):
             f"OAuthProtectedResourceCompatibility({dict(descriptor.payload)!r}))\n"
         )
         self.write()
-        for plugin_id in (STEWARD, self.data["id"]):
-            arguments = dict(
-                home=self.home,
-                plugin_source_roots=self.roots,
-                plugin_id=plugin_id,
-                command_origin="local.cli",
-                storage_provider=self.provider,
-            )
-            install_plugin(**arguments)
-            enable_plugin(**arguments)
-            self.assertTrue(activate_plugin(**arguments).activated)
-        self.runtime = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=self.roots, storage_provider=self.provider
-        )
+        self.runtime = self._load_selection_plugins((STEWARD, self.data["id"]))
         self.assertEqual(len(self.runtime.authorization_resources), 1)
         self.mounted = mount_plugin_runtime(
             home=self.home, source_roots=self.roots, loading_result=self.runtime
         )
         asyncio.run(self.mounted.start())
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.query = dict(
             source_id=self.source_id,
             expected_source_revision=None,

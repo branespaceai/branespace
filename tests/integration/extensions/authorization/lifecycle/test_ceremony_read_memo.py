@@ -24,6 +24,7 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, to_json_compatible
 from branespace.kernel.services.connections.oauth._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
@@ -41,6 +42,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataDiscoveryApproval,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import EPOCH, uid
+from tests.integration.extensions.authorization.lifecycle import ceremony_fixture
 from tests.integration.extensions.authorization.lifecycle import test_ceremony_journal as fixture
 from tests.integration.extensions.authorization.lifecycle import test_refresh as refresh_fixture
 
@@ -76,10 +78,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
         fixture.CeremonyJournalTests.setUpClass.__func__(cls)
 
     def setUp(self):
-        self.f = fixture.CeremonyJournalTests()
-        self.f.root, self.f.base = self.root, self.base
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f = fixture.open_journal(self)
         self.prepared = self.f.prepare()
         self.expected = _expected_history(self, self.f.store, self.prepared)
         ceremony_read_memo._memo.clear()
@@ -308,10 +307,7 @@ class CeremonyReadMemoTests(unittest.TestCase):
     def test_eight_distinct_histories_retain_the_previous_warm_capacity(self):
         histories = []
         for number in range(8):
-            f = fixture.CeremonyJournalTests()
-            f.root, f.base = self.root, self.base
-            self.addCleanup(f.doCleanups)
-            f.setUp()
+            f = fixture.open_journal(self)
             auth, connection_id = uid(100 + number), f"conn_{200 + number:032x}"
             original = fixture.SQLiteConnectionStore(f.database).get(
                 f.operation.payload["connection_id"]
@@ -328,16 +324,10 @@ class CeremonyReadMemoTests(unittest.TestCase):
                 )
             } | {"connection_id": connection_id}
             with f.transactions.transaction():
-                connection = fixture.SQLiteConnectionStore(f.database).create(**fields)
-                event = f.events.append(
-                    event_type=fixture.CONNECTION_CREATED_EVENT_TYPE,
-                    source=fixture.CONNECTION_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=fixture.connection_created_payload(
-                        **fields, origin=fixture.ConnectionOrigin("cli", "trusted_local_command")
-                    ),
+                connection, event = ceremony_fixture.record_connection(
+                    fixture.SQLiteConnectionStore(f.database), f.events, fields
                 )
-            binding = fixture.connection_binding_digest(connection)
+            binding = connection_binding_digest(connection)
             f.operation = OAuthAuthorizationOperation(
                 dict(
                     f.operation.payload,

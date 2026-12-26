@@ -27,12 +27,9 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
     CONNECTION_UPDATED_EVENT_TYPE,
     ConnectionOrigin,
-    connection_binding_digest,
-    connection_created_payload,
     connection_updated_payload,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -59,10 +56,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from tests.contract.authorization.ceremonies.test_ceremony_records import (
     CONNECTION_ID,
     EPOCH,
-    approval_payload,
-    operation_payload,
     uid,
 )
+from tests.integration.extensions.authorization.lifecycle import ceremony_fixture
 
 
 class CeremonyJournalTests(unittest.TestCase):
@@ -82,39 +78,12 @@ class CeremonyJournalTests(unittest.TestCase):
         self.addCleanup(self.database.close)
         self.transactions = SQLiteUnitOfWork(self.database)
         self.events = SQLiteEventStore(self.database)
-        review = approval_payload()
-        fields = {
-            "connection_id": CONNECTION_ID,
-            "display_name": "Disposable metadata discovery",
-            "connection_type_id": review["parents"]["connection_type_id"],
-            "declaring_plugin_id": "ai.branespace.integration.mcp",
-            "connection_type_digest": review["parents"]["connection_type_declaration_digest"],
-            "settings": {"endpoint": "https://resource.example/workspace"},
-            "secret_refs": {},
-        }
+        review, fields = ceremony_fixture.connection_inputs("Disposable metadata discovery")
         with self.transactions.transaction():
-            connection = SQLiteConnectionStore(self.database).create(**fields)
-            event = self.events.append(
-                event_type=CONNECTION_CREATED_EVENT_TYPE,
-                source=CONNECTION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=connection_created_payload(
-                    **fields,
-                    origin=ConnectionOrigin("cli", "trusted_local_command"),
-                ),
+            connection, event = ceremony_fixture.record_connection(
+                SQLiteConnectionStore(self.database), self.events, fields
             )
-        self.operation = OAuthAuthorizationOperation(
-            operation_payload()
-            | {
-                "expected_connection_revision": event.sequence,
-                "connection_binding_digest": connection_binding_digest(connection),
-            }
-        )
-        review["parents"] |= {
-            "connection_revision": event.sequence,
-            "connection_binding_digest": connection_binding_digest(connection),
-        }
-        self.approval = OAuthMetadataDiscoveryApproval(review)
+        ceremony_fixture.bind_operation(self, review, connection, event)
         self.calls = []
         self.fail_participant = None
         self.store = self.make_store(self.database, self.transactions)
@@ -235,40 +204,7 @@ class CeremonyJournalTests(unittest.TestCase):
                 scope=scope, expected_operation=operation, diagnostic_code=diagnostic
             )
 
-    def assert_current_matches_history(self, history, current):
-        for field in (
-            "authorization_id",
-            "lifecycle",
-            "lease",
-            "binding",
-            "pointer",
-            "binding_revision",
-            "pointer_revision",
-            "disconnect_requested",
-        ):
-            self.assertEqual(getattr(history, field), getattr(current, field), field)
-        for field in (
-            "operations",
-            "approvals",
-            "effects",
-            "custody",
-            "callbacks",
-            "validations",
-            "quarantines",
-            "disconnects",
-        ):
-            for item in getattr(current, field):
-                self.assertIn(item, getattr(history, field), field)
-        self.assertEqual(
-            current.initial_operation_id, history.operations[0].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.latest_operation_id, history.operations[-1].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.maximum_generation,
-            max((item.record["generation"] for item in history.custody), default=0),
-        )
+    assert_current_matches_history = ceremony_fixture.assert_current_matches_history
 
     def test_current_reads_do_not_replay_history_or_cache_live_approval_expiry(self):
         self.prepare()
@@ -695,6 +631,14 @@ class CeremonyJournalTests(unittest.TestCase):
         self.assertEqual(self.count(), 7)
 
 
+def open_journal(owner):
+    fixture = CeremonyJournalTests()
+    fixture.root, fixture.base = owner.root, owner.base
+    fixture.addCleanup = owner.addCleanup
+    fixture.setUp()
+    return fixture
+
+
 class CurrentCeremonyProjectionOwnerTests(unittest.TestCase):
     """Atomic current projection prefixes never escape or survive rollback."""
 
@@ -703,10 +647,7 @@ class CurrentCeremonyProjectionOwnerTests(unittest.TestCase):
         CeremonyJournalTests.setUpClass.__func__(cls)
 
     def setUp(self):
-        self.f = CeremonyJournalTests()
-        self.f.root, self.f.base = self.root, self.base
-        self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
+        self.f = open_journal(self)
 
     def test_nested_projection_write_failure_restores_private_reducer_and_saved_state(self):
         prepared = self.f.prepare()

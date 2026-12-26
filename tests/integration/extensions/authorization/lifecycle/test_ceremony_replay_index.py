@@ -302,10 +302,7 @@ class CeremonyGraphReplayTests(unittest.TestCase):
         journal_fixture.CeremonyJournalTests.setUpClass.__func__(cls)
 
     def setUp(self):
-        self.f = journal_fixture.CeremonyJournalTests()
-        self.f.root, self.f.base = self.root, self.base
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f = journal_fixture.open_journal(self)
         self.current_expected = self.f.prepare()
         self.expected = self.f.store.get_authorization(uid(2))
         ceremony_read_memo._memo.clear()
@@ -745,10 +742,7 @@ class CurrentCeremonyGraphTests(unittest.TestCase):
         journal_fixture.CeremonyJournalTests.setUpClass.__func__(cls)
 
     def setUp(self):
-        self.f = journal_fixture.CeremonyJournalTests()
-        self.f.root, self.f.base = self.root, self.base
-        self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
+        self.f = journal_fixture.open_journal(self)
         self.reads = []
 
         def read(statement, parameters, maximum):

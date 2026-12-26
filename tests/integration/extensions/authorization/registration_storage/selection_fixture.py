@@ -37,6 +37,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistrationDeclaration,
 )
 from tests.contract.authorization.registrations.test_client_registrations import declaration_payload
+from tests.integration.extensions.authorization.lifecycle import ceremony_fixture
 from tests.integration.extensions.authorization.registration_storage.fixture import (
     RegistrationFixture,
 )
@@ -51,41 +52,7 @@ class SelectionFixture(RegistrationFixture):
     client_secret_ref = "os:disposable.oauth.client"
 
     def assert_durable_current(self, current):
-        """Compare the bounded result to independently replayed canonical history."""
-        history = self.inspect()
-        for field in (
-            "authorization_id",
-            "lifecycle",
-            "lease",
-            "binding",
-            "pointer",
-            "binding_revision",
-            "pointer_revision",
-            "disconnect_requested",
-        ):
-            self.assertEqual(getattr(current, field), getattr(history, field), field)
-        for field in (
-            "operations",
-            "approvals",
-            "effects",
-            "custody",
-            "callbacks",
-            "validations",
-            "quarantines",
-            "disconnects",
-        ):
-            for item in getattr(current, field):
-                self.assertIn(item, getattr(history, field), field)
-        self.assertEqual(
-            current.initial_operation_id, history.operations[0].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.latest_operation_id, history.operations[-1].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.maximum_generation,
-            max((c.record["generation"] for c in history.custody), default=0),
-        )
+        ceremony_fixture.assert_durable_current(self, current)
 
     def arrange(self):
         self.root = self.home / "sources"
@@ -165,25 +132,18 @@ class SelectionFixture(RegistrationFixture):
             + "\n_base_register = register\ndef register(context):\n    _base_register(context)\n"
             + f"    context.declare_agent_tool_remote_source(facet=AgentToolRemoteSource({facet!r}))\n"
         )
-        for name in ("core.connections", "integration.mcp"):
-            args = dict(
-                home=self.home,
-                plugin_source_roots=self.roots,
-                plugin_id=json.loads((self.root / name / "plugin.json").read_text())["id"],
-                command_origin="local.cli",
-                storage_provider=self.provider,
-            )
-            install_plugin(**args)
-            enable_plugin(**args)
-            self.assertTrue(activate_plugin(**args).activated)
-        self.runtime = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=self.roots, storage_provider=self.provider
+        plugin_ids = (
+            json.loads((self.root / name / "plugin.json").read_text())["id"]
+            for name in ("core.connections", "integration.mcp")
         )
+        self.runtime = self._load_selection_plugins(plugin_ids)
         self.mounted = mount_plugin_runtime(
             home=self.home, source_roots=self.roots, loading_result=self.runtime
         )
-        asyncio.run(self.mounted.start())
+        # Typed selection and callback recovery stop this mount before replacing it.
+        # One cleanup follows the active mount, including interrupted startup.
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        asyncio.run(self.mounted.start())
         self.connection = create_connection(
             home=self.home,
             plugin_source_roots=self.roots,
@@ -201,6 +161,22 @@ class SelectionFixture(RegistrationFixture):
             source_id=self.source_id,
             expected_source_revision=None,
             connection_id=self.connection.connection_id,
+        )
+
+    def _load_selection_plugins(self, plugin_ids):
+        for plugin_id in plugin_ids:
+            arguments = dict(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                plugin_id=plugin_id,
+                command_origin="local.cli",
+                storage_provider=self.provider,
+            )
+            install_plugin(**arguments)
+            enable_plugin(**arguments)
+            self.assertTrue(activate_plugin(**arguments).activated)
+        return load_plugin_runtime_providers(
+            home=self.home, plugin_source_roots=self.roots, storage_provider=self.provider
         )
 
     def selection_commands(self, **extra):

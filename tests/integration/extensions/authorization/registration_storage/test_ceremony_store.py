@@ -7,14 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from threading import Barrier
 from unittest.mock import patch
+from uuid import UUID, uuid5
 
-from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    ConnectionOrigin,
-    connection_binding_digest,
-    connection_created_payload,
-)
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
@@ -25,18 +19,16 @@ from branespace.kernel.services.connections.oauth._operation_records.events impo
     OPERATION_RESERVED_EVENT,
     operation_reserved_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAuthAuthorizationOperation,
-    OAuthMetadataDiscoveryApproval,
+from branespace.kernel.services.connections.oauth._operation_records.operations import (
+    OAUTH_OPERATION_RELATION,
 )
 from tests.contract.authorization.ceremonies.test_ceremony_records import (
     CONNECTION_ID,
     EPOCH,
-    approval_payload,
-    operation_payload,
     uid,
 )
 from tests.integration.agents.function_tool_preparation.storage.fixture import drop_native_namespace
+from tests.integration.extensions.authorization.lifecycle import ceremony_fixture
 from tests.integration.substrate.persistence import test_conversation_storage as storage
 
 
@@ -60,39 +52,12 @@ class CeremonyStoreContract:
         self.addCleanup(clock.stop)
         self.calls = []
         self.failure = None
-        review = approval_payload()
-        fields = dict(
-            connection_id=CONNECTION_ID,
-            display_name="Selected journal fixture",
-            connection_type_id=review["parents"]["connection_type_id"],
-            declaring_plugin_id="ai.branespace.integration.mcp",
-            connection_type_digest=review["parents"]["connection_type_declaration_digest"],
-            settings={"endpoint": "https://resource.example/workspace"},
-            secret_refs={},
-        )
+        review, fields = ceremony_fixture.connection_inputs("Selected journal fixture")
         with self.provider.session() as session, session.transaction():
-            connection = session.connections.create(**fields)
-            event = session.events.append(
-                event_type=CONNECTION_CREATED_EVENT_TYPE,
-                source=CONNECTION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=connection_created_payload(
-                    **fields,
-                    origin=ConnectionOrigin("cli", "trusted_local_command"),
-                ),
+            connection, event = ceremony_fixture.record_connection(
+                session.connections, session.events, fields
             )
-        self.operation = OAuthAuthorizationOperation(
-            operation_payload()
-            | {
-                "expected_connection_revision": event.sequence,
-                "connection_binding_digest": connection_binding_digest(connection),
-            }
-        )
-        review["parents"] |= {
-            "connection_revision": event.sequence,
-            "connection_binding_digest": connection_binding_digest(connection),
-        }
-        self.approval = OAuthMetadataDiscoveryApproval(review)
+        ceremony_fixture.bind_operation(self, review, connection, event)
 
     def store(self, session, *, historical=False):
         def admit(name, *args):
@@ -113,41 +78,7 @@ class CeremonyStoreContract:
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             return self.store(session, historical=True).get_authorization(uid(2))
 
-    def assert_current_matches_history(self, history, current):
-        """Check bounded command facts against independently replayed canonical history."""
-        for field in (
-            "authorization_id",
-            "lifecycle",
-            "lease",
-            "binding",
-            "pointer",
-            "binding_revision",
-            "pointer_revision",
-            "disconnect_requested",
-        ):
-            self.assertEqual(getattr(history, field), getattr(current, field), field)
-        for field in (
-            "operations",
-            "approvals",
-            "effects",
-            "custody",
-            "callbacks",
-            "validations",
-            "quarantines",
-            "disconnects",
-        ):
-            for item in getattr(current, field):
-                self.assertIn(item, getattr(history, field), field)
-        self.assertEqual(
-            current.initial_operation_id, history.operations[0].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.latest_operation_id, history.operations[-1].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.maximum_generation,
-            max((item.record["generation"] for item in history.custody), default=0),
-        )
+    assert_current_matches_history = ceremony_fixture.assert_current_matches_history
 
     def prepare(self, operation=None, approval=None):
         with self.provider.session() as session, session.transaction() as scope:
@@ -238,12 +169,6 @@ class CeremonyStoreContract:
                 self.assertGreater(acquired.call_count, before)
 
     def test_current_rows_revalidate_graph_after_a_different_writer_changes_it(self):
-        from uuid import UUID, uuid5
-
-        from branespace.kernel.services.connections.oauth._operation_records.operations import (
-            OAUTH_OPERATION_RELATION,
-        )
-
         expected = self.prepare()
         with self.owned_read_phase() as owner, owner.admitted_read() as (session, _):
             self.assertEqual(self.store(session, historical=True).get_current(uid(2)), expected)
@@ -339,12 +264,6 @@ class CeremonyStoreContract:
         self.assert_current_matches_history(self.read(), expected)
 
     def test_coherent_reads_recheck_raw_graph_changes_and_live_parent_admission(self):
-        from uuid import UUID, uuid5
-
-        from branespace.kernel.services.connections.oauth._operation_records.operations import (
-            OAUTH_OPERATION_RELATION,
-        )
-
         expected = self.prepare()
         with self.provider.session() as session, session.transaction() as scope:
             journal = self.store(session)
@@ -436,12 +355,6 @@ class CeremonyStoreContract:
             self.read()
 
     def test_owned_graph_repair_preserves_all_canonical_facts(self):
-        from uuid import UUID, uuid5
-
-        from branespace.kernel.services.connections.oauth._operation_records.operations import (
-            OAUTH_OPERATION_RELATION,
-        )
-
         expected = self.prepare()
         before = self.facts()
         relation_id = str(uuid5(UUID(uid(1)), OAUTH_OPERATION_RELATION))

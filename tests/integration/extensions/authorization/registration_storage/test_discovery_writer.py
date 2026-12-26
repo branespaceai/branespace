@@ -12,6 +12,9 @@ from branespace.data_layer.common.authorization_journal.ceremony.commands.metada
     AuthorizationMetadataEffectStore,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.external_authorizations.ceremonies import (
+    AuthorizationCeremonyUnavailable,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -182,10 +185,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
         self.assertIsNone(current.lease.operation_id)
 
     def test_pre_effect_checks_are_readonly_and_reject_replaced_selection(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
         provider, observed = self.provider, []
 
         class ObservedProvider:
@@ -235,9 +234,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
         from branespace.app.services.governance.authorizations.ceremony import current
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangesUnavailable,
-        )
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
         )
 
         self.select_current()
@@ -294,10 +290,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
             self.assertEqual(len(self.sockets), 1)
 
     def test_fixed_effect_check_uses_one_source_observation_and_rejects_later_revocation(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
         self.select_current()
         with self.presenter(), self.network(), self.attempt() as attempt:
             attempt.read("protected_resource")
@@ -345,9 +337,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
     def test_fixed_source_read_rejects_missing_source_or_ceremony_witness(self):
         from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
-        )
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
         )
 
         read = ProjectionAccess.read
@@ -421,9 +410,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
 
     def test_fixed_browser_preparation_rejects_missing_canonical_witness(self):
         from branespace.app.services.governance.authorizations.ceremony import current
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
 
         removed = []
         self.select_current()
@@ -528,10 +514,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
         self.assertEqual(self.inspect().lease.operation_id, attempt.operation_id)
 
     def test_journal_reuses_source_connection_only_inside_its_acquired_phase(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
         self.select_current()
         observed = []
         with self.presenter(), self.network(), self.attempt() as attempt:
@@ -593,9 +575,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
         from branespace.data_layer.common.authorization_journal.phase.source_observation import (
             SourcePhaseReader,
         )
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
 
         self.select_current()
         acquire = SourcePhaseReader.acquire
@@ -648,10 +627,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
                 attempt._reserved = False
 
     def test_readonly_parent_callback_cannot_mutate_acquired_source(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
         self.select_current()
         with self.presenter(), self.network(), self.attempt() as attempt:
             before = self.inspect()
@@ -780,10 +755,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
                 )
             attempt.read("authorization_server")
         self.assertEqual(len(self.sockets), 1)
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             self.inspect()
 
@@ -823,10 +794,6 @@ class DiscoveryWriterContract(DiscoverySelectionFixture):
                 )
 
     def test_fixed_source_command_rejects_callback_write_even_after_savepoint_rollback(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
         class RolledBackProbe(Exception):
             pass
 

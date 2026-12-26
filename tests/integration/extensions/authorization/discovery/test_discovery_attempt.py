@@ -38,6 +38,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataDocument,
 )
 from tests.contract.authorization.protocol.test_oauth_contracts import frozen
+from tests.integration.extensions.authorization.lifecycle import ceremony_fixture
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
@@ -145,42 +146,7 @@ class OAuthDiscoveryScenario:
                 "connection.authorization.oauth.authorization_code_pkce.v1",
             )
 
-    def assert_durable_current(self, current, *, history=None):
-        """Compare bounded command facts with independently audited history."""
-        history = self.inspect() if history is None else history
-        for field in (
-            "authorization_id",
-            "lifecycle",
-            "lease",
-            "binding",
-            "pointer",
-            "binding_revision",
-            "pointer_revision",
-            "disconnect_requested",
-        ):
-            self.assertEqual(getattr(current, field), getattr(history, field), field)
-        for field in (
-            "operations",
-            "approvals",
-            "effects",
-            "custody",
-            "callbacks",
-            "validations",
-            "quarantines",
-            "disconnects",
-        ):
-            for item in getattr(current, field):
-                self.assertIn(item, getattr(history, field), field)
-        self.assertEqual(
-            current.initial_operation_id, history.operations[0].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.latest_operation_id, history.operations[-1].record.payload["operation_id"]
-        )
-        self.assertEqual(
-            current.maximum_generation,
-            max((item.record["generation"] for item in history.custody), default=0),
-        )
+    assert_durable_current = ceremony_fixture.assert_durable_current
 
     def documents(self):
         return (
