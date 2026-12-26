@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +20,7 @@ from branespace.app.services.agents.runs.core import (
     AgentRunModelAuthorityRejected,
     grant_agent_run_model_authority,
     inspect_agent_run_model_authority,
+    model_authority,
     revoke_agent_run_model_authority,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
@@ -43,6 +45,7 @@ from branespace.app.services.extensions.management.update_setup.permission_profi
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
     load_and_mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -253,7 +256,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                     )
                 )
             )
-            body = _http_selection()
+            body = _selection_fields()
             companion = _prepared_companion()
             loading_result = runtime.loading_result
             with _prepared_authority(_prepared_selection(), companion, loading_result):
@@ -286,8 +289,8 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                     "prepare_agent_run_surface_binding",
                     return_value=companion,
                 ) as prepare_companion,
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
+                patch.object(
+                    model_authority,
                     "revalidate_prepared_agent_run_binding",
                     return_value=companion,
                 ),
@@ -471,18 +474,18 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             runtime = _mount_runtime(stack, app_home)
             with (
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
+                patch.object(
+                    model_authority,
                     "prepare_sequential_agent_run_authority_selection",
                     side_effect=SequentialAgentRunAuthoritySelectionUnavailable("unavailable"),
                 ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
+                patch.object(
+                    model_authority,
                     "prepare_agent_run_surface_binding",
                     return_value=_prepared_companion(),
                 ),
-                patch(
-                    "branespace.app.services.agents.runs.core.model_authority."
+                patch.object(
+                    model_authority,
                     "current_runtime_loading_result",
                     return_value=runtime.loading_result,
                 ),
@@ -512,12 +515,21 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
 
 
 @contextmanager
-def _prepared_authority(prepared, companion, loading_result):
-    target = "branespace.app.services.agents.runs.core.model_authority."
+def _prepared_authority(
+    prepared: PreparedSequentialAgentRunAuthoritySelection,
+    companion: SimpleNamespace,
+    loading_result: PluginRuntimeLoadingResult,
+) -> Iterator[None]:
     with (
-        patch(target + "prepare_sequential_agent_run_authority_selection", return_value=prepared),
-        patch(target + "prepare_agent_run_surface_binding", return_value=companion),
-        patch(target + "current_runtime_loading_result", return_value=loading_result),
+        patch.object(
+            model_authority,
+            "prepare_sequential_agent_run_authority_selection",
+            return_value=prepared,
+        ),
+        patch.object(model_authority, "prepare_agent_run_surface_binding", return_value=companion),
+        patch.object(
+            model_authority, "current_runtime_loading_result", return_value=loading_result
+        ),
     ):
         yield
 
@@ -544,11 +556,11 @@ def _selection(
         "storage_provider": runtime.loading_result._publication_metadata.storage_provider,
         "plugin_source_roots": (),
         "command_origin": LOCAL_HTTP_COMMAND_ORIGIN,
-        **_http_selection(),
+        **_selection_fields(),
     }
 
 
-def _http_selection() -> dict[str, str]:
+def _selection_fields() -> dict[str, str]:
     return {
         "agent_provider_id": AGENT_PROVIDER_ID,
         "expected_agent_provider_plugin_id": AGENT_PLUGIN_ID,
