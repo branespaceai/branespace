@@ -46,8 +46,6 @@ from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelatio
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
-    RoutingAttemptConflict,
-    require_routing_attempt_facts,
 )
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
@@ -901,13 +899,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
         return None if result is None else result[0]
 
 
-def _route_facts(events):
-    try:
-        return require_routing_attempt_facts(events)
-    except TypeError, ValueError, RoutingAttemptConflict:
-        raise PendingInputConflict("Personal route lineage is unavailable.") from None
-
-
+_route_facts = personal_facts.route_facts
 _INPUT_READS = PersonalInputReadAdapter(
     SQLitePersonalPendingInputStore,
     "sqlite",

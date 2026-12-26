@@ -1,6 +1,5 @@
 """Local queue facts on one selected Oracle snapshot or caller-owned writer."""
 
-import json
 from contextlib import closing, contextmanager
 from copy import copy
 from functools import partial
@@ -56,8 +55,6 @@ from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
-    RoutingAttemptConflict,
-    require_routing_attempt_facts,
 )
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
@@ -824,23 +821,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
             self._require_relation(attempt_id, "turn", current.turn_id, events[-1].id, routing=True)
         return (current, events[-1].sequence)
 
-    def _route_projection(self, row, current, event_id):
-        if row is None or row["attempt_id"] is None:
-            raise PendingInputConflict("Personal route projection is unavailable.")
-        normalized = dict(row)
-        normalized["payload_json"] = json.loads(normalized["payload_json"])
-        expected = dict(
-            attempt_id=current.attempt_id,
-            conversation_id=current.session_id,
-            request_key_digest=current.request_key_digest,
-            state=current.state,
-            revision=current.revision,
-            turn_id=current.turn_id,
-            latest_event_id=event_id,
-            payload_json=current.payload(),
-        )
-        if normalized != expected:
-            raise PendingInputConflict("Personal route contradicts canonical facts.")
+    _route_projection = staticmethod(personal_facts.require_route_projection)
 
     def _active_routes(self, session_id):
         active = []
@@ -898,13 +879,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
         return None if result is None else result[0]
 
 
-def _route_facts(events):
-    try:
-        return require_routing_attempt_facts(events)
-    except TypeError, ValueError, RoutingAttemptConflict:
-        raise PendingInputConflict("Personal route lineage is unavailable.") from None
-
-
+_route_facts = personal_facts.route_facts
 _INPUT_READS = PersonalInputReadAdapter(
     OraclePersonalPendingInputStore,
     "oracle",

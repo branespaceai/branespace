@@ -1,7 +1,12 @@
 """Pure reconstruction of already acquired personal queue lifecycle and link facts."""
 
+import json
 from uuid import UUID, uuid5
 
+from branespace.kernel.domain.agents.routing.attempts import (
+    RoutingAttemptConflict,
+    require_routing_attempt_facts,
+)
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_BRANE,
     INPUT_SOURCE,
@@ -195,3 +200,29 @@ def require_context_input(record, turn_id):
         or (record.state != "applied")
     ):
         raise PendingInputConflict("Personal model update is not an applied exact-turn input.")
+
+
+def route_facts(events):
+    try:
+        return require_routing_attempt_facts(events)
+    except TypeError, ValueError, RoutingAttemptConflict:
+        raise PendingInputConflict("Personal route lineage is unavailable.") from None
+
+
+def require_route_projection(row, current, event_id):
+    if row is None or row["attempt_id"] is None:
+        raise PendingInputConflict("Personal route projection is unavailable.")
+    normalized = dict(row)
+    normalized["payload_json"] = json.loads(normalized["payload_json"])
+    expected = dict(
+        attempt_id=current.attempt_id,
+        conversation_id=current.session_id,
+        request_key_digest=current.request_key_digest,
+        state=current.state,
+        revision=current.revision,
+        turn_id=current.turn_id,
+        latest_event_id=event_id,
+        payload_json=current.payload(),
+    )
+    if normalized != expected:
+        raise PendingInputConflict("Personal route contradicts canonical facts.")
