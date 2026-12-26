@@ -76,6 +76,15 @@ from tests.unit.app.services.relevance._route_fixtures import (
 )
 
 
+def _resolve_authority_query(source, selected, mounted):
+    return resolve_relevance_route(
+        source=source,
+        selected_authority=selected,
+        mounted_runtime=mounted,
+        provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+    )
+
+
 class RelevanceRouteResolutionTests(unittest.TestCase):
     def _host_vector_runtime(self):
         return mount_for_test(
@@ -172,11 +181,8 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         authority = _authority()
         mounted = mount_for_test(self)
 
-        resolved = resolve_relevance_route(
-            source=_source(authority=authority),
-            selected_authority=_selected(authority, "remote", "settings-9"),
-            mounted_runtime=mounted,
-            provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+        resolved = _resolve_authority_query(
+            _source(authority=authority), _selected(authority, "remote", "settings-9"), mounted
         )
 
         self.assertIs(resolved.state, RelevanceRouteResolutionState.RESOLVED)
@@ -204,22 +210,20 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             RelevanceRouteUnavailable,
             "exact relevance provider runtime route",
         ):
-            resolve_relevance_route(
-                source=source,
-                selected_authority=_selected(authority, "remote", "settings-10"),
-                mounted_runtime=mount_for_test(self, provider_id="other.relevance"),
-                provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+            _resolve_authority_query(
+                source,
+                _selected(authority, "remote", "settings-10"),
+                mount_for_test(self, provider_id="other.relevance"),
             )
 
         with self.assertRaisesRegex(
             RelevanceRouteUnavailable,
             "exact relevance provider runtime route",
         ):
-            resolve_relevance_route(
-                source=source,
-                selected_authority=_selected(authority, "remote", "settings-10"),
-                mounted_runtime=mount_for_test(self, connection_type_id="example.other_database"),
-                provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+            _resolve_authority_query(
+                source,
+                _selected(authority, "remote", "settings-10"),
+                mount_for_test(self, connection_type_id="example.other_database"),
             )
 
     def test_host_local_requires_exact_provider_query_mode_and_vector_space(self) -> None:
@@ -354,11 +358,8 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             RelevanceRouteUnavailable,
             "exact relevance provider runtime route",
         ):
-            resolve_relevance_route(
-                source=_source(authority=authority),
-                selected_authority=_selected(authority, "remote", "settings-16"),
-                mounted_runtime=mounted,
-                provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+            _resolve_authority_query(
+                _source(authority=authority), _selected(authority, "remote", "settings-16"), mounted
             )
 
     def test_runtime_facet_artifact_or_support_drift_fences_preseal(self) -> None:
@@ -368,12 +369,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         for drift in ("artifact", "provider_identity", "support", "provider_class"):
             with self.subTest(drift=drift):
                 mounted = mount_for_test(self)
-                resolved = resolve_relevance_route(
-                    source=source,
-                    selected_authority=selected,
-                    mounted_runtime=mounted,
-                    provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
-                )
+                resolved = _resolve_authority_query(source, selected, mounted)
                 assert resolved.sealed_route is not None
                 facet = mounted.loading_result.relevance_provider_runtime_facets[0]
                 if drift == "artifact":
@@ -424,12 +420,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         source = _source(authority=authority)
         selected = _selected(authority, "remote", "settings-18")
         mounted = mount_for_test(self)
-        resolved = resolve_relevance_route(
-            source=source,
-            selected_authority=selected,
-            mounted_runtime=mounted,
-            provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
-        )
+        resolved = _resolve_authority_query(source, selected, mounted)
         assert resolved.sealed_route is not None
 
         tampered_provider = replace(
@@ -461,11 +452,8 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             RelevanceRouteUnavailable,
             "external relevance authority settings",
         ):
-            resolve_relevance_route(
-                source=_source(authority=authority),
-                selected_authority=_selected(authority, "remote", None),
-                mounted_runtime=None,
-                provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+            _resolve_authority_query(
+                _source(authority=authority), _selected(authority, "remote", None), None
             )
 
     def test_settings_provider_artifact_and_release_drift_fence_sealed_route(self) -> None:
