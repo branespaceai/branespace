@@ -94,9 +94,10 @@ listings and local file reads. Edits and sending file contents to a model each
 require independent approval. Both request choices expire with the prompt.
 Computer commands and working directories stay
 visible. A bounded scroll area shows tool arguments and the destination.
-Show **Always allow for this conversation** alongside the request choices when
-Core offers it. Explain the single tool, source and Profile limit and the risk
-of future writes beside the action. Keep the broader Profile choice, fingerprint
+Show **Always allow for this conversation** for one tool and **Allow all for
+this conversation** for the listed MCP tools when Core offers them. Explain
+that these choices cover later messages with this Profile, including possible
+writes. One revoke withdraws the group approval. Keep the Profile choice, fingerprint
 and expiry in **Approval details**. Opening it grants nothing.
 Status-read failures identify the affected
 check and offer read-only recovery; they are not additional approval requests.

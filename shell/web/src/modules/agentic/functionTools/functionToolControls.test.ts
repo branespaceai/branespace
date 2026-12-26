@@ -235,6 +235,8 @@ test("connection approval shows the host-reviewed tools and signs the broader ch
   } });
   controls.start("turn");
   await vi.waitFor(() => expect(button("Allow all for this request").hidden).toBe(false));
+  expect(button("Allow all for this conversation").hidden).toBe(true);
+  button("Allow all for this conversation").click();
   expect(controls.root.textContent).toContain('"execute" (may make changes)');
   expect(operations.decideOperation).not.toHaveBeenCalled();
   button("Allow all for this request").click();
@@ -246,16 +248,23 @@ test.each([
   ["Allow for this request", "request"],
   ["Allow all for this request", "request_connection"],
   ["Always allow for this conversation", "conversation"],
+  ["Allow all for this conversation", "conversation_connection"],
   ["Remember for this Profile", "profile"],
 ] as const)("%s sends only the explicitly selected consent scope", async (label, scope) => {
   const { operations, controls, button } = render();
   operations.observeInitial.mockResolvedValueOnce(running());
   operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: {
-    ...toolReview("tool-review"), rememberScopes: ["request", "request_connection", "conversation", "profile"],
+    ...toolReview("tool-review"), rememberScopes: ["request", "request_connection", "conversation", "conversation_connection", "profile"],
   } });
   controls.start("turn");
   await vi.waitFor(() => expect(button("Allow once").hidden).toBe(false));
   expect(button("Approval details").getAttribute("aria-expanded")).toBe("false");
+  const notice = controls.root.querySelector(".ui-approval__description")?.textContent;
+  expect(notice).toContain("listed tools on this connection");
+  expect(notice).toContain("only this tool");
+  expect(notice).toContain("across messages here with this Profile");
+  expect(notice).toContain("different arguments");
+  expect(notice).toContain("changes or deletions");
   if (scope === "profile") {
     expect(button(label).closest(".ui-approval__details")).not.toBeNull();
     button("Approval details").click();
@@ -281,6 +290,7 @@ test("conversation consent explains future writes and exposes only the advertise
   await vi.waitFor(() => expect(button("Always allow for this conversation").hidden).toBe(false));
   expect(button("Allow once").hidden).toBe(false);
   expect(button("Remember for this Profile").hidden).toBe(true);
+  expect(button("Allow all for this conversation").hidden).toBe(true);
   expect(button("Allow all for this request").hidden).toBe(true);
   expect(button("Allow for this request").hidden).toBe(true);
   const notice = controls.root.querySelector(".ui-approval__description")?.textContent;

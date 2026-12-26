@@ -165,28 +165,28 @@ Choose how long the approval should last. The review shows only eligible choices
 | Allow for this request | Reuse this tool and source until the current prompt finishes. |
 | Allow all for this request | Use the listed MCP tools on this connection until the current prompt finishes. |
 | Always allow for this conversation | Use this exact eligible tool again in this conversation and Profile. |
+| Allow all for this conversation | Use the listed MCP tools on one connection across messages in this conversation and Profile. |
 | Approval details → Remember for this Profile | Use this exact MCP tool and connection in other conversations that select this Profile. |
 | Deny | Refuse this call without dispatching it. |
 
-For repeated work with one tool across messages, choose **Always allow for this
-conversation** on its first review. A second tool on the same connection needs
-its own conversation approval. MCP tools also offer Profile approval. SDK
-execution-context typed tools with v2 bindings and no connection authentication
-support request and conversation approval.
-Other typed tools retain individual approval or their finite read allowance.
-Remembered choices cover future validated arguments, including updates or
-deletions the tool permits. For example, five updates through the same CRM tool
-can run after one conversation approval. A different tool, conversation or
-Profile needs its own approval unless MCP Profile consent applies. Required
-grants, argument validation, Run limits, OAuth readiness, and current provider
-checks still apply. A changed tool definition, authority,
-connection, host-service authority, model, or provider identity requires fresh consent.
+When a Profile selects two or more tools on one MCP connection, the Web Shell
+lists them and flags tools that may make changes. For example, if the list
+contains search and update, **Allow all for this conversation** lets both work
+across messages here. Check the list carefully. Later calls may use different
+arguments, including updates or deletions. Adding a tool requires a new review.
+For one tool, choose **Always allow for this conversation**.
+
+SDK execution-context typed tools with v2 bindings and no connection authentication
+support single-tool request and conversation approval. Other typed tools retain
+individual approval or a finite read allowance. Grants, argument validation,
+Run limits, OAuth readiness and current provider checks still apply. Changes
+to a tool definition, authority, connection, model or provider require fresh consent.
 
 Conversation and Profile choices persist locally. In **Settings → Profiles**,
 open the Profile's details, expand **Remembered approvals** and select
 **Refresh remembered approvals**. You can revoke a choice even if the tool is
-no longer available. Revocation stops future use and leaves past Run records
-and already admitted calls intact.
+no longer available. Revoking a group withdraws that choice for the whole list.
+Separate approvals, past Run records and already admitted calls stay intact.
 
 If a required initial review expires before you approve it, the conversation
 explains that the Run did not start. Send a new message when you are ready;

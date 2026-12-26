@@ -31,19 +31,20 @@ function fixture() {
   return { operations, setOperations, setProfile, busy, host, button };
 }
 
-test("lists and explicitly revokes a conversation choice for a typed tool", async () => {
+test.each(["update_record", 'All 2 selected tools ("list_records", "update_record")'])("lists and revokes one conversation approval for %s", async toolName => {
   const { operations, host, button } = fixture();
-  const remembered = { ...consent, scope: "conversation" as const, conversationId: "conversation" };
+  const remembered = { ...consent, toolName, scope: "conversation" as const, conversationId: "conversation" };
   operations.listRememberedToolConsents.mockResolvedValue({ approvals: [remembered], nextCursor: null });
   operations.revokeRememberedToolConsent.mockResolvedValue({ ...remembered, revision: 2, state: "revoked" });
   expect(host.querySelector('[aria-label="Remembered tool approvals"]')).not.toBeNull();
-  expect(host.textContent).toContain("including changes or deletions the tool supports");
+  expect(host.textContent).toContain("changes or deletions");
+  expect(host.textContent).toContain("all tools in that group");
   expect(host.textContent).toContain("does not undo calls already admitted");
   button("Refresh remembered approvals").click();
   await vi.waitFor(() => expect(host.textContent).toContain("Conversation conversation"));
   expect(operations.revokeRememberedToolConsent).not.toHaveBeenCalled();
-  button("Revoke update_record").click();
-  await vi.waitFor(() => expect(button("Revoke update_record").disabled).toBe(true));
+  button(`Revoke ${toolName}`).click();
+  await vi.waitFor(() => expect(button(`Revoke ${toolName}`).disabled).toBe(true));
   expect(operations.revokeRememberedToolConsent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     presetId: consent.profileId, consentId: consent.consentId, expectedRevision: 1,
   }));

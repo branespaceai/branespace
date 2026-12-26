@@ -6,6 +6,7 @@ import type {
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
   FunctionToolRetirementState,
+  ToolRememberScope,
 } from "../../../contracts/functionTools/functionToolRuns";
 import { ApprovalObservation, approvalDecisionSignal } from "./approvalObservation";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
@@ -16,8 +17,6 @@ import { render } from "solid-js/web";
 import { UiApprovalDetails, UiApprovalPanel } from "../../../host/ui/UiPrimitives";
 import { queryError } from "../workspace/feedback";
 import type { WorkspaceElements } from "../workspace/view";
-
-type RememberScope = NonNullable<FunctionToolConsentReview["rememberScopes"]>[number];
 
 /** Disposable rendering and observation; only Core can settle a turn or effect. */
 export class FunctionToolRunControls {
@@ -32,7 +31,7 @@ export class FunctionToolRunControls {
   readonly #request = document.createElement("pre");
   readonly #status = document.createElement("p");
   readonly #approve = document.createElement("button");
-  readonly #choices = new Map<RememberScope, HTMLButtonElement>();
+  readonly #choices = new Map<ToolRememberScope, HTMLButtonElement>();
   readonly #deny = document.createElement("button");
   readonly #refresh = document.createElement("button");
   readonly #stopApproving = document.createElement("button");
@@ -98,6 +97,7 @@ export class FunctionToolRunControls {
       [document.createElement("button"), "Allow for this request", "request"],
       [document.createElement("button"), "Allow all for this request", "request_connection"],
       [document.createElement("button"), "Always allow for this conversation", "conversation"],
+      [document.createElement("button"), "Allow all for this conversation", "conversation_connection"],
       [document.createElement("button"), "Remember for this Profile", "profile"],
       [this.#refresh, "Refresh status"],
       [this.#stopApproving, "Stop approving tools"],
@@ -427,18 +427,22 @@ export class FunctionToolRunControls {
     this.#title.textContent =
       stage === "initial" ? "Allow this Run?" : "Allow this tool request?";
     const scopes = stage === "operation" ? value.rememberScopes ?? [] : [];
+    const allTools = scopes.includes("request_connection") || scopes.includes("conversation_connection");
+    const conversation = scopes.includes("conversation") || scopes.includes("conversation_connection");
     this.#copy.textContent = stage === "initial"
       ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
       : scopes.length === 0
         ? "Review the complete request and destination. Allow once applies only to these exact arguments."
         : [
-            scopes.includes("request") && "“Allow for this request” covers this tool until the prompt ends.",
-            scopes.includes("request_connection") && "“Allow all” covers the listed tools on this connection for this prompt.",
-            scopes.includes("conversation") && "Conversation approval covers this tool and source across messages with this Profile.",
-            "Later calls can use different arguments, including changes or deletions.",
+            allTools && "“Allow all” covers the listed tools on this connection. Other approvals cover only this tool.",
+            (scopes.includes("request") || scopes.includes("request_connection")) && "Request approval ends with this prompt.",
+            conversation && (allTools
+              ? "Conversation approval applies across messages here with this Profile."
+              : "Conversation approval covers this tool and source across messages with this Profile."),
+            "Later calls can use different arguments and may make changes or deletions.",
           ].filter(Boolean).join(" ");
     this.#copy.append(approvalDeadline(value.expiresAt));
-    this.#rememberCopy.hidden = !scopes.includes("conversation") && !scopes.includes("profile");
+    this.#rememberCopy.hidden = !conversation && !scopes.includes("profile");
     this.#rememberCopy.textContent =
       (scopes.includes("profile") ? "Profile approval covers this tool and source in other conversations using this Profile. " : "") +
       "To revoke, open this Profile’s details and expand “Remembered approvals”.";
@@ -473,7 +477,7 @@ export class FunctionToolRunControls {
     );
   }
 
-  private async decide(decision: "approve" | "deny", rememberScope?: RememberScope): Promise<void> {
+  private async decide(decision: "approve" | "deny", rememberScope?: ToolRememberScope): Promise<void> {
     const review = this.#review;
     if (
       !review ||

@@ -220,7 +220,7 @@
   scrollbar-gutter: stable;
   scrollbar-color: var(--br-border-strong) transparent;
 }
-.agentic-operation-approval .ui-approval__actions { flex: none; }
+.agentic-operation-approval .ui-approval__actions { flex: none; max-width: 100%; }
 .agentic-operation-approval__content > h3,
 .agentic-operation-approval__copy,
 .agentic-operation-approval__status { margin: 0; }
