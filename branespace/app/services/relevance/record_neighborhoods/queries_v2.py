@@ -87,15 +87,12 @@ from .dtos_v2 import (
 )
 from .page_projection_v2 import (
     _caller_coordinate,
-    _FocusItem,
     _materialize_focus_page,
     _materialize_record_items,
     _page_item,
     _page_item_from_payload,
     _page_item_payload,
-    _public_record,
     _record_watermark,
-    _RecordItem,
     _result,
     _result_from_items,
     _selection_failure,
@@ -119,6 +116,9 @@ from .queries import (
 from .query_inputs import (
     SpatialSemanticRecordNeighborhoodV2CursorExpired,
     SpatialSemanticRecordNeighborhoodV2CursorStale,
+    _FocusItem,
+    _public_record,
+    _RecordItem,
     read_record_inputs,
 )
 

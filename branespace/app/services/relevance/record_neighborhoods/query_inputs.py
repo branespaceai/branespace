@@ -96,6 +96,15 @@ class _ProviderSelection:
 
 
 @dataclass(frozen=True, slots=True)
+class _FocusItem:
+    source_message_id: str
+    text: str
+
+    def provider_payload(self) -> Mapping[str, Any]:
+        return {"source_message_id": self.source_message_id, "text": self.text}
+
+
+@dataclass(frozen=True, slots=True)
 class _RecordItem:
     row: DomainRecordSemanticRow
 

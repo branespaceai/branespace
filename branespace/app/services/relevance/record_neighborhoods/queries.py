@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +53,7 @@ from branespace.app.services.relevance.record_neighborhoods.query_inputs import 
 )
 from branespace.app.services.relevance.record_neighborhoods.query_inputs import (
     _ActivatedRecordCatalogReader,
+    _FocusItem,
     _FocusSnapshotReader,
     _materialize_records,
     _ProviderSelection,
@@ -135,15 +135,6 @@ from .dtos import (
 )
 
 _ALLOWED_ORIGINS = frozenset((LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN))
-
-
-@dataclass(frozen=True, slots=True)
-class _FocusItem:
-    source_message_id: str
-    text: str
-
-    def provider_payload(self) -> Mapping[str, Any]:
-        return {"source_message_id": self.source_message_id, "text": self.text}
 
 
 class SpatialSemanticRecordNeighborhoodService:

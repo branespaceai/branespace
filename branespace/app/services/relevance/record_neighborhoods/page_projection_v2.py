@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
 
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.extensions.domain_records import (
@@ -67,28 +66,7 @@ from .queries import (
     SpatialSemanticRecordNeighborhoodConflict,
     SpatialSemanticRecordNeighborhoodUnavailable,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class _FocusItem:
-    source_message_id: str
-    text: str
-
-    def provider_payload(self) -> Mapping[str, Any]:
-        return {"source_message_id": self.source_message_id, "text": self.text}
-
-
-@dataclass(frozen=True, slots=True)
-class _RecordItem:
-    row: DomainRecordSemanticRow
-
-    def provider_payload(self) -> Mapping[str, Any]:
-        return {
-            "record_type_id": self.row.record_type_id,
-            "record_id": self.row.record_id,
-            "revision": self.row.revision,
-            "text": self.row.semantic_text,
-        }
+from .query_inputs import _FocusItem, _public_record, _RecordItem
 
 
 @dataclass(frozen=True, slots=True)
@@ -311,19 +289,6 @@ def _read_text(objects: MessageContentReader, content_object_id: str) -> str:
     return "\n\n".join(block["text"] for block in payload["blocks"])
 
 
-def _public_record(row: DomainRecordSemanticRow) -> SpatialSemanticRecord:
-    return SpatialSemanticRecord(
-        record_type_id=row.record_type_id,
-        record_id=row.record_id,
-        revision=row.revision,
-        version_brane_id=row.current_version_brane_id,
-        label=_bounded_scalars(row.label, maximum=160),
-        summary=_bounded_scalars(row.summary, maximum=512),
-        updated_at=row.changed_at,
-        source_event_sequence=row.changed_event_sequence,
-    )
-
-
 def _page_item(
     *,
     row: DomainRecordSemanticRow,
@@ -464,12 +429,6 @@ def _validate_rank_envelope(
         raise SpatialSemanticRecordNeighborhoodUnavailable(
             "whole-conversation semantic-record provider response is invalid."
         ) from exc
-
-
-def _bounded_scalars(value: str, *, maximum: int) -> str:
-    if len(value) <= maximum:
-        return value
-    return value[: maximum - 1].rstrip() + "…"
 
 
 def _required_text(value: object) -> str:
