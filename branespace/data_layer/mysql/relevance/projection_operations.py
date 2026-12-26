@@ -5,10 +5,10 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _positive_revision,
     _ranking_descriptor,
     _revision,
-    _same_operation_request,
     _same_settlement,
     _text,
     _timestamp,
+    operation_to_open,
 )
 from branespace.data_layer.mysql.database.mutations import mutate_returning
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
@@ -221,56 +221,20 @@ def begin_operation(
     exact_through = _revision("through_revision", through_revision)
     exact_batch = None if batch_digest is None else _digest("batch_digest", batch_digest)
     _require_live_active(connection, current)
-    if current.inflight_operation is not None:
-        if current.acquisition_generation != exact_acquisition:
-            raise RelevanceHostProjectionValidationError(
-                "in-flight relevance operation belongs to a stale acquisition."
-            )
-        if _same_operation_request(
-            current.inflight_operation,
-            expected_checkpoint_revision=exact_checkpoint,
-            expected_target_revision=exact_target,
-            operation_id=operation_id,
-            operation_kind=exact_kind,
-            from_revision=exact_from,
-            through_revision=exact_through,
-            batch_digest=exact_batch,
-        ):
-            return current
-        raise RelevanceHostProjectionValidationError(
-            "another host relevance projection operation is already in flight."
-        )
-    base = current.base_generation
-    if exact_kind is RelevanceHostProjectionOperationKind.SEED:
-        if (
-            base is None
-            or current.checkpoint.revision != 0
-            or current.checkpoint.indexed_through_revision != 0
-            or (exact_from != 0)
-            or (exact_through != base.indexed_through_revision)
-            or (exact_batch is not None)
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "seed operation does not match the selected promoted base."
-            )
-    elif base is not None and current.checkpoint.revision == 0:
-        raise RelevanceHostProjectionValidationError(
-            "successor relevance projection must seed its promoted base first."
-        )
-    operation = RelevanceHostProjectionOperation(
+    operation = operation_to_open(
+        current,
+        expected_acquisition_generation=exact_acquisition,
+        expected_checkpoint_revision=exact_checkpoint,
+        expected_target_revision=exact_target,
         operation_id=operation_id,
         operation_kind=exact_kind,
-        opening_acquisition_generation=exact_acquisition,
-        opening_checkpoint_revision=exact_checkpoint,
-        opening_target_revision=exact_target,
-        target_generation_digest=current.target_generation_digest,
-        base_generation_digest=None if base is None else base.digest,
-        target_corpus_revision=current.checkpoint.target_corpus_revision,
         from_revision=exact_from,
         through_revision=exact_through,
         batch_digest=exact_batch,
-        opened_at=exact_now,
+        now=exact_now,
     )
+    if operation is None:
+        return current
     row = mutate_returning(
         connection,
         transactions,

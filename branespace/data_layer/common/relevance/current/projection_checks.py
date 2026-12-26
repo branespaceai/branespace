@@ -135,6 +135,74 @@ def _same_settlement(
     )
 
 
+def operation_to_open(
+    current: RelevanceHostProjectionCoordinationRecord,
+    *,
+    expected_acquisition_generation: int,
+    expected_checkpoint_revision: int,
+    expected_target_revision: int,
+    operation_id: str,
+    operation_kind: RelevanceHostProjectionOperationKind,
+    from_revision: int,
+    through_revision: int,
+    batch_digest: str | None,
+    now: str,
+) -> RelevanceHostProjectionOperation | None:
+    """Build the operation after the live Job check, or return None for an exact replay."""
+    if current.inflight_operation is not None:
+        if current.acquisition_generation != expected_acquisition_generation:
+            raise RelevanceHostProjectionValidationError(
+                "in-flight relevance operation belongs to a stale acquisition."
+            )
+        if _same_operation_request(
+            current.inflight_operation,
+            expected_checkpoint_revision=expected_checkpoint_revision,
+            expected_target_revision=expected_target_revision,
+            operation_id=operation_id,
+            operation_kind=operation_kind,
+            from_revision=from_revision,
+            through_revision=through_revision,
+            batch_digest=batch_digest,
+        ):
+            return None
+        raise RelevanceHostProjectionValidationError(
+            "another host relevance projection operation is already in flight."
+        )
+
+    base = current.base_generation
+    if operation_kind is RelevanceHostProjectionOperationKind.SEED:
+        if (
+            base is None
+            or current.checkpoint.revision != 0
+            or current.checkpoint.indexed_through_revision != 0
+            or from_revision != 0
+            or through_revision != base.indexed_through_revision
+            or batch_digest is not None
+        ):
+            raise RelevanceHostProjectionValidationError(
+                "seed operation does not match the selected promoted base."
+            )
+    elif base is not None and current.checkpoint.revision == 0:
+        raise RelevanceHostProjectionValidationError(
+            "successor relevance projection must seed its promoted base first."
+        )
+
+    return RelevanceHostProjectionOperation(
+        operation_id=operation_id,
+        operation_kind=operation_kind,
+        opening_acquisition_generation=expected_acquisition_generation,
+        opening_checkpoint_revision=expected_checkpoint_revision,
+        opening_target_revision=expected_target_revision,
+        target_generation_digest=current.target_generation_digest,
+        base_generation_digest=None if base is None else base.digest,
+        target_corpus_revision=current.checkpoint.target_corpus_revision,
+        from_revision=from_revision,
+        through_revision=through_revision,
+        batch_digest=batch_digest,
+        opened_at=now,
+    )
+
+
 def acquisition_fence(
     expected_lifecycle_state: RelevanceHostProjectionLifecycleState,
     expected_acquisition_generation: int,
