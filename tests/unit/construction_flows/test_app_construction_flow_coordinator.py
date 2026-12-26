@@ -99,10 +99,12 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 for stage in plan.stages
             )
             invocation_calls: list[int] = []
+            invocation_scopes: list[object] = []
 
             def invoke(**kwargs: object) -> _ConstructionOperatorInvocationResult:
                 binding = kwargs["binding"]
                 value = kwargs["snapshot"]
+                invocation_scopes.append(kwargs["runtime_scope"])
                 invocation_calls.append(binding.stage.selection.ordinal)  # type: ignore[attr-defined]
                 replacement = snapshot(
                     *snapshot_blocks(value),  # type: ignore[arg-type]
@@ -132,6 +134,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
 
             self.assertIs(outcome.disposition, ConstructionDisposition.SUCCEEDED)
             self.assertEqual(invocation_calls, [1, 2])
+            self.assertIsNotNone(invocation_scopes[0])
+            self.assertIs(invocation_scopes[1], invocation_scopes[0])
             self.assertEqual(harness.source.calls, 1)
             self.assertEqual(harness.gate.calls, 1)
             self.assertEqual(harness.sink.calls, 1)
@@ -406,6 +410,13 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             entered = Event()
             continue_sink = Event()
             outcomes: list[object] = []
+            stop_errors: list[BaseException] = []
+
+            def stop_runtime() -> None:
+                try:
+                    runtime.stop()
+                except BaseException as error:
+                    stop_errors.append(error)
 
             def consume(_value: object):
                 entered.set()
@@ -432,7 +443,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     self.assertTrue(entered.wait(timeout=5.0), "sink claim was not reached")
                     self.assertEqual(harness.sink.destination_claims, 1)
 
-                    stopper = Thread(target=runtime.stop, daemon=True)
+                    stopper = Thread(target=stop_runtime, daemon=True)
                     stopper.start()
                     registry = object.__getattribute__(
                         runtime.mounted_runtime,
@@ -457,6 +468,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
 
             self.assertFalse(evaluator.is_alive())
             self.assertFalse(stopper.is_alive())
+            if stop_errors:
+                raise stop_errors[0]
             self.assertEqual(len(outcomes), 1)
             self.assertIs(outcomes[0].disposition, ConstructionDisposition.SUCCEEDED)  # type: ignore[attr-defined]
             self.assertEqual(harness.sink.calls, 1)
