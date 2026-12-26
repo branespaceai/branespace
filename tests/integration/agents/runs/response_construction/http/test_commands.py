@@ -125,7 +125,34 @@ def _bind_destination(coordinator, prepared):
     return command_input, destination, producer
 
 
+@contextmanager
+def _live_start_probes():
+    with (
+        patch.object(
+            SequentialHttpChallengeCustodyManager, "preflight_response_construction_start"
+        ) as preflight,
+        patch.object(SequentialHttpChallengeCustodyManager, "start_response_construction") as start,
+    ):
+        yield preflight, start
+
+
+def _acknowledge_destination(destination):
+    handoff = _claim_sequential_http_response_construction_handoff(destination)
+    _acknowledge_sequential_http_response_construction_handoff(destination, handoff=handoff)
+    return handoff
+
+
 class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
+    def _assert_duplicate(self, transport):
+        result = parse_agent_run_sequential_response_construction_command_result(
+            json.loads(transport.body)
+        )
+        self.assertIs(
+            result.state,
+            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS,
+        )
+        return result
+
     def test_duplicate_is_metadata_only_and_never_enters_live_owner(self) -> None:
         packet, plan, _result, challenge = _http_fixture()
         command = SequentialHttpResponseConstructionStartCommand(packet)
@@ -133,16 +160,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             home, custody, coordinator = _reserve_start(temporary, challenge, command, plan, key)
 
-            with (
-                patch.object(
-                    SequentialHttpChallengeCustodyManager,
-                    "preflight_response_construction_start",
-                ) as live_preflight,
-                patch.object(
-                    SequentialHttpChallengeCustodyManager,
-                    "start_response_construction",
-                ) as live_start,
-            ):
+            with _live_start_probes() as (live_preflight, live_start):
                 prepared = coordinator.prepare_start(
                     command=command,
                     verified_authority_scope=plan.payload["authority_scope"],
@@ -173,11 +191,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                         response_producer=producer,
                     )
                 )
-                handoff = _claim_sequential_http_response_construction_handoff(destination)
-                _acknowledge_sequential_http_response_construction_handoff(
-                    destination,
-                    handoff=handoff,
-                )
+                handoff = _acknowledge_destination(destination)
                 transport = handoff.take()
 
         live_preflight.assert_not_called()
@@ -185,12 +199,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
         self.assertEqual(transport.status_code, 202)
         self.assertEqual(transport.content_type, "application/json")
         self.assertEqual(transport.cache_control, "no-store")
-        payload = json.loads(transport.body)
-        result = parse_agent_run_sequential_response_construction_command_result(payload)
-        self.assertIs(
-            result.state,
-            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS,
-        )
+        result = self._assert_duplicate(transport)
         self.assertIs(
             result.disclosure_disposition,
             AgentRunSequentialDisclosureDisposition.NOT_REPLAYED,
@@ -232,14 +241,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                     raise KeyboardInterrupt("simulated status return loss")
 
                 with (
-                    patch.object(
-                        SequentialHttpChallengeCustodyManager,
-                        "preflight_response_construction_start",
-                    ) as live_preflight,
-                    patch.object(
-                        SequentialHttpChallengeCustodyManager,
-                        "start_response_construction",
-                    ) as live_start,
+                    _live_start_probes() as (live_preflight, live_start),
                     patch.object(
                         SequentialHttpResponseConstructionCommandCoordinator,
                         "start",
@@ -261,13 +263,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
             self.assertNotEqual(worker_threads[0], request_thread)
             self.assertEqual(transport.status_code, 202)
             self.assertEqual(transport.cache_control, "no-store")
-            result = parse_agent_run_sequential_response_construction_command_result(
-                json.loads(transport.body)
-            )
-            self.assertIs(
-                result.state,
-                AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS,
-            )
+            self._assert_duplicate(transport)
         finally:
             lanes.begin_shutdown()
             lanes.close_after_custody_settlement()
@@ -316,18 +312,8 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                         )
                     )
                 self.assertTrue(was_interrupted())
-                handoff = _claim_sequential_http_response_construction_handoff(destination)
-                _acknowledge_sequential_http_response_construction_handoff(
-                    destination,
-                    handoff=handoff,
-                )
-                result = parse_agent_run_sequential_response_construction_command_result(
-                    json.loads(handoff.take().body)
-                )
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS,
-                )
+                handoff = _acknowledge_destination(destination)
+                self._assert_duplicate(handoff.take())
 
     @unittest.skipUnless(hasattr(os, "fork"), "requires POSIX fork")
     def test_fork_child_rejects_prepared_start_before_parent_held_lock(self) -> None:

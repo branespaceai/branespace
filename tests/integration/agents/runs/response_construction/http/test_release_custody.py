@@ -199,6 +199,13 @@ def _reserve(
     )
 
 
+def _withhold_disclosure(custody):
+    return custody.fail(
+        failure_state=AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
+        now=_LATER,
+    )
+
+
 def _minted(
     home: Path,
     *,
@@ -430,12 +437,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             self.assertFalse(custody_a._admits_response_construction_operation(input_a))
             self.assertTrue(custody_b._admits_response_construction_operation(input_b))
 
-            custody_b.fail(
-                failure_state=(
-                    AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                ),
-                now=_LATER,
-            )
+            _withhold_disclosure(custody_b)
             self.assertFalse(custody_b._admits_response_construction_operation(input_b))
 
     def test_exact_gate_rejects_wrong_families_without_consuming_valid_pair(self) -> None:
@@ -603,12 +605,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
                     action=AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
                     now=_LATER,
                 )
-            terminal = custody_b.fail(
-                failure_state=(
-                    AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                ),
-                now=_LATER,
-            )
+            terminal = _withhold_disclosure(custody_b)
 
         self.assertIs(
             terminal.disposition,
@@ -652,12 +649,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
                 ) as failed,
                 self.assertRaises(SequentialHttpChallengeOwnerUnavailableError),
             ):
-                custody.fail(
-                    failure_state=(
-                        AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                    ),
-                    now=_LATER,
-                )
+                _withhold_disclosure(custody)
             failed.assert_not_called()
             self.assertTrue(lane._response_construction_release_state.terminal_attempted)
 
@@ -673,12 +665,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             ):
                 with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
                     custody.fail(failure_state=invalid, now=_LATER)  # type: ignore[arg-type]
-            failed = custody.fail(
-                failure_state=(
-                    AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                ),
-                now=_LATER,
-            )
+            failed = _withhold_disclosure(custody)
             self.assertIs(failed.disposition, SequentialHttpFreshRowDisposition.FAILED)
             with (
                 patch.object(
@@ -720,12 +707,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             ):
                 custody.claim_release(now=_LATER)
             with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                custody.fail(
-                    failure_state=(
-                        AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                    ),
-                    now=_LATER,
-                )
+                _withhold_disclosure(custody)
 
         claimed.assert_called_once()
         failed.assert_not_called()
@@ -774,12 +756,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
                 with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
                     custody.claim_release(now=_LATER)
                 with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                    custody.fail(
-                        failure_state=(
-                            AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                        ),
-                        now=_LATER,
-                    )
+                    _withhold_disclosure(custody)
             claimed.assert_not_called()
             failed.assert_not_called()
             self.assertFalse(lane._response_construction_release_state.terminal_attempted)

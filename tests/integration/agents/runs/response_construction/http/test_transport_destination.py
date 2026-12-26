@@ -32,6 +32,14 @@ from tests.integration.agents.runs.response_construction.http.traceback_checks i
 _CANARY = "PRIVATE_AUTHORITY_PATH_CANARY"
 
 
+def _publish_duplicate(producer, command_input):
+    _publish_sequential_http_response_construction_metadata_result(
+        producer=producer,
+        command_input=command_input,
+        result=_duplicate_in_progress(command_input),
+    )
+
+
 class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestCase):
     def test_lane_publication_is_claimed_and_taken_once_on_request_thread(self) -> None:
         command_input = _construction_input(_v2_packet(challenge_ordinal=201))
@@ -43,11 +51,7 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
 
         def publish() -> None:
             try:
-                _publish_sequential_http_response_construction_metadata_result(
-                    producer=producer,
-                    command_input=command_input,
-                    result=_duplicate_in_progress(command_input),
-                )
+                _publish_duplicate(producer, command_input)
             except BaseException as error:
                 errors.append(error)
 
@@ -62,14 +66,8 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
         )
         with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable):
             handoff.take()
-        _acknowledge_sequential_http_response_construction_handoff(
-            destination,
-            handoff=handoff,
-        )
-        _acknowledge_sequential_http_response_construction_handoff(
-            destination,
-            handoff=handoff,
-        )
+        _acknowledge_sequential_http_response_construction_handoff(destination, handoff=handoff)
+        _acknowledge_sequential_http_response_construction_handoff(destination, handoff=handoff)
         transport = handoff.take()
         self.assertEqual(transport.status_code, 202)
         self.assertEqual(transport.cache_control, "no-store")
@@ -91,26 +89,13 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
         self.assertFalse(left_producer._admits_command_input(wrong_input))
 
         for _destination, producer in ((left, left_producer), (right, right_producer)):
-            _publish_sequential_http_response_construction_metadata_result(
-                producer=producer,
-                command_input=command_input,
-                result=_duplicate_in_progress(command_input),
-            )
+            _publish_duplicate(producer, command_input)
         left_handoff = _claim_sequential_http_response_construction_handoff(left)
         right_handoff = _claim_sequential_http_response_construction_handoff(right)
         with self.assertRaises(RuntimeError):
-            _acknowledge_sequential_http_response_construction_handoff(
-                right,
-                handoff=left_handoff,
-            )
-        _acknowledge_sequential_http_response_construction_handoff(
-            right,
-            handoff=right_handoff,
-        )
-        _acknowledge_sequential_http_response_construction_handoff(
-            left,
-            handoff=left_handoff,
-        )
+            _acknowledge_sequential_http_response_construction_handoff(right, handoff=left_handoff)
+        _acknowledge_sequential_http_response_construction_handoff(right, handoff=right_handoff)
+        _acknowledge_sequential_http_response_construction_handoff(left, handoff=left_handoff)
         self.assertEqual(right_handoff.take().status_code, 202)
         self.assertEqual(left_handoff.take().status_code, 202)
 
@@ -120,11 +105,7 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
             command_input=command_input
         )
         producer = _claim_sequential_http_response_construction_lane_producer(destination)
-        _publish_sequential_http_response_construction_metadata_result(
-            producer=producer,
-            command_input=command_input,
-            result=_duplicate_in_progress(command_input),
-        )
+        _publish_duplicate(producer, command_input)
         handoff = _claim_sequential_http_response_construction_handoff(destination)
         original = type(handoff)._authorize_destination_take
         interrupted = False
@@ -143,13 +124,9 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
         ):
             with self.assertRaises(RuntimeError):
                 _acknowledge_sequential_http_response_construction_handoff(
-                    destination,
-                    handoff=handoff,
+                    destination, handoff=handoff
                 )
-            _acknowledge_sequential_http_response_construction_handoff(
-                destination,
-                handoff=handoff,
-            )
+            _acknowledge_sequential_http_response_construction_handoff(destination, handoff=handoff)
         self.assertEqual(handoff.take().status_code, 202)
 
     @unittest.skipUnless(hasattr(os, "fork"), "requires POSIX fork")
