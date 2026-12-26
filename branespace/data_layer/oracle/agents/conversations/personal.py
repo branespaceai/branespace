@@ -27,7 +27,6 @@ from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
     require_local_scope,
     require_profiles,
-    require_terminal_turn_event_facts,
     require_turn_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -39,7 +38,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
-    CoreStorageUnavailable,
     storage_payload_digest,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -128,27 +126,7 @@ class OraclePersonalTurnStore:
             )
         return record
 
-    def _read(self, turn_id, principal_scope, current, *, before_sequence=None, ownership=None):
-        if self._read_adapter is not None:
-            value = self._read_adapter.acquire(
-                self,
-                turn_id,
-                principal_scope,
-                current,
-                before_sequence=before_sequence,
-                ownership=ownership,
-            )
-            if value is not NotImplemented:
-                return value
-        record = self._turns._projection(validate_uuid("turn_id", turn_id))
-        events = self._facts(turn_id, before_sequence)
-        if record is None and not events:
-            return None
-        if record is None or not events:
-            raise AgentSessionTurnValidationError(
-                "Canonical personal turn projection is unavailable."
-            )
-        return self._validate(record, events, principal_scope, current, ownership=ownership)
+    _read = personal_operations.read_server_turn
 
     @staticmethod
     def _require_selected(record, allowed_profiles):
@@ -187,25 +165,7 @@ class OraclePersonalTurnStore:
         )
         return self._require_selected(record, allowed_profiles)
 
-    def _require_terminal_closure(self, events, current):
-        # Only a complete canonical closure can omit a missing projection from
-        # live worker custody, including legitimately deleted terminal history.
-        if not events:
-            raise AgentSessionTurnValidationError("Personal turn has no canonical evidence.")
-        accepted = events[0].payload
-        managed = require_terminal_turn_event_facts(
-            events,
-            preset_id=accepted.get("preset_id"),
-            preset_revision=accepted.get("preset_revision"),
-        )
-        if managed is not None:
-            if managed.store_id != current.identity.store_id:
-                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
-            if managed.history_id != current.history_id:
-                raise CoreStorageUnavailable("Historical fact belongs to another history.")
-        # _snapshot already requires initial history, with no restore transition.
-        # Facts were read on that same connection/snapshot, proving endpoint
-        # existence; the canonical validator proves their interval and ordering.
+    _require_terminal_closure = personal_operations.require_server_terminal_closure
 
     @contextmanager
     def _active_candidates(self, principal_scope, current, *, conversation_id=None):

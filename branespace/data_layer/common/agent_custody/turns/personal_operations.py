@@ -1,16 +1,63 @@
-"""Personal turn selection, history and publication shared by the five native stores.
+"""Shared personal turn operations for native stores.
 
 The stores supply their own snapshots, candidate queries, native reads and mutations.
-Direct method bindings keep every operation visible to the native reader checks.
+Direct bindings keep shared methods visible to the native reader checks.
 """
 
 from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.common.transactions.phase import read_observed_record
-from branespace.kernel.domain.agents.sessions.personal_turns import LOCAL_TURN_ORIGINS
+from branespace.kernel.domain.agents.sessions.personal_turns import (
+    LOCAL_TURN_ORIGINS,
+    require_terminal_turn_event_facts,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+def read_server_turn(
+    self, turn_id, principal_scope, current, *, before_sequence=None, ownership=None
+):
+    if self._read_adapter is not None:
+        value = self._read_adapter.acquire(
+            self,
+            turn_id,
+            principal_scope,
+            current,
+            before_sequence=before_sequence,
+            ownership=ownership,
+        )
+        if value is not NotImplemented:
+            return value
+    record = self._turns._projection(validate_uuid("turn_id", turn_id))
+    events = self._facts(turn_id, before_sequence)
+    if record is None and not events:
+        return None
+    if record is None or not events:
+        raise AgentSessionTurnValidationError("Canonical personal turn projection is unavailable.")
+    return self._validate(record, events, principal_scope, current, ownership=ownership)
+
+
+def require_server_terminal_closure(self, events, current):
+    # Only a complete canonical closure can omit a missing projection from
+    # live worker custody, including legitimately deleted terminal history.
+    if not events:
+        raise AgentSessionTurnValidationError("Personal turn has no canonical evidence.")
+    accepted = events[0].payload
+    managed = require_terminal_turn_event_facts(
+        events,
+        preset_id=accepted.get("preset_id"),
+        preset_revision=accepted.get("preset_revision"),
+    )
+    if managed is not None:
+        if managed.store_id != current.identity.store_id:
+            raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
+        if managed.history_id != current.history_id:
+            raise CoreStorageUnavailable("Historical fact belongs to another history.")
+    # The server snapshot requires initial history and establishes both endpoints.
+    # The canonical validator checks their interval and ordering.
 
 
 def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
