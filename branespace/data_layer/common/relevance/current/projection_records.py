@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCheckpoint,
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
@@ -137,6 +138,39 @@ def initial_coordination_values(
         "promoted_at": None,
         "invalidated_at": None,
     }
+
+
+def promotion_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    now: str,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> tuple[str | int, ...]:
+    return (
+        now,
+        now,
+        current.job_id,
+        current.authorization_digest,
+        acquisition,
+        checkpoint,
+        target,
+        RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    )
+
+
+def predecessor_retirement_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    now: str,
+) -> tuple[str | int, ...]:
+    return (
+        now,
+        now,
+        current.authorization.payload["source_authority_id"],
+        current.authorization.payload["source_corpus_id"],
+        current.authorization.payload["source_plugin_id"],
+        current.job_id,
+    )
 
 
 def coordination_record_from_row(

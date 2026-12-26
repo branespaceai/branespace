@@ -24,6 +24,8 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     initial_coordination_values,
+    predecessor_retirement_values,
+    promotion_values,
 )
 from branespace.data_layer.sqlite.relevance.projections import _bases, _operations
 from branespace.data_layer.sqlite.relevance.projections._records import (
@@ -583,14 +585,9 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
             (
                 checkpoint.digest,
                 current.ranking_descriptor.digest,
-                exact_now,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_acquisition,
-                exact_checkpoint,
-                exact_target,
-                RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                *promotion_values(
+                    current, exact_now, exact_acquisition, exact_checkpoint, exact_target
+                ),
             ),
         ).fetchone()
         if row is None:
@@ -634,14 +631,7 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
                     AND json_extract(authorization_json, '$.source_plugin_id') = ?
                     AND job_id != ?
                 """,
-                (
-                    exact_now,
-                    exact_now,
-                    current.authorization.payload["source_authority_id"],
-                    current.authorization.payload["source_corpus_id"],
-                    current.authorization.payload["source_plugin_id"],
-                    current.job_id,
-                ),
+                predecessor_retirement_values(current, exact_now),
             )
             row = self._connection.execute(
                 f"""
@@ -664,15 +654,8 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
                     )
                 RETURNING {COLUMNS}
                 """,
-                (
-                    exact_now,
-                    exact_now,
-                    current.job_id,
-                    current.authorization_digest,
-                    exact_acquisition,
-                    exact_checkpoint,
-                    exact_target,
-                    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                promotion_values(
+                    current, exact_now, exact_acquisition, exact_checkpoint, exact_target
                 ),
             ).fetchone()
             if row is None:

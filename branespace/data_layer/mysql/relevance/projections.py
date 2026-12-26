@@ -25,6 +25,8 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     initial_coordination_values,
+    predecessor_retirement_values,
+    promotion_values,
 )
 from branespace.data_layer.mysql.database.mutations import mutate_returning
 from branespace.data_layer.mysql.database.statements import execute as native_execute
@@ -538,14 +540,9 @@ class MySQLRelevanceHostProjectionCoordinationStore:
             (
                 checkpoint.digest,
                 current.ranking_descriptor.digest,
-                exact_now,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_acquisition,
-                exact_checkpoint,
-                exact_target,
-                RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                *promotion_values(
+                    current, exact_now, exact_acquisition, exact_checkpoint, exact_target
+                ),
             ),
             select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(5)s",
             select_bindings=("5",),
@@ -591,14 +588,7 @@ class MySQLRelevanceHostProjectionCoordinationStore:
                     "COLLATE utf8mb4_0900_bin) END),%(5)s)=0 AND job_id != %(6)s"
                 ),
                 native_bindings(
-                    (
-                        exact_now,
-                        exact_now,
-                        current.authorization.payload["source_authority_id"],
-                        current.authorization.payload["source_corpus_id"],
-                        current.authorization.payload["source_plugin_id"],
-                        current.job_id,
-                    )
+                    predecessor_retirement_values(current, exact_now),
                 ),
             )
             row = mutate_returning(
@@ -615,15 +605,8 @@ class MySQLRelevanceHostProjectionCoordinationStore:
                     "STRCMP(jobs.job_type,%(8)s)=0 AND jobs.state IN ('queued', 'running') "
                     ")"
                 ),
-                (
-                    exact_now,
-                    exact_now,
-                    current.job_id,
-                    current.authorization_digest,
-                    exact_acquisition,
-                    exact_checkpoint,
-                    exact_target,
-                    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                promotion_values(
+                    current, exact_now, exact_acquisition, exact_checkpoint, exact_target
                 ),
                 select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(3)s",
                 select_bindings=("3",),

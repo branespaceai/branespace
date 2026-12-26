@@ -25,6 +25,8 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     initial_coordination_values,
+    predecessor_retirement_values,
+    promotion_values,
 )
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import execute as native_execute
@@ -539,14 +541,9 @@ class OracleRelevanceHostProjectionCoordinationStore:
             (
                 checkpoint.digest,
                 current.ranking_descriptor.digest,
-                exact_now,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_acquisition,
-                exact_checkpoint,
-                exact_target,
-                RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                *promotion_values(
+                    current, exact_now, exact_acquisition, exact_checkpoint, exact_target
+                ),
             ),
             select="SELECT "
             + COLUMNS
@@ -592,14 +589,7 @@ class OracleRelevanceHostProjectionCoordinationStore:
                     "RETURNING CLOB),:5)=0 AND job_id != :6"
                 ),
                 native_bindings(
-                    (
-                        exact_now,
-                        exact_now,
-                        current.authorization.payload["source_authority_id"],
-                        current.authorization.payload["source_corpus_id"],
-                        current.authorization.payload["source_plugin_id"],
-                        current.job_id,
-                    )
+                    predecessor_retirement_values(current, exact_now),
                 ),
                 clob_parameters=("1", "2", "3", "4", "5"),
             )
@@ -615,15 +605,8 @@ class OracleRelevanceHostProjectionCoordinationStore:
                     "relevance_host_projection_coordination.job_id AND "
                     "DBMS_LOB.COMPARE(jobs.job_type,:8)=0 AND jobs.state IN ('queued', 'running') )"
                 ),
-                (
-                    exact_now,
-                    exact_now,
-                    current.job_id,
-                    current.authorization_digest,
-                    exact_acquisition,
-                    exact_checkpoint,
-                    exact_target,
-                    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                promotion_values(
+                    current, exact_now, exact_acquisition, exact_checkpoint, exact_target
                 ),
                 select="SELECT "
                 + COLUMNS
