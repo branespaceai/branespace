@@ -100,11 +100,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                         self.assertNotIn(sentinel, repr(value))
                 traceback = traceback.tb_next
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             manager.close()
         finally:
             transient_request = None  # type: ignore[assignment]
@@ -153,11 +149,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             lease = proxy.freeze_for_operation(_OPERATION_ID)
 
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             manager.close()
         finally:
             fixture.close()
@@ -186,11 +178,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 ),
                 self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError),
             ):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
 
             self.assertEqual(len(reaped_statuses), 1)
             self.assertTrue(os.WIFEXITED(reaped_statuses[0]))
@@ -229,11 +217,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 patch.object(supervisor_module._process, "_WORKER_KILL_SECONDS", 0.05),
                 self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError),
             ):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             manager.close()
         finally:
             fixture.close()
@@ -249,11 +233,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             self.assertTrue(_wait_for_exact_custody_terminal(proxy).was_host_reaped)
 
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             with self.assertRaises(ComputerProviderSupervisorUnavailableError):
                 manager.restart_readiness(proxy)
             manager.close()
@@ -294,11 +274,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
 
             def invoke() -> None:
                 try:
-                    lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    )
+                    fixture.invoke(lease)
                 except BaseException as exc:
                     result.append(exc)
 
@@ -347,13 +323,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
 
             def invoke() -> None:
                 try:
-                    responses.append(
-                        lease.invoke(
-                            request=_request(),
-                            deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                            limits=fixture.declaration.limits,
-                        )
-                    )
+                    responses.append(fixture.invoke(lease))
                 except BaseException as exception:
                     errors.append(exception)
 
@@ -404,11 +374,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
 
             self.assertEqual(object.__getattribute__(proxy, "_state"), "frozen")
             self.assertTrue(custody.observe_nohang().is_observed_alive)
-            response = lease.invoke(
-                request=_request(),
-                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                limits=fixture.declaration.limits,
-            )
+            response = fixture.invoke(lease)
             self.assertEqual(response.outcome, "completed")
         finally:
             if manager is not None:
@@ -435,11 +401,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
 
             self.assertEqual(object.__getattribute__(proxy, "_state"), "frozen")
             self.assertTrue(custody.observe_nohang().is_observed_alive)
-            response = lease.invoke(
-                request=_request(),
-                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                limits=fixture.declaration.limits,
-            )
+            response = fixture.invoke(lease)
             self.assertEqual(response.outcome, "completed")
         finally:
             if manager is not None:
@@ -482,11 +444,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                         self.assertNotIn(sentinel, repr(value))
                 traceback = traceback.tb_next
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             manager.close()
         finally:
             request = None  # type: ignore[assignment]
@@ -642,11 +600,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
 
             def invoke(lease) -> None:
                 try:
-                    lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    )
+                    fixture.invoke(lease)
                 except BaseException as exc:
                     results.append(exc)
 

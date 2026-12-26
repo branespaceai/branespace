@@ -90,11 +90,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             holder.join(2)
             self.assertFalse(holder.is_alive())
             lease = proxy.freeze_for_operation(_OPERATION_ID)
-            response = lease.invoke(
-                request=_request(),
-                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                limits=fixture.declaration.limits,
-            )
+            response = fixture.invoke(lease)
             self.assertEqual(response.outcome, "completed")
         finally:
             release_lock.set()
@@ -130,11 +126,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 os.close(reader)
                 result = b"raw-child-failure"
                 try:
-                    lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    )
+                    fixture.invoke(lease)
                 except ComputerProviderSupervisorOutcomeUnknownError:
                     result = b"rejected"
                 os.write(writer, result)
@@ -148,11 +140,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             finally:
                 os.close(reader)
                 reader = None
-            response = lease.invoke(
-                request=_request(),
-                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                limits=fixture.declaration.limits,
-            )
+            response = fixture.invoke(lease)
             self.assertEqual(response.outcome, "completed")
         finally:
             if process_id is not None:
@@ -320,21 +308,13 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 "revalidate_computer_execution_request_against_limits",
                 wraps=exact_request_revalidator,
             ) as request_revalidator:
-                response = lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                response = fixture.invoke(lease)
             self.assertEqual(request_revalidator.call_count, 1)
             self.assertEqual(response.outcome, "completed")
             self.assertEqual(response.stdout_bytes, b"ok")
             self.assertTrue(_wait_for_exact_custody_terminal(proxy).is_clean_exit)
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             manager.close()
         finally:
             fixture.close()
@@ -394,11 +374,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             proxy = fixture.launch(manager)
             lease = proxy.freeze_for_operation(_OPERATION_ID)
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
             manager.close()
         finally:
             fixture.close()
@@ -422,11 +398,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                     ),
                     self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError),
                 ):
-                    lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    )
+                    fixture.invoke(lease)
                 self.assertTrue(cleanup_complete.is_set())
                 self.assertTrue(_wait_for_exact_custody_terminal(proxy).was_host_reaped)
                 started = time.monotonic()

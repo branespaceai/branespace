@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import errno
 import threading
-import time
 import unittest
 from typing import Any
 from unittest.mock import patch
@@ -20,7 +19,6 @@ from tests.support.computer.supervision.lifecycle import (
 )
 from tests.support.computer.supervision.supervisor import (
     _OPERATION_ID,
-    _request,
     _SupervisorFixture,
 )
 
@@ -62,11 +60,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             self.assertEqual(object.__getattribute__(proxy, "_state"), "closed")
             self.assertTrue(object.__getattribute__(proxy, "_custody").snapshot().is_observed_alive)
             with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                lease.invoke(
-                    request=_request(),
-                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                    limits=fixture.declaration.limits,
-                )
+                fixture.invoke(lease)
         finally:
             manager.close()
             fixture.close()
@@ -94,11 +88,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             invocation_thread = threading.Thread(
                 target=_capture_call,
                 args=(
-                    lambda: lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    ),
+                    lambda: fixture.invoke(lease),
                     invocation_outcomes,
                     invocation_complete,
                 ),
@@ -206,11 +196,7 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
 
                 manager.fence_invocation_admission()
                 with self.assertRaises(ComputerProviderSupervisorOutcomeUnknownError):
-                    lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    )
+                    fixture.invoke(lease)
                 with self.assertRaises(ComputerProviderSupervisorUnavailableError):
                     proxy.freeze_for_operation("00000000-0000-4000-8000-000000000099")
                 with self.assertRaises(ComputerProviderSupervisorUnavailableError):

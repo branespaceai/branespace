@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -41,8 +42,14 @@ from branespace.kernel.domain.computer.resources.resource_sealing import (
 )
 
 if TYPE_CHECKING:
-    from branespace.app.runtime.computer.proxy import ComputerProviderSupervisorProxy
+    from branespace.app.runtime.computer.proxy import (
+        ComputerProviderSupervisorLease,
+        ComputerProviderSupervisorProxy,
+    )
     from branespace.app.runtime.computer.supervisor import ComputerProviderSupervisorManager
+    from branespace.kernel.domain.computer.resources.computer_resources import (
+        ComputerExecutionResponse,
+    )
 
 _PLUGIN_ID = "ai.branespace.fixture.supervised_computer"
 _PROVIDER_ID = "ai.branespace.fixture.supervised_computer.local"
@@ -464,6 +471,13 @@ class _SupervisorFixture:
             mounted_resource=self.mounted,
             binding=self.binding,
             declaration=self.declaration,
+        )
+
+    def invoke(self, lease: ComputerProviderSupervisorLease) -> ComputerExecutionResponse:
+        return lease.invoke(
+            request=_request(),
+            deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+            limits=self.declaration.limits,
         )
 
     def close(self) -> None:

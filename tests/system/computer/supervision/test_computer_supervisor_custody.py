@@ -20,7 +20,6 @@ from branespace.app.runtime.computer.supervisor import (
 )
 from tests.support.computer.supervision.supervisor import (
     _OPERATION_ID,
-    _request,
     _SupervisorFixture,
 )
 
@@ -186,11 +185,7 @@ class ComputerSupervisorExactChildCustodyTests(unittest.TestCase):
 
             def invoke() -> None:
                 try:
-                    lease.invoke(
-                        request=_request(),
-                        deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                        limits=fixture.declaration.limits,
-                    )
+                    fixture.invoke(lease)
                 except BaseException as exception:
                     invocation_outcomes.append(exception)
 
