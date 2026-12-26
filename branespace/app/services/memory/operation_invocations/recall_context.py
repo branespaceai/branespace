@@ -649,57 +649,7 @@ class _MemoryRecallContextController:
             raise _context_unavailable() from None
         return result.response
 
-    def _embedding_local_state(self):
-        try:
-            self._runtime_scope.ensure_active()
-            with self._lock:
-                if (
-                    self._active
-                    and get_ident() == self._owner_thread_id
-                    and self._failure_state is None
-                    and not self._database_in_flight
-                    and self._embedding_in_flight
-                    and (
-                        self._active_generation_pin is None
-                        or self._active_generation_confirmation_bound_to_embedding
-                    )
-                ):
-                    return None
-                self._mark_failure_locked("unavailable")
-        except Exception:
-            pass
-        return "unavailable"
-
-    @contextmanager
-    def _acquire_embedding_inputs(self):
-        with self._input_owner.acquire() as (session, state):
-            try:
-                self._runtime_scope.ensure_active()
-                with self._lock:
-                    valid = (
-                        self._active
-                        and get_ident() == self._owner_thread_id
-                        and self._failure_state is None
-                        and not self._database_in_flight
-                        and self._embedding_in_flight
-                        and (
-                            self._active_generation_pin is None
-                            or self._active_generation_confirmation_bound_to_embedding
-                        )
-                    )
-                    if not valid:
-                        self._mark_failure_locked("unavailable")
-            except Exception:
-                valid = False
-            yield session, state if state is not None else (None if valid else "unavailable")
-
-    def _revalidate_before_embedding_provider(self, *, _defer_final_read=False) -> str | None:
-        try:
-            self._runtime_scope.ensure_active()
-        except Exception:
-            with self._lock:
-                self._mark_failure_locked("unavailable")
-            return "unavailable"
+    def _check_embedding_in_flight(self) -> str | None:
         with self._lock:
             if (
                 not self._active
@@ -714,6 +664,30 @@ class _MemoryRecallContextController:
             ):
                 self._mark_failure_locked("unavailable")
                 return "unavailable"
+        return None
+
+    def _embedding_local_state(self) -> str | None:
+        try:
+            self._runtime_scope.ensure_active()
+            return self._check_embedding_in_flight()
+        except Exception:
+            return "unavailable"
+
+    @contextmanager
+    def _acquire_embedding_inputs(self):
+        with self._input_owner.acquire() as (session, state):
+            local_state = self._embedding_local_state()
+            yield session, state if state is not None else local_state
+
+    def _revalidate_before_embedding_provider(self, *, _defer_final_read=False) -> str | None:
+        try:
+            self._runtime_scope.ensure_active()
+        except Exception:
+            with self._lock:
+                self._mark_failure_locked("unavailable")
+            return "unavailable"
+        if self._check_embedding_in_flight() is not None:
+            return "unavailable"
         if self._profile_revalidation is not None:
             profile_state = _inspect_profile_revalidation(self._profile_revalidation)
             if profile_state is not _CurrentMemoryRecallState.READY:
@@ -728,21 +702,7 @@ class _MemoryRecallContextController:
                 with self._lock:
                     self._mark_failure_locked("unavailable")
                 return "unavailable"
-            with self._lock:
-                if (
-                    not self._active
-                    or get_ident() != self._owner_thread_id
-                    or self._failure_state is not None
-                    or self._database_in_flight
-                    or not self._embedding_in_flight
-                    or (
-                        self._active_generation_pin is not None
-                        and not self._active_generation_confirmation_bound_to_embedding
-                    )
-                ):
-                    self._mark_failure_locked("unavailable")
-                    return "unavailable"
-            return None
+            return self._check_embedding_in_flight()
         current = _inspect_current_participant(
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
@@ -781,21 +741,7 @@ class _MemoryRecallContextController:
                     if final_grant is _MemoryOperationAuthorityInspectionState.DENIED
                     else "unavailable"
                 )
-        with self._lock:
-            if (
-                not self._active
-                or get_ident() != self._owner_thread_id
-                or self._failure_state is not None
-                or self._database_in_flight
-                or not self._embedding_in_flight
-                or (
-                    self._active_generation_pin is not None
-                    and not self._active_generation_confirmation_bound_to_embedding
-                )
-            ):
-                self._mark_failure_locked("unavailable")
-                return "unavailable"
-        return None
+        return self._check_embedding_in_flight()
 
     def _mark_failure_locked(self, state: str) -> None:
         if not self._active or state not in _CONTEXT_FAILURE_PRECEDENCE:
