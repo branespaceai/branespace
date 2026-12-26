@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import urllib.request
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +17,7 @@ from branespace.app.services.extensions.management.settings import (
     list_plugin_settings,
     replace_plugin_settings,
 )
+from branespace.app.services.extensions.management.settings import commands as settings_commands
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
@@ -29,6 +30,7 @@ from branespace.app.services.models.provider_options import (
     ModelProviderOptionsResult,
     inspect_model_provider_option,
 )
+from branespace.app.services.models.provider_options import queries as option_queries
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -81,9 +83,7 @@ OPENAI_SETTINGS = {
 
 class PluginSettingsCommandTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temporary_directory.cleanup)
-        root = Path(self._temporary_directory.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.app_home = ensure_home(root / ".branespace")
         initialize_selected_core(self.app_home)
         self.source_root = root / "plugins"
@@ -99,14 +99,8 @@ class PluginSettingsCommandTests(unittest.TestCase):
         before_events = self._events()
 
         result = self._replace(settings={**MANUAL_SETTINGS, "label": "first"})
-        inspected = get_plugin_settings(
-            storage_provider=sqlite_storage_provider(self.app_home),
-            home=self.app_home,
-            plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
-        )
-        listed = list_plugin_settings(
-            storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-        )
+        inspected = self._get_settings()
+        listed = self._list_settings()
 
         self.assertEqual(dict(result.settings), {**MANUAL_SETTINGS, "label": "first"})
         self.assertEqual(inspected.snapshot, result_without_event(result))
@@ -133,13 +127,14 @@ class PluginSettingsCommandTests(unittest.TestCase):
         self._replace(settings=MANUAL_SETTINGS)
 
         with (
-            patch(
-                "branespace.app.services.extensions.management.settings.commands."
+            patch.object(
+                settings_commands,
                 "resolve_activated_plugin_settings_schema",
                 side_effect=AssertionError("schema resolution must not run"),
             ),
-            patch(
-                "branespace.app.services.extensions.management.settings.commands.load_plugin_runtime_providers",
+            patch.object(
+                settings_commands,
+                "load_plugin_runtime_providers",
                 side_effect=AssertionError("runtime loading must not run"),
             ),
             self.assertRaises(PluginSettingsRevisionConflictError),
@@ -148,8 +143,9 @@ class PluginSettingsCommandTests(unittest.TestCase):
 
     def test_unexpected_runtime_loading_defect_fails_settings_write_closed(self) -> None:
         with (
-            patch(
-                "branespace.app.services.extensions.management.settings.commands.load_plugin_runtime_providers",
+            patch.object(
+                settings_commands,
+                "load_plugin_runtime_providers",
                 side_effect=RuntimeError("private runtime defect"),
             ),
             self.assertRaises(PluginSettingsUnavailableError) as raised,
@@ -157,17 +153,13 @@ class PluginSettingsCommandTests(unittest.TestCase):
             self._replace(settings=MANUAL_SETTINGS)
 
         self.assertNotIn("private runtime defect", str(raised.exception))
-        self.assertEqual(
-            list_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-            ).snapshots,
-            (),
-        )
+        self.assertEqual(self._list_settings().snapshots, ())
 
     def test_unexpected_option_inspection_defect_fails_settings_write_closed(self) -> None:
         with (
-            patch(
-                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
+            patch.object(
+                settings_commands,
+                "inspect_model_provider_option",
                 side_effect=RuntimeError("private options defect"),
             ),
             self.assertRaises(PluginSettingsUnavailableError) as raised,
@@ -178,12 +170,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
             )
 
         self.assertNotIn("private options defect", str(raised.exception))
-        self.assertEqual(
-            list_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-            ).snapshots,
-            (),
-        )
+        self.assertEqual(self._list_settings().snapshots, ())
 
     def test_schema_and_secret_rejections_do_not_persist(self) -> None:
         invalid_documents = (
@@ -195,12 +182,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 with self.assertRaises(PluginSettingsCommandValidationError) as raised:
                     self._replace(settings=document)
                 self.assertNotIn("PRIVATE_RAW_SECRET", str(raised.exception))
-        self.assertEqual(
-            list_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-            ).snapshots,
-            (),
-        )
+        self.assertEqual(self._list_settings().snapshots, ())
 
     def test_trusted_negative_inspects_each_exact_selector_and_rejects(self) -> None:
         runtime = PluginRuntimeLoadingResult.empty()
@@ -209,8 +191,9 @@ class PluginSettingsCommandTests(unittest.TestCase):
             option=None,
         )
         with (
-            patch(
-                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
+            patch.object(
+                settings_commands,
+                "inspect_model_provider_option",
                 return_value=rejected,
             ) as inspect,
             self.assertRaises(PluginSettingsCommandValidationError),
@@ -246,12 +229,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 ),
             },
         )
-        self.assertEqual(
-            list_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-            ).snapshots,
-            (),
-        )
+        self.assertEqual(self._list_settings().snapshots, ())
 
     def test_exact_openai_targets_save_through_trusted_static_options_without_network(self) -> None:
         self.source_roots = (self.source_root, REPOSITORY_PLUGIN_ROOT)
@@ -284,18 +262,19 @@ class PluginSettingsCommandTests(unittest.TestCase):
             schema=memory_settings_schema(),
         )
         with (
-            patch(
-                "branespace.app.services.extensions.management.settings.commands."
+            patch.object(
+                settings_commands,
                 "resolve_activated_plugin_settings_schema",
                 return_value=original,
             ),
-            patch(
-                "branespace.app.services.extensions.management.settings.commands."
+            patch.object(
+                settings_commands,
                 "_resolve_activated_plugin_settings_schema_from_facts",
                 return_value=drifted,
             ),
-            patch(
-                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
+            patch.object(
+                settings_commands,
+                "inspect_model_provider_option",
                 return_value=ModelProviderOptionInspection(state="unavailable", option=None),
             ),
             self.assertRaises(PluginSettingsUnavailableError),
@@ -305,12 +284,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 runtime_snapshot=PluginRuntimeLoadingResult.empty(),
             )
 
-        self.assertEqual(
-            list_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-            ).snapshots,
-            (),
-        )
+        self.assertEqual(self._list_settings().snapshots, ())
 
     def test_disable_during_metadata_is_rechecked_inside_settings_transaction(self) -> None:
         inspection_count = 0
@@ -327,8 +301,9 @@ class PluginSettingsCommandTests(unittest.TestCase):
             return ModelProviderOptionInspection(state="unavailable", option=None)
 
         with (
-            patch(
-                "branespace.app.services.extensions.management.settings.commands.inspect_model_provider_option",
+            patch.object(
+                settings_commands,
+                "inspect_model_provider_option",
                 side_effect=inspect_then_disable,
             ),
             self.assertRaises(PluginSettingsUnavailableError),
@@ -339,12 +314,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
             )
 
         self.assertEqual(inspection_count, 2)
-        self.assertEqual(
-            list_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
-            ).snapshots,
-            (),
-        )
+        self.assertEqual(self._list_settings().snapshots, ())
         self.assertFalse(
             any(event.event_type == PLUGIN_SETTINGS_REPLACED_EVENT_TYPE for event in self._events())
         )
@@ -361,12 +331,20 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 expected_revision=saved.revision,
             )
 
-        inspected = get_plugin_settings(
+        inspected = self._get_settings()
+        self.assertEqual(inspected.snapshot, result_without_event(saved))
+
+    def _get_settings(self):
+        return get_plugin_settings(
             storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
         )
-        self.assertEqual(inspected.snapshot, result_without_event(saved))
+
+    def _list_settings(self):
+        return list_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+        )
 
     def _replace(
         self,
@@ -408,21 +386,8 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
     def test_exact_active_provider_with_wrong_capability_is_trusted_rejection(self) -> None:
         plugin_id = "ai.branespace.fixture.wrong_capability"
         provider_id = "ai.branespace.fixture.wrong_capability.default"
-        registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=(ActivePluginDescriptor(plugin_id=plugin_id),),
-            providers=(
-                ActiveCapabilityProviderDescriptor(
-                    provider_id=provider_id,
-                    provider_plugin_id=plugin_id,
-                    capability_name="computer.resource",
-                    risk_class="high",
-                ),
-            ),
-        )
-        registry.seal()
-        runtime = PluginRuntimeLoadingResult(
-            plugin_results=(),
-            active_capabilities=registry,
+        runtime = runtime_with_provider(
+            plugin_id=plugin_id, provider_id=provider_id, capability_name="computer.resource"
         )
 
         result = inspect_model_provider_option(
@@ -454,37 +419,11 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
             vector_space=None,
         )
         for options in ((), (unavailable,)):
-            with (
-                self.subTest(options=options),
-                patch(
-                    "branespace.app.services.models.provider_options.queries._published_model_inputs",
-                    return_value={},
-                ),
-                patch(
-                    "branespace.app.services.models.provider_options.queries.model_options_storage",
-                    return_value=(object(), lambda: None),
-                ),
-                patch(
-                    "branespace.app.services.models.provider_options.queries._select_model_provider",
-                    return_value=object(),
-                ),
-                patch(
-                    "branespace.app.services.models.provider_options.queries."
-                    "_query_selected_model_provider_options",
-                    return_value=provider_options_result(
-                        provider_id=provider_id,
-                        options=options,
-                    ),
-                ) as query,
-            ):
-                result = inspect_model_provider_option(
-                    home=None,
-                    plugin_source_roots=(),
-                    runtime_snapshot=runtime,
-                    provider_id=provider_id,
-                    model_id="desired-model",
-                    capability_name="model.infer",
+            with self.subTest(options=options), _option_query() as query:
+                query.return_value = provider_options_result(
+                    provider_id=provider_id, options=options
                 )
+                result = _inspect_desired_model(runtime, provider_id)
 
             self.assertEqual(result.state, MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
             self.assertEqual(query.call_args.kwargs["requested_model_id"], "desired-model")
@@ -493,33 +432,9 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
     def test_normalized_metadata_unavailability_is_manual_evidence(self) -> None:
         provider_id = "ai.branespace.fixture.options.default"
         runtime = runtime_with_provider(provider_id=provider_id, capability_name="model.infer")
-        with (
-            patch(
-                "branespace.app.services.models.provider_options.queries._published_model_inputs",
-                return_value={},
-            ),
-            patch(
-                "branespace.app.services.models.provider_options.queries.model_options_storage",
-                return_value=(object(), lambda: None),
-            ),
-            patch(
-                "branespace.app.services.models.provider_options.queries._select_model_provider",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.models.provider_options.queries."
-                "_query_selected_model_provider_options",
-                side_effect=ModelProviderOptionsError("model provider options unavailable."),
-            ),
-        ):
-            result = inspect_model_provider_option(
-                home=None,
-                plugin_source_roots=(),
-                runtime_snapshot=runtime,
-                provider_id=provider_id,
-                model_id="desired-model",
-                capability_name="model.infer",
-            )
+        with _option_query() as query:
+            query.side_effect = ModelProviderOptionsError("model provider options unavailable.")
+            result = _inspect_desired_model(runtime, provider_id)
 
         self.assertEqual(result.state, MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE)
         self.assertIsNone(result.option)
@@ -527,34 +442,34 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
     def test_unexpected_metadata_defect_is_not_silently_treated_as_absence(self) -> None:
         provider_id = "ai.branespace.fixture.options.default"
         runtime = runtime_with_provider(provider_id=provider_id, capability_name="model.infer")
-        with (
-            patch(
-                "branespace.app.services.models.provider_options.queries._published_model_inputs",
-                return_value={},
-            ),
-            patch(
-                "branespace.app.services.models.provider_options.queries.model_options_storage",
-                return_value=(object(), lambda: None),
-            ),
-            patch(
-                "branespace.app.services.models.provider_options.queries._select_model_provider",
-                return_value=object(),
-            ),
-            patch(
-                "branespace.app.services.models.provider_options.queries."
-                "_query_selected_model_provider_options",
-                side_effect=AssertionError("host defect"),
-            ),
-            self.assertRaises(AssertionError),
-        ):
-            inspect_model_provider_option(
-                home=None,
-                plugin_source_roots=(),
-                runtime_snapshot=runtime,
-                provider_id=provider_id,
-                model_id="desired-model",
-                capability_name="model.infer",
-            )
+        with _option_query() as query:
+            query.side_effect = AssertionError("host defect")
+            with self.assertRaises(AssertionError):
+                _inspect_desired_model(runtime, provider_id)
+
+
+@contextmanager
+def _option_query():
+    with (
+        patch.object(option_queries, "_published_model_inputs", return_value={}),
+        patch.object(
+            option_queries, "model_options_storage", return_value=(object(), lambda: None)
+        ),
+        patch.object(option_queries, "_select_model_provider", return_value=object()),
+        patch.object(option_queries, "_query_selected_model_provider_options") as query,
+    ):
+        yield query
+
+
+def _inspect_desired_model(runtime, provider_id: str) -> ModelProviderOptionInspection:
+    return inspect_model_provider_option(
+        home=None,
+        plugin_source_roots=(),
+        runtime_snapshot=runtime,
+        provider_id=provider_id,
+        model_id="desired-model",
+        capability_name="model.infer",
+    )
 
 
 def result_without_event(result):
@@ -575,8 +490,8 @@ def runtime_with_provider(
     *,
     provider_id: str,
     capability_name: str,
+    plugin_id: str = "ai.branespace.fixture.options",
 ) -> PluginRuntimeLoadingResult:
-    plugin_id = "ai.branespace.fixture.options"
     registry = ActiveCapabilityRegistry.from_descriptors(
         active_plugins=(ActivePluginDescriptor(plugin_id=plugin_id),),
         providers=(
