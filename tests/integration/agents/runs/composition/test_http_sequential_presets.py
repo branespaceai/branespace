@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -92,25 +94,7 @@ class HttpSequentialAgentRunCompositionPresetSchemaTests(unittest.TestCase):
 
 class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_create_rejects_a_reference_that_is_not_currently_mounted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
-                    )
-                )
-            )
-
+        with preset_home() as app_home, preset_client(app_home) as client:
             response = client.post(
                 PATH,
                 headers=AUTHORIZATION,
@@ -122,27 +106,8 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(listing.json()["presets"], [])
 
     def test_real_endpoint_supports_default_replace_tombstone_and_no_store(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            endpoint = self.enterContext(
-                AppSequentialAgentRunCompositionPresetEndpoint(
-                    app_home=app_home,
-                    plugin_source_roots=(),
-                    mounted_runtime=mounted_runtime,
-                )
-            )
-            client = TestClient(route_app(endpoint=endpoint))
-
-            with patch.object(
-                MountedComputerResourceCatalog,
-                "resolve_current_selection_id_for_resource_reference",
-                return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-            ) as resolve_selection:
+        with preset_home() as app_home, preset_client(app_home) as client:
+            with mounted_selection() as resolve_selection:
                 created = client.post(
                     PATH,
                     headers=AUTHORIZATION,
@@ -287,30 +252,8 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_real_endpoint_creates_current_ollama_profile(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
-                    )
-                )
-            )
-
-            with patch.object(
-                MountedComputerResourceCatalog,
-                "resolve_current_selection_id_for_resource_reference",
-                return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-            ):
+        with preset_home() as app_home, preset_client(app_home) as client:
+            with mounted_selection():
                 response = client.post(
                     PATH,
                     headers=AUTHORIZATION,
@@ -359,8 +302,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_explicit_replace_upgrades_v4_identity_and_default_to_v5(self) -> None:
         preset_id = "preset_11111111111111111111111111111111"
         revision = "rev_11111111111111111111111111111111"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
+        with preset_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 _seed_preset(
                     connection,
@@ -384,43 +326,24 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                     timestamp="2026-09-05T10:01:00.000Z",
                 )
                 connection.commit()
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
+            with preset_client(app_home) as client:
+                with mounted_selection():
+                    response = client.put(
+                        f"{PATH}/{preset_id}",
+                        headers=AUTHORIZATION,
+                        json={
+                            **document_body(memory_mode="bound"),
+                            "image_generation_provider_id": "image.provider",
+                            "image_generation_provider_plugin_id": "image.plugin",
+                            "image_generation_model_id": "image-model",
+                            "web_search_provider_id": "search.provider",
+                            "web_search_provider_plugin_id": "search.plugin",
+                            "web_search_model_id": "search-model",
+                            "expected_revision": revision,
+                        },
                     )
-                )
-            )
-            with patch.object(
-                MountedComputerResourceCatalog,
-                "resolve_current_selection_id_for_resource_reference",
-                return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-            ):
-                response = client.put(
-                    f"{PATH}/{preset_id}",
-                    headers=AUTHORIZATION,
-                    json={
-                        **document_body(memory_mode="bound"),
-                        "image_generation_provider_id": "image.provider",
-                        "image_generation_provider_plugin_id": "image.plugin",
-                        "image_generation_model_id": "image-model",
-                        "web_search_provider_id": "search.provider",
-                        "web_search_provider_plugin_id": "search.plugin",
-                        "web_search_model_id": "search-model",
-                        "expected_revision": revision,
-                    },
-                )
-            current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
-            listing = client.get(PATH, headers=AUTHORIZATION)
+                current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
+                listing = client.get(PATH, headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 200, response.text)
         upgraded = response.json()["preset"]
@@ -439,61 +362,25 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_explicit_v4_upgrade_rejects_a_revision_used_by_nonterminal_turn(self) -> None:
         preset_id = "preset_22222222222222222222222222222222"
         revision = "rev_22222222222222222222222222222222"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
+        with preset_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
                 _seed_preset(
                     connection,
                     preset_id=preset_id,
-                    document=SequentialAgentRunCompositionPresetDocumentV4(
-                        **document_body(),
-                        image_generation_provider_id=None,
-                        image_generation_provider_plugin_id=None,
-                        image_generation_model_id=None,
-                        web_search_provider_id=None,
-                        web_search_provider_plugin_id=None,
-                        web_search_model_id=None,
-                    ),
+                    document=v4_without_tools(),
                     revision=revision,
                     timestamp="2026-09-05T11:00:00.000Z",
                 )
                 connection.commit()
             _seed_busy_revision(app_home, preset_id)
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
+            with preset_client(app_home) as client:
+                with mounted_selection(), track_revision_use():
+                    response = client.put(
+                        f"{PATH}/{preset_id}",
+                        headers=AUTHORIZATION,
+                        json={**document_body(), "expected_revision": revision},
                     )
-                )
-            )
-            with (
-                patch.object(
-                    MountedComputerResourceCatalog,
-                    "resolve_current_selection_id_for_resource_reference",
-                    return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-                ),
-                patch(
-                    "branespace.data_layer.sqlite.agents.conversation_turns.sequential_revision_use."
-                    "SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision",
-                    autospec=True,
-                    side_effect=SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision,
-                ),
-            ):
-                response = client.put(
-                    f"{PATH}/{preset_id}",
-                    headers=AUTHORIZATION,
-                    json={**document_body(), "expected_revision": revision},
-                )
-            current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
+                current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
 
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(
@@ -509,115 +396,63 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_explicit_v4_upgrade_checks_fence_under_the_replacement_write_lock(self) -> None:
         preset_id = "preset_33333333333333333333333333333333"
         revision = "rev_33333333333333333333333333333333"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
+        with preset_home() as app_home:
             path = database_path(app_home)
             with closing(connect_database(path)) as connection:
                 _seed_preset(
                     connection,
                     preset_id=preset_id,
-                    document=SequentialAgentRunCompositionPresetDocumentV4(
-                        **document_body(),
-                        image_generation_provider_id=None,
-                        image_generation_provider_plugin_id=None,
-                        image_generation_model_id=None,
-                        web_search_provider_id=None,
-                        web_search_provider_plugin_id=None,
-                        web_search_model_id=None,
-                    ),
+                    document=v4_without_tools(),
                     revision=revision,
                     timestamp="2026-09-05T00:00:00.000Z",
                 )
                 connection.commit()
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
+            with preset_client(app_home) as client:
+                original_fence = (
+                    SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision
+                )
+                fence_observations: list[bool] = []
+
+                def observe_fence(store, *, preset_id: str, preset_revision: str) -> bool:
+                    fence_observations.append(store._connection.in_transaction)
+                    with closing(connect_database(path)) as competing_connection:
+                        competing_connection.execute("PRAGMA busy_timeout = 0")
+                        with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                            competing_connection.execute("BEGIN IMMEDIATE")
+                    return original_fence(
+                        store,
+                        preset_id=preset_id,
+                        preset_revision=preset_revision,
                     )
-                )
-            )
-            original_fence = SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision
-            fence_observations: list[bool] = []
 
-            def observe_fence(store, *, preset_id: str, preset_revision: str) -> bool:
-                fence_observations.append(store._connection.in_transaction)
-                with closing(connect_database(path)) as competing_connection:
-                    competing_connection.execute("PRAGMA busy_timeout = 0")
-                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
-                        competing_connection.execute("BEGIN IMMEDIATE")
-                return original_fence(
-                    store,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                )
-
-            with (
-                patch.object(
-                    MountedComputerResourceCatalog,
-                    "resolve_current_selection_id_for_resource_reference",
-                    return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-                ),
-                patch.object(
-                    SQLiteSequentialPresetRevisionUse,
-                    "has_nonterminal_for_preset_revision",
-                    autospec=True,
-                    side_effect=observe_fence,
-                ),
-            ):
-                response = client.put(
-                    f"{PATH}/{preset_id}",
-                    headers=AUTHORIZATION,
-                    json={**document_body(), "expected_revision": revision},
-                )
+                with (
+                    mounted_selection(),
+                    patch.object(
+                        SQLiteSequentialPresetRevisionUse,
+                        "has_nonterminal_for_preset_revision",
+                        autospec=True,
+                        side_effect=observe_fence,
+                    ),
+                ):
+                    response = client.put(
+                        f"{PATH}/{preset_id}",
+                        headers=AUTHORIZATION,
+                        json={**document_body(), "expected_revision": revision},
+                    )
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(fence_observations, [True])
 
     def test_v5_edit_rejects_a_revision_used_by_a_nonterminal_turn(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
-                    )
-                )
-            )
-            with patch.object(
-                MountedComputerResourceCatalog,
-                "resolve_current_selection_id_for_resource_reference",
-                return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-            ):
+        with preset_home() as app_home, preset_client(app_home) as client:
+            with mounted_selection():
                 created = client.post(
                     PATH,
                     headers=AUTHORIZATION,
                     json=document_body(),
                 ).json()["preset"]
                 _seed_busy_revision(app_home, created["preset_id"])
-                with patch.object(
-                    SQLiteSequentialPresetRevisionUse,
-                    "has_nonterminal_for_preset_revision",
-                    autospec=True,
-                    side_effect=SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision,
-                ) as revision_use:
+                with track_revision_use() as revision_use:
                     no_op = client.put(
                         f"{PATH}/{created['preset_id']}",
                         headers=AUTHORIZATION,
@@ -647,29 +482,8 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(current.json()["display_name"], created["display_name"])
 
     def test_delete_rejects_an_exact_nonterminal_revision_without_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir) / ".branespace")
-            mounted_runtime = mount_plugin_runtime(
-                home=app_home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
-                source_roots=(),
-            )
-            client = TestClient(
-                route_app(
-                    endpoint=self.enterContext(
-                        AppSequentialAgentRunCompositionPresetEndpoint(
-                            app_home=app_home,
-                            plugin_source_roots=(),
-                            mounted_runtime=mounted_runtime,
-                        )
-                    )
-                )
-            )
-            with patch.object(
-                MountedComputerResourceCatalog,
-                "resolve_current_selection_id_for_resource_reference",
-                return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
-            ):
+        with preset_home() as app_home, preset_client(app_home) as client:
+            with mounted_selection():
                 created = client.post(
                     PATH,
                     headers=AUTHORIZATION,
@@ -686,12 +500,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             busy = _seed_busy_revision(app_home, created["preset_id"])
             with closing(connect_database(database_path(app_home))) as connection:
                 events_before = SQLiteEventStore(connection).list_events()
-            with patch.object(
-                SQLiteSequentialPresetRevisionUse,
-                "has_nonterminal_for_preset_revision",
-                autospec=True,
-                side_effect=SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision,
-            ):
+            with track_revision_use():
                 blocked = client.request(
                     "DELETE",
                     f"{PATH}/{created['preset_id']}",
@@ -706,12 +515,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 events_after = SQLiteEventStore(connection).list_events()
             _cancel_busy_revision(app_home, busy)
-            with patch.object(
-                SQLiteSequentialPresetRevisionUse,
-                "has_nonterminal_for_preset_revision",
-                autospec=True,
-                side_effect=SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision,
-            ):
+            with track_revision_use():
                 allowed = client.request(
                     "DELETE",
                     f"{PATH}/{created['preset_id']}",
@@ -729,7 +533,8 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
     def test_authority_precedes_invalid_path_body_query_and_endpoint_work(self) -> None:
         endpoint = _RecordingEndpoint()
-        denied = TestClient(route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False)))
+        app = route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False))
+        denied = self.enterContext(closing(TestClient(app)))
 
         invalid_write = denied.put(
             f"{PATH}/private%24sentinel",
@@ -746,6 +551,62 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertNotIn("private-sentinel", response.text)
         self.assertEqual(endpoint.calls, [])
+
+
+@contextmanager
+def preset_home() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield initialized_home(Path(tmpdir) / ".branespace")
+
+
+@contextmanager
+def preset_client(app_home: Path) -> Iterator[TestClient]:
+    runtime = mount_plugin_runtime(
+        home=app_home,
+        loading_result=PluginRuntimeLoadingResult.empty(),
+        source_roots=(),
+    )
+    try:
+        with (
+            AppSequentialAgentRunCompositionPresetEndpoint(
+                app_home=app_home,
+                plugin_source_roots=(),
+                mounted_runtime=runtime,
+            ) as endpoint,
+            closing(TestClient(route_app(endpoint=endpoint))) as client,
+        ):
+            yield client
+    finally:
+        asyncio.run(runtime.stop())
+
+
+def mounted_selection():
+    return patch.object(
+        MountedComputerResourceCatalog,
+        "resolve_current_selection_id_for_resource_reference",
+        return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
+    )
+
+
+def track_revision_use():
+    return patch.object(
+        SQLiteSequentialPresetRevisionUse,
+        "has_nonterminal_for_preset_revision",
+        autospec=True,
+        side_effect=SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision,
+    )
+
+
+def v4_without_tools() -> SequentialAgentRunCompositionPresetDocumentV4:
+    return SequentialAgentRunCompositionPresetDocumentV4(
+        **document_body(),
+        image_generation_provider_id=None,
+        image_generation_provider_plugin_id=None,
+        image_generation_model_id=None,
+        web_search_provider_id=None,
+        web_search_provider_plugin_id=None,
+        web_search_model_id=None,
+    )
 
 
 def route_app(*, endpoint: object, verifier: object | None = None) -> object:
