@@ -44,3 +44,27 @@ def deletion_turn_inventory(turns):
         )
     )
     return turn_ids, message_ids, content_object_ids
+
+
+def checked_intake_actors(inputs, conversation_id, events, *, scope):
+    actors = {}
+    for event in events:
+        if event.event_type != "kernel.conversation_inputs.updated":
+            continue
+        input_id = event.payload.get("input_id")
+        capture = inputs.get_capture(conversation_id, input_id, scope=scope)
+        if capture is not None:
+            fact = inputs.get(conversation_id, input_id, scope=scope)
+            if fact is None or fact.event_id != event.id:
+                raise AgentSessionDeletionProjectionError("Queue deletion facts differ.")
+            actors[input_id] = capture.authority_scope.principal_scope.principal_id
+    return actors
+
+
+def pending_content_actors(inputs, conversation_id, rows, *, scope):
+    actors = {}
+    for row in rows:
+        capture = inputs.get_capture(conversation_id, row["input_id"], scope=scope)
+        if capture is not None:
+            actors[row["input_id"]] = capture.authority_scope.principal_scope.principal_id
+    return actors

@@ -4,7 +4,9 @@ import json
 import sqlite3
 
 from branespace.data_layer.common.agent_custody.turns.deletions import (
+    checked_intake_actors,
     deletion_turn_inventory,
+    pending_content_actors,
     require_archived_session,
 )
 from branespace.data_layer.common.tool_results.content import deletion_result_inventory
@@ -441,17 +443,7 @@ class SQLiteAgentSessionDeletionStore:
                     row["payload_json"] = json.loads(row["payload_json"])
             records.append(rows)
         inputs = SQLiteManagedPendingInputStore(self._connection, self._transactions)
-        actors = {}
-        for event in events:
-            if event.event_type != "kernel.conversation_inputs.updated":
-                continue
-            input_id = event.payload.get("input_id")
-            capture = inputs.get_capture(conversation_id, input_id, scope=scope)
-            if capture is not None:
-                fact = inputs.get(conversation_id, input_id, scope=scope)
-                if fact is None or fact.event_id != event.id:
-                    raise AgentSessionDeletionProjectionError("Queue deletion facts differ.")
-                actors[input_id] = capture.authority_scope.principal_scope.principal_id
+        actors = checked_intake_actors(inputs, conversation_id, events, scope=scope)
         require_deletion_intake_facts(
             conversation_id,
             pending_rows=records[0],
@@ -466,11 +458,7 @@ class SQLiteAgentSessionDeletionStore:
             (conversation_id,),
         ).fetchall()
         inputs = SQLiteManagedPendingInputStore(self._connection, self._transactions)
-        actors = {}
-        for row in rows:
-            capture = inputs.get_capture(conversation_id, row["input_id"], scope=scope)
-            if capture is not None:
-                actors[row["input_id"]] = capture.authority_scope.principal_scope.principal_id
+        actors = pending_content_actors(inputs, conversation_id, rows, scope=scope)
         events = tuple(
             event_from_row(row)
             for row in self._connection.execute(
