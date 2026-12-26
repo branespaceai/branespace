@@ -11,13 +11,12 @@ from branespace.data_layer.common.authorization_journal.source.current_slot impo
     slot_pointer,
 )
 from branespace.data_layer.common.authorization_journal.source.provenance import (
+    checked_selection_pair,
+    current_selection_pair,
     provenance_dependencies,
     provenance_readers_match,
     read_provenance,
-    registration_for_pair,
     selection_for_approval,
-    selection_readers,
-    selection_readers_current,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
     parent_facts,
@@ -110,26 +109,13 @@ class SQLServerAuthorizationRegistrationSelectionStore:
     get_current = selection_operations.get_current
 
     def get_current_with_registration(self, *, registration_slot_digest, selection_slot_digest):
-        owners = selection_readers(self)
-        if (
-            type(registration_slot_digest) is not str
-            or type(selection_slot_digest) is not str
-            or not selection_readers_current(self, owners, _GRAPH_READERS, _PROVENANCE_READERS)
-        ):
-            return (
-                self._registrations.get_current(registration_slot_digest),
-                self.get_current(selection_slot_digest),
-            )
-        with self._snapshot():
-            return read_provenance(
-                self,
-                ("current_pair", registration_slot_digest, selection_slot_digest),
-                lambda: self._read_current_pair(registration_slot_digest, selection_slot_digest),
-                implementations=_GRAPH_READERS,
-                dependencies=_PROVENANCE_READERS,
-                additional_readers=owners[4:],
-                current_configuration=True,
-            )
+        return current_selection_pair(
+            self,
+            registration_slot_digest,
+            selection_slot_digest,
+            _GRAPH_READERS,
+            _PROVENANCE_READERS,
+        )
 
     def _read_current_pair(self, registration_slot_digest, selection_slot_digest):
         registration, selection = read_current_slot_pair(
@@ -139,22 +125,9 @@ class SQLServerAuthorizationRegistrationSelectionStore:
             dialect="sqlserver",
             event=_event,
         )
-        slot, records, _ = self._registrations._read_checked_slot(
-            registration_slot_digest,
-            _current=registration,
+        return checked_selection_pair(
+            self, registration_slot_digest, selection_slot_digest, registration, selection
         )
-        current_registration = (
-            None if slot.current is None else records[slot.current.registration_id][0]
-        )
-        slot, records = self._read_checked_slot(
-            selection_slot_digest,
-            _current=selection,
-            **registration_for_pair(self, current_registration),
-        )
-        current_selection = (
-            None if slot.current is None else records[slot.current.registration_id][0]
-        )
-        return current_registration, current_selection
 
     def get_approved_selection(self, journal, approval):
         return selection_for_approval(self, journal, approval, _GRAPH_READERS, _PROVENANCE_READERS)

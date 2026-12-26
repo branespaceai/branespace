@@ -99,6 +99,50 @@ def selection_for_approval(store, journal, approval, implementations, dependenci
     return store.get_selection(selection_id)
 
 
+def current_selection_pair(
+    store, registration_slot_digest, selection_slot_digest, implementations, dependencies
+):
+    owners = selection_readers(store)
+    if (
+        type(registration_slot_digest) is not str
+        or type(selection_slot_digest) is not str
+        or not selection_readers_current(store, owners, implementations, dependencies)
+    ):
+        return (
+            store._registrations.get_current(registration_slot_digest),
+            store.get_current(selection_slot_digest),
+        )
+    with store._snapshot():
+        return read_provenance(
+            store,
+            ("current_pair", registration_slot_digest, selection_slot_digest),
+            lambda: store._read_current_pair(registration_slot_digest, selection_slot_digest),
+            implementations=implementations,
+            dependencies=dependencies,
+            additional_readers=owners[4:],
+            current_configuration=True,
+        )
+
+
+def checked_selection_pair(
+    store, registration_slot_digest, selection_slot_digest, registration, selection
+):
+    slot, records, _ = store._registrations._read_checked_slot(
+        registration_slot_digest,
+        _current=registration,
+    )
+    current_registration = (
+        None if slot.current is None else records[slot.current.registration_id][0]
+    )
+    slot, records = store._read_checked_slot(
+        selection_slot_digest,
+        _current=selection,
+        **registration_for_pair(store, current_registration),
+    )
+    current_selection = None if slot.current is None else records[slot.current.registration_id][0]
+    return current_registration, current_selection
+
+
 def registration_for_pair(store, registration):
     """The just-validated registration can supply the historical parent in this stable cut."""
     if registration is None:
