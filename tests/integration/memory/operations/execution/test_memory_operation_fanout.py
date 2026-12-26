@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -96,14 +97,8 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 outer_calls += 1
 
             with (
-                patch.object(
-                    fanout_execution,
-                    "_invoke_memory_recall_participant",
-                ) as recall_lane,
-                patch.object(
-                    fanout_execution,
-                    "_invoke_memory_observe_participant",
-                ) as observe_lane,
+                _patch_recall_lane() as recall_lane,
+                _patch_observe_lane() as observe_lane,
             ):
                 recall = _invoke_recall(
                     fixture,
@@ -149,11 +144,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 calls.append(kwargs)
                 return queued.pop(0)
 
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_recall_participant",
-                side_effect=invoke_lane,
-            ):
+            with _patch_recall_lane(side_effect=invoke_lane):
                 result = _invoke_recall(
                     fixture,
                     plan=plan,
@@ -221,11 +212,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 calls.append(kwargs)
                 return queued.pop(0)
 
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_observe_participant",
-                side_effect=invoke_lane,
-            ):
+            with _patch_observe_lane(side_effect=invoke_lane):
                 result = _invoke_observe(
                     fixture,
                     plan=plan,
@@ -263,36 +250,19 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 nonlocal outer_calls
                 outer_calls += 1
 
-            with (
-                patch.object(
-                    fanout_types,
-                    "revalidate_prepared_memory_observe_plan",
-                ) as revalidate_plan,
-                patch.object(
-                    observe_execution,
-                    "_inspect_current_participant",
-                ) as inspect_lane,
-                patch.object(
-                    observe_execution,
-                    "_prepare_memory_observe_database_facet",
-                ) as prepare_database,
-                patch.object(
-                    observe_execution,
-                    "_open_memory_operation_database_facet",
-                ) as open_database,
-                patch.object(
-                    observe_context,
-                    "_invoke_presealed_model_inference",
-                ) as invoke_inference,
-                patch.object(
-                    observe_context,
-                    "_invoke_presealed_model_embedding",
-                ) as invoke_embedding,
-                patch.object(
-                    observe_execution,
-                    "_record_memory_operation_intent",
-                ) as record_intent,
-            ):
+            forbidden = (
+                (fanout_types, "revalidate_prepared_memory_observe_plan"),
+                (observe_execution, "_inspect_current_participant"),
+                (observe_execution, "_prepare_memory_observe_database_facet"),
+                (observe_execution, "_open_memory_operation_database_facet"),
+                (observe_context, "_invoke_presealed_model_inference"),
+                (observe_context, "_invoke_presealed_model_embedding"),
+                (observe_execution, "_record_memory_operation_intent"),
+            )
+            with ExitStack() as stack:
+                mocks = [
+                    stack.enter_context(patch.object(module, name)) for module, name in forbidden
+                ]
                 result = _invoke_observe(
                     fixture,
                     plan=plan,
@@ -305,13 +275,8 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             self.assertEqual(result.lanes[0].invocation_state, "persistence_denied")
             self.assertIsNone(result.lanes[0].disposition)
             self.assertEqual(outer_calls, 0)
-            revalidate_plan.assert_not_called()
-            inspect_lane.assert_not_called()
-            prepare_database.assert_not_called()
-            open_database.assert_not_called()
-            invoke_inference.assert_not_called()
-            invoke_embedding.assert_not_called()
-            record_intent.assert_not_called()
+            for mock in mocks:
+                mock.assert_not_called()
             self.assertEqual(plan_fixtures._total_calls(fixture.plan_fixture), 0)
             facts = _memory_facts(fixture)
             self.assertEqual(len(facts), 1)
@@ -327,11 +292,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 _recall_selection(fixture, provider_number=1, ordinal=4),
             )
 
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_recall_participant",
-                return_value=_recall_lane_result("succeeded"),
-            ) as invoke_lane:
+            with _patch_recall_lane(return_value=_recall_lane_result("succeeded")) as invoke_lane:
                 result = _invoke_recall(fixture, plan=plan)
 
             self.assertEqual(result.fanout_state, "succeeded")
@@ -360,11 +321,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                     ]
                 )
 
-                with patch.object(
-                    fanout_execution,
-                    "_invoke_memory_recall_participant",
-                    side_effect=queued,
-                ) as invoke_lane:
+                with _patch_recall_lane(side_effect=queued) as invoke_lane:
                     result = _invoke_recall(fixture, plan=plan)
 
                 self.assertEqual(result.fanout_state, "failed")
@@ -393,9 +350,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                     ),
                     _recall_selection(fixture, provider_number=2, ordinal=5),
                 )
-                with patch.object(
-                    fanout_execution,
-                    "_invoke_memory_recall_participant",
+                with _patch_recall_lane(
                     side_effect=(
                         _recall_lane_result(optional_state),
                         _recall_lane_result("succeeded", texts=(_RECALL_TWO_SENTINEL,)),
@@ -442,11 +397,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 fixture.mounted_runtime._loading_result = drifted_runtime
                 return _recall_lane_result("provider_failed")
 
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_recall_participant",
-                side_effect=invoke_lane,
-            ) as invoke:
+            with _patch_recall_lane(side_effect=invoke_lane) as invoke:
                 result = _invoke_recall(fixture, plan=plan)
 
             self.assertEqual(invoke.call_count, 2)
@@ -485,11 +436,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                         texts=(_RECALL_TWO_SENTINEL,),
                     )
 
-                with patch.object(
-                    fanout_execution,
-                    "_invoke_memory_recall_participant",
-                    side_effect=invoke_lane,
-                ) as invoke:
+                with _patch_recall_lane(side_effect=invoke_lane) as invoke:
                     result = _invoke_recall(fixture, plan=plan)
 
                 self.assertEqual(result.fanout_state, expected_state)
@@ -517,9 +464,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                     _observe_selection(fixture, provider_number=1, ordinal=4),
                     _observe_selection(fixture, provider_number=2, ordinal=8),
                 )
-                with patch.object(
-                    fanout_execution,
-                    "_invoke_memory_observe_participant",
+                with _patch_observe_lane(
                     side_effect=(
                         _observe_lane_result(first_state),
                         _observe_lane_result("succeeded", disposition="retained"),
@@ -553,11 +498,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                         return object()
                     return _observe_lane_result("succeeded", disposition="retained")
 
-                with patch.object(
-                    fanout_execution,
-                    "_invoke_memory_observe_participant",
-                    side_effect=invoke_lane,
-                ) as invoke:
+                with _patch_observe_lane(side_effect=invoke_lane) as invoke:
                     result = _invoke_observe(fixture, plan=plan)
 
                 self.assertEqual(result.fanout_state, "outcome_unknown")
@@ -584,9 +525,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 checkpoints += 1
                 return "authority_denied" if checkpoints == 2 else None
 
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_recall_participant",
+            with _patch_recall_lane(
                 return_value=_recall_lane_result(
                     "succeeded",
                     texts=(_RECALL_ONE_SENTINEL,),
@@ -626,10 +565,8 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 if checkpoints == 2:
                     fixture.mounted_runtime._loading_result = drifted_runtime
 
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_observe_participant",
-                return_value=_observe_lane_result("succeeded", disposition="declined"),
+            with _patch_observe_lane(
+                return_value=_observe_lane_result("succeeded", disposition="declined")
             ) as invoke_lane:
                 result = _invoke_observe(
                     fixture,
@@ -655,11 +592,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             fatal = _FatalProbe("fanout fatal sentinel")
 
             with (
-                patch.object(
-                    fanout_execution,
-                    "_invoke_memory_recall_participant",
-                    side_effect=fatal,
-                ) as invoke_lane,
+                _patch_recall_lane(side_effect=fatal) as invoke_lane,
                 self.assertRaises(_FatalProbe) as raised,
             ):
                 _invoke_recall(fixture, plan=plan)
@@ -675,9 +608,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 fixture,
                 _recall_selection(fixture, provider_number=1, ordinal=1),
             )
-            with patch.object(
-                fanout_execution,
-                "_invoke_memory_recall_participant",
+            with _patch_recall_lane(
                 return_value=_recall_lane_result(
                     "succeeded",
                     texts=(_RECALL_ONE_SENTINEL,),
@@ -696,6 +627,14 @@ class MemoryOperationFanoutTests(unittest.TestCase):
 
 class _FatalProbe(BaseException):
     pass
+
+
+def _patch_recall_lane(**options):
+    return patch.object(fanout_execution, "_invoke_memory_recall_participant", **options)
+
+
+def _patch_observe_lane(**options):
+    return patch.object(fanout_execution, "_invoke_memory_observe_participant", **options)
 
 
 def _invoke_recall(
