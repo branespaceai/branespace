@@ -6,9 +6,13 @@ from branespace.data_layer.common.transactions.canonical_commands.event_commands
     read_stored_event,
 )
 from branespace.kernel.domain.governance.identity import (
+    LOCAL_OPERATOR_BINDING,
     PRINCIPAL_BRANE_TYPE,
     PRIVATE_SPACE_BRANE_TYPE,
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
+    LocalIdentity,
+    LocalIdentityUnavailable,
+    PrincipalScope,
     ResourceAuthorityError,
 )
 from branespace.kernel.domain.substrate.branes import (
@@ -19,6 +23,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
+    require_local_identity_fact,
     require_relation_fact,
 )
 
@@ -114,3 +119,17 @@ def _scope_facts(grouped, scope):
     if any(sequence >= event.sequence for sequence in sequences):
         raise ResourceAuthorityError("Private space ownership precedes its canonical identities.")
     return relation, event
+
+
+def local_identity(grouped):
+    if not grouped["binding"] and not grouped["local_event"]:
+        return None
+    record = _record(_one(grouped, "binding"), "b")
+    event = read_stored_event(_record(_one(grouped, "local_event"), "e"))
+    if record.pop("local_binding") != LOCAL_OPERATOR_BINDING:
+        raise LocalIdentityUnavailable("Local identity binding is invalid.")
+    identity = LocalIdentity(**record)
+    scope = PrincipalScope(identity.principal_id, identity.private_space_id)
+    relation, relation_event = _scope_facts(grouped, scope)
+    require_local_identity_fact(identity, event, relation, relation_event)
+    return identity

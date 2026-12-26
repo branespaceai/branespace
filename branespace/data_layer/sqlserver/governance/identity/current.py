@@ -4,26 +4,21 @@ from branespace.data_layer.common.authorization_journal.identity import (
     _COLUMNS,
     _MAX_ROWS,
     _group_records,
-    _one,
-    _record,
     _scope_facts,
+    local_identity,
 )
 from branespace.data_layer.common.authorization_journal.identity import (
     _ROLES as _ROLES,
 )
+from branespace.data_layer.common.authorization_journal.identity import (
+    _record as _record,
+)
 from branespace.data_layer.sqlserver.database.statements import rows
-from branespace.data_layer.sqlserver.substrate.events import _event
 from branespace.kernel.domain.governance.identity import (
     LOCAL_IDENTITY_EVENT_TYPE,
-    LOCAL_OPERATOR_BINDING,
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-    LocalIdentity,
     LocalIdentityUnavailable,
-    PrincipalScope,
     ResourceAuthorityError,
-)
-from branespace.kernel.services.branes.identity_facts import (
-    require_local_identity_fact,
 )
 
 
@@ -192,17 +187,7 @@ def read_local_identity(connection):
 
 def _decode_local_groups(grouped):
     try:
-        if not grouped["binding"] and not grouped["local_event"]:
-            return None
-        record = _record(_one(grouped, "binding"), "b")
-        event = _event(_record(_one(grouped, "local_event"), "e"))
-        if record.pop("local_binding") != LOCAL_OPERATOR_BINDING:
-            raise LocalIdentityUnavailable("Local identity binding is invalid.")
-        identity = LocalIdentity(**record)
-        scope = PrincipalScope(identity.principal_id, identity.private_space_id)
-        relation, relation_event = _scope_facts(grouped, scope)
-        require_local_identity_fact(identity, event, relation, relation_event)
-        return identity
+        return local_identity(grouped)
     except LocalIdentityUnavailable:
         raise
     except KeyError, TypeError, ValueError:

@@ -4,25 +4,22 @@ from branespace.data_layer.common.authorization_journal.identity import (
     _COLUMNS,
     _MAX_ROWS,
     _group_records,
-    _one,
-    _record,
     _scope_facts,
 )
 from branespace.data_layer.common.authorization_journal.identity import (
     _ROLES as _ROLES,
 )
-from branespace.data_layer.postgresql.substrate.events import _event
+from branespace.data_layer.common.authorization_journal.identity import (
+    _record as _record,
+)
+from branespace.data_layer.common.authorization_journal.identity import (
+    local_identity as _decode_local_groups,
+)
 from branespace.kernel.domain.governance.identity import (
     LOCAL_IDENTITY_EVENT_TYPE,
-    LOCAL_OPERATOR_BINDING,
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-    LocalIdentity,
     LocalIdentityUnavailable,
-    PrincipalScope,
     ResourceAuthorityError,
-)
-from branespace.kernel.services.branes.identity_facts import (
-    require_local_identity_fact,
 )
 
 
@@ -265,20 +262,6 @@ def _groups(connection, *, scope=None):
         parameters.update(principal_id=scope.principal_id, private_space_id=scope.private_space_id)
     records = connection.execute(_LOCAL if scope is None else _SCOPE, parameters).fetchall()
     return _group_records(records)
-
-
-def _decode_local_groups(grouped):
-    if not grouped["binding"] and not grouped["local_event"]:
-        return None
-    record = _record(_one(grouped, "binding"), "b")
-    event = _event(_record(_one(grouped, "local_event"), "e"))
-    if record.pop("local_binding") != LOCAL_OPERATOR_BINDING:
-        raise LocalIdentityUnavailable("Local identity binding is invalid.")
-    identity = LocalIdentity(**record)
-    scope = PrincipalScope(identity.principal_id, identity.private_space_id)
-    relation, relation_event = _scope_facts(grouped, scope)
-    require_local_identity_fact(identity, event, relation, relation_event)
-    return identity
 
 
 def read_local_identity(connection):
