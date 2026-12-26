@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,11 +12,7 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
-from branespace.app.services.extensions.runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
-)
-from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
 )
@@ -33,11 +28,6 @@ from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateRecord,
     SpatialSemanticCandidateSnapshot,
 )
-from branespace.kernel.domain.extensions.domain_records import (
-    DomainRecordDisplayDeclaration,
-    DomainRecordTypeDeclaration,
-    domain_record_declaration_digest,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
@@ -47,21 +37,21 @@ from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
+from tests.integration.spatial.record_neighborhood_fixtures import (
+    _DECLARING_PLUGIN_ID,
+    _RECORD_TYPE_ID,
+    _activated_declaration,
+    _id,
+    _provider_result,
+    _provider_runtime,
+    _rank_preflight,
+    _record_id,
+)
 from tests.support.conversations.fixtures import ProjectionOnlyStorage
 
-_PLUGIN_ID = "example.neutral_records"
 _PROVIDER_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
-_RECORD_TYPE_ID = "example.neutral_record.v1"
 _CORPUS_WATERMARK = "sha256:" + "3" * 64
-_PROVIDER_IDENTITY = ActivatedPluginManifestDigest(
-    plugin_id=_PROVIDER_PLUGIN_ID,
-    manifest_digest="sha256:" + "1" * 64,
-    runtime_artifact_revision="sha256:" + "2" * 64,
-)
-_RUNTIME = replace(
-    PluginRuntimeLoadingResult.empty(),
-    activated_manifest_digests=(_PROVIDER_IDENTITY,),
-)
+_PROVIDER_IDENTITY, _RUNTIME = _provider_runtime(_PROVIDER_PLUGIN_ID)
 
 
 class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
@@ -295,40 +285,6 @@ def _focus_snapshot(home: Path) -> SpatialSemanticCandidateSnapshot:
     )
 
 
-def _activated_declaration() -> ActivatedDomainRecordType:
-    declaration = DomainRecordTypeDeclaration(
-        record_type_id=_RECORD_TYPE_ID,
-        stable_brane_type="example.neutral_record",
-        version_brane_type="example.neutral_record_version",
-        has_version_relation_type="example.neutral_record.has_version",
-        version_content_relation_type="example.neutral_record.has_content",
-        created_event_type="example.neutral_record.created",
-        replaced_event_type="example.neutral_record.replaced",
-        tombstoned_event_type="example.neutral_record.tombstoned",
-        record_schema_id="example.neutral_record.schema.v1",
-        record_schema={
-            "type": "object",
-            "properties": {
-                "label": {"type": "string", "minLength": 1, "maxLength": 160},
-                "summary": {"type": "string", "maxLength": 512},
-            },
-            "required": ["label", "summary"],
-            "additionalProperties": False,
-        },
-        display=DomainRecordDisplayDeclaration(
-            label_field="/label",
-            summary_fields=("/summary",),
-        ),
-        semantic_fields=("/label", "/summary"),
-    )
-    return ActivatedDomainRecordType(
-        declaring_plugin_id=_PLUGIN_ID,
-        declaration_digest=domain_record_declaration_digest(_PLUGIN_ID, declaration),
-        declaration=declaration,
-        presentations=(),
-    )
-
-
 def _record_snapshot(
     declaration: ActivatedDomainRecordType,
 ) -> DomainRecordSemanticSnapshot:
@@ -338,7 +294,7 @@ def _record_snapshot(
         corpus_watermark=_CORPUS_WATERMARK,
         rows=(
             DomainRecordSemanticRow(
-                declaring_plugin_id=_PLUGIN_ID,
+                declaring_plugin_id=_DECLARING_PLUGIN_ID,
                 record_type_id=_RECORD_TYPE_ID,
                 declaration_digest=declaration.declaration_digest,
                 record_id=_record_id(30),
@@ -357,65 +313,21 @@ def _record_snapshot(
 
 
 def _preflight(**kwargs: object) -> CapabilityInvocationPreflightInspectionResult:
-    return CapabilityInvocationPreflightInspectionResult(
-        app_home=Path(str(kwargs["home"])),
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=str(kwargs["command_origin"]),
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=_PROVIDER_PLUGIN_ID,
+    return _rank_preflight(
+        kwargs,
+        plugin_id=_PROVIDER_PLUGIN_ID,
         capability_name=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-        requested_provider_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-        preflight_state="ready",
-        preflight_reason="provider route is ready.",
-        admission_state="ready",
-        admission_reason="provider route is ready.",
-        database_error=None,
-        grant_read_error=None,
-        runtime_lifecycle_error=None,
-        runtime_activation_error=None,
-        runtime_failed_import_count=0,
-        runtime_failed_entrypoint_count=0,
-        runtime_failed_provider_validation_count=0,
-        source_error_count=0,
-        source_conflict_count=0,
-        route_state="routed",
-        route_reason="exact provider selected.",
-        provider_count=1,
-        provider_omitted_count=0,
-        selected_provider_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-        selected_provider_plugin_id=_PROVIDER_PLUGIN_ID,
-        selected_capability_name=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-        selected_risk_class="low",
-        permission_allowed=True,
-        permission_reason="capability risk does not require a grant.",
-        caller_active=True,
-        caller_declares_capability=True,
-        providers=(),
-        provider_handler_count=1,
-        selected_provider_handler_registered=True,
-        selected_provider_handler_accepts_context=False,
-        handler_ready=True,
-        runtime_loading_result=_RUNTIME,
+        provider_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+        runtime=_RUNTIME,
     )
 
 
 def _provider(observed: list[object]):
     def invoke(**kwargs: object) -> CapabilityProviderInvocationResult:
         observed.append(kwargs["payload"])
-        return CapabilityProviderInvocationResult(
-            app_home=None,
+        return _provider_result(
+            kwargs,
             command_name="branespace spatial semantic-record query",
-            command_origin=str(kwargs["command_origin"]),
-            command_allowed=True,
-            command_reason="command origin allowed.",
-            caller_plugin_id=str(kwargs["caller_plugin_id"]),
-            capability_name=str(kwargs["capability_name"]),
-            requested_provider_id=str(kwargs["provider_id"]),
-            invocation_state="succeeded",
-            invocation_reason="provider handler returned a JSON object.",
-            preparation=None,
-            request_envelope=None,
             response_envelope=SimpleNamespace(
                 provider_plugin_id=_PROVIDER_PLUGIN_ID,
                 data={
@@ -432,20 +344,9 @@ def _provider(observed: list[object]):
                     ],
                 },
             ),
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
         )
 
     return invoke
-
-
-def _id(value: int) -> str:
-    return str(uuid.UUID(int=value))
-
-
-def _record_id(value: int) -> str:
-    return f"00000000-0000-4000-8000-{value:012x}"
 
 
 if __name__ == "__main__":
