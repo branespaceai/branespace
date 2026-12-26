@@ -298,15 +298,19 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
 
     def test_setting_write_rolls_back_if_event_append_fails(self) -> None:
         with self.open_connection() as connection:
+            failing_events = FailingEventRepository(connection)
             repository = SettingsService(
                 settings=SQLiteSettingsStore(connection),
-                events=FailingEventRepository(),
+                events=failing_events,
                 transactions=SQLiteUnitOfWork(connection),
             )
 
+            self.assertFalse(connection.in_transaction)
             with self.assertRaises(RuntimeError):
                 _set_global_theme(repository, mode="dark")
 
+            self.assertEqual(failing_events.append_states, [(True, 1)])
+            self.assertFalse(connection.in_transaction)
             row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
             events = SQLiteEventStore(connection).list_events()
 
@@ -363,17 +367,24 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
                 ("global", "default", "oversized", payload_json),
             )
 
-        with self.assertRaises(SettingsReadError):
+        with self.assertRaises(SettingsReadError) as failure:
             read_settings_for_scope(
                 database_path(self.app_home),
                 scope_type="global",
                 scope_id="default",
                 limit=50,
             )
+        self.assertIsInstance(failure.exception.__cause__, SettingsValidationError)
 
 
 class FailingEventRepository:
+    def __init__(self, connection):
+        self.connection = connection
+        self.append_states = []
+
     def append(self, **_kwargs):
+        row_count = self.connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+        self.append_states.append((self.connection.in_transaction, row_count))
         raise RuntimeError("event append failed")
 
 
