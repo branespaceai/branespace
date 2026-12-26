@@ -77,21 +77,33 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                 if name != phase_reader_check:
                     self.assertFalse(name.startswith(prohibited), name)
 
-    def _reserve(self, app_home, scope):
-        return reserved_record(
-            reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest_for(scope, value=1),
-                selected_provider_id=None,
-                invocation_id=None,
-                now=NOW,
-                expires_at=EXPIRES_AT,
-            )
+    def _reserve_unassigned(self, app_home, scope):
+        return reserve_command_idempotency(
+            storage_provider=sqlite_storage_provider(app_home),
+            scope=scope,
+            idempotency_key="request-1",
+            request_digest=digest_for(scope, value=1),
+            selected_provider_id=None,
+            invocation_id=None,
+            now=NOW,
+            expires_at=EXPIRES_AT,
         )
 
-    def _complete(self, app_home, scope, expected):
+    @contextmanager
+    def _reserved_command(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            scope = command_scope()
+            yield app_home, scope, self._reserve_unassigned(app_home, scope)
+
+    def _read(self, app_home, scope):
+        return read_command_idempotency(
+            storage_provider=sqlite_storage_provider(app_home),
+            scope=scope,
+            idempotency_key="request-1",
+        )
+
+    def _complete(self, app_home, scope, expected, *, now):
         return complete_command_idempotency(
             storage_provider=sqlite_storage_provider(app_home),
             expected_reservation=expected,
@@ -101,7 +113,7 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
             invocation_id=None,
             trace_event_id=None,
             trace_event_sequence=None,
-            now=LATER,
+            now=now,
         )
 
     def test_app_service_reserve_does_not_create_missing_home_or_database(self) -> None:
@@ -112,16 +124,7 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 CommandIdempotencyCommandError, "persistence is unavailable"
             ):
-                reserve_command_idempotency(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    scope=scope,
-                    idempotency_key="request-1",
-                    request_digest=digest_for(scope, value=1),
-                    selected_provider_id=None,
-                    invocation_id=None,
-                    now=NOW,
-                    expires_at=EXPIRES_AT,
-                )
+                self._reserve_unassigned(app_home, scope)
 
             self.assertFalse(app_home.exists())
 
@@ -184,20 +187,7 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
         self.assertEqual(duplicate.record.invocation_id, "invocation-1")
 
     def test_app_service_complete_updates_existing_record(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope()
-            reservation = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest_for(scope, value=1),
-                selected_provider_id=None,
-                invocation_id=None,
-                now=NOW,
-                expires_at=EXPIRES_AT,
-            )
-
+        with self._reserved_command() as (app_home, scope, reservation):
             completed = complete_command_idempotency(
                 storage_provider=sqlite_storage_provider(app_home),
                 expected_reservation=reserved_record(reservation),
@@ -215,20 +205,7 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
         self.assertEqual(completed.trace_event_sequence, 7)
 
     def test_app_service_fail_updates_existing_record(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope()
-            reservation = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest_for(scope, value=1),
-                selected_provider_id=None,
-                invocation_id=None,
-                now=NOW,
-                expires_at=EXPIRES_AT,
-            )
-
+        with self._reserved_command() as (app_home, scope, reservation):
             failed = fail_command_idempotency(
                 storage_provider=sqlite_storage_provider(app_home),
                 expected_reservation=reserved_record(reservation),
@@ -248,53 +225,19 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
         self.assertEqual(failed.failure_reason, "provider_failed")
 
     def test_app_service_translates_a_stale_finalizer_to_command_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope()
-            reservation = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest_for(scope, value=1),
-                selected_provider_id=None,
-                invocation_id=None,
-                now=NOW,
-                expires_at=EXPIRES_AT,
-            )
+        with self._reserved_command() as (app_home, scope, reservation):
             expected = reservation.record
-            complete_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                expected_reservation=expected,
-                scope=scope,
-                idempotency_key="request-1",
-                selected_provider_id=None,
-                invocation_id=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
-                now=LATER,
-            )
+            self._complete(app_home, scope, expected, now=LATER)
 
             with self.assertRaisesRegex(
                 CommandIdempotencyCommandError,
                 "persistence is unavailable",
             ):
-                complete_command_idempotency(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    expected_reservation=expected,
-                    scope=scope,
-                    idempotency_key="request-1",
-                    selected_provider_id=None,
-                    invocation_id=None,
-                    trace_event_id=None,
-                    trace_event_sequence=None,
-                    now="2026-06-24T10:00:02Z",
-                )
+                self._complete(app_home, scope, expected, now="2026-06-24T10:00:02Z")
 
     def test_completion_is_not_overtaken_by_a_later_cooperating_writer(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope()
-            expected = self._reserve(app_home, scope)
+        with self._reserved_command() as (app_home, scope, reservation):
+            expected = reserved_record(reservation)
             db_path = database_path(app_home)
             key = str(db_path.resolve())
             raw_update_started, later_entered, completion_finished = Event(), Event(), Event()
@@ -336,7 +279,7 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
 
             def complete():
                 try:
-                    return self._complete(app_home, scope, expected)
+                    return self._complete(app_home, scope, expected, now=LATER)
                 finally:
                     completion_finished.set()
 
@@ -347,11 +290,7 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                 ):
                     # A later turn may own the writer for a long time. Its
                     # read must already see the preceding receipt committed.
-                    observed = read_command_idempotency(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        scope=scope,
-                        idempotency_key="request-1",
-                    )
+                    observed = self._read(app_home, scope)
                     later_entered.set()
                     self.assertTrue(completion_finished.wait(2))
                     return observed
@@ -379,22 +318,13 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                 )
 
     def test_receipt_read_does_not_need_writer_admission(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope()
-            expected = self._reserve(app_home, scope)
+        with self._reserved_command() as (app_home, scope, reservation):
+            expected = reserved_record(reservation)
             with (
                 closing(connect_existing_database(database_path(app_home))) as holder,
                 SQLiteUnitOfWork(holder).transaction(),
             ):
-                self.assertEqual(
-                    read_command_idempotency(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        scope=scope,
-                        idempotency_key="request-1",
-                    ),
-                    expected,
-                )
+                self.assertEqual(self._read(app_home, scope), expected)
 
     def test_lost_receipt_commit_acknowledgement_remains_a_command_error(self) -> None:
         original = SQLiteUnitOfWork.transaction
@@ -405,26 +335,20 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                 yield transaction
             raise TransactionCommitOutcomeUnknownError("lost receipt acknowledgement")
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope()
-            expected = self._reserve(app_home, scope)
+        with self._reserved_command() as (app_home, scope, reservation):
+            expected = reserved_record(reservation)
             with (
                 patch.object(SQLiteUnitOfWork, "transaction", lost_commit_acknowledgement),
                 self.assertRaises(CommandIdempotencyOutcomeUnknown) as raised,
             ):
-                self._complete(app_home, scope, expected)
+                self._complete(app_home, scope, expected, now=LATER)
             self.assertIsInstance(raised.exception.__cause__, TransactionCommitOutcomeUnknownError)
-            completed = read_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-            )
+            completed = self._read(app_home, scope)
             self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
             with self.assertRaisesRegex(
                 CommandIdempotencyCommandError, "persistence is unavailable"
             ):
-                self._complete(app_home, scope, expected)
+                self._complete(app_home, scope, expected, now=LATER)
 
 
 if __name__ == "__main__":
