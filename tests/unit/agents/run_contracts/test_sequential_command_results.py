@@ -180,18 +180,24 @@ def _payload(
     }
 
 
+def _matrix_namespace(
+    state: AgentRunSequentialCommandResultState,
+) -> AgentRunSequentialCommandNamespace:
+    if state.value in {"cancellation_in_progress", "revision_conflict"}:
+        return AgentRunSequentialCommandNamespace.CANCELLATION
+    return AgentRunSequentialCommandNamespace.START
+
+
+def _parse_start(payload: dict[str, Any]) -> AgentRunSequentialCommandResult:
+    return parse_agent_run_sequential_command_result(
+        payload, command_namespace=AgentRunSequentialCommandNamespace.START
+    )
+
+
 class SequentialCommandResultContractTests(unittest.TestCase):
     def test_every_closed_state_round_trips_its_exact_start_matrix_branch(self) -> None:
-        cancellation_only = {
-            "cancellation_in_progress",
-            "revision_conflict",
-        }
         for state in AgentRunSequentialCommandResultState:
-            namespace = (
-                AgentRunSequentialCommandNamespace.CANCELLATION
-                if state.value in cancellation_only
-                else AgentRunSequentialCommandNamespace.START
-            )
+            namespace = _matrix_namespace(state)
             with self.subTest(state=state.value, namespace=namespace.value):
                 payload = _payload(state.value, namespace=namespace)
                 result = parse_agent_run_sequential_command_result(
@@ -255,19 +261,12 @@ class SequentialCommandResultContractTests(unittest.TestCase):
         invalid = _payload("unavailable", lifecycle_present=False)
         invalid["job_id"] = _id(3)
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                invalid,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(invalid)
 
         for state in AgentRunSequentialCommandResultState:
             if state.value in _LIFECYCLE_EITHER:
                 continue
-            namespace = (
-                AgentRunSequentialCommandNamespace.CANCELLATION
-                if state.value in {"cancellation_in_progress", "revision_conflict"}
-                else AgentRunSequentialCommandNamespace.START
-            )
+            namespace = _matrix_namespace(state)
             payload = _payload(state.value, namespace=namespace)
             payload["lifecycle_present"] = not payload["lifecycle_present"]
             with (
@@ -281,10 +280,7 @@ class SequentialCommandResultContractTests(unittest.TestCase):
         invalid = _payload("unavailable", lifecycle_present=True)
         invalid["delegation_id"] = None
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                invalid,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(invalid)
 
     def test_namespace_context_enforces_start_and_cancellation_identity_rules(self) -> None:
         for state in ("challenge_required", "challenge_expired", "approval_denied"):
@@ -295,10 +291,7 @@ class SequentialCommandResultContractTests(unittest.TestCase):
                 invalid = dict(payload)
                 invalid["invocation_id"] = None
                 with self.assertRaises(AgentRunSequentialContractValidationError):
-                    parse_agent_run_sequential_command_result(
-                        invalid,
-                        command_namespace=AgentRunSequentialCommandNamespace.START,
-                    )
+                    _parse_start(invalid)
 
         with self.assertRaises(AgentRunSequentialContractValidationError):
             parse_agent_run_sequential_command_result(
@@ -306,12 +299,11 @@ class SequentialCommandResultContractTests(unittest.TestCase):
                 command_namespace=AgentRunSequentialCommandNamespace.CANCELLATION,
             )
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
+            _parse_start(
                 _payload(
                     "revision_conflict",
                     namespace=AgentRunSequentialCommandNamespace.CANCELLATION,
-                ),
-                command_namespace=AgentRunSequentialCommandNamespace.START,
+                )
             )
         with self.assertRaises(AgentRunSequentialContractValidationError):
             parse_agent_run_sequential_command_result(
@@ -324,18 +316,12 @@ class SequentialCommandResultContractTests(unittest.TestCase):
             with self.subTest(failure_reason=reason):
                 payload = _payload("failed")
                 payload["reason_code"] = reason
-                parse_agent_run_sequential_command_result(
-                    payload,
-                    command_namespace=AgentRunSequentialCommandNamespace.START,
-                )
+                _parse_start(payload)
         for reason in _CANCELLATION_REASONS:
             with self.subTest(cancellation_reason=reason):
                 payload = _payload("cancelled")
                 payload["reason_code"] = reason
-                parse_agent_run_sequential_command_result(
-                    payload,
-                    command_namespace=AgentRunSequentialCommandNamespace.START,
-                )
+                _parse_start(payload)
         for state, wrong_reason in (
             ("failed", "operator_cancelled"),
             ("cancelled", "worker_failed"),
@@ -357,11 +343,7 @@ class SequentialCommandResultContractTests(unittest.TestCase):
                     )
 
         for state in AgentRunSequentialCommandResultState:
-            namespace = (
-                AgentRunSequentialCommandNamespace.CANCELLATION
-                if state.value in {"cancellation_in_progress", "revision_conflict"}
-                else AgentRunSequentialCommandNamespace.START
-            )
+            namespace = _matrix_namespace(state)
             payload = _payload(state.value, namespace=namespace)
             payload["duplicate_state"] = None if state.value.startswith("duplicate_") else "failed"
             with (
@@ -382,16 +364,9 @@ class SequentialCommandResultContractTests(unittest.TestCase):
                     self.subTest(pre_lifecycle=state.value),
                     self.assertRaises(AgentRunSequentialContractValidationError),
                 ):
-                    parse_agent_run_sequential_command_result(
-                        payload,
-                        command_namespace=AgentRunSequentialCommandNamespace.START,
-                    )
+                    _parse_start(payload)
                 continue
-            namespace = (
-                AgentRunSequentialCommandNamespace.CANCELLATION
-                if state.value in {"cancellation_in_progress", "revision_conflict"}
-                else AgentRunSequentialCommandNamespace.START
-            )
+            namespace = _matrix_namespace(state)
             payload = _payload(
                 state.value,
                 namespace=namespace,
@@ -412,18 +387,12 @@ class SequentialCommandResultContractTests(unittest.TestCase):
                 self.subTest(variable_pre_lifecycle=state),
                 self.assertRaises(AgentRunSequentialContractValidationError),
             ):
-                parse_agent_run_sequential_command_result(
-                    payload,
-                    command_namespace=AgentRunSequentialCommandNamespace.START,
-                )
+                _parse_start(payload)
 
         invalid = _payload("succeeded")
         invalid["resource_quarantined"] = 1
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                invalid,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(invalid)
 
     def test_observation_lane_matrix_distinguishes_mode_terminal_and_current_lanes(self) -> None:
         for state in _MODE_LANE_STATES:
@@ -451,104 +420,65 @@ class SequentialCommandResultContractTests(unittest.TestCase):
         for state in _TERMINAL_LANE_STATES:
             for lane in ("disabled", "succeeded", "failed", "outcome_unknown"):
                 with self.subTest(state=state, terminal_lane=lane):
-                    parse_agent_run_sequential_command_result(
-                        _payload(state, lane=lane),
-                        command_namespace=AgentRunSequentialCommandNamespace.START,
-                    )
+                    _parse_start(_payload(state, lane=lane))
             for lane in ("in_progress", "not_recorded"):
                 with (
                     self.subTest(state=state, invalid_terminal_lane=lane),
                     self.assertRaises(AgentRunSequentialContractValidationError),
                 ):
-                    parse_agent_run_sequential_command_result(
-                        _payload(state, lane=lane),
-                        command_namespace=AgentRunSequentialCommandNamespace.START,
-                    )
+                    _parse_start(_payload(state, lane=lane))
 
         for lane in AgentRunSequentialObservationLaneState:
             with self.subTest(current_terminal_lane=lane.value):
-                parse_agent_run_sequential_command_result(
-                    _payload("already_terminal", lane=lane.value),
-                    command_namespace=AgentRunSequentialCommandNamespace.START,
-                )
+                _parse_start(_payload("already_terminal", lane=lane.value))
             for state in _LIFECYCLE_EITHER:
                 with self.subTest(current_lane=lane.value, state=state):
-                    parse_agent_run_sequential_command_result(
-                        _payload(state, lifecycle_present=True, lane=lane.value),
-                        command_namespace=AgentRunSequentialCommandNamespace.START,
-                    )
+                    _parse_start(_payload(state, lifecycle_present=True, lane=lane.value))
 
         missing = _payload("already_terminal")
         missing["observation_lane_state"] = None
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                missing,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(missing)
         pre_lifecycle = _payload("unavailable", lifecycle_present=False)
         pre_lifecycle["observation_lane_state"] = "disabled"
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                pre_lifecycle,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(pre_lifecycle)
 
     def test_response_is_success_only_exact_correlated_and_redacted_from_repr(self) -> None:
         sentinel = "TRANSIENT_PROVIDER_OUTPUT_MUST_NOT_APPEAR"
         payload = _payload("succeeded")
         payload["response"] = _response(output=sentinel)
-        result = parse_agent_run_sequential_command_result(
-            payload,
-            command_namespace=AgentRunSequentialCommandNamespace.START,
-        )
+        result = _parse_start(payload)
         self.assertNotIn(sentinel, repr(result))
         self.assertEqual(repr(result), "<AgentRunSequentialCommandResult redacted>")
 
         zero_move = _payload("succeeded")
         zero_move["response"]["move_count"] = 0
         zero_move["response"]["final_move_id"] = None
-        parsed_zero = parse_agent_run_sequential_command_result(
-            zero_move,
-            command_namespace=AgentRunSequentialCommandNamespace.START,
-        )
+        parsed_zero = _parse_start(zero_move)
         assert parsed_zero.response is not None
         self.assertEqual(parsed_zero.response.payload["move_count"], 0)
 
         missing = _payload("succeeded")
         missing["response"] = None
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                missing,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(missing)
         replay = _payload("failed")
         replay["response"] = _response()
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                replay,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(replay)
         mismatch = _payload("succeeded")
         mismatch["response"]["job_id"] = _id(99)
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                mismatch,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(mismatch)
         malformed = _payload("succeeded")
         malformed["response"]["extra"] = True
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                malformed,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(malformed)
         incoherent_move = _payload("succeeded")
         incoherent_move["response"]["move_count"] = 0
         with self.assertRaises(AgentRunSequentialContractValidationError):
-            parse_agent_run_sequential_command_result(
-                incoherent_move,
-                command_namespace=AgentRunSequentialCommandNamespace.START,
-            )
+            _parse_start(incoherent_move)
 
     def test_parser_rejects_unknown_missing_coerced_uuid_and_unknown_enum_values(self) -> None:
         base = _payload("succeeded")
@@ -573,16 +503,10 @@ class SequentialCommandResultContractTests(unittest.TestCase):
                 self.subTest(case=ordinal),
                 self.assertRaises(AgentRunSequentialContractValidationError),
             ):
-                parse_agent_run_sequential_command_result(
-                    payload,
-                    command_namespace=AgentRunSequentialCommandNamespace.START,
-                )
+                _parse_start(payload)
 
     def test_exact_value_object_rejects_string_enums_and_serializer_subclasses(self) -> None:
-        parsed = parse_agent_run_sequential_command_result(
-            _payload("succeeded"),
-            command_namespace=AgentRunSequentialCommandNamespace.START,
-        )
+        parsed = _parse_start(_payload("succeeded"))
         with self.assertRaises(AgentRunSequentialContractValidationError):
             replace(parsed, state="succeeded")  # type: ignore[arg-type]
         with self.assertRaises(AgentRunSequentialContractValidationError):
