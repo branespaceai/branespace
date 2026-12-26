@@ -103,7 +103,7 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
     def _fixture(self, root, name):
         home = initialized_home(root)
         source = root / "plugins"
-        for item in ("core.memory", "core.models"):
+        for item in ("core.memory", "core.models", "core.tools"):
             stage_manifest_plugin(CORE_PLUGIN_SOURCE_ROOT / item, source / item)
         for item in ("memory", f"provider.{name}"):
             stage_manifest_plugin(EXTERNAL_PLUGIN_SOURCE_ROOT / item, source / item)
@@ -307,16 +307,22 @@ def _native_response(name):
 
 def _replace_test_transport(plugin, name, wire_path):
     """Keep adapter code exact; seal an inert wire fixture in its declared slot."""
-    filename = (
-        "gemini_transport.py" if name == "gemini" else "branespace_anthropic_http_transport.py"
-    )
-    class_name = "GeminiHttpTransportError" if name == "gemini" else "AnthropicHttpTransportError"
-    key_header = "x-goog-api-key" if name == "gemini" else "x-api-key"
-    (plugin / filename).write_text(
+    if name == "gemini":
+        transport = plugin / "gemini_provider/transport.py"
+        key_header = "x-goog-api-key"
+    else:
+        transport = plugin / "branespace_anthropic_http_transport.py"
+        key_header = "x-api-key"
+    if not transport.is_file():
+        raise AssertionError(f"Missing staged transport for {name}")
+    transport.write_text(
         f"""import json
 
-class {class_name}(RuntimeError):
+class {name.title()}HttpTransportError(RuntimeError):
     failure_code = "transport_failed"
+
+class {name.title()}ImageInputUnsupported(RuntimeError):
+    pass
 
 def run_{name}_http_transport_process(request, **kwargs):
     assert request.get_method() == "POST"
