@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +52,16 @@ def identity():
 
 NOW = datetime(2026, 10, 5, 12, tzinfo=UTC)
 STAMP = "2026-10-05T12:00:00.000Z"
+
+
+@contextmanager
+def admitted_transaction(case):
+    with (
+        case.provider.session() as session,
+        case.handle.admission(session),
+        session.transactions.transaction() as scope,
+    ):
+        yield session, scope
 
 
 class ManagedTurnAdmissionContract:
@@ -169,11 +180,7 @@ class ManagedTurnAdmissionContract:
         )
 
     def accept(self, **changes):
-        with (
-            self.provider.session() as session,
-            self.handle.admission(session),
-            session.transactions.transaction() as scope,
-        ):
+        with admitted_transaction(self) as (session, scope):
             return accept_managed_turn_in_transaction(
                 session=session, scope=scope, **{**self.arguments, **changes}
             )
@@ -232,7 +239,7 @@ class ManagedTurnAdmissionContract:
             with self.provider.session() as session, session.transactions.transaction():
                 session._connection.execute("UPDATE conversation_agent_turns SET " + restore)
 
-    def test_revoke_after_request_preparation_denies_admission(self):
+    def revoke_membership(self):
         with self.provider.session() as session, session.transactions.transaction() as scope:
             registry_for_session(session).set_state(
                 self.key,
@@ -241,6 +248,9 @@ class ManagedTurnAdmissionContract:
                 actor_id="local.node.operator",
                 scope=scope,
             )
+
+    def test_revoke_after_request_preparation_denies_admission(self):
+        self.revoke_membership()
         with self.assertRaises(EnrolledNodeDenied):
             self.accept()
         self.assert_no_turn()
@@ -278,9 +288,7 @@ class ManagedTurnAdmissionContract:
     def test_rollback_removes_graph_lifecycle_and_receipt_together(self):
         with (
             self.assertRaisesRegex(RuntimeError, "rollback"),
-            self.provider.session() as session,
-            self.handle.admission(session),
-            session.transactions.transaction() as scope,
+            admitted_transaction(self) as (session, scope),
         ):
             accepted = accept_managed_turn_in_transaction(
                 session=session, scope=scope, **self.arguments

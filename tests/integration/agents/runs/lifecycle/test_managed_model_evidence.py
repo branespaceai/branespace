@@ -10,7 +10,6 @@ from branespace.app.services.agents.runs.managed.model import (
 )
 from branespace.app.services.agents.runs.managed.operation import read_managed_operation
 from branespace.app.services.agents.runs.managed.turns import ManagedTurnUnavailable, node_registry
-from branespace.app.services.governance.identity.managed import registry_for_session
 from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialProof,
 )
@@ -37,11 +36,7 @@ class ManagedModelEvidenceContract:
         )
 
     def begin(self, **changes):
-        with (
-            self.provider.session() as session,
-            self.handle.admission(session),
-            session.transactions.transaction() as scope,
-        ):
+        with admission_fixture.admitted_transaction(self) as (session, scope):
             return begin_model_in_transaction(
                 **{
                     "session": session,
@@ -60,11 +55,7 @@ class ManagedModelEvidenceContract:
             )
 
     def finish(self, dispatch, **changes):
-        with (
-            self.provider.session() as session,
-            self.handle.admission(session),
-            session.transactions.transaction() as scope,
-        ):
+        with admission_fixture.admitted_transaction(self) as (session, scope):
             return finish_model_in_transaction(
                 **{
                     "session": session,
@@ -82,14 +73,7 @@ class ManagedModelEvidenceContract:
         dispatch = self.begin()
         with self.assertRaises(ManagedTurnUnavailable):
             self.begin()
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            registry_for_session(session).set_state(
-                self.key,
-                state="revoked",
-                expected_revision=1,
-                actor_id="local.node.operator",
-                scope=scope,
-            )
+        admission_fixture.ManagedTurnAdmissionContract.revoke_membership(self)
         with self.assertRaises(EnrolledNodeDenied):
             self.begin()
         attempt = self.finish(dispatch)

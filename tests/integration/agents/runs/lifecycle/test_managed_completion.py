@@ -18,7 +18,6 @@ from branespace.app.services.agents.runs.managed.completion import (
 )
 from branespace.app.services.agents.runs.managed.contracts import OriginEngineResult
 from branespace.app.services.agents.runs.managed.turns import ManagedTurnUnavailable
-from branespace.app.services.governance.identity.managed import registry_for_session
 from branespace.app.services.governance.managed_access.node_credentials import NodeCredentialProof
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunProviderResult
 from branespace.kernel.domain.governance.managed_identity import EnrolledNodeDenied
@@ -35,6 +34,7 @@ from tests.integration.agents.runs.lifecycle.test_storage_phases import (
 class ManagedCompletionContract:
     setUp = admission_fixture.ManagedTurnAdmissionContract.setUp
     accept = admission_fixture.ManagedTurnAdmissionContract.accept
+    revoke_membership = admission_fixture.ManagedTurnAdmissionContract.revoke_membership
 
     def known_result(self, accepted):
         with self.provider.session() as session, session.transactions.transaction() as scope:
@@ -53,11 +53,7 @@ class ManagedCompletionContract:
         )
 
     def finish(self, accepted, result, **changes):
-        with (
-            self.provider.session() as session,
-            self.handle.admission(session),
-            session.transactions.transaction() as scope,
-        ):
+        with admission_fixture.admitted_transaction(self) as (session, scope):
             return self.finish_in(session, scope, accepted, result, **changes)
 
     def finish_in(self, session, scope, accepted, result, **changes):
@@ -81,15 +77,9 @@ class ManagedCompletionContract:
             )
         )
 
-    def revoke_membership(self):
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            registry_for_session(session).set_state(
-                self.key,
-                state="revoked",
-                expected_revision=1,
-                actor_id="local.node.operator",
-                scope=scope,
-            )
+    def _assert_custody(self, session, scope, accepted, expected):
+        attempt = session.enrolled_nodes.get_attempt(accepted.retained_authority_id, scope=scope)
+        self.assertEqual(attempt.custody_state, expected)
 
     def test_success_after_membership_revocation_publishes_graph_and_settles_custody(self):
         accepted = self.accept()
@@ -107,12 +97,7 @@ class ManagedCompletionContract:
                 job_id=accepted.lifecycle.job_id,
             )
             self.assertEqual(facts.validation_state, "completed", facts.errors)
-            self.assertEqual(
-                session.enrolled_nodes.get_attempt(
-                    accepted.retained_authority_id, scope=scope
-                ).custody_state,
-                "settled",
-            )
+            self._assert_custody(session, scope, accepted, "settled")
             self.assertIsNotNone(session.branes.get_brane(turn.output_message_id))
             self.assertNotIn("Private completed output", repr(session.events.list_events()))
 
@@ -126,12 +111,7 @@ class ManagedCompletionContract:
         self.assertEqual(turn.reason_code, "agent_provider_failed")
         with self.provider.session() as session, session.transactions.transaction() as scope:
             self.assertEqual(session.runtime.get_job(accepted.lifecycle.job_id).state, "failed")
-            self.assertEqual(
-                session.enrolled_nodes.get_attempt(
-                    accepted.retained_authority_id, scope=scope
-                ).custody_state,
-                "settled",
-            )
+            self._assert_custody(session, scope, accepted, "settled")
 
     def test_unknown_turn_and_custody_remain_after_later_definitive_child_evidence(self):
         accepted = self.accept()
@@ -178,12 +158,7 @@ class ManagedCompletionContract:
         self.assertEqual(self.finish(accepted, later), turn)
         with self.provider.session() as session, session.transactions.transaction() as scope:
             self.assertEqual(session.runtime.get_job(accepted.lifecycle.job_id).state, "running")
-            self.assertEqual(
-                session.enrolled_nodes.get_attempt(
-                    accepted.retained_authority_id, scope=scope
-                ).custody_state,
-                "unresolved",
-            )
+            self._assert_custody(session, scope, accepted, "unresolved")
             self.assertIsNone(session.turns.get(turn.turn_id).output_message_id)
 
     def test_wrong_credential_or_invented_child_evidence_cannot_close(self):
@@ -219,9 +194,7 @@ class ManagedCompletionContract:
             before = session.events.list_events()
         with (
             self.assertRaises(LookupError),
-            self.provider.session() as session,
-            self.handle.admission(session),
-            session.transactions.transaction() as scope,
+            admission_fixture.admitted_transaction(self) as (session, scope),
             patch.object(session.turns, "mark_terminal", side_effect=LookupError("injected")),
         ):
             self.finish_in(session, scope, accepted, result)
@@ -229,12 +202,7 @@ class ManagedCompletionContract:
             self.assertEqual(session.events.list_events(), before)
             self.assertEqual(session.runtime.get_job(accepted.lifecycle.job_id).state, "running")
             self.assertEqual(session.turns.get(accepted.turn.turn_id), accepted.turn)
-            self.assertEqual(
-                session.enrolled_nodes.get_attempt(
-                    accepted.retained_authority_id, scope=scope
-                ).custody_state,
-                "unresolved",
-            )
+            self._assert_custody(session, scope, accepted, "unresolved")
 
 
 class SQLiteManagedCompletionTests(ManagedCompletionContract, unittest.TestCase):
