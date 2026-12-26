@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -64,14 +65,8 @@ _DIAGNOSTIC_SENTINEL = "Traceback: private provider exploded 830f2"
 
 
 class MemoryOperationAttemptEventTests(unittest.TestCase):
-    def fixture(self, root):
-        result = _fixture(root)
-        self.addCleanup(result[0].runtime.close)
-        return result
-
     def test_audit_requires_published_owner_and_never_selects_an_independent_store(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _ = self.fixture(Path(tmpdir))
+        with _fixture() as (fixture, observe, _):
             before = _memory_events(fixture.app_home)
             with patch(
                 "branespace.app.runtime.storage.selection.select_core_storage",
@@ -85,13 +80,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                         participant=observe,
                     )
                 self.assertEqual(_memory_events(fixture.app_home), before)
-                intent = _record_memory_operation_intent(
-                    app_home=fixture.app_home,
-                    operation_id=_OPERATION_IDS[0],
-                    parent_operation_id=_PARENT_OPERATION_ID,
-                    participant=observe,
-                    runtime_snapshot=fixture.runtime,
-                )
+                intent = _record_intent(fixture, observe)
                 _observe_success(intent)
                 publication = fixture.runtime._publication_metadata
                 with publication.storage_provider.session(readonly=True) as session:
@@ -99,15 +88,8 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(len(_memory_events(fixture.app_home)), len(before) + 2)
 
     def test_outcome_uses_current_operation_facts_without_rereading_intent(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _ = self.fixture(Path(tmpdir))
-            intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=observe,
-            )
+        with _fixture() as (fixture, observe, _):
+            intent = _record_intent(fixture, observe)
             original = SQLiteEventStore.get_event
             reads = []
 
@@ -122,15 +104,8 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(len(_memory_events(fixture.app_home)), 2)
 
     def test_changed_operation_intent_still_refuses_outcome_from_facts(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _ = self.fixture(Path(tmpdir))
-            intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=observe,
-            )
+        with _fixture() as (fixture, observe, _):
+            intent = _record_intent(fixture, observe)
             original = invocation_events._facts_for_operation_id
 
             def changed_facts(*args, **kwargs):
@@ -145,8 +120,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(len(_memory_events(fixture.app_home)), 1)
 
     def test_caller_owned_transactions_can_split_exact_intent_effect_and_outcome(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, _observe, recall = self.fixture(Path(tmpdir))
+        with _fixture() as (fixture, _observe, recall):
             draft = _prepare_memory_operation_intent_draft(
                 app_home=fixture.app_home,
                 operation_id=_OPERATION_IDS[0],
@@ -172,13 +146,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                     intent_event=intent_event,
                 )
 
-                written = _record_memory_operation_outcome(
-                    intent=intent,
-                    outcome_state="success",
-                    outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                    recall_item_count=0,
-                    observe_disposition=None,
-                )
+                written = _recall_success(intent, item_count=0)
                 outcome_payload = _take_memory_operation_outcome_draft(intent)
 
                 self.assertIsNone(written)
@@ -249,8 +217,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
         self.assertTrue(_MemoryOperationInvocationFactUnavailable.__name__.startswith("_"))
 
     def test_observe_and_recall_facts_are_exact_ordered_and_metadata_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, recall = self.fixture(Path(tmpdir))
+        with _fixture() as (fixture, observe, recall):
             observe_intent = _record_memory_operation_intent(
                 runtime_snapshot=fixture.runtime,
                 app_home=fixture.app_home / ".",
@@ -258,27 +225,9 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 parent_operation_id=_PARENT_OPERATION_ID,
                 participant=observe,
             )
-            observe_outcome = _record_memory_operation_outcome(
-                intent=observe_intent,
-                outcome_state="success",
-                outcome_reason=MEMORY_OBSERVE_SUCCEEDED_REASON,
-                recall_item_count=None,
-                observe_disposition="retained",
-            )
-            recall_intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[1],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=recall,
-            )
-            recall_outcome = _record_memory_operation_outcome(
-                intent=recall_intent,
-                outcome_state="success",
-                outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                recall_item_count=2,
-                observe_disposition=None,
-            )
+            observe_outcome = _observe_success(observe_intent)
+            recall_intent = _record_intent(fixture, recall, operation_id=_OPERATION_IDS[1])
+            recall_outcome = _recall_success(recall_intent, item_count=2)
 
             events = _memory_events(fixture.app_home)
             self.assertEqual(
@@ -309,8 +258,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_persistence_denied_is_observe_only_standalone_and_fixed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, recall = self.fixture(Path(tmpdir))
+        with _fixture() as (fixture, observe, recall):
             omitted = _record_memory_observe_persistence_denied_outcome(
                 runtime_snapshot=fixture.runtime,
                 app_home=fixture.app_home,
@@ -341,10 +289,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_committed_intent_is_unknown_when_writer_release_fails(self) -> None:
-        from contextlib import contextmanager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _ = self.fixture(Path(tmpdir))
+        with _fixture() as (fixture, observe, _):
             provider = fixture.runtime._publication_metadata.storage_provider
             original = type(provider).phase_session
 
@@ -359,13 +304,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 patch.object(type(provider), "phase_session", failed_release),
                 self.assertRaises(TransactionOutcomeUnknownError),
             ):
-                _record_memory_operation_intent(
-                    runtime_snapshot=fixture.runtime,
-                    app_home=fixture.app_home,
-                    operation_id=_OPERATION_IDS[0],
-                    parent_operation_id=_PARENT_OPERATION_ID,
-                    participant=observe,
-                )
+                _record_intent(fixture, observe)
             events = _memory_events(fixture.app_home)
             self.assertEqual(len(events), 1)
             self.assertEqual(events[0].event_type, MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE)
@@ -373,14 +312,12 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_audit_expectation_requires_fresh_writer_admission_before_any_append(self) -> None:
-        from contextlib import contextmanager
         from uuid import uuid4
 
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
         for defect in ("stale_history", "withdrawn_provider"):
-            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmpdir:
-                fixture, observe, _ = self.fixture(Path(tmpdir))
+            with self.subTest(defect=defect), _fixture() as (fixture, observe, _):
                 publication = fixture.runtime._publication_metadata
                 provider, history = publication.storage_provider, publication.history
                 if defect == "stale_history":
@@ -432,12 +369,10 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_false_or_missing_writer_cleanup_is_unknown_without_repeating_append(self):
-        from contextlib import contextmanager
         from types import SimpleNamespace
 
         for receipt in (None, SimpleNamespace(confirmed=False)):
-            with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as tmpdir:
-                fixture, observe, _ = self.fixture(Path(tmpdir))
+            with self.subTest(receipt=receipt), _fixture() as (fixture, observe, _):
                 provider = fixture.runtime._publication_metadata.storage_provider
                 original = type(provider).phase_session
                 phases = []
@@ -456,13 +391,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                     patch.object(type(provider), "phase_session", false_cleanup),
                     self.assertRaises(TransactionOutcomeUnknownError),
                 ):
-                    _record_memory_operation_intent(
-                        runtime_snapshot=fixture.runtime,
-                        app_home=fixture.app_home,
-                        operation_id=_OPERATION_IDS[0],
-                        parent_operation_id=_PARENT_OPERATION_ID,
-                        participant=observe,
-                    )
+                    _record_intent(fixture, observe)
                 self.assertEqual(phases, [False])
                 events = _memory_events(fixture.app_home)
                 self.assertEqual(len(events), 1)
@@ -471,8 +400,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
 
     def test_lost_and_mismatched_owned_intent_receipts_roll_back(self) -> None:
         for readback in ("lost", "mismatched"):
-            with self.subTest(readback=readback), tempfile.TemporaryDirectory() as tmpdir:
-                fixture, observe, _recall = self.fixture(Path(tmpdir))
+            with self.subTest(readback=readback), _fixture() as (fixture, observe, _recall):
                 original_get_event = SQLiteEventStore.get_event
 
                 def faulty_get_event(
@@ -495,13 +423,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                     patch.object(SQLiteEventStore, "get_event", new=faulty_get_event),
                     self.assertRaises(_MemoryOperationInvocationFactUnavailable) as raised,
                 ):
-                    _record_memory_operation_intent(
-                        runtime_snapshot=fixture.runtime,
-                        app_home=fixture.app_home,
-                        operation_id=_OPERATION_IDS[0],
-                        parent_operation_id=_PARENT_OPERATION_ID,
-                        participant=observe,
-                    )
+                    _record_intent(fixture, observe)
 
                 self.assertEqual(
                     str(raised.exception),
@@ -510,8 +432,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 self.assertEqual(_memory_events(fixture.app_home), ())
 
     def test_mismatched_transactional_append_fact_rolls_back_as_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _recall = self.fixture(Path(tmpdir))
+        with _fixture() as (fixture, observe, _recall):
             append = SQLiteEventStore.append
 
             def mismatched_append(store, **values):
@@ -524,13 +445,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 patch.object(SQLiteEventStore, "append", new=mismatched_append),
                 self.assertRaises(_MemoryOperationInvocationFactUnavailable) as raised,
             ):
-                _record_memory_operation_intent(
-                    runtime_snapshot=fixture.runtime,
-                    app_home=fixture.app_home,
-                    operation_id=_OPERATION_IDS[0],
-                    parent_operation_id=_PARENT_OPERATION_ID,
-                    participant=observe,
-                )
+                _record_intent(fixture, observe)
 
             self.assertEqual(
                 str(raised.exception),
@@ -546,10 +461,9 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
         ):
             with (
                 self.subTest(error_type=error_type.__name__),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _fixture() as (fixture, observe, _recall),
             ):
-                fixture, observe, _recall = self.fixture(Path(tmpdir))
-                private_detail = f"PRIVATE {error_type.__name__} {tmpdir}"
+                private_detail = f"PRIVATE {error_type.__name__} {fixture.app_home.parent}"
 
                 with (
                     patch.object(
@@ -559,13 +473,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                     ),
                     self.assertRaises(TransactionOutcomeUnknownError) as raised,
                 ):
-                    _record_memory_operation_intent(
-                        runtime_snapshot=fixture.runtime,
-                        app_home=fixture.app_home,
-                        operation_id=_OPERATION_IDS[0],
-                        parent_operation_id=_PARENT_OPERATION_ID,
-                        participant=observe,
-                    )
+                    _record_intent(fixture, observe)
 
                 self.assertEqual(
                     str(raised.exception),
@@ -576,15 +484,8 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 self.assertTrue(raised.exception.__suppress_context__)
 
     def test_missing_exact_intent_rolls_back_outcome_and_burns_claimed_token(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _recall = self.fixture(Path(tmpdir))
-            intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=observe,
-            )
+        with _fixture() as (fixture, observe, _recall):
+            intent = _record_intent(fixture, observe)
             with (
                 patch.object(SQLiteEventStore, "list_events_by_type", return_value=()),
                 self.assertRaises(_MemoryOperationInvocationFactUnavailable),
@@ -599,17 +500,8 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             )
 
     def test_lost_outcome_acknowledgement_is_unknown_committed_and_non_retryable(self) -> None:
-        from contextlib import contextmanager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, _observe, recall = self.fixture(Path(tmpdir))
-            intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=recall,
-            )
+        with _fixture() as (fixture, _observe, recall):
+            intent = _record_intent(fixture, recall)
             provider = fixture.runtime._publication_metadata.storage_provider
             original = type(provider).phase_session
 
@@ -623,26 +515,14 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                 patch.object(type(provider), "phase_session", new=lose_acknowledgement),
                 self.assertRaises(TransactionOutcomeUnknownError) as raised,
             ):
-                _record_memory_operation_outcome(
-                    intent=intent,
-                    outcome_state="success",
-                    outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                    recall_item_count=1,
-                    observe_disposition=None,
-                )
+                _recall_success(intent, item_count=1)
 
             self.assertEqual(
                 str(raised.exception),
                 _MEMORY_OPERATION_INVOCATION_FACT_OUTCOME_UNKNOWN_REASON,
             )
             with self.assertRaises(_MemoryOperationInvocationFactUnavailable):
-                _record_memory_operation_outcome(
-                    intent=intent,
-                    outcome_state="success",
-                    outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
-                    recall_item_count=1,
-                    observe_disposition=None,
-                )
+                _recall_success(intent, item_count=1)
             self.assertEqual(
                 tuple(event.event_type for event in _memory_events(fixture.app_home)),
                 (
@@ -652,15 +532,8 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             )
 
     def test_token_is_unforgeable_single_use_and_invalid_candidate_does_not_claim(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, observe, _recall = self.fixture(Path(tmpdir))
-            intent = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[0],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=observe,
-            )
+        with _fixture() as (fixture, observe, _recall):
+            intent = _record_intent(fixture, observe)
             forged = object.__new__(_ProvenMemoryOperationIntent)
             with self.assertRaises(_MemoryOperationInvocationFactUnavailable):
                 _observe_success(forged)
@@ -674,13 +547,7 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
                     intent_event=intent._intent_event,
                 )
 
-            cross_home = _record_memory_operation_intent(
-                runtime_snapshot=fixture.runtime,
-                app_home=fixture.app_home,
-                operation_id=_OPERATION_IDS[1],
-                parent_operation_id=_PARENT_OPERATION_ID,
-                participant=observe,
-            )
+            cross_home = _record_intent(fixture, observe, operation_id=_OPERATION_IDS[1])
             object.__setattr__(
                 cross_home,
                 "_app_home",
@@ -742,25 +609,38 @@ class MemoryOperationAttemptEventTests(unittest.TestCase):
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
 
-def _fixture(root: Path):
-    fixture = plan_fixtures._build_fixture(root)
-    observe = plan_fixtures._prepare_observe_participant(
-        fixture,
-        plan_fixtures._observe_selection(
-            fixture,
-            provider_number=1,
-            ordinal=0,
-        ),
+@contextmanager
+def _fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = plan_fixtures._build_fixture(Path(tmpdir))
+        with fixture.runtime:
+            observe = plan_fixtures._prepare_observe_participant(
+                fixture, plan_fixtures._observe_selection(fixture, provider_number=1, ordinal=0)
+            )
+            recall = plan_fixtures._prepare_recall_participant(
+                fixture, plan_fixtures._recall_selection(fixture, provider_number=1, ordinal=1)
+            )
+            yield fixture, observe, recall
+
+
+def _record_intent(fixture, participant, *, operation_id=_OPERATION_IDS[0]):
+    return _record_memory_operation_intent(
+        runtime_snapshot=fixture.runtime,
+        app_home=fixture.app_home,
+        operation_id=operation_id,
+        parent_operation_id=_PARENT_OPERATION_ID,
+        participant=participant,
     )
-    recall = plan_fixtures._prepare_recall_participant(
-        fixture,
-        plan_fixtures._recall_selection(
-            fixture,
-            provider_number=1,
-            ordinal=1,
-        ),
+
+
+def _recall_success(intent, *, item_count):
+    return _record_memory_operation_outcome(
+        intent=intent,
+        outcome_state="success",
+        outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
+        recall_item_count=item_count,
+        observe_disposition=None,
     )
-    return fixture, observe, recall
 
 
 def _observe_success(intent):
