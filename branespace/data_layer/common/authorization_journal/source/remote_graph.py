@@ -356,4 +356,23 @@ def _publish_source_replacement(store, expected, replacement, event_type, payloa
     return store._readback(replacement)
 
 
+def _rebuild_source(store, source_brane_id):
+    """Restore both projections from native lineage within the caller's mutation."""
+    current, first, latest, relation_event = store._lineage(source_brane_id)
+    if current is None:
+        raise RemoteSourcePersistenceError("remote_source_lineage_missing")
+    if store._branes.get_brane(source_brane_id) is None:
+        store._branes.create_brane(
+            brane_id=source_brane_id,
+            brane_type=CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
+            source_event_id=first,
+        )
+    else:
+        store._require_brane(current, first)
+    store._write_relation(current, relation_event)
+    store._write_projection(current, latest)
+    store._require_relation(current, relation_event, audit=True)
+    return store._readback(current)
+
+
 SOURCE_GRAPH_PROGRAM = capture_command_implementations(globals())

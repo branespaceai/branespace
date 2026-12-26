@@ -21,6 +21,7 @@ from branespace.data_layer.common.authorization_journal.source.remote_current im
 from branespace.data_layer.common.authorization_journal.source.remote_graph import (
     _publish_new_source,
     _publish_source_replacement,
+    _rebuild_source,
     read_source_graph,
     replay_source_row,
     require_source_brane,
@@ -50,7 +51,6 @@ from branespace.kernel.domain.substrate.connections import (
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.sources import (
-    CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_CONNECTION_RELATION,
     REMOTE_SOURCE_EVENT_SOURCE,
     REMOTE_SOURCE_EVENTS,
@@ -213,21 +213,7 @@ class SQLServerRemoteSourceStore:
     def rebuild(self, *, scope: TransactionScope, source_brane_id: str) -> CustomRemoteSource:
         require_correlation_id(source_brane_id)
         with self._mutation(scope):
-            current, first, latest, relation_event = self._lineage(source_brane_id)
-            if current is None:
-                raise RemoteSourcePersistenceError("remote_source_lineage_missing")
-            if self._branes.get_brane(source_brane_id) is None:
-                self._branes.create_brane(
-                    brane_id=source_brane_id,
-                    brane_type=CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
-                    source_event_id=first,
-                )
-            else:
-                self._require_brane(current, first)
-            self._write_relation(current, relation_event)
-            self._write_projection(current, latest)
-            self._require_relation(current, relation_event, audit=True)
-            return self._readback(current)
+            return _rebuild_source(self, source_brane_id)
 
     def _lineage(self, source_brane_id):
         cursor = iter_rows(
