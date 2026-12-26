@@ -12,11 +12,19 @@ from importlib import import_module
 from branespace.data_layer.common.transactions.observations import native_readers_match
 from branespace.kernel.domain.extensions.runtime import RuntimeValidationError, require_non_empty
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
+from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_EVENT_SOURCE,
+    CONNECTION_UPDATED_EVENT_TYPE,
+    parse_connection_created_payload,
+    parse_connection_updated_payload,
+)
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
     REMOTE_CLIENT_SELECTION_EVENTS,
     REMOTE_CLIENT_SELECTION_RELATION,
+    REMOTE_CLIENT_SELECTION_SCHEMA_ID,
     replay_remote_client_selection,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeReadError
@@ -209,6 +217,38 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
         parameters,
         event,
     )
+
+
+def require_selection_connection_event(value, event, *, before_sequence):
+    if (
+        event is None
+        or event.source != CONNECTION_EVENT_SOURCE
+        or not event.sequence < before_sequence
+    ):
+        raise ValueError
+    parser = {
+        CONNECTION_CREATED_EVENT_TYPE: parse_connection_created_payload,
+        CONNECTION_UPDATED_EVENT_TYPE: parse_connection_updated_payload,
+    }.get(event.event_type)
+    if parser is None:
+        raise ValueError
+    connection = parser(event.payload)
+    source = value["source_binding"]
+    if (
+        event.sequence != value["connection_revision"]
+        or connection["connection_id"] != value["connection_id"]
+        or connection["connection_type_id"] != source["connection_type_id"]
+        or connection["connection_type_digest"] != source["connection_type_declaration_digest"]
+    ):
+        raise ValueError
+
+
+def require_selection_brane(brane, first):
+    if brane is None or (brane.brane_type, brane.source_event_id) != (
+        REMOTE_CLIENT_SELECTION_SCHEMA_ID,
+        first.id,
+    ):
+        raise RemoteClientSelectionPersistenceError("remote_client_selection_brane_mismatch")
 
 
 def _decode_graph(groups, current):
