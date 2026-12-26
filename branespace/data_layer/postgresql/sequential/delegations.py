@@ -9,7 +9,10 @@ from branespace.data_layer.common.sequential.delegations import (
     _record_from_required_row,
     _record_from_row,
     _record_values,
+    _replacement_values,
+    _require_current_record,
     _require_exact_replacement,
+    _require_expected_revision,
     _require_initial_record,
     _require_uuid,
     _revalidate_delegation,
@@ -136,22 +139,10 @@ class PostgreSQLSequentialRunDelegationStore:
         replacement: SequentialRunDelegation,
     ) -> SequentialRunDelegation:
         self._require_write_scope(scope)
-        if type(expected_revision) is not int or expected_revision < 1:
-            raise SequentialRunDelegationPersistenceError(
-                "expected delegation revision must be positive."
-            )
-        if not isinstance(expected_state, SequentialRunDelegationState):
-            raise SequentialRunDelegationPersistenceError("expected delegation state is invalid.")
+        _require_expected_revision(expected_revision, expected_state)
         exact = _revalidate_delegation(replacement)
         current = self.get(exact.delegation_id)
-        if (
-            current is None
-            or current.revision != expected_revision
-            or current.state is not expected_state
-        ):
-            raise SequentialRunDelegationCompareAndSetError(
-                "sequential Run delegation compare-and-set lost."
-            )
+        _require_current_record(current, expected_revision, expected_state)
         _require_exact_replacement(current=current, replacement=exact)
         with repository_write(
             self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
@@ -178,19 +169,7 @@ class PostgreSQLSequentialRunDelegationStore:
                         next_allowance_ordinal, active_operation_id, state_changed_at,
                         terminal_at, terminal_reason
                     """,
-                    (
-                        exact.state.value,
-                        exact.revision,
-                        exact.allowance_reserved,
-                        exact.next_allowance_ordinal,
-                        exact.active_operation_id,
-                        exact.state_changed_at,
-                        exact.terminal_at,
-                        None if exact.terminal_reason is None else exact.terminal_reason.value,
-                        exact.delegation_id,
-                        expected_revision,
-                        expected_state.value,
-                    ),
+                    _replacement_values(exact, expected_revision, expected_state),
                 ).fetchone()
             except Error as exc:
                 raise SequentialRunDelegationPersistenceError(

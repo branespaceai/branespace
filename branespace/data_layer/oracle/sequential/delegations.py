@@ -9,7 +9,10 @@ from branespace.data_layer.common.sequential.delegations import (
     _record_from_required_row,
     _record_from_row,
     _record_values,
+    _replacement_values,
+    _require_current_record,
     _require_exact_replacement,
+    _require_expected_revision,
     _require_initial_record,
     _require_uuid,
     _revalidate_delegation,
@@ -120,22 +123,10 @@ class OracleSequentialRunDelegationStore:
         replacement: SequentialRunDelegation,
     ) -> SequentialRunDelegation:
         self._require_write_scope(scope)
-        if type(expected_revision) is not int or expected_revision < 1:
-            raise SequentialRunDelegationPersistenceError(
-                "expected delegation revision must be positive."
-            )
-        if not isinstance(expected_state, SequentialRunDelegationState):
-            raise SequentialRunDelegationPersistenceError("expected delegation state is invalid.")
+        _require_expected_revision(expected_revision, expected_state)
         exact = _revalidate_delegation(replacement)
         current = self.get(exact.delegation_id)
-        if (
-            current is None
-            or current.revision != expected_revision
-            or current.state is not expected_state
-        ):
-            raise SequentialRunDelegationCompareAndSetError(
-                "sequential Run delegation compare-and-set lost."
-            )
+        _require_current_record(current, expected_revision, expected_state)
         _require_exact_replacement(current=current, replacement=exact)
         with repository_write(
             self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
@@ -147,19 +138,7 @@ class OracleSequentialRunDelegationStore:
                     "UPDATE agent_run_sequential_delegations SET state = :1, revision = :2, allowance_reserved = "
                     ":3, next_allowance_ordinal = :4, active_operation_id = :5, state_changed_at = :6, terminal_at "
                     "= :7, terminal_reason = :8 WHERE delegation_id = :9 AND revision = :10 AND state = :11",
-                    (
-                        exact.state.value,
-                        exact.revision,
-                        exact.allowance_reserved,
-                        exact.next_allowance_ordinal,
-                        exact.active_operation_id,
-                        exact.state_changed_at,
-                        exact.terminal_at,
-                        None if exact.terminal_reason is None else exact.terminal_reason.value,
-                        exact.delegation_id,
-                        expected_revision,
-                        expected_state.value,
-                    ),
+                    _replacement_values(exact, expected_revision, expected_state),
                     select=(
                         "SELECT schema_id, schema_version, delegation_id, challenge_id, invocation_id, "
                         "job_id, run_id, delegation_scope_json, delegation_scope_digest, state, revision, "

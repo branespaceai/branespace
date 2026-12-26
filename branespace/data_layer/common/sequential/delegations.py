@@ -20,6 +20,7 @@ from branespace.kernel.domain.substrate.json_values import (
     to_json_compatible,
 )
 from branespace.kernel.ports.agents.sequential_run_delegations import (
+    SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationPersistenceError,
     SequentialRunMovePrefixSummary,
 )
@@ -174,3 +175,49 @@ def _require_initial_record(exact: SequentialRunDelegation) -> None:
         raise SequentialRunDelegationPersistenceError(
             "new delegation must be the exact active initial record."
         )
+
+
+def _require_expected_revision(
+    expected_revision: int, expected_state: SequentialRunDelegationState
+) -> None:
+    if type(expected_revision) is not int or expected_revision < 1:
+        raise SequentialRunDelegationPersistenceError(
+            "expected delegation revision must be positive."
+        )
+    if not isinstance(expected_state, SequentialRunDelegationState):
+        raise SequentialRunDelegationPersistenceError("expected delegation state is invalid.")
+
+
+def _require_current_record(
+    current: SequentialRunDelegation | None,
+    expected_revision: int,
+    expected_state: SequentialRunDelegationState,
+) -> None:
+    if (
+        current is None
+        or current.revision != expected_revision
+        or current.state is not expected_state
+    ):
+        raise SequentialRunDelegationCompareAndSetError(
+            "sequential Run delegation compare-and-set lost."
+        )
+
+
+def _replacement_values(
+    exact: SequentialRunDelegation,
+    expected_revision: int,
+    expected_state: SequentialRunDelegationState,
+) -> tuple[object, ...]:
+    return (
+        exact.state.value,
+        exact.revision,
+        exact.allowance_reserved,
+        exact.next_allowance_ordinal,
+        exact.active_operation_id,
+        exact.state_changed_at,
+        exact.terminal_at,
+        None if exact.terminal_reason is None else exact.terminal_reason.value,
+        exact.delegation_id,
+        expected_revision,
+        expected_state.value,
+    )
