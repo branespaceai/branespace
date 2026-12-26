@@ -463,7 +463,7 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
 
     def fixture(self):
         f = routing.RoutingSubmissionTests()
-        self.addCleanup(f.doCleanups)
+        f.addCleanup = self.addCleanup
         f.setUp()
         persist_synthetic_router(f.service, f.profile)
         endpoint = AppPendingInputEndpoint(

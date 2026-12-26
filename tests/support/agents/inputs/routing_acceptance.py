@@ -13,7 +13,7 @@ class QueuedRoutingAcceptanceChecks:
         from tests.integration.agents.pending_inputs.test_routing_queue import RoutingQueueTests
 
         fixture = RoutingQueueTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         host, queue, item = fixture.fixture()
         host.service._execution_storage = replace(host.service._execution, _legacy_allowed=legacy)
         self.addCleanup(fixture.settle, host)

@@ -410,7 +410,7 @@ class RoutingSettlementCompositionTests(unittest.TestCase):
         from tests.integration.agents.pending_inputs.test_routing_queue import RoutingQueueTests
 
         fixture = RoutingQueueTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         return fixture, (fixture.offered_fixture() if offered else fixture.fixture())
 
     def test_claim_uses_one_queue_snapshot_without_a_preliminary_inventory(self):
