@@ -20,11 +20,15 @@ from branespace.kernel.domain.tools.remote.operations import (
     catalog_reservation_fact,
     replay_catalog_event,
 )
+from branespace.kernel.domain.tools.remote.recipient_acceptance import (
+    static_mcp_recipient_acceptance_id,
+)
 from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogCompareAndSetLost,
     CatalogPersistenceUnavailable,
 )
+from branespace.kernel.ports.tools.recipient_acceptance import RecipientAcceptancePersistenceError
 
 
 def has_catalog_projection(store, current, first, participants, brane, relation, kind):
@@ -432,3 +436,27 @@ def saved_observation_with_readiness_and_authorization(
         if readiness_mismatch(original, value, readiness, selected_definitions):
             raise CatalogPersistenceUnavailable("catalog_observation_changed")
         return original, readiness_revision, readiness, authorization
+
+
+def require_static_recipient(store, record, authority):
+    identity = static_mcp_recipient_acceptance_id(
+        source_id=authority["remote_source_id"], connection_id=record.payload["connection_id"]
+    )
+    try:
+        acceptance = store.get(identity)
+        expected = {
+            "source_binding_digest": authority["remote_source_binding_digest"],
+            "client_binding_digest": authority["remote_client_binding_digest"],
+            "connection_binding_digest": authority["connection_binding_digest"],
+            "bearer_response_guard_digest": authority["bearer_response_guard_digest"],
+            "connection_revision": record.payload["connection_revision"],
+        }
+        if (
+            acceptance is None
+            or acceptance.digest != authority["recipient_confidentiality_acceptance_digest"]
+            or any((acceptance.payload[name] != item for name, item in expected.items()))
+        ):
+            raise CatalogPersistenceUnavailable("catalog_recipient_unavailable")
+        store.require_current(acceptance)
+    except RecipientAcceptancePersistenceError:
+        raise CatalogPersistenceUnavailable("catalog_recipient_unavailable") from None

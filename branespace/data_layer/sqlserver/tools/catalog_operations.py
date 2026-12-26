@@ -35,6 +35,7 @@ from branespace.data_layer.common.authorization_journal.catalog.operations impor
     observation_conflict,
     read_server_batch,
     replay_lineage,
+    require_static_recipient,
     validate_server_batch,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -75,15 +76,11 @@ from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
 )
-from branespace.kernel.domain.tools.remote.recipient_acceptance import (
-    static_mcp_recipient_acceptance_id,
-)
 from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
 from branespace.kernel.ports.tools.catalog_operations import (
     CatalogObservationChanged,
     CatalogPersistenceUnavailable,
 )
-from branespace.kernel.ports.tools.recipient_acceptance import RecipientAcceptancePersistenceError
 
 _LATEST_RESERVATION = (
     "SELECT payload_json FROM events WHERE source = %(1)s AND event_type = "
@@ -468,27 +465,7 @@ class SQLServerCatalogOperationStore:
                 self._connection, self._transactions, record, observation=observation
             )
         store = SQLServerRecipientAcceptanceStore(self._connection, transactions=self._transactions)
-        identity = static_mcp_recipient_acceptance_id(
-            source_id=authority["remote_source_id"], connection_id=record.payload["connection_id"]
-        )
-        try:
-            acceptance = store.get(identity)
-            expected = {
-                "source_binding_digest": authority["remote_source_binding_digest"],
-                "client_binding_digest": authority["remote_client_binding_digest"],
-                "connection_binding_digest": authority["connection_binding_digest"],
-                "bearer_response_guard_digest": authority["bearer_response_guard_digest"],
-                "connection_revision": record.payload["connection_revision"],
-            }
-            if (
-                acceptance is None
-                or acceptance.digest != authority["recipient_confidentiality_acceptance_digest"]
-                or any((acceptance.payload[name] != item for name, item in expected.items()))
-            ):
-                raise CatalogPersistenceUnavailable("catalog_recipient_unavailable")
-            store.require_current(acceptance)
-        except RecipientAcceptancePersistenceError:
-            raise CatalogPersistenceUnavailable("catalog_recipient_unavailable") from None
+        require_static_recipient(store, record, authority)
 
     def _participants(self, record, first, *, parents=None):
         value = record.payload
