@@ -31,7 +31,6 @@ from branespace.data_layer.common.authorization_journal.catalog import operation
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
     catalog_lineages,
     catalog_relations,
-    has_catalog_projection,
     observation_conflict,
     read_server_batch,
     replay_lineage,
@@ -194,17 +193,7 @@ class SQLServerCatalogOperationStore:
             related=related,
         )
 
-    def _validated_snapshot(self, current, first, participants, brane, relation, *, related):
-        if not has_catalog_projection(
-            self, current, first, participants, brane, relation, CATALOG_OPERATION_RELATION
-        ):
-            return None
-        related = tuple(
-            item for item in related if item.relation_type == CATALOG_OPERATION_RELATION
-        )
-        if related != (relation,):
-            raise ValueError
-        return current
+    _validated_snapshot = operations.validated_server_snapshot
 
     observation_at = operations.observation_at
 
@@ -511,10 +500,7 @@ class SQLServerCatalogOperationStore:
                 payload=fact,
             )
 
-    def _readback(self, expected):
-        if self.get(expected.record.payload["operation_id"]) != expected:
-            raise CatalogPersistenceUnavailable("catalog_operation_readback_uncertain")
-        return expected
+    _readback = operations.server_readback
 
     @contextmanager
     def _boundary(self):

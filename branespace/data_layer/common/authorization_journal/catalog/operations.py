@@ -11,6 +11,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import require_corre
 from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENT_SOURCE,
     CATALOG_EVENTS,
+    CATALOG_OPERATION_RELATION,
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
     CatalogOperationRecord,
@@ -46,6 +47,17 @@ def has_catalog_projection(store, current, first, participants, brane, relation,
     ) != (kind, participants, first.id, 1.0, 1):
         raise ValueError
     return True
+
+
+def validated_server_snapshot(self, current, first, participants, brane, relation, *, related):
+    if not has_catalog_projection(
+        self, current, first, participants, brane, relation, CATALOG_OPERATION_RELATION
+    ):
+        return None
+    related = tuple(item for item in related if item.relation_type == CATALOG_OPERATION_RELATION)
+    if related != (relation,):
+        raise ValueError
+    return current
 
 
 def readiness_mismatch(original, value, readiness, selected_definitions):
@@ -248,6 +260,12 @@ def require_brane(brane, first):
         first.id,
     ):
         raise ValueError
+
+
+def server_readback(self, expected):
+    if self.get(expected.record.payload["operation_id"]) != expected:
+        raise CatalogPersistenceUnavailable("catalog_operation_readback_uncertain")
+    return expected
 
 
 def read_server_batch(self, operation_ids, implementations, *, retain_writer=True):
