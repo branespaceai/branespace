@@ -3,6 +3,9 @@
 from contextlib import contextmanager
 from dataclasses import fields
 
+from branespace.data_layer.common.sequential.preset_fields import (
+    DOCUMENT_COLUMNS as _DOCUMENT_COLUMNS,
+)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetStatus,
@@ -33,32 +36,6 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 
-_DOCUMENT_COLUMNS = (
-    "family",
-    "display_name",
-    "agent_provider_id",
-    "agent_provider_plugin_id",
-    "model_provider_id",
-    "model_provider_plugin_id",
-    "model_id",
-    "compaction_provider_id",
-    "compaction_provider_plugin_id",
-    "memory_mode",
-    "memory_plugin_id",
-    "memory_recall_provider_id",
-    "memory_observe_provider_id",
-    "memory_scope_id",
-    "computer_resource_reference",
-    "computer_selection_id",
-    "image_generation_provider_id",
-    "image_generation_provider_plugin_id",
-    "image_generation_model_id",
-    "web_search_provider_id",
-    "web_search_provider_plugin_id",
-    "web_search_model_id",
-    "function_tool_binding_set_digest",
-    "function_tool_execution_profile",
-)
 _DOCUMENT_TYPES = {
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY: SequentialAgentRunCompositionPresetDocument,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2: SequentialAgentRunCompositionPresetDocumentV2,

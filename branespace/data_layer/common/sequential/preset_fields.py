@@ -1,0 +1,28 @@
+"""Ordered storage fields for sequential saved profile documents."""
+
+DOCUMENT_COLUMNS = (
+    "family",
+    "display_name",
+    "agent_provider_id",
+    "agent_provider_plugin_id",
+    "model_provider_id",
+    "model_provider_plugin_id",
+    "model_id",
+    "compaction_provider_id",
+    "compaction_provider_plugin_id",
+    "memory_mode",
+    "memory_plugin_id",
+    "memory_recall_provider_id",
+    "memory_observe_provider_id",
+    "memory_scope_id",
+    "computer_resource_reference",
+    "computer_selection_id",
+    "image_generation_provider_id",
+    "image_generation_provider_plugin_id",
+    "image_generation_model_id",
+    "web_search_provider_id",
+    "web_search_provider_plugin_id",
+    "web_search_model_id",
+    "function_tool_binding_set_digest",
+    "function_tool_execution_profile",
+)
