@@ -11,9 +11,13 @@ from branespace.app.services.memory.operation_databases.database_facets import (
 )
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
-    MemoryProviderDatabaseSessionMode,
-    MemoryProviderDatabaseSessionOutcome,
     MemoryProviderDatabaseSessionSnapshot,
+)
+from branespace.app.services.memory.provider_databases.dtos import (
+    MemoryProviderDatabaseSessionMode as SessionMode,
+)
+from branespace.app.services.memory.provider_databases.dtos import (
+    MemoryProviderDatabaseSessionOutcome as Outcome,
 )
 from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
 from tests.support.memory.operations import operation_plans as plan_fixtures
@@ -30,21 +34,25 @@ from .memory_operation_database_facet_support import (
 )
 
 
+def _revoked_snapshot(
+    mode: SessionMode, outcomes: tuple[Outcome, ...], *, outcome_unknown: bool
+) -> MemoryProviderDatabaseOperationSnapshot:
+    return MemoryProviderDatabaseOperationSnapshot(
+        sessions=tuple(
+            MemoryProviderDatabaseSessionSnapshot(ordinal=ordinal, mode=mode, outcome=outcome)
+            for ordinal, outcome in enumerate(outcomes, start=1)
+        ),
+        revoked=True,
+        outcome_unknown=outcome_unknown,
+    )
+
+
 class _MemoryOperationDatabaseFacetClassificationCases:
     def test_observe_snapshot_classifier_accepts_only_exact_known_commits(self) -> None:
         for count in (1, 2):
             with self.subTest(count=count):
-                snapshot = MemoryProviderDatabaseOperationSnapshot(
-                    sessions=tuple(
-                        MemoryProviderDatabaseSessionSnapshot(
-                            ordinal=ordinal,
-                            mode=MemoryProviderDatabaseSessionMode.WRITE,
-                            outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                        )
-                        for ordinal in range(1, count + 1)
-                    ),
-                    revoked=True,
-                    outcome_unknown=False,
+                snapshot = _revoked_snapshot(
+                    SessionMode.WRITE, (Outcome.KNOWN_COMMITTED,) * count, outcome_unknown=False
                 )
 
                 evidence = _classify_memory_observe_database_snapshot(snapshot)
@@ -57,27 +65,13 @@ class _MemoryOperationDatabaseFacetClassificationCases:
         self,
     ) -> None:
         outcome_sets = (
-            (MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,),
-            (
-                MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-            ),
+            (Outcome.OUTCOME_UNKNOWN,),
+            (Outcome.KNOWN_COMMITTED, Outcome.KNOWN_ROLLED_BACK),
         )
         for outcomes in outcome_sets:
             with self.subTest(outcomes=outcomes):
-                snapshot = MemoryProviderDatabaseOperationSnapshot(
-                    sessions=tuple(
-                        MemoryProviderDatabaseSessionSnapshot(
-                            ordinal=ordinal,
-                            mode=MemoryProviderDatabaseSessionMode.WRITE,
-                            outcome=outcome,
-                        )
-                        for ordinal, outcome in enumerate(outcomes, start=1)
-                    ),
-                    revoked=True,
-                    outcome_unknown=(
-                        MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN in outcomes
-                    ),
+                snapshot = _revoked_snapshot(
+                    SessionMode.WRITE, outcomes, outcome_unknown=Outcome.OUTCOME_UNKNOWN in outcomes
                 )
 
                 evidence = _classify_memory_observe_database_snapshot(snapshot)
@@ -92,27 +86,9 @@ class _MemoryOperationDatabaseFacetClassificationCases:
         self,
     ) -> None:
         snapshots = (
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.READ,
-                        outcome=MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=True,
-            ),
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.MAINTENANCE,
-                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=False,
+            _revoked_snapshot(SessionMode.READ, (Outcome.OUTCOME_UNKNOWN,), outcome_unknown=True),
+            _revoked_snapshot(
+                SessionMode.MAINTENANCE, (Outcome.KNOWN_COMMITTED,), outcome_unknown=False
             ),
         )
 
@@ -148,38 +124,12 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                 revoked=True,
                 outcome_unknown=False,
             ),
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.WRITE,
-                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=False,
+            _revoked_snapshot(
+                SessionMode.WRITE, (Outcome.KNOWN_ROLLED_BACK,), outcome_unknown=False
             ),
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.READ,
-                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=False,
-            ),
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.MAINTENANCE,
-                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=False,
+            _revoked_snapshot(SessionMode.READ, (Outcome.KNOWN_READ,), outcome_unknown=False),
+            _revoked_snapshot(
+                SessionMode.MAINTENANCE, (Outcome.KNOWN_ROLLED_BACK,), outcome_unknown=False
             ),
         ]
 
@@ -196,17 +146,8 @@ class _MemoryOperationDatabaseFacetClassificationCases:
     def test_recall_snapshot_classifier_accepts_only_exact_known_reads(self) -> None:
         for count in (0, 2):
             with self.subTest(count=count):
-                snapshot = MemoryProviderDatabaseOperationSnapshot(
-                    sessions=tuple(
-                        MemoryProviderDatabaseSessionSnapshot(
-                            ordinal=ordinal,
-                            mode=MemoryProviderDatabaseSessionMode.READ,
-                            outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
-                        )
-                        for ordinal in range(1, count + 1)
-                    ),
-                    revoked=True,
-                    outcome_unknown=False,
+                snapshot = _revoked_snapshot(
+                    SessionMode.READ, (Outcome.KNOWN_READ,) * count, outcome_unknown=False
                 )
 
                 evidence = _classify_memory_recall_database_snapshot(snapshot)
@@ -216,22 +157,9 @@ class _MemoryOperationDatabaseFacetClassificationCases:
                 self.assertNotIn("known_read", repr(evidence))
 
     def test_recall_snapshot_classifier_preserves_any_exact_unknown_outcome(self) -> None:
-        for mode in (
-            MemoryProviderDatabaseSessionMode.READ,
-            MemoryProviderDatabaseSessionMode.WRITE,
-        ):
+        for mode in (SessionMode.READ, SessionMode.WRITE):
             with self.subTest(mode=mode):
-                snapshot = MemoryProviderDatabaseOperationSnapshot(
-                    sessions=(
-                        MemoryProviderDatabaseSessionSnapshot(
-                            ordinal=1,
-                            mode=mode,
-                            outcome=MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
-                        ),
-                    ),
-                    revoked=True,
-                    outcome_unknown=True,
-                )
+                snapshot = _revoked_snapshot(mode, (Outcome.OUTCOME_UNKNOWN,), outcome_unknown=True)
 
                 evidence = _classify_memory_recall_database_snapshot(snapshot)
 
@@ -245,39 +173,13 @@ class _MemoryOperationDatabaseFacetClassificationCases:
         snapshots: list[object] = [
             None,
             object(),
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.READ,
-                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=False,
+            _revoked_snapshot(
+                SessionMode.READ, (Outcome.KNOWN_ROLLED_BACK,), outcome_unknown=False
             ),
-            MemoryProviderDatabaseOperationSnapshot(
-                sessions=(
-                    MemoryProviderDatabaseSessionSnapshot(
-                        ordinal=1,
-                        mode=MemoryProviderDatabaseSessionMode.WRITE,
-                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                    ),
-                ),
-                revoked=True,
-                outcome_unknown=False,
-            ),
+            _revoked_snapshot(SessionMode.WRITE, (Outcome.KNOWN_COMMITTED,), outcome_unknown=False),
         ]
-        malformed = MemoryProviderDatabaseOperationSnapshot(
-            sessions=(
-                MemoryProviderDatabaseSessionSnapshot(
-                    ordinal=1,
-                    mode=MemoryProviderDatabaseSessionMode.READ,
-                    outcome=MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
-                ),
-            ),
-            revoked=True,
-            outcome_unknown=True,
+        malformed = _revoked_snapshot(
+            SessionMode.READ, (Outcome.OUTCOME_UNKNOWN,), outcome_unknown=True
         )
         object.__setattr__(malformed, "outcome_unknown", False)
         snapshots.append(malformed)
