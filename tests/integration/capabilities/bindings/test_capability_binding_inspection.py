@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
-from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -19,21 +17,18 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.governance.capabilities.bindings import inspect_capability_bindings
 from branespace.app.services.governance.capabilities.bindings import queries as binding_queries
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.capability_binding import (
     CapabilityRoleBindingRequirement,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.support.capabilities.admission import event_types, lifecycle_states
 from tests.support.conversations.selected import (
     PostgreSQLProvenanceFixture,
     SQLiteProvenanceFixture,
 )
+from tests.support.plugins.lifecycle import write_manifest
 
 CONTEXT_COMPOSER_CAPABILITY = "context.composer"
 CONTEXT_COMPOSER_PLUGIN_ID = "ai.branespace.fixture.context_composer"
@@ -42,20 +37,36 @@ SECOND_CONTEXT_COMPOSER_PLUGIN_ID = "ai.branespace.fixture.second_context_compos
 SECOND_CONTEXT_COMPOSER_PROVIDER_ID = "ai.branespace.fixture.second_context_composer.default"
 
 
+def _composer_home(root: Path, *, second_provider: bool = False) -> tuple[Path, Path]:
+    app_home = initialized_home(root)
+    source_root = root / "plugins"
+    providers = [(CONTEXT_COMPOSER_PLUGIN_ID, CONTEXT_COMPOSER_PROVIDER_ID)]
+    if second_provider:
+        providers.append((SECOND_CONTEXT_COMPOSER_PLUGIN_ID, SECOND_CONTEXT_COMPOSER_PROVIDER_ID))
+    for plugin_id, provider_id in providers:
+        write_provider_fixture(source_root, plugin_id, provider_id)
+    for plugin_id, _ in providers:
+        install_enable_activate_plugin(app_home, plugin_id, source_root)
+    return app_home, source_root
+
+
+def _inspect_composer(home: Path, source_root: Path, **role):
+    return inspect_capability_bindings(
+        home=home,
+        requirements=(
+            CapabilityRoleBindingRequirement(capability_name=CONTEXT_COMPOSER_CAPABILITY, **role),
+        ),
+        plugin_source_roots=(source_root,),
+    )
+
+
 class CapabilityBindingInspectionTests(unittest.TestCase):
     def test_missing_database_reports_unavailable_without_creating_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_capability_bindings(
-                home=app_home,
-                requirements=(
-                    CapabilityRoleBindingRequirement(
-                        capability_name=CONTEXT_COMPOSER_CAPABILITY,
-                        provider_id=CONTEXT_COMPOSER_PROVIDER_ID,
-                    ),
-                ),
-                plugin_source_roots=(Path(tmpdir) / "plugins",),
+            result = _inspect_composer(
+                app_home, Path(tmpdir) / "plugins", provider_id=CONTEXT_COMPOSER_PROVIDER_ID
             )
 
             self.assertEqual(result.app_home, app_home.resolve())
@@ -76,25 +87,9 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
 
     def test_explicit_required_role_binding_returns_ready_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(
-                plugin_source_root,
-                CONTEXT_COMPOSER_PLUGIN_ID,
-                CONTEXT_COMPOSER_PROVIDER_ID,
-            )
-            install_enable_activate_plugin(app_home, CONTEXT_COMPOSER_PLUGIN_ID, plugin_source_root)
-
-            result = inspect_capability_bindings(
-                home=app_home,
-                requirements=(
-                    CapabilityRoleBindingRequirement(
-                        capability_name=CONTEXT_COMPOSER_CAPABILITY,
-                        provider_id=CONTEXT_COMPOSER_PROVIDER_ID,
-                    ),
-                ),
-                plugin_source_roots=(plugin_source_root,),
+            app_home, source_root = _composer_home(Path(tmpdir))
+            result = _inspect_composer(
+                app_home, source_root, provider_id=CONTEXT_COMPOSER_PROVIDER_ID
             )
 
         self.assertTrue(result.binding_available)
@@ -120,25 +115,8 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
 
     def test_single_available_required_role_without_explicit_binding_is_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(
-                plugin_source_root,
-                CONTEXT_COMPOSER_PLUGIN_ID,
-                CONTEXT_COMPOSER_PROVIDER_ID,
-            )
-            install_enable_activate_plugin(app_home, CONTEXT_COMPOSER_PLUGIN_ID, plugin_source_root)
-
-            result = inspect_capability_bindings(
-                home=app_home,
-                requirements=(
-                    CapabilityRoleBindingRequirement(
-                        capability_name=CONTEXT_COMPOSER_CAPABILITY,
-                    ),
-                ),
-                plugin_source_roots=(plugin_source_root,),
-            )
+            app_home, source_root = _composer_home(Path(tmpdir))
+            result = _inspect_composer(app_home, source_root)
 
         self.assertTrue(result.binding_available)
         self.assertEqual(result.plan_state, "blocked")
@@ -156,35 +134,8 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(
-                plugin_source_root,
-                CONTEXT_COMPOSER_PLUGIN_ID,
-                CONTEXT_COMPOSER_PROVIDER_ID,
-            )
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_CONTEXT_COMPOSER_PLUGIN_ID,
-                SECOND_CONTEXT_COMPOSER_PROVIDER_ID,
-            )
-            install_enable_activate_plugin(app_home, CONTEXT_COMPOSER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                SECOND_CONTEXT_COMPOSER_PLUGIN_ID,
-                plugin_source_root,
-            )
-
-            result = inspect_capability_bindings(
-                home=app_home,
-                requirements=(
-                    CapabilityRoleBindingRequirement(
-                        capability_name=CONTEXT_COMPOSER_CAPABILITY,
-                    ),
-                ),
-                plugin_source_roots=(plugin_source_root,),
-            )
+            app_home, source_root = _composer_home(Path(tmpdir), second_provider=True)
+            result = _inspect_composer(app_home, source_root)
 
         self.assertEqual(result.plan_state, "blocked")
         binding = result.bindings[0]
@@ -202,26 +153,8 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
 
     def test_optional_role_without_explicit_binding_is_omitted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(
-                plugin_source_root,
-                CONTEXT_COMPOSER_PLUGIN_ID,
-                CONTEXT_COMPOSER_PROVIDER_ID,
-            )
-            install_enable_activate_plugin(app_home, CONTEXT_COMPOSER_PLUGIN_ID, plugin_source_root)
-
-            result = inspect_capability_bindings(
-                home=app_home,
-                requirements=(
-                    CapabilityRoleBindingRequirement(
-                        capability_name=CONTEXT_COMPOSER_CAPABILITY,
-                        required=False,
-                    ),
-                ),
-                plugin_source_roots=(plugin_source_root,),
-            )
+            app_home, source_root = _composer_home(Path(tmpdir))
+            result = _inspect_composer(app_home, source_root, required=False)
 
         self.assertEqual(result.plan_state, "ready")
         binding = result.bindings[0]
@@ -232,28 +165,11 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
 
     def test_binding_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(
-                plugin_source_root,
-                CONTEXT_COMPOSER_PLUGIN_ID,
-                CONTEXT_COMPOSER_PROVIDER_ID,
-            )
-            install_enable_activate_plugin(app_home, CONTEXT_COMPOSER_PLUGIN_ID, plugin_source_root)
+            app_home, source_root = _composer_home(Path(tmpdir))
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
-            inspect_capability_bindings(
-                home=app_home,
-                requirements=(
-                    CapabilityRoleBindingRequirement(
-                        capability_name=CONTEXT_COMPOSER_CAPABILITY,
-                        provider_id=CONTEXT_COMPOSER_PROVIDER_ID,
-                    ),
-                ),
-                plugin_source_roots=(plugin_source_root,),
-            )
+            _inspect_composer(app_home, source_root, provider_id=CONTEXT_COMPOSER_PROVIDER_ID)
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
@@ -416,6 +332,8 @@ def write_provider_fixture(
         plugin_dir,
         plugin_id=plugin_id,
         entrypoint=f"{module_name}:register",
+        provides=[{"name": CONTEXT_COMPOSER_CAPABILITY, "risk_class": "high"}],
+        requires=[],
     )
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
@@ -435,50 +353,6 @@ def write_provider_fixture(
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
-
-
-def write_manifest(
-    plugin_dir: Path,
-    *,
-    plugin_id: str,
-    entrypoint: str,
-) -> None:
-    manifest = {
-        "id": plugin_id,
-        "name": plugin_id.rsplit(".", 1)[-1].replace("_", " ").title(),
-        "version": "0.1.0",
-        "type": "feature",
-        "entrypoints": {"python": entrypoint},
-        "capabilities": {
-            "provides": [{"name": CONTEXT_COMPOSER_CAPABILITY, "risk_class": "high"}],
-            "requires": [],
-        },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "plugin.json").write_text(
-        json.dumps(manifest, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-
-def event_types(app_home: Path) -> tuple[str, ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())
-
-
-def lifecycle_states(app_home: Path) -> tuple[tuple[str, str], ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(
-            (record.plugin_id, record.state.value)
-            for record in SQLitePluginLifecycleStore(connection).list_records()
-        )
 
 
 if __name__ == "__main__":
