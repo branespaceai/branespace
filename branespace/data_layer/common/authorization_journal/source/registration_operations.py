@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 
+from branespace.data_layer.common.transactions.observations import read_graph_observation
 from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
 )
@@ -20,6 +21,7 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
 )
 from branespace.kernel.services.connections.oauth._protocol.values import parse_protocol_json
 
+from .provenance import provenance_readers_match, read_provenance
 from .selection_history import historical_registration_records
 
 
@@ -155,3 +157,25 @@ def replay_registration_row(store, current, records, row, event):
     elif event.actor_id != "local.node.operator":
         raise RegistrationPersistenceUnavailable
     return current
+
+
+def validated_registration(store, registration_id, implementations, dependencies):
+    return read_provenance(
+        store,
+        ("registration", registration_id),
+        lambda: store._read_registration(registration_id),
+        implementations=implementations,
+        dependencies=dependencies,
+    )
+
+
+def checked_registration_slot(store, slot_digest, implementations, dependencies):
+    if not provenance_readers_match(dependencies):
+        return store._read_checked_slot(slot_digest)
+    return read_graph_observation(
+        store,
+        ("slot", slot_digest),
+        lambda: store._read_phase_slot(slot_digest),
+        participant=None,
+        implementations=implementations,
+    )

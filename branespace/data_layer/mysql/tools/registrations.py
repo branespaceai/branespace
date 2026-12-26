@@ -20,11 +20,11 @@ from branespace.data_layer.common.authorization_journal.source.current_slot impo
 )
 from branespace.data_layer.common.authorization_journal.source.provenance import (
     provenance_dependencies,
-    provenance_readers_match,
-    read_provenance,
 )
 from branespace.data_layer.common.authorization_journal.source.registration_operations import (
+    checked_registration_slot,
     replay_registration_row,
+    validated_registration,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
     publication_relation_mismatch,
@@ -33,7 +33,6 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.data_layer.mysql.database.records import project
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
@@ -99,13 +98,7 @@ class MySQLAuthorizationRegistrationStore:
 
     def _validated_record(self, registration_id):
         identity(registration_id)
-        return read_provenance(
-            self,
-            ("registration", registration_id),
-            lambda: self._read_registration(registration_id),
-            implementations=_GRAPH_READERS,
-            dependencies=_PROVENANCE_READERS,
-        )
+        return validated_registration(self, registration_id, _GRAPH_READERS, _PROVENANCE_READERS)
 
     def _read_registration(self, registration_id):
         with self._snapshot():
@@ -127,15 +120,7 @@ class MySQLAuthorizationRegistrationStore:
     rebuild = registration_operations.rebuild
 
     def _checked_slot(self, slot_digest):
-        if not provenance_readers_match(_PROVENANCE_READERS):
-            return self._read_checked_slot(slot_digest)
-        return read_graph_observation(
-            self,
-            ("slot", slot_digest),
-            lambda: self._read_phase_slot(slot_digest),
-            participant=None,
-            implementations=_GRAPH_READERS,
-        )
+        return checked_registration_slot(self, slot_digest, _GRAPH_READERS, _PROVENANCE_READERS)
 
     def _read_phase_slot(self, slot_digest):
         observations = getattr(self._transactions, "observations", None)
