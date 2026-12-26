@@ -850,35 +850,16 @@ def set_default_sequential_agent_run_composition_preset(
         command_origin,
         actor_id,
     )
-    try:
-        with _composition(home, storage_provider, include_function_tools=True) as service:
-            result = service.set_default(
-                preset_id=preset_id,
-                expected_revision=expected_revision,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except SequentialAgentRunCompositionPresetRevisionConflict as exc:
-        raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise SequentialAgentRunCompositionPresetCommandOutcomeUnknown(
-            "sequential preset default outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        SequentialAgentRunCompositionPresetDeleted,
-        SequentialAgentRunCompositionPresetError,
-        SequentialAgentRunCompositionPresetNotFound,
-        SequentialAgentRunCompositionPresetValidationError,
-    ) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
-        raise SequentialAgentRunCompositionPresetCommandUnavailable(
-            "sequential composition preset service is unavailable."
-        ) from exc
-    return SequentialAgentRunCompositionPresetDefaultMutationResult(
-        default=None if result.default is None else default_result(result.default),
-        changed=result.changed,
+    return _default_mutation(
+        home=home,
+        storage_provider=storage_provider,
+        operation=lambda service: service.set_default(
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        ),
     )
 
 
@@ -897,15 +878,25 @@ def clear_default_sequential_agent_run_composition_preset(
         command_origin,
         actor_id,
     )
+    return _default_mutation(
+        home=home,
+        storage_provider=storage_provider,
+        operation=lambda service: service.clear_default(
+            expected_preset_id=expected_preset_id,
+            expected_preset_revision=expected_preset_revision,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        ),
+    )
+
+
+def _default_mutation(
+    *, home: Path | None, storage_provider, operation
+) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
     try:
         with _composition(home, storage_provider, include_function_tools=True) as service:
-            result = service.clear_default(
-                expected_preset_id=expected_preset_id,
-                expected_preset_revision=expected_preset_revision,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
+            result = operation(service)
     except SequentialAgentRunCompositionPresetRevisionConflict as exc:
         raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
     except TransactionOutcomeUnknownError as exc:
