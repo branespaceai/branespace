@@ -6,6 +6,7 @@ import select
 import subprocess
 import sys
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -73,28 +74,29 @@ def _serve_owner_process():
     """Closed test driver; synthetic authority moves only over inherited private pipes."""
     configuration = json.loads(sys.stdin.readline())
     home = Path(configuration["home"])
-    if configuration["engine"] == "sqlite":
-        selected = select_core_storage(home)
-        store = selected.browser_binding_storage()
-        conversations = selected.conversation_storage()
-    else:
-        from branespace.data_layer.postgresql.agents.composition.provider import (
-            PostgreSQLConversationProofProvider,
-        )
-        from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
-        from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
-            PostgreSQLLocalShellBrowserBindingStore,
-        )
+    with ExitStack() as stack:
+        if configuration["engine"] == "sqlite":
+            selected = stack.enter_context(select_core_storage(home))
+            store = selected.browser_binding_storage()
+            conversations = selected.conversation_storage()
+        else:
+            from branespace.data_layer.postgresql.agents.composition.provider import (
+                PostgreSQLConversationProofProvider,
+            )
+            from branespace.data_layer.postgresql.database.connection import PostgreSQLDestination
+            from branespace.data_layer.postgresql.governance.identity.browser_bindings import (
+                PostgreSQLLocalShellBrowserBindingStore,
+            )
 
-        destination = PostgreSQLDestination(
-            **configuration["destination"],
-            password=lambda: configuration["password"],
-            local_tcp=True,
-        )
-        identity = configuration["store_id"]
-        conversations = PostgreSQLConversationProofProvider(destination, identity)
-        store = PostgreSQLLocalShellBrowserBindingStore(destination, identity)
-    with ShellOwner(home, store, conversations) as owner:
+            destination = PostgreSQLDestination(
+                **configuration["destination"],
+                password=lambda: configuration["password"],
+                local_tcp=True,
+            )
+            identity = configuration["store_id"]
+            conversations = PostgreSQLConversationProofProvider(destination, identity)
+            store = PostgreSQLLocalShellBrowserBindingStore(destination, identity)
+        owner = stack.enter_context(ShellOwner(home, store, conversations))
         print(json.dumps({"token": owner.token, "generation": owner.generation}), flush=True)
         for line in sys.stdin:
             request = json.loads(line)
@@ -409,7 +411,7 @@ class SelectedShellWorkflow(OrdinaryBrowserRequests):
                         SQLiteManagedNamespace,
                     )
 
-                    selected = select_core_storage(owner.home)
+                    selected = self.enterContext(select_core_storage(owner.home))
                     self.namespace = SQLiteManagedNamespace(
                         selected.conversation_storage().path,
                         expected_store_id=selected.binding.identity.store_id,
@@ -544,11 +546,12 @@ class SQLiteSelectedShellTests(SelectedShellWorkflow, unittest.TestCase):
         from branespace.app.services.agents.tools.native.discovery import NativeToolCandidatePage
         from branespace.app.services.onboarding.storage import onboarding_storage_from_selection
 
+        selected = self.enterContext(select_core_storage(self.home))
         reader = AppOnboardingReader(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=object(),
-            storage_context=onboarding_storage_from_selection(select_core_storage(self.home)),
+            storage_context=onboarding_storage_from_selection(selected),
         )
         with patch(
             "branespace.app.services.agents.tools.native.discovery.discover_native_tool_options",

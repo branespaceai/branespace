@@ -88,7 +88,7 @@ class OrdinaryBrowserRequests:
         self.home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
         if selected:
             initialize_selected_core(self.home)
-            selected = select_core_storage(self.home)
+            selected = self.enterContext(select_core_storage(self.home))
             self.storage = selected.conversation_storage()
             self.store_factory = selected.browser_binding_storage
         self.key = ec.generate_private_key(ec.SECP256R1())
