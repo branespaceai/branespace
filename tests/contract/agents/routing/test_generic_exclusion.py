@@ -13,9 +13,13 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_prepared_capability_provider,
 )
-from tests.contract.capabilities.routing.test_construction_transform_generic_exclusions import (
-    _forged_result,
-    _prepared_invocation,
+from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
+
+_INVOCATION = GenericInvocationFixture(
+    invocation_id="forged-construction-transform-invocation",
+    caller_plugin_id="ai.example.caller",
+    provider_id="ai.example.construction_records.transform",
+    provider_plugin_id="ai.example.construction_records",
 )
 
 
@@ -39,7 +43,7 @@ class ProfileRoutingGenericExclusionTests(unittest.TestCase):
         self.assertNotEqual("succeeded", result.invocation_result.invocation_state)
 
     def test_forged_preparation_cannot_enter_router(self):
-        prepared = _prepared_invocation(
+        prepared = _INVOCATION.prepared(
             preparation_capability_name="profile.route",
             request_capability_name="profile.route",
             selected_capability_name="profile.route",
@@ -48,7 +52,7 @@ class ProfileRoutingGenericExclusionTests(unittest.TestCase):
         self.assertNotEqual("succeeded", result.invocation_state)
 
     def test_forged_generic_trace_cannot_record_routing_input(self):
-        result = _forged_result(
+        result = _INVOCATION.forged_result(
             result_capability_name="profile.route",
             preparation_capability_name="profile.route",
             request_capability_name="profile.route",
