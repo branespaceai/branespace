@@ -28,7 +28,6 @@ from branespace.data_layer.common.agent_custody.tool_invocations.readback import
     read_invocation_rows,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.readback_set import (
-    final_invocation_record,
     read_invocation_history,
     read_invocations,
     require_unused_reservation,
@@ -44,6 +43,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.reservation imp
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.transitions import (
     record_dispatch,
+    record_reservation,
     record_settlement,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
@@ -66,8 +66,6 @@ from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWor
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
-    TOOL_INVOCATION_RELATION_TYPE,
-    TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_INVOCATION_SETTLED_EVENT,
     TOOL_PROPOSAL_REJECTED_EVENT,
@@ -307,46 +305,15 @@ class MySQLToolInvocationStore:
                 )
             if approved.remembered:
                 self._approvals.remembered.require_operation(approved, current=True)
-            from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
-                publish_consumed_reservation,
-            )
-
-            if not publish_consumed_reservation(self, scope, exact, _participants):
-                event = self._events.append(
-                    event_type=TOOL_INVOCATION_RESERVED_EVENT,
-                    source=TOOL_INVOCATION_EVENT_SOURCE,
-                    actor_id=approved.actor_id,
-                    payload=exact.reserved_fact(),
-                )
-                self._branes.create_brane(
-                    brane_id=exact.payload["invocation_id"],
-                    brane_type=TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
-                    source_event_id=event.id,
-                )
-                self._relations.create_relation(
-                    relation_id=exact.payload["invocation_id"],
-                    relation_type=TOOL_INVOCATION_RELATION_TYPE,
-                    participants=_participants(exact, event.id),
-                    source_event_id=event.id,
-                )
-                self._approvals.compare_and_set(
-                    scope=scope,
-                    expected=approved,
-                    replacement=approved.transition(
-                        "consumed", expected_revision=2, now=exact.payload["issued_at"]
-                    ),
-                    transitioned_at=exact.payload["issued_at"],
-                    reservation=exact,
-                )
-            result = final_invocation_record(
+            return record_reservation(
                 self,
-                exact.payload["invocation_id"],
+                scope,
+                exact,
+                approved,
+                participants=_participants,
                 dialect="mysql",
                 implementations=_READBACK_READERS,
             )
-            if result is None or result.reservation != exact or result.revision != 1:
-                raise ToolInvocationPersistenceError("tool_reservation_readback_uncertain")
-            return result
 
     def mark_dispatch_started(
         self,

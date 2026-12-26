@@ -7,6 +7,9 @@ from branespace.data_layer.common.agent_custody.tool_invocations.readback_set im
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
+    TOOL_INVOCATION_RELATION_TYPE,
+    TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
+    TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_INVOCATION_SETTLED_EVENT,
     tool_invocation_dispatch_fact,
     tool_invocation_settlement_fact,
@@ -15,6 +18,51 @@ from branespace.kernel.ports.tools.invocations import (
     ToolInvocationPersistenceError,
     ToolInvocationRecord,
 )
+
+
+def record_reservation(
+    store, scope, exact, approved, *, participants, dialect, implementations
+) -> ToolInvocationRecord:
+    from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
+        publish_consumed_reservation,
+    )
+
+    if not publish_consumed_reservation(store, scope, exact, participants):
+        event = store._events.append(
+            event_type=TOOL_INVOCATION_RESERVED_EVENT,
+            source=TOOL_INVOCATION_EVENT_SOURCE,
+            actor_id=approved.actor_id,
+            payload=exact.reserved_fact(),
+        )
+        store._branes.create_brane(
+            brane_id=exact.payload["invocation_id"],
+            brane_type=TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
+            source_event_id=event.id,
+        )
+        store._relations.create_relation(
+            relation_id=exact.payload["invocation_id"],
+            relation_type=TOOL_INVOCATION_RELATION_TYPE,
+            participants=participants(exact, event.id),
+            source_event_id=event.id,
+        )
+        store._approvals.compare_and_set(
+            scope=scope,
+            expected=approved,
+            replacement=approved.transition(
+                "consumed", expected_revision=2, now=exact.payload["issued_at"]
+            ),
+            transitioned_at=exact.payload["issued_at"],
+            reservation=exact,
+        )
+    result = final_invocation_record(
+        store,
+        exact.payload["invocation_id"],
+        dialect=dialect,
+        implementations=implementations,
+    )
+    if result is None or result.reservation != exact or result.revision != 1:
+        raise ToolInvocationPersistenceError("tool_reservation_readback_uncertain")
+    return result
 
 
 def record_dispatch(
