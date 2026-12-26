@@ -20,9 +20,7 @@ from branespace.kernel.domain.governance.commands import (
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.composition_presets.agent_run import (
-    AgentRunCompositionPresetDeleted,
     AgentRunCompositionPresetError,
-    AgentRunCompositionPresetNotFound,
     AgentRunCompositionPresetRevisionConflict,
     AgentRunCompositionPresetService,
 )
@@ -111,31 +109,15 @@ def create_agent_run_composition_preset(
         compaction_provider_plugin_id=compaction_provider_plugin_id,
     )
     preset_id = preset_id_factory()
-    try:
-        with _composition(home, storage_provider) as service:
-            result = service.create(
-                preset_id=preset_id,
-                document=document,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except AgentRunCompositionPresetRevisionConflict as exc:
-        raise AgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise AgentRunCompositionPresetCommandOutcomeUnknown(
-            "composition preset outcome is unknown; refetch before another command."
-        ) from exc
-    except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
-        raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except PRESET_STORAGE_ERRORS as exc:
-        raise AgentRunCompositionPresetCommandUnavailable(
-            "composition preset service is unavailable."
-        ) from exc
-    return AgentRunCompositionPresetMutationResult(
-        preset=preset_result(result.record),
-        changed=result.changed,
-    )
+    with _composition(home, storage_provider) as service:
+        result = service.create(
+            preset_id=preset_id,
+            document=document,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return _mutation_result(result)
 
 
 def replace_agent_run_composition_preset(
@@ -167,18 +149,16 @@ def replace_agent_run_composition_preset(
         compaction_provider_id=compaction_provider_id,
         compaction_provider_plugin_id=compaction_provider_plugin_id,
     )
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.replace(
+    with _composition(home, storage_provider) as service:
+        result = service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
             document=document,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def delete_agent_run_composition_preset(
@@ -192,17 +172,15 @@ def delete_agent_run_composition_preset(
     storage_provider=None,
 ) -> AgentRunCompositionPresetMutationResult:
     _require_command(DELETE_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
-    return _mutation(
-        home=home,
-        storage_provider=storage_provider,
-        operation=lambda service: service.delete(
+    with _composition(home, storage_provider) as service:
+        result = service.delete(
             preset_id=preset_id,
             expected_revision=expected_revision,
             timestamp=_timestamp(clock),
             command_origin=command_origin,
             actor_id=actor_id,
-        ),
-    )
+        )
+    return _mutation_result(result)
 
 
 def set_default_agent_run_composition_preset(
@@ -216,36 +194,15 @@ def set_default_agent_run_composition_preset(
     storage_provider=None,
 ) -> AgentRunCompositionPresetDefaultMutationResult:
     _require_command(SET_DEFAULT_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
-    try:
-        with _composition(home, storage_provider) as service:
-            result = service.set_default(
-                preset_id=preset_id,
-                expected_revision=expected_revision,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except AgentRunCompositionPresetRevisionConflict as exc:
-        raise AgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise AgentRunCompositionPresetCommandOutcomeUnknown(
-            "composition preset default outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        AgentRunCompositionPresetDeleted,
-        AgentRunCompositionPresetError,
-        AgentRunCompositionPresetNotFound,
-        AgentRunCompositionPresetValidationError,
-    ) as exc:
-        raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except PRESET_STORAGE_ERRORS as exc:
-        raise AgentRunCompositionPresetCommandUnavailable(
-            "composition preset service is unavailable."
-        ) from exc
-    return AgentRunCompositionPresetDefaultMutationResult(
-        default=None if result.default is None else default_result(result.default),
-        changed=result.changed,
-    )
+    with _composition(home, storage_provider, changing_default=True) as service:
+        result = service.set_default(
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return _default_mutation_result(result)
 
 
 def clear_default_agent_run_composition_preset(
@@ -259,61 +216,27 @@ def clear_default_agent_run_composition_preset(
     storage_provider=None,
 ) -> AgentRunCompositionPresetDefaultMutationResult:
     _require_command(CLEAR_DEFAULT_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
-    try:
-        with _composition(home, storage_provider) as service:
-            result = service.clear_default(
-                expected_preset_id=expected_preset_id,
-                expected_preset_revision=expected_preset_revision,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except AgentRunCompositionPresetRevisionConflict as exc:
-        raise AgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise AgentRunCompositionPresetCommandOutcomeUnknown(
-            "composition preset default outcome is unknown; refetch before another command."
-        ) from exc
-    except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
-        raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except PRESET_STORAGE_ERRORS as exc:
-        raise AgentRunCompositionPresetCommandUnavailable(
-            "composition preset service is unavailable."
-        ) from exc
-    return AgentRunCompositionPresetDefaultMutationResult(
-        default=None if result.default is None else default_result(result.default),
+    with _composition(home, storage_provider, changing_default=True) as service:
+        result = service.clear_default(
+            expected_preset_id=expected_preset_id,
+            expected_preset_revision=expected_preset_revision,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        )
+    return _default_mutation_result(result)
+
+
+def _mutation_result(result) -> AgentRunCompositionPresetMutationResult:
+    return AgentRunCompositionPresetMutationResult(
+        preset=preset_result(result.record),
         changed=result.changed,
     )
 
 
-def _mutation(
-    *,
-    home: Path | None,
-    operation,
-    storage_provider=None,
-) -> AgentRunCompositionPresetMutationResult:
-    try:
-        with _composition(home, storage_provider) as service:
-            result = operation(service)
-    except AgentRunCompositionPresetRevisionConflict as exc:
-        raise AgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    except TransactionOutcomeUnknownError as exc:
-        raise AgentRunCompositionPresetCommandOutcomeUnknown(
-            "composition preset outcome is unknown; refetch before another command."
-        ) from exc
-    except (
-        AgentRunCompositionPresetDeleted,
-        AgentRunCompositionPresetError,
-        AgentRunCompositionPresetNotFound,
-        AgentRunCompositionPresetValidationError,
-    ) as exc:
-        raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except PRESET_STORAGE_ERRORS as exc:
-        raise AgentRunCompositionPresetCommandUnavailable(
-            "composition preset service is unavailable."
-        ) from exc
-    return AgentRunCompositionPresetMutationResult(
-        preset=preset_result(result.record),
+def _default_mutation_result(result) -> AgentRunCompositionPresetDefaultMutationResult:
+    return AgentRunCompositionPresetDefaultMutationResult(
+        default=None if result.default is None else default_result(result.default),
         changed=result.changed,
     )
 
@@ -339,16 +262,30 @@ def _require_command(command_name: str, command_origin: str | None, actor_id: st
 
 
 @contextmanager
-def _composition(home, storage_provider):
-    with (
-        preset_write_storage(home, storage_provider) as storage,
-        storage.provider.session() as session,
-    ):
-        yield AgentRunCompositionPresetService(
-            presets=session.presets,
-            events=session.events,
-            transactions=storage.transactions(session),
-        )
+def _composition(home, storage_provider, *, changing_default=False):
+    try:
+        with (
+            preset_write_storage(home, storage_provider) as storage,
+            storage.provider.session() as session,
+        ):
+            yield AgentRunCompositionPresetService(
+                presets=session.presets,
+                events=session.events,
+                transactions=storage.transactions(session),
+            )
+    except AgentRunCompositionPresetRevisionConflict as exc:
+        raise AgentRunCompositionPresetCommandConflict(str(exc)) from exc
+    except TransactionOutcomeUnknownError as exc:
+        subject = "composition preset default" if changing_default else "composition preset"
+        raise AgentRunCompositionPresetCommandOutcomeUnknown(
+            f"{subject} outcome is unknown; refetch before another command."
+        ) from exc
+    except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
+        raise AgentRunCompositionPresetCommandError(str(exc)) from exc
+    except PRESET_STORAGE_ERRORS as exc:
+        raise AgentRunCompositionPresetCommandUnavailable(
+            "composition preset service is unavailable."
+        ) from exc
 
 
 def _timestamp(clock: Callable[[], datetime]) -> str:
