@@ -356,6 +356,7 @@ class SQLitePreparationChangesTests(PreparationChangesContract, unittest.TestCas
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
         initialize_selected_core(self.home)
         selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
         self.provider = selected.plugin_configuration_storage()
         self.identity = (selected.binding.store_id, selected.binding.history_id)
 
