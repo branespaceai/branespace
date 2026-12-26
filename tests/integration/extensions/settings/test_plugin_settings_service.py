@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
@@ -35,7 +35,6 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_SCOPE_TYPE,
     PluginSettingsSchemaArtifact,
-    PluginSettingsSnapshot,
     validate_plugin_settings_document,
 )
 from branespace.kernel.domain.substrate.settings import SettingsValidationError
@@ -138,26 +137,12 @@ class PluginSettingsServiceTests(unittest.TestCase):
     def test_replacement_is_complete_and_uses_current_revision(self) -> None:
         with self.initialized_database() as (_, connection):
             service = self.service(connection)
-            first = service.replace(
-                schema_artifact=self.artifact(PLUGIN_A),
-                document=validate_plugin_settings_document(
-                    settings=self.settings(mode="local", labels=["old"]),
-                    schema=SETTINGS_SCHEMA,
-                ),
-                expected_revision=None,
-                actor_id="system",
-                current_schema_artifact=lambda: self.artifact(PLUGIN_A),
+            first = self.replace_settings(
+                service, self.settings(mode="local", labels=["old"]), expected_revision=None
             )
             second_document = self.settings(mode="cloud")
-            second = service.replace(
-                schema_artifact=self.artifact(PLUGIN_A),
-                document=validate_plugin_settings_document(
-                    settings=second_document,
-                    schema=SETTINGS_SCHEMA,
-                ),
-                expected_revision=first.revision,
-                actor_id="system",
-                current_schema_artifact=lambda: self.artifact(PLUGIN_A),
+            second = self.replace_settings(
+                service, second_document, expected_revision=first.revision
             )
             events = SQLiteEventStore(connection).list_events()
             row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
@@ -192,28 +177,12 @@ class PluginSettingsServiceTests(unittest.TestCase):
     def test_stale_revision_conflicts_before_event_or_projection_write(self) -> None:
         with self.initialized_database() as (_, connection):
             service = self.service(connection)
-            first = service.replace(
-                schema_artifact=self.artifact(PLUGIN_A),
-                document=validate_plugin_settings_document(
-                    settings=self.settings(mode="local"),
-                    schema=SETTINGS_SCHEMA,
-                ),
-                expected_revision=None,
-                actor_id="system",
-                current_schema_artifact=lambda: self.artifact(PLUGIN_A),
+            first = self.replace_settings(
+                service, self.settings(mode="local"), expected_revision=None
             )
 
             with self.assertRaises(PluginSettingsRevisionConflictError):
-                service.replace(
-                    schema_artifact=self.artifact(PLUGIN_A),
-                    document=validate_plugin_settings_document(
-                        settings=self.settings(mode="cloud"),
-                        schema=SETTINGS_SCHEMA,
-                    ),
-                    expected_revision=None,
-                    actor_id="system",
-                    current_schema_artifact=lambda: self.artifact(PLUGIN_A),
-                )
+                self.replace_settings(service, self.settings(mode="cloud"), expected_revision=None)
 
             current = service.get(plugin_id=PLUGIN_A)
             events = SQLiteEventStore(connection).list_events()
@@ -292,52 +261,16 @@ class PluginSettingsServiceTests(unittest.TestCase):
         self.assertEqual(snapshot.revision, events[0].id)
 
     def test_event_rolls_back_when_projection_write_fails(self) -> None:
-        with self.initialized_database() as (_, connection):
-            store = SQLitePluginSettingsStore(connection)
-            service = PluginSettingsService(
-                settings=FailingUpsertStore(store),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            )
-
-            with self.assertRaises(RuntimeError):
-                service.replace(
-                    schema_artifact=self.artifact(PLUGIN_A),
-                    document=validate_plugin_settings_document(
-                        settings=self.settings(mode="local"),
-                        schema=SETTINGS_SCHEMA,
-                    ),
-                    expected_revision=None,
-                    actor_id="system",
-                    current_schema_artifact=lambda: self.artifact(PLUGIN_A),
-                )
-
-            event_count = connection.execute("SELECT count(*) FROM events").fetchone()[0]
-            row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
-
-        self.assertEqual(event_count, 0)
-        self.assertEqual(row_count, 0)
+        self.assert_projection_rollback(FailingUpsertStore, RuntimeError)
 
     def test_unverifiable_projection_rolls_back_event_and_row(self) -> None:
-        with self.initialized_database() as (_, connection):
-            store = SQLitePluginSettingsStore(connection)
-            service = PluginSettingsService(
-                settings=MismatchingReadbackStore(store),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            )
+        self.assert_projection_rollback(MismatchingReadbackStore, PluginSettingsPersistenceError)
 
-            with self.assertRaises(PluginSettingsPersistenceError):
-                service.replace(
-                    schema_artifact=self.artifact(PLUGIN_A),
-                    document=validate_plugin_settings_document(
-                        settings=self.settings(mode="local"),
-                        schema=SETTINGS_SCHEMA,
-                    ),
-                    expected_revision=None,
-                    actor_id="system",
-                    current_schema_artifact=lambda: self.artifact(PLUGIN_A),
-                )
+    def assert_projection_rollback(self, store_type, error) -> None:
+        with self.initialized_database() as (_, connection):
+            service = self.service(connection, store_type)
+            with self.assertRaises(error):
+                self.replace_settings(service, self.settings(mode="local"), expected_revision=None)
 
             event_count = connection.execute("SELECT count(*) FROM events").fetchone()[0]
             row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
@@ -372,16 +305,7 @@ class PluginSettingsServiceTests(unittest.TestCase):
     def test_generic_settings_paths_cannot_write_read_or_list_reserved_document(self) -> None:
         with self.initialized_database() as (app_home, connection):
             typed = self.service(connection)
-            typed.replace(
-                schema_artifact=self.artifact(PLUGIN_A),
-                document=validate_plugin_settings_document(
-                    settings=self.settings(mode="local"),
-                    schema=SETTINGS_SCHEMA,
-                ),
-                expected_revision=None,
-                actor_id="system",
-                current_schema_artifact=lambda: self.artifact(PLUGIN_A),
-            )
+            self.replace_settings(typed, self.settings(mode="local"), expected_revision=None)
             generic_store = SQLiteSettingsStore(connection)
             generic_service = SettingsService(
                 settings=generic_store,
@@ -483,72 +407,40 @@ class PluginSettingsServiceTests(unittest.TestCase):
             settings["labels"] = labels
         return settings
 
-    def service(self, connection) -> PluginSettingsService:
+    def replace_settings(self, service, settings, *, expected_revision):
+        return service.replace(
+            schema_artifact=self.artifact(PLUGIN_A),
+            document=validate_plugin_settings_document(settings=settings, schema=SETTINGS_SCHEMA),
+            expected_revision=expected_revision,
+            actor_id="system",
+            current_schema_artifact=lambda: self.artifact(PLUGIN_A),
+        )
+
+    def service(self, connection, store_type=SQLitePluginSettingsStore) -> PluginSettingsService:
         return PluginSettingsService(
-            settings=SQLitePluginSettingsStore(connection),
+            settings=store_type(connection),
             events=SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),
         )
 
-    def initialized_database(self) -> InitializedDatabase:
-        return InitializedDatabase()
+    @contextmanager
+    def initialized_database(self):
+        with tempfile.TemporaryDirectory() as root:
+            app_home = ensure_home(Path(root) / ".branespace")
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                yield app_home, connection
 
 
-class InitializedDatabase:
-    def __init__(self) -> None:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        self._connection = None
-
-    def __enter__(self):
-        app_home = ensure_home(Path(self._temporary_directory.name) / ".branespace")
-        initialize_database(app_home)
-        self._connection = connect_database(database_path(app_home))
-        return app_home, self._connection
-
-    def __exit__(self, exc_type, exc_value, traceback) -> None:
-        if self._connection is not None:
-            with closing(self._connection):
-                pass
-        self._temporary_directory.cleanup()
-
-
-class FailingUpsertStore:
-    def __init__(self, delegate: SQLitePluginSettingsStore) -> None:
-        self._delegate = delegate
-
-    def get(self, *, plugin_id: str):
-        return self._delegate.get(plugin_id=plugin_id)
-
-    def list(self, *, limit: int):
-        return self._delegate.list(limit=limit)
-
+class FailingUpsertStore(SQLitePluginSettingsStore):
     def upsert(self, **_kwargs) -> None:
         raise RuntimeError("projection write failed")
 
 
-class MismatchingReadbackStore:
-    def __init__(self, delegate: SQLitePluginSettingsStore) -> None:
-        self._delegate = delegate
-
+class MismatchingReadbackStore(SQLitePluginSettingsStore):
     def get(self, *, plugin_id: str):
-        snapshot = self._delegate.get(plugin_id=plugin_id)
-        if snapshot is None:
-            return None
-        return PluginSettingsSnapshot(
-            plugin_id=snapshot.plugin_id,
-            plugin_version=snapshot.plugin_version,
-            manifest_digest=snapshot.manifest_digest,
-            revision=snapshot.revision,
-            settings={"unexpected": True},
-            created_at=snapshot.created_at,
-            updated_at=snapshot.updated_at,
-        )
-
-    def list(self, *, limit: int):
-        return self._delegate.list(limit=limit)
-
-    def upsert(self, **kwargs) -> None:
-        self._delegate.upsert(**kwargs)
+        snapshot = super().get(plugin_id=plugin_id)
+        return None if snapshot is None else replace(snapshot, settings={"unexpected": True})
 
 
 if __name__ == "__main__":
