@@ -428,8 +428,11 @@ class SelectedTerminalContract(SelectedHostFixture):
                 ).id
                 for kind in _FACT_EVENT_TYPES
             }
-        name = "event_from_row" if ".sqlite." in module.__name__ else "_event"
-        decode = getattr(module, name)
+            # Storage admission reads the ledger head independently of terminal facts.
+            writer.events.append(
+                event_type="fixture.head", source="fixture", actor_id=None, payload={}
+            )
+        decode = module.read_stored_event
         observed = []
 
         def selected_only(row):
@@ -438,7 +441,7 @@ class SelectedTerminalContract(SelectedHostFixture):
                 raise RuntimeError("unrelated Run fact decoded")
             return decode(row)
 
-        with patch.object(module, name, selected_only):
+        with patch.object(module, "read_stored_event", selected_only):
             result = self.run_terminal()
         self.assertTrue(observed)
         self.assertFalse(foreign_ids.intersection(observed))
