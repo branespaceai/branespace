@@ -34,6 +34,7 @@ from tests.support.capabilities.admission import (
     PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
+    activate_probe,
     event_types,
     grant_keys,
     lifecycle_states,
@@ -74,9 +75,7 @@ from tests.support.substrate.home import (
 class CapabilityProviderInvocationTests(unittest.TestCase):
     def test_ready_system_probe_invocation_returns_success_response_envelope(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             result = invoke_capability_provider(
                 storage_provider=pinned_sqlite_provider(app_home),
@@ -607,9 +606,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
 
     def test_successful_invocation_has_no_durable_or_lifecycle_side_effects(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
             before_grants = grant_keys(app_home)

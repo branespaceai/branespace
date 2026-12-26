@@ -33,6 +33,7 @@ from tests.support.capabilities.admission import (
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
+    activate_probe,
     event_types,
 )
 from tests.support.capabilities.invocation import (
@@ -43,7 +44,6 @@ from tests.support.capabilities.invocation import (
     failing_invocation_home,
     hostile_return_invocation_home,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
@@ -101,9 +101,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             invocation = invoke_capability_provider_with_trace(
                 storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
@@ -187,9 +185,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
 
     def test_trace_inspection_applies_after_sequence_and_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             first = invoke_capability_provider_with_trace(
                 storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,

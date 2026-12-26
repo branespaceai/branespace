@@ -49,7 +49,9 @@ from tests.support.capabilities.admission import (
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
+    activate_probe,
     event_types,
+    initialized_permission_gate_home,
 )
 from tests.support.capabilities.invocation import (
     FAILING_CALLER_PLUGIN_ID,
@@ -143,9 +145,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
     def test_successful_invocation_records_metadata_only_trace_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             before_event_types = event_types(app_home)
 
             result = invoke_capability_provider_with_trace(
@@ -200,9 +200,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             invocation_result = invoke_capability_provider(
                 storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
@@ -383,9 +381,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
     def test_admission_denied_invocation_records_selected_metadata_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             before_event_types = event_types(app_home)
 
             result = invoke_capability_provider_with_trace(
