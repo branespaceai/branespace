@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import io
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
 
-from branespace.app.cli.main import main
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
@@ -22,6 +19,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
 )
+from tests.integration.agents.runs.composition.test_cli_sequential_presets import run_cli
 
 
 class CliAgentRunCompositionPresetTests(unittest.TestCase):
@@ -41,91 +39,42 @@ class CliAgentRunCompositionPresetTests(unittest.TestCase):
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_selected_core(app_home)
 
-            create_code, create_stdout, create_stderr = run_cli(
-                ["agent-runs", "presets", "create", *document_args(), "--home", str(app_home)]
-            )
+            def presets(*args):
+                return run_cli(["agent-runs", "presets", *args, "--home", str(app_home)])
+
+            create_code, create_stdout, create_stderr = presets("create", *document_args())
             created = list_agent_run_composition_presets(home=app_home).presets[0]
-            list_code, list_stdout, list_stderr = run_cli(
-                ["agent-runs", "presets", "list", "--home", str(app_home)]
-            )
-            replace_code, _, replace_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "presets",
-                    "replace",
-                    created.preset_id,
-                    "--expected-revision",
-                    created.revision,
-                    *document_args(display_name="Updated", model_id="qwen3:8b"),
-                    "--home",
-                    str(app_home),
-                ]
+            list_code, list_stdout, list_stderr = presets("list")
+            replace_code, _, replace_stderr = presets(
+                "replace",
+                created.preset_id,
+                "--expected-revision",
+                created.revision,
+                *document_args(display_name="Updated", model_id="qwen3:8b"),
             )
             replaced = get_agent_run_composition_preset(
                 home=app_home,
                 preset_id=created.preset_id,
             )
-            stale_code, _, stale_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "presets",
-                    "set-default",
-                    created.preset_id,
-                    "--expected-revision",
-                    created.revision,
-                    "--home",
-                    str(app_home),
-                ]
+            stale_code, _, stale_stderr = presets(
+                "set-default", created.preset_id, "--expected-revision", created.revision
             )
-            default_code, default_stdout, default_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "presets",
-                    "set-default",
-                    created.preset_id,
-                    "--expected-revision",
-                    replaced.revision,
-                    "--home",
-                    str(app_home),
-                ]
+            default_code, default_stdout, default_stderr = presets(
+                "set-default", created.preset_id, "--expected-revision", replaced.revision
             )
             default = list_agent_run_composition_presets(home=app_home).default
             assert default is not None
-            clear_code, clear_stdout, clear_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "presets",
-                    "clear-default",
-                    "--expected-preset-id",
-                    default.preset_id,
-                    "--expected-preset-revision",
-                    default.preset_revision,
-                    "--home",
-                    str(app_home),
-                ]
+            clear_code, clear_stdout, clear_stderr = presets(
+                "clear-default",
+                "--expected-preset-id",
+                default.preset_id,
+                "--expected-preset-revision",
+                default.preset_revision,
             )
-            delete_code, delete_stdout, delete_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "presets",
-                    "delete",
-                    created.preset_id,
-                    "--expected-revision",
-                    replaced.revision,
-                    "--home",
-                    str(app_home),
-                ]
+            delete_code, delete_stdout, delete_stderr = presets(
+                "delete", created.preset_id, "--expected-revision", replaced.revision
             )
-            show_code, show_stdout, show_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "presets",
-                    "show",
-                    created.preset_id,
-                    "--home",
-                    str(app_home),
-                ]
-            )
+            show_code, show_stdout, show_stderr = presets("show", created.preset_id)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 events = tuple(
@@ -185,17 +134,6 @@ def document_args(
         "--model-id",
         model_id,
     ]
-
-
-def run_cli(argv: list[str]) -> tuple[int, str, str]:
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
-        try:
-            code = main(argv)
-        except SystemExit as exc:
-            code = int(exc.code)
-    return code, stdout.getvalue(), stderr.getvalue()
 
 
 if __name__ == "__main__":

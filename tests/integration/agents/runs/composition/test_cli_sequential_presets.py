@@ -46,63 +46,25 @@ class CliSequentialAgentRunCompositionPresetTests(unittest.TestCase):
                 )
                 connection.commit()
 
-            list_code, list_stdout, list_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "sequential-presets",
-                    "list",
-                    "--home",
-                    str(app_home),
-                ]
-            )
-            show_code, show_stdout, show_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "sequential-presets",
-                    "show",
-                    PRESET_ID,
-                    "--home",
-                    str(app_home),
-                ]
-            )
-            default_code, default_stdout, default_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "sequential-presets",
-                    "set-default",
-                    PRESET_ID,
-                    "--expected-revision",
-                    PRESET_REVISION,
-                    "--home",
-                    str(app_home),
-                ]
+            def presets(*args):
+                return run_cli(["agent-runs", "sequential-presets", *args, "--home", str(app_home)])
+
+            list_code, list_stdout, list_stderr = presets("list")
+            show_code, show_stdout, show_stderr = presets("show", PRESET_ID)
+            default_code, default_stdout, default_stderr = presets(
+                "set-default", PRESET_ID, "--expected-revision", PRESET_REVISION
             )
             default = list_sequential_agent_run_composition_presets(home=app_home).default
             assert default is not None
-            clear_code, clear_stdout, clear_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "sequential-presets",
-                    "clear-default",
-                    "--expected-preset-id",
-                    default.preset_id,
-                    "--expected-preset-revision",
-                    default.preset_revision,
-                    "--home",
-                    str(app_home),
-                ]
+            clear_code, clear_stdout, clear_stderr = presets(
+                "clear-default",
+                "--expected-preset-id",
+                default.preset_id,
+                "--expected-preset-revision",
+                default.preset_revision,
             )
-            delete_code, delete_stdout, delete_stderr = run_cli(
-                [
-                    "agent-runs",
-                    "sequential-presets",
-                    "delete",
-                    PRESET_ID,
-                    "--expected-revision",
-                    PRESET_REVISION,
-                    "--home",
-                    str(app_home),
-                ]
+            delete_code, delete_stdout, delete_stderr = presets(
+                "delete", PRESET_ID, "--expected-revision", PRESET_REVISION
             )
             with closing(connect_database(database_path(app_home))) as connection:
                 events = tuple(
