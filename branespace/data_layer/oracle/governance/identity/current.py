@@ -5,6 +5,7 @@ from branespace.data_layer.common.authorization_journal.identity import (
     _MAX_ROWS,
     _group_records,
     _scope_facts,
+    groups_allowing_absent_binding,
     local_identity,
 )
 from branespace.data_layer.common.authorization_journal.identity import (
@@ -249,31 +250,8 @@ def current_identity_query_parts(*, known_revision=None):
 
 
 def decode_current_identity_records(records):
-    """Decode detached rows without SQL; duplicates remain visible to validation."""
     try:
-        if len(records) > _MAX_ROWS:
-            raise ValueError
-        decoded, positions = [], []
-        for row in records:
-            role, position = row["record_role"], row["record_position"]
-            if (
-                type(role) is not str
-                or not role.startswith("identity_")
-                or row["record_key"] != "1"
-                or type(position) is not int
-            ):
-                raise ValueError
-            positions.append(position)
-            value = {
-                f"{family}_{name}": row[f"identity_{family}_{name}"]
-                for family, names in _COLUMNS.items()
-                for name in names
-            }
-            value["record_role"] = role.removeprefix("identity_")
-            decoded.append(value)
-        if sorted(positions) != list(range(1, len(records) + 1)):
-            raise ValueError
-        return _decode_local_groups(_group_records(decoded))
+        return _decode_local_groups(groups_allowing_absent_binding(records))
     except LocalIdentityUnavailable:
         raise
     except KeyError, TypeError, ValueError:

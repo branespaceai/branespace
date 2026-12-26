@@ -133,3 +133,64 @@ def local_identity(grouped):
     relation, relation_event = _scope_facts(grouped, scope)
     require_local_identity_fact(identity, event, relation, relation_event)
     return identity
+
+
+def groups_requiring_binding(records):
+    """For nonempty input, require evidence of a local binding."""
+    if len(records) > _MAX_ROWS:
+        raise ValueError
+    restored, ordinals = [], set()
+    for row in records:
+        role, position = row["record_role"], row["record_position"]
+        if (
+            role not in {"identity_" + name for name in _ROLES}
+            or row["record_key"] != "1"
+            or type(position) is not int
+            or position < 1
+            or position in ordinals
+        ):
+            raise ValueError
+        ordinals.add(position)
+        restored.append(
+            {
+                "record_role": role.removeprefix("identity_"),
+                **{
+                    f"{family}_{name}": row[f"identity_{family}_{name}"]
+                    for family, names in _COLUMNS.items()
+                    for name in names
+                },
+            }
+        )
+    if ordinals != set(range(1, len(records) + 1)):
+        raise ValueError
+    grouped = _group_records(restored)
+    if records and not grouped["binding"] and not grouped["local_event"]:
+        raise ValueError
+    return grouped
+
+
+def groups_allowing_absent_binding(records):
+    """Group detached rows even if both the binding and local event are absent."""
+    if len(records) > _MAX_ROWS:
+        raise ValueError
+    decoded, positions = [], []
+    for row in records:
+        role, position = row["record_role"], row["record_position"]
+        if (
+            type(role) is not str
+            or not role.startswith("identity_")
+            or row["record_key"] != "1"
+            or type(position) is not int
+        ):
+            raise ValueError
+        positions.append(position)
+        value = {
+            f"{family}_{name}": row[f"identity_{family}_{name}"]
+            for family, names in _COLUMNS.items()
+            for name in names
+        }
+        value["record_role"] = role.removeprefix("identity_")
+        decoded.append(value)
+    if sorted(positions) != list(range(1, len(records) + 1)):
+        raise ValueError
+    return _group_records(decoded)

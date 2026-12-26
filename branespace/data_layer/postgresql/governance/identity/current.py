@@ -5,6 +5,7 @@ from branespace.data_layer.common.authorization_journal.identity import (
     _MAX_ROWS,
     _group_records,
     _scope_facts,
+    groups_requiring_binding,
 )
 from branespace.data_layer.common.authorization_journal.identity import (
     _ROLES as _ROLES,
@@ -216,38 +217,8 @@ def current_identity_query_parts(*, known_revision=None):
 
 
 def decode_current_identity_records(records):
-    """Decode every witness with the same canonical graph checks as an isolated read."""
     try:
-        if len(records) > _MAX_ROWS:
-            raise ValueError
-        restored, ordinals = [], set()
-        for row in records:
-            role, position = row["record_role"], row["record_position"]
-            if (
-                role not in {"identity_" + name for name in _ROLES}
-                or row["record_key"] != "1"
-                or type(position) is not int
-                or position < 1
-                or position in ordinals
-            ):
-                raise ValueError
-            ordinals.add(position)
-            restored.append(
-                {
-                    "record_role": role.removeprefix("identity_"),
-                    **{
-                        f"{family}_{name}": row[f"identity_{family}_{name}"]
-                        for family, names in _COLUMNS.items()
-                        for name in names
-                    },
-                }
-            )
-        if ordinals != set(range(1, len(records) + 1)):
-            raise ValueError
-        grouped = _group_records(restored)
-        if records and not grouped["binding"] and not grouped["local_event"]:
-            raise ValueError
-        return _decode_local_groups(grouped)
+        return _decode_local_groups(groups_requiring_binding(records))
     except LocalIdentityUnavailable:
         raise
     except KeyError, TypeError, ValueError:
