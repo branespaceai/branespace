@@ -1,17 +1,18 @@
 from __future__ import annotations
 
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.application.dependencies import (
+    require_authority as _require_authority,
+)
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.transport.no_store import raise_http_error as _raise_http_error
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     sanitized_validation_errors,
@@ -146,31 +147,6 @@ async def _parse_page_request(
         ) from exc
 
 
-def _require_authority(
-    services: HttpServices,
-    authorization: list[str] | None,
-) -> str:
-    verifier = services.local_http_command_authority_verifier
-    if verifier is None:
-        _raise_http_error(503, "Local HTTP command authority verifier was not configured.")
-    if type(authorization) is not list or len(authorization) != 1:
-        _raise_http_error(401, "Exactly one Authorization header is required.")
-    authorization_header = authorization[0]
-    if type(authorization_header) is not str:
-        _raise_http_error(401, "Exactly one Authorization header is required.")
-    try:
-        authority = verifier.verify(authorization_header=authorization_header)
-        if type(authority) is not LocalHttpCommandAuthorityDecision:
-            raise TypeError
-    except Exception:
-        _raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
-    if not authority.allowed:
-        _raise_http_error(401, authority.reason)
-    if authority.authority_scope is None:
-        _raise_http_error(503, "Local HTTP command authority scope was not configured.")
-    return authority.authority_scope
-
-
 def _require_endpoint(
     services: HttpServices,
 ) -> SpatialSemanticRecordNeighborhoodEndpoint:
@@ -178,14 +154,6 @@ def _require_endpoint(
     if endpoint is None:
         _raise_http_error(503, "Spatial semantic-record service was not configured.")
     return endpoint
-
-
-def _raise_http_error(status_code: int, detail: str) -> NoReturn:
-    raise HTTPException(
-        status_code=status_code,
-        detail=detail,
-        headers=NO_STORE_HEADERS,
-    )
 
 
 __all__ = ("router",)
