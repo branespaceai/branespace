@@ -120,14 +120,8 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
     def test_reasoning_preferences_are_independent_revision_checked_and_durable(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(home)
-            endpoint = AppAgentRunCompositionPresetEndpoint(
-                app_home=home,
-                plugin_source_roots=(),
-                runtime_snapshot=PluginRuntimeLoadingResult.empty(),
-            )
-            with TestClient(route_app(endpoint=endpoint)) as client:
+            _, app = _local_app(tmpdir)
+            with TestClient(app) as client:
 
                 def create(name):
                     result = client.post(
@@ -183,16 +177,9 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 self.assertIsNone(read(first, revision))
 
     def test_real_endpoint_supports_cas_default_tombstone_and_no_store(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
-            endpoint = AppAgentRunCompositionPresetEndpoint(
-                app_home=app_home,
-                plugin_source_roots=(),
-                runtime_snapshot=PluginRuntimeLoadingResult.empty(),
-            )
-            client = TestClient(route_app(endpoint=endpoint))
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
+            app_home, app = _local_app(tmpdir)
+            client = stack.enter_context(closing(TestClient(app)))
 
             created = client.post(
                 PATH,
@@ -312,9 +299,13 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
         ):
             self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def _client(self, endpoint, *, verifier=None):
+        app = route_app(endpoint=endpoint, verifier=verifier)
+        return self.enterContext(closing(TestClient(app)))
+
     def test_authority_precedes_path_body_query_and_endpoint_work(self) -> None:
         endpoint = _RecordingEndpoint()
-        denied = TestClient(route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False)))
+        denied = self._client(endpoint, verifier=_FakeAuthorityVerifier(False))
         invalid_write = denied.put(
             f"{PATH}/private%24sentinel",
             headers=AUTHORIZATION,
@@ -325,7 +316,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             headers=AUTHORIZATION,
         )
 
-        duplicate = TestClient(route_app(endpoint=endpoint)).post(
+        duplicate = self._client(endpoint).post(
             PATH,
             headers=[
                 ("Authorization", "Bearer local-secret"),
@@ -342,7 +333,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
     def test_body_is_bounded_closed_and_rejects_idempotency_header(self) -> None:
         endpoint = _RecordingEndpoint()
-        client = TestClient(route_app(endpoint=endpoint))
+        client = self._client(endpoint)
         extra = client.post(
             PATH,
             headers=AUTHORIZATION,
@@ -367,6 +358,17 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(endpoint.calls, [])
         for response in (extra, oversized, idempotency):
             self.assertEqual(response.headers["cache-control"], "no-store")
+
+
+def _local_app(tmpdir):
+    home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_selected_core(home)
+    endpoint = AppAgentRunCompositionPresetEndpoint(
+        app_home=home,
+        plugin_source_roots=(),
+        runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+    )
+    return home, route_app(endpoint=endpoint)
 
 
 def document_body(
