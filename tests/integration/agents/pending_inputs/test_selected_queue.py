@@ -575,7 +575,7 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
         from tests.integration.agents.pending_inputs.test_http_queue import QueuePromptDomainTests
 
         fixture = QueuePromptDomainTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         fixture.setUp()
         record = fixture.record()
         batches = []
@@ -613,22 +613,23 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
         with fixture.transaction() as (_, store, __):
             self.assertEqual(store.get(record.input_id), record)
 
-    def test_reused_busy_turn_still_requires_personal_execution_scope(self):
-        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-        )
-        from branespace.kernel.domain.agents.sessions.session_turns import (
-            AgentSessionTurnValidationError,
-        )
-        from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+    def _personal_turns(self):
         from tests.integration.substrate.persistence.test_personal_turn_storage import (
             SQLitePersonalTurnTests,
         )
 
         fixture = SQLitePersonalTurnTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         fixture.setUp()
+        return fixture
+
+    def test_reused_busy_turn_still_requires_personal_execution_scope(self):
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnValidationError,
+        )
+        from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+
+        fixture = self._personal_turns()
         turn = fixture.create(
             FUNCTION_TOOLS_PROFILE,
             origin="remote.channel",
@@ -640,20 +641,11 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
             inputs.snapshot(turn.conversation_id)
 
     def test_snapshot_reads_each_turn_once_and_observes_the_next_transition(self):
-        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-        )
         from branespace.data_layer.sqlite.agents.conversation_turns.personal import (
             SQLitePersonalTurnStore,
         )
-        from tests.integration.substrate.persistence.test_personal_turn_storage import (
-            SQLitePersonalTurnTests,
-        )
 
-        fixture = SQLitePersonalTurnTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp()
+        fixture = self._personal_turns()
         turn = fixture.create()
         inputs = PendingInputs(fixture.home, execution=PersonalExecutionStorage(fixture.storage))
         reads = []
