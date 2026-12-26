@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.substrate.events.store import read_event_result_by_id
 from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -83,7 +84,14 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
                 target_id=model_event.id,
                 limit=10,
             )
+            self.assertEqual(len(relations), 1)
+            relation = relations[0]
+            link_event = read_event_result_by_id(
+                database_path(app_home), event_id=relation.source_event_id
+            )
 
+        assert link_event is not None and link_event.event is not None
+        self.assertEqual(link_event.event.actor_id, "local-user")
         self.assertEqual(result.state, "created")
         self.assertEqual(
             result.command_name,
@@ -103,8 +111,6 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
         self.assertEqual(result.trace_invocation_id, "capability-invocation-1")
         self.assertEqual(result.trace_invocation_state, "succeeded")
         self.assertEqual(result.trace_capability_name, "fixture.search")
-        self.assertEqual(len(relations), 1)
-        relation = relations[0]
         self.assertEqual(relation.id, result.relation_id)
         self.assertEqual(relation.relation_type, result.relation_type)
         self.assertEqual(
