@@ -46,6 +46,7 @@ from tests.support.connections.fixtures import (
     OPENAI_PLUGIN_ID,
     PLUGIN_SOURCE_ROOTS,
     activate_openai_plugin,
+    active_openai_home,
     initialized_home,
 )
 from tests.support.substrate.home import sqlite_storage_provider
@@ -198,9 +199,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
     def test_shared_operation_scope_allows_host_callbacks_on_owner_thread(self) -> None:
         bound_calls: list[object] = []
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = openai_context(
@@ -224,9 +223,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         authorized = [True]
         bound_calls: list[object] = []
         activity_calls: list[object] = []
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = openai_context(
@@ -278,9 +275,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_invalidation_revokes_retained_provider_context(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             context = openai_context(app_home)
 
@@ -293,9 +288,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIsNone(error.exception.__cause__)
 
     def test_invalidation_revokes_retained_runtime_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = openai_context(app_home, vault)
@@ -329,9 +322,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertEqual(calls, [{"attempt": 1}])
 
     def test_legacy_bound_invoker_invalidation_revokes_entire_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             context = openai_context(app_home, bound_model_inference_invoker=lambda _payload: None)
 
@@ -378,9 +369,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
     def test_runtime_connection_secret_resolution_is_thread_affine(self) -> None:
         failures: list[BaseException] = []
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             connection = openai_context(app_home, vault).require_default_connection(
@@ -540,26 +529,8 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 openai_context(app_home, operation_binding_context=FrozenButMutable(values=[]))
 
     def test_provider_context_resolves_own_default_connection_and_secret(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-            created = create_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                display_name="OpenAI default",
-                settings={},
-                secret_refs={"api_key": "env:OPENAI_API_KEY"},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            set_global_default_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        with active_openai_home() as app_home:
+            created = create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = openai_context(app_home, vault)
 
@@ -588,9 +559,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertNotIn("RecordingReadableVault", connection_repr)
 
     def test_provider_context_rejects_connection_type_declared_by_other_plugin(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             context = ProviderInvocationContext(
                 storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
@@ -630,9 +599,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             leaky_default_resolution
         )
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                app_home = initialized_home(tmpdir)
-                activate_openai_plugin(app_home)
+            with active_openai_home() as app_home:
                 context = openai_context(app_home)
 
                 with self.assertRaises(RuntimeConnectionResolutionError) as error:
@@ -654,9 +621,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertNotIn("leaky-branespace", error_repr)
 
     def test_provider_context_rejects_missing_default(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             context = openai_context(app_home)
 
             with self.assertRaises(RuntimeConnectionResolutionError) as error:
@@ -665,9 +630,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIn("default connection missing", str(error.exception))
 
     def test_provider_context_rejects_disabled_default_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             created = create_openai_default_connection(app_home)
             disable_connection(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -683,9 +646,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIn("default connection unavailable", str(error.exception))
 
     def test_provider_context_rejects_deleted_default_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             created = create_openai_default_connection(app_home)
             delete_connection(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -701,9 +662,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIn("default connection unavailable", str(error.exception))
 
     def test_runtime_connection_rejects_missing_secret_requirement(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             connection = openai_context(
                 app_home, RecordingReadableVault({})
@@ -716,9 +675,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIsNone(error.exception.__cause__)
 
     def test_runtime_connection_rejects_missing_secret_value_without_leaking_ref(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             create_openai_default_connection(app_home)
             connection = openai_context(
                 app_home, RecordingReadableVault({})
