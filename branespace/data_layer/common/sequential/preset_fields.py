@@ -64,3 +64,38 @@ def binding_mismatch(row, child, binding):
             child[key] != binding.payload[key] for key in ("ordinal", "binding_id", "source_class")
         )
     )
+
+
+def creation_parameters(document_values, record):
+    return document_values | {
+        "preset_id": record.preset_id,
+        "revision": record.revision,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+    }
+
+
+def replacement_parameters(document_values, record, current):
+    return document_values | {
+        "revision": record.revision,
+        "updated_at": record.updated_at,
+        "preset_id": record.preset_id,
+        "previous_revision": current.revision,
+    }
+
+
+def deletion_parameters(record, current):
+    return {
+        "revision": record.revision,
+        "timestamp": record.updated_at,
+        "preset_id": record.preset_id,
+        "previous_revision": current.revision,
+    }
+
+
+def default_parameters(value):
+    return {
+        "preset_id": value.preset_id,
+        "preset_revision": value.preset_revision,
+        "set_at": value.set_at,
+    }

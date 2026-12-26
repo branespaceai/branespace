@@ -8,8 +8,12 @@ from branespace.data_layer.common.sequential.preset_fields import (
 )
 from branespace.data_layer.common.sequential.preset_fields import (
     binding_mismatch,
+    creation_parameters,
+    default_parameters,
+    deletion_parameters,
     document_arguments,
     preset_record,
+    replacement_parameters,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -193,13 +197,7 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
                     f"{','.join('%(' + name + ')s' for name in _DOCUMENT_COLUMNS)}"
                     f",%(revision)s,'active',%(created_at)s,%(updated_at)s,NULL)"
                 ),
-                _document_values(document)
-                | {
-                    "preset_id": record.preset_id,
-                    "revision": record.revision,
-                    "created_at": record.created_at,
-                    "updated_at": record.updated_at,
-                },
+                creation_parameters(_document_values(document), record),
             )
             self._insert_bindings(record)
             return self._required(record.preset_id)
@@ -239,13 +237,7 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
                 f",revision=%(revision)s,updated_at=%(updated_at)s WHERE "
                 f"preset_id=%(preset_id)s AND revision=%(previous_revision)s AND status='active'"
             ),
-            _document_values(document)
-            | {
-                "revision": record.revision,
-                "updated_at": record.updated_at,
-                "preset_id": record.preset_id,
-                "previous_revision": current.revision,
-            },
+            replacement_parameters(_document_values(document), record, current),
         )
         if changed != 1:
             raise SequentialAgentRunCompositionPresetValidationError(
@@ -276,12 +268,7 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
                     f"ed_at=%(timestamp)s WHERE preset_id=%(preset_id)s AND "
                     f"revision=%(previous_revision)s AND status='active'"
                 ),
-                {
-                    "revision": record.revision,
-                    "timestamp": record.updated_at,
-                    "preset_id": record.preset_id,
-                    "previous_revision": current.revision,
-                },
+                deletion_parameters(record, current),
             )
             if changed != 1:
                 raise SequentialAgentRunCompositionPresetValidationError(
@@ -308,11 +295,7 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "Default sequential preset is not current and active."
             )
-        values = {
-            "preset_id": value.preset_id,
-            "preset_revision": value.preset_revision,
-            "set_at": value.set_at,
-        }
+        values = default_parameters(value)
         if (
             execute(
                 self._connection,
