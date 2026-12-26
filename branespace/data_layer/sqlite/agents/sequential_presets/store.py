@@ -3,6 +3,10 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from branespace.data_layer.common.sequential.preset_fields import (
+    COMMON_DOCUMENT_COLUMNS,
+    TOOL_SELECTION_COLUMNS,
+)
 from branespace.data_layer.sqlite.agents.sequential_presets.function_tool_bindings import (
     atomic_preset_write,
     read_function_tool_bindings,
@@ -546,24 +550,14 @@ def _document_write_values(
     )
 
 
+def _legacy_selection_fields(row: sqlite3.Row) -> dict[str, object]:
+    return {name: row[name] for name in ("computer_resource_reference", *TOOL_SELECTION_COLUMNS)}
+
+
 def _record_from_row(
     row: sqlite3.Row, *, connection: sqlite3.Connection, binding_rows=None
 ) -> SequentialAgentRunCompositionPresetRecord:
-    common = {
-        "display_name": row["display_name"],
-        "agent_provider_id": row["agent_provider_id"],
-        "agent_provider_plugin_id": row["agent_provider_plugin_id"],
-        "model_provider_id": row["model_provider_id"],
-        "model_provider_plugin_id": row["model_provider_plugin_id"],
-        "model_id": row["model_id"],
-        "compaction_provider_id": row["compaction_provider_id"],
-        "compaction_provider_plugin_id": row["compaction_provider_plugin_id"],
-        "memory_mode": row["memory_mode"],
-        "memory_plugin_id": row["memory_plugin_id"],
-        "memory_recall_provider_id": row["memory_recall_provider_id"],
-        "memory_observe_provider_id": row["memory_observe_provider_id"],
-        "memory_scope_id": row["memory_scope_id"],
-    }
+    common = {name: row[name] for name in COMMON_DOCUMENT_COLUMNS}
     if row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY:
         document = SequentialAgentRunCompositionPresetDocument(
             **common,
@@ -571,36 +565,15 @@ def _record_from_row(
         )
     elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2:
         document = SequentialAgentRunCompositionPresetDocumentV2(
-            **common,
-            computer_resource_reference=row["computer_resource_reference"],
-            image_generation_provider_id=row["image_generation_provider_id"],
-            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
-            image_generation_model_id=row["image_generation_model_id"],
-            web_search_provider_id=row["web_search_provider_id"],
-            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
-            web_search_model_id=row["web_search_model_id"],
+            **common, **_legacy_selection_fields(row)
         )
     elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3:
         document = SequentialAgentRunCompositionPresetDocumentV3(
-            **common,
-            computer_resource_reference=row["computer_resource_reference"],
-            image_generation_provider_id=row["image_generation_provider_id"],
-            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
-            image_generation_model_id=row["image_generation_model_id"],
-            web_search_provider_id=row["web_search_provider_id"],
-            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
-            web_search_model_id=row["web_search_model_id"],
+            **common, **_legacy_selection_fields(row)
         )
     elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4:
         document = SequentialAgentRunCompositionPresetDocumentV4(
-            **common,
-            computer_resource_reference=row["computer_resource_reference"],
-            image_generation_provider_id=row["image_generation_provider_id"],
-            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
-            image_generation_model_id=row["image_generation_model_id"],
-            web_search_provider_id=row["web_search_provider_id"],
-            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
-            web_search_model_id=row["web_search_model_id"],
+            **common, **_legacy_selection_fields(row)
         )
     elif row["family"] in {
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
@@ -615,12 +588,7 @@ def _record_from_row(
         document = constructor(
             **common,
             computer_selection_id=ComputerSelectionId(value=row["computer_selection_id"]),
-            image_generation_provider_id=row["image_generation_provider_id"],
-            image_generation_provider_plugin_id=(row["image_generation_provider_plugin_id"]),
-            image_generation_model_id=row["image_generation_model_id"],
-            web_search_provider_id=row["web_search_provider_id"],
-            web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
-            web_search_model_id=row["web_search_model_id"],
+            **{name: row[name] for name in TOOL_SELECTION_COLUMNS},
             **(
                 {
                     "function_tool_bindings": read_function_tool_bindings(
