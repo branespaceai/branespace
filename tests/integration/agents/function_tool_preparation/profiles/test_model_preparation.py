@@ -85,7 +85,7 @@ def upgrade_model_runtime(harness):
 class FunctionToolModelPreparationTests(unittest.TestCase):
     def setUp(self):
         self.fixture = fixture.FunctionToolPresetCommandTests()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.addCleanup = self.addCleanup
         self.fixture.setUp()
 
     def saved(self, *, profile=FUNCTION_TOOLS_PROFILE, empty=False):

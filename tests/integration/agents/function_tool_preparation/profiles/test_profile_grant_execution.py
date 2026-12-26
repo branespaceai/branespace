@@ -130,7 +130,7 @@ class FunctionToolProfileGrantExecutionTests(unittest.TestCase):
 
     def test_exact_profile_grants_are_consumed_by_model_mcp_and_model_moves(self):
         fixture = execution_fixture.RemoteFunctionToolExecutionTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         fixture.setUp(remote_only=True)
         harness = fixture.harness
         command = fixture.proposal(index=0)
