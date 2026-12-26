@@ -38,7 +38,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
-from tests.contract.capabilities.generic_exclusion_checks import (
+from tests.support.capabilities.generic_exclusion_checks import (
     assert_forged_handlers_denied,
     assert_forged_traces_denied,
     assert_traced_cli_denied,

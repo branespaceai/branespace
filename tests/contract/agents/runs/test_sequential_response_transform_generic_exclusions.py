@@ -36,7 +36,7 @@ from tests.contract.agents.runs.generic_exclusion_checks import (
     assert_envelope_denied,
     local_http_attempt,
 )
-from tests.contract.capabilities.generic_exclusion_checks import (
+from tests.support.capabilities.generic_exclusion_checks import (
     assert_forged_handlers_denied,
     assert_forged_traces_denied,
 )

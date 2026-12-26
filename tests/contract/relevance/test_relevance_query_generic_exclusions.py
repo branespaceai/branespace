@@ -18,7 +18,7 @@ from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
-from tests.contract.capabilities.generic_exclusion_checks import (
+from tests.support.capabilities.generic_exclusion_checks import (
     assert_http_preflight_and_cli_denied,
     assert_local_http_denied,
     assert_traced_cli_denied,
