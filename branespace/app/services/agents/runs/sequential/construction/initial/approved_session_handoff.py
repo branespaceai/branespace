@@ -5,6 +5,7 @@ from __future__ import annotations
 from os import getpid
 from pathlib import Path
 from threading import current_thread, get_ident
+from typing import TYPE_CHECKING, Literal
 
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionChallengeTokenCustody,
@@ -25,6 +26,13 @@ from .challenge_memory import (
 from .currentness import (
     SequentialRunResponseConstructionInitialCurrentnessCustody,
 )
+
+if TYPE_CHECKING:
+    from .challenge_contracts import (
+        ApprovedSequentialRunResponseConstructionInitialChallenge,
+        PreparedLocalCliSequentialResponseConstructionRun,
+        PreparedLocalHttpSequentialResponseConstructionRun,
+    )
 
 _complete_prepared_local_http_response_construction_approval_abandon = (
     _approval_abandon._complete_prepared_local_http_response_construction_approval_abandon
@@ -65,28 +73,9 @@ def _borrow_prepared_response_construction_approval_source(
                 return None
             if source._state not in {"ready", "presenting", "approved_published"}:
                 return None
-            if source._approval_destination not in {None, destination}:
+            published = _bind_approval_destination(source, destination)
+            if published is None:
                 return None
-            seal = source._approval_seal
-            if seal is None:
-                seal = object()
-                source._approval_seal = seal
-            source._approval_destination = destination
-            with destination._lock:
-                if not _owner_context_is_current(destination):
-                    return None
-                if destination._state == "new":
-                    destination._source = source
-                    destination._source_seal = seal
-                    destination._state = "bound"
-                elif (
-                    destination._state
-                    not in {"bound", "deposited", "published", "claimed_for_session"}
-                    or destination._source is not source
-                    or destination._source_seal is not seal
-                ):
-                    return None
-                published = destination._state in {"published", "claimed_for_session"}
             if source._state == "ready":
                 source._state = "presenting"
             return (
@@ -127,28 +116,9 @@ def _borrow_prepared_local_http_response_construction_approval_source(
                 return None
             if source._state not in {"ready", "verifying_approval", "approved_published"}:
                 return None
-            if source._approval_destination not in {None, destination}:
+            published = _bind_approval_destination(source, destination)
+            if published is None:
                 return None
-            seal = source._approval_seal
-            if seal is None:
-                seal = object()
-                source._approval_seal = seal
-            source._approval_destination = destination
-            with destination._lock:
-                if not _owner_context_is_current(destination):
-                    return None
-                if destination._state == "new":
-                    destination._source = source
-                    destination._source_seal = seal
-                    destination._state = "bound"
-                elif (
-                    destination._state
-                    not in {"bound", "deposited", "published", "claimed_for_session"}
-                    or destination._source is not source
-                    or destination._source_seal is not seal
-                ):
-                    return None
-                published = destination._state in {"published", "claimed_for_session"}
             if source._state == "ready":
                 source._state = "verifying_approval"
             return (
@@ -164,6 +134,35 @@ def _borrow_prepared_local_http_response_construction_approval_source(
             )
     except BaseException:
         return None
+
+
+def _bind_approval_destination(
+    source: PreparedLocalCliSequentialResponseConstructionRun
+    | PreparedLocalHttpSequentialResponseConstructionRun,
+    destination: ApprovedSequentialRunResponseConstructionInitialChallenge,
+) -> bool | None:
+    """With the source locked, bind the seal and return publication status or None on rejection."""
+    if source._approval_destination not in {None, destination}:
+        return None
+    seal = source._approval_seal
+    if seal is None:
+        seal = object()
+        source._approval_seal = seal
+    source._approval_destination = destination
+    with destination._lock:
+        if not _owner_context_is_current(destination):
+            return None
+        if destination._state == "new":
+            destination._source = source
+            destination._source_seal = seal
+            destination._state = "bound"
+        elif (
+            destination._state not in {"bound", "deposited", "published", "claimed_for_session"}
+            or destination._source is not source
+            or destination._source_seal is not seal
+        ):
+            return None
+        return destination._state in {"published", "claimed_for_session"}
 
 
 def _record_prepared_response_construction_presenter_decision(
@@ -222,73 +221,7 @@ def _deposit_approved_response_construction_session_handoff(
             or not _owner_context_is_current(destination)
         ):
             return False
-        with source._lock:
-            if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
-                return False
-            prepared = source._prepared_challenge
-            token = prepared.token_custody
-            currentness = prepared.live_currentness
-            prepare_result = source._prepare_result
-            if (
-                source._state not in {"presenting", "approved_published"}
-                or source._approval_destination is not destination
-                or type(token) is not SequentialRunResponseConstructionChallengeTokenCustody
-                or type(currentness)
-                is not SequentialRunResponseConstructionInitialCurrentnessCustody
-                or not isinstance(source._app_home, Path)
-            ):
-                return False
-            token.validate_snapshot(challenge)
-            currentness._require_exact_initial_inputs(
-                prepare_result=prepare_result,
-                binding=source._binding,
-                authority_scope=source._authority_scope,
-                computer_policy=source._computer_policy,
-                computer_limits=source._computer_limits,
-            )
-            if (
-                _require_exact_initial_memory_owner(
-                    binding=source._binding,
-                    authority_scope=source._authority_scope,
-                    prepare_result=prepare_result,
-                    memory_owner=source._memory_owner,
-                )
-                is not source._memory_owner
-            ):
-                return False
-            values = (
-                ("_app_home", source._app_home),
-                ("_challenge", challenge),
-                ("_token_custody", token),
-                ("_currentness", currentness),
-                ("_binding", source._binding),
-                ("_authority_scope", source._authority_scope),
-                ("_computer_policy", source._computer_policy),
-                ("_computer_limits", source._computer_limits),
-                ("_memory_owner", source._memory_owner),
-            )
-            with destination._lock:
-                if not _owner_context_is_current(destination):
-                    return False
-                if (
-                    destination._state
-                    not in {"bound", "deposited", "published", "claimed_for_session"}
-                    or destination._source is not source
-                    or destination._source_seal is not source._approval_seal
-                ):
-                    return False
-                for name, value in values:
-                    retained = getattr(destination, name)
-                    if retained is not None and (
-                        (name == "_challenge" and retained != value)
-                        or (name != "_challenge" and retained is not value)
-                    ):
-                        return False
-                    if retained is None:
-                        setattr(destination, name, value)
-                if destination._state == "bound":
-                    destination._state = "deposited"
-                return True
+        return _deposit_approved_handoff(source, destination, challenge, pending_state="presenting")
     except BaseException:
         return False
 
@@ -314,75 +247,86 @@ def _deposit_approved_local_http_response_construction_session_handoff(
             or not _owner_context_is_current(destination)
         ):
             return False
-        with source._lock:
-            if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
-                return False
-            prepared = source._prepared_challenge
-            token = prepared.token_custody
-            currentness = prepared.live_currentness
-            prepare_result = source._prepare_result
-            if (
-                source._state not in {"verifying_approval", "approved_published"}
-                or source._approval_destination is not destination
-                or type(token) is not SequentialRunResponseConstructionChallengeTokenCustody
-                or type(currentness)
-                is not SequentialRunResponseConstructionInitialCurrentnessCustody
-                or not isinstance(source._app_home, Path)
-            ):
-                return False
-            token.validate_snapshot(challenge)
-            currentness._require_exact_initial_inputs(
-                prepare_result=prepare_result,
-                binding=source._binding,
-                authority_scope=source._authority_scope,
-                computer_policy=source._computer_policy,
-                computer_limits=source._computer_limits,
-            )
-            if (
-                _require_exact_initial_memory_owner(
-                    binding=source._binding,
-                    authority_scope=source._authority_scope,
-                    prepare_result=prepare_result,
-                    memory_owner=source._memory_owner,
-                )
-                is not source._memory_owner
-            ):
-                return False
-            values = (
-                ("_app_home", source._app_home),
-                ("_challenge", challenge),
-                ("_token_custody", token),
-                ("_currentness", currentness),
-                ("_binding", source._binding),
-                ("_authority_scope", source._authority_scope),
-                ("_computer_policy", source._computer_policy),
-                ("_computer_limits", source._computer_limits),
-                ("_memory_owner", source._memory_owner),
-            )
-            with destination._lock:
-                if not _owner_context_is_current(destination):
-                    return False
-                if (
-                    destination._state
-                    not in {"bound", "deposited", "published", "claimed_for_session"}
-                    or destination._source is not source
-                    or destination._source_seal is not source._approval_seal
-                ):
-                    return False
-                for name, value in values:
-                    retained = getattr(destination, name)
-                    if retained is not None and (
-                        (name == "_challenge" and retained != value)
-                        or (name != "_challenge" and retained is not value)
-                    ):
-                        return False
-                    if retained is None:
-                        setattr(destination, name, value)
-                if destination._state == "bound":
-                    destination._state = "deposited"
-                return True
+        return _deposit_approved_handoff(
+            source, destination, challenge, pending_state="verifying_approval"
+        )
     except BaseException:
         return False
+
+
+def _deposit_approved_handoff(
+    source: PreparedLocalCliSequentialResponseConstructionRun
+    | PreparedLocalHttpSequentialResponseConstructionRun,
+    destination: ApprovedSequentialRunResponseConstructionInitialChallenge,
+    challenge: SequentialRunResponseConstructionSupervisedChallenge,
+    *,
+    pending_state: Literal["presenting", "verifying_approval"],
+) -> bool:
+    with source._lock:
+        if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
+            return False
+        prepared = source._prepared_challenge
+        token = prepared.token_custody
+        currentness = prepared.live_currentness
+        prepare_result = source._prepare_result
+        if (
+            source._state not in {pending_state, "approved_published"}
+            or source._approval_destination is not destination
+            or type(token) is not SequentialRunResponseConstructionChallengeTokenCustody
+            or type(currentness) is not SequentialRunResponseConstructionInitialCurrentnessCustody
+            or not isinstance(source._app_home, Path)
+        ):
+            return False
+        token.validate_snapshot(challenge)
+        currentness._require_exact_initial_inputs(
+            prepare_result=prepare_result,
+            binding=source._binding,
+            authority_scope=source._authority_scope,
+            computer_policy=source._computer_policy,
+            computer_limits=source._computer_limits,
+        )
+        if (
+            _require_exact_initial_memory_owner(
+                binding=source._binding,
+                authority_scope=source._authority_scope,
+                prepare_result=prepare_result,
+                memory_owner=source._memory_owner,
+            )
+            is not source._memory_owner
+        ):
+            return False
+        values = (
+            ("_app_home", source._app_home),
+            ("_challenge", challenge),
+            ("_token_custody", token),
+            ("_currentness", currentness),
+            ("_binding", source._binding),
+            ("_authority_scope", source._authority_scope),
+            ("_computer_policy", source._computer_policy),
+            ("_computer_limits", source._computer_limits),
+            ("_memory_owner", source._memory_owner),
+        )
+        with destination._lock:
+            if not _owner_context_is_current(destination):
+                return False
+            if (
+                destination._state not in {"bound", "deposited", "published", "claimed_for_session"}
+                or destination._source is not source
+                or destination._source_seal is not source._approval_seal
+            ):
+                return False
+            for name, value in values:
+                retained = getattr(destination, name)
+                if retained is not None and (
+                    (name == "_challenge" and retained != value)
+                    or (name != "_challenge" and retained is not value)
+                ):
+                    return False
+                if retained is None:
+                    setattr(destination, name, value)
+            if destination._state == "bound":
+                destination._state = "deposited"
+            return True
 
 
 def _publish_approved_response_construction_session_handoff(
@@ -403,40 +347,7 @@ def _publish_approved_response_construction_session_handoff(
             or not _owner_context_is_current(destination)
         ):
             return False
-        with source._lock:
-            if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
-                return False
-            if (
-                source._state not in {"presenting", "approved_published"}
-                or source._approval_destination is not destination
-            ):
-                return False
-            with destination._lock:
-                if not _owner_context_is_current(destination):
-                    return False
-                if (
-                    destination._state not in {"deposited", "published", "claimed_for_session"}
-                    or destination._source is not source
-                    or destination._source_seal is not source._approval_seal
-                ):
-                    return False
-                currentness = destination._currentness
-        if not _transition_currentness_to_approved(currentness):
-            return False
-        with source._lock, destination._lock:
-            if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
-                return False
-            if (
-                source._approval_destination is not destination
-                or destination._source is not source
-                or destination._currentness is not currentness
-                or destination._state not in {"deposited", "published", "claimed_for_session"}
-            ):
-                return False
-            if destination._state == "deposited":
-                destination._state = "published"
-            source._state = "approved_published"
-            return True
+        return _publish_approved_handoff(source, destination, pending_state="presenting")
     except BaseException:
         return False
 
@@ -459,42 +370,52 @@ def _publish_approved_local_http_response_construction_session_handoff(
             or not _owner_context_is_current(destination)
         ):
             return False
-        with source._lock:
-            if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
-                return False
-            if (
-                source._state not in {"verifying_approval", "approved_published"}
-                or source._approval_destination is not destination
-            ):
-                return False
-            with destination._lock:
-                if not _owner_context_is_current(destination):
-                    return False
-                if (
-                    destination._state not in {"deposited", "published", "claimed_for_session"}
-                    or destination._source is not source
-                    or destination._source_seal is not source._approval_seal
-                ):
-                    return False
-                currentness = destination._currentness
-        if not _transition_currentness_to_approved(currentness):
-            return False
-        with source._lock, destination._lock:
-            if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
-                return False
-            if (
-                source._approval_destination is not destination
-                or destination._source is not source
-                or destination._currentness is not currentness
-                or destination._state not in {"deposited", "published", "claimed_for_session"}
-            ):
-                return False
-            if destination._state == "deposited":
-                destination._state = "published"
-            source._state = "approved_published"
-            return True
+        return _publish_approved_handoff(source, destination, pending_state="verifying_approval")
     except BaseException:
         return False
+
+
+def _publish_approved_handoff(
+    source: PreparedLocalCliSequentialResponseConstructionRun
+    | PreparedLocalHttpSequentialResponseConstructionRun,
+    destination: ApprovedSequentialRunResponseConstructionInitialChallenge,
+    *,
+    pending_state: Literal["presenting", "verifying_approval"],
+) -> bool:
+    with source._lock:
+        if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
+            return False
+        if (
+            source._state not in {pending_state, "approved_published"}
+            or source._approval_destination is not destination
+        ):
+            return False
+        with destination._lock:
+            if not _owner_context_is_current(destination):
+                return False
+            if (
+                destination._state not in {"deposited", "published", "claimed_for_session"}
+                or destination._source is not source
+                or destination._source_seal is not source._approval_seal
+            ):
+                return False
+            currentness = destination._currentness
+    if not _transition_currentness_to_approved(currentness):
+        return False
+    with source._lock, destination._lock:
+        if not (_owner_context_is_current(source) and _owner_context_is_current(destination)):
+            return False
+        if (
+            source._approval_destination is not destination
+            or destination._source is not source
+            or destination._currentness is not currentness
+            or destination._state not in {"deposited", "published", "claimed_for_session"}
+        ):
+            return False
+        if destination._state == "deposited":
+            destination._state = "published"
+        source._state = "approved_published"
+        return True
 
 
 def _claim_approved_response_construction_for_session_initialization(
