@@ -3,36 +3,36 @@ from __future__ import annotations
 import asyncio
 import base64
 import unittest
-from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from functools import partial
 from threading import Event
 from types import SimpleNamespace
 
 from branespace.app.server.features.agents.agent_sessions import (
-    AgentSessionWorker,
     AppAgentSessionEndpoint,
 )
 from branespace.app.server.features.agents.agent_sessions.polling import AgentWorkPolling
-from branespace.app.services.agents.conversations.contracts.identities import (
-    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-)
 from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-    AgentSessionTurnAttachment,
     AgentSessionTurnState,
-    new_worker_generation_id,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from tests.integration.agents.session_workers.worker_fixtures import (
+    _running,
+    _worker,
+    attachment,
+    model_input_relations,
+    run_until,
+)
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     CORE_PLUGIN_SOURCE_ROOT,
@@ -62,44 +62,7 @@ def _reopen(service):
     )
 
 
-def _worker(service, command, *, poll_seconds=0.01, work_poll=None, activity_hub=None):
-    return AgentSessionWorker(
-        service=service,
-        command=command,
-        authority_scope=AUTHORITY_SCOPE,
-        generation_id=new_worker_generation_id(),
-        poll_seconds=poll_seconds,
-        work_poll=work_poll,
-        activity_hub=activity_hub,
-    )
-
-
-@asynccontextmanager
-async def _running(worker, *, release=None):
-    try:
-        await worker.start()
-        yield
-    finally:
-        if release is not None:
-            release.set()
-        await worker.stop()
-
-
 class DurableAgentSessionWorkerTests(unittest.TestCase):
-    def _run_until(self, service, command, turn, state, failure):
-        worker = _worker(service, command)
-
-        async def exercise():
-            async with _running(worker):
-                for _ in range(200):
-                    current = service.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
-                    if current.state == state.value:
-                        return
-                    await asyncio.sleep(0.01)
-                self.fail(failure)
-
-        asyncio.run(exercise())
-
     def test_worker_dispatches_contextual_profile_with_exact_transient_artifact_bytes(
         self,
     ) -> None:
@@ -125,24 +88,15 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 preset_revision=preset_revision,
                 model_id=None,
                 text_blocks=("Inspect the exact image.",),
-                attachments=(
-                    AgentSessionTurnAttachment(
-                        position=1,
-                        artifact_id=imported.artifact_id,
-                        artifact_version_id=imported.version_id,
-                        content_object_id=imported.content_object_id,
-                        display_name=imported.display_name,
-                        media_type=imported.media_type,
-                        size_bytes=imported.content_size_bytes,
-                    ),
-                ),
+                attachments=(attachment(imported),),
                 attachment_egress_confirmed=True,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key="contextual-worker-submit",
             )
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            self._run_until(
+            run_until(
+                self,
                 service,
                 command,
                 submitted.turn,
@@ -281,7 +235,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         with _service_with_submit() as (service, submit):
             submitted = submit(suffix="worker")
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            self._run_until(
+            run_until(
+                self,
                 service,
                 command,
                 submitted,
@@ -335,7 +290,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 app_home=service.app_home,
                 reason="bound_model_failed",
             )
-            self._run_until(
+            run_until(
+                self,
                 service,
                 command,
                 submitted,
@@ -347,12 +303,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     session_id=submitted.session_id, turn_id=submitted.turn_id
                 )
             with closing(connect_database(database_path(service.app_home))) as connection:
-                lineage = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="brane",
-                    target_id=reopened.submitted_message_id,
-                    relation_types=(CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
-                    limit=2,
-                )
+                lineage = model_input_relations(connection, reopened.submitted_message_id)
 
         self.assertEqual(reopened.reason_code, "bound_model_failed")
         self.assertEqual(
@@ -380,7 +331,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 app_home=service.app_home,
                 reason="provider body contained sensitive upstream content",
             )
-            self._run_until(
+            run_until(
+                self,
                 service,
                 command,
                 submitted,

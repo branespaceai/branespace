@@ -6,9 +6,6 @@ import unittest
 import uuid
 from contextlib import closing
 
-from branespace.app.server.features.agents.agent_sessions import (
-    AgentSessionWorker,
-)
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
@@ -33,7 +30,6 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-    AgentSessionTurnAttachment,
     AgentSessionTurnState,
     new_worker_generation_id,
 )
@@ -41,6 +37,13 @@ from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIG
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
+)
+from tests.integration.agents.session_workers.worker_fixtures import (
+    _running,
+    _worker,
+    attachment,
+    model_input_relations,
+    run_until,
 )
 from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
@@ -113,30 +116,14 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 preset_revision=preset_revision,
                 model_id=None,
                 text_blocks=("First question",),
-                attachments=(
-                    AgentSessionTurnAttachment(
-                        position=1,
-                        artifact_id=imported.artifact_id,
-                        artifact_version_id=imported.version_id,
-                        content_object_id=imported.content_object_id,
-                        display_name=imported.display_name,
-                        media_type=imported.media_type,
-                        size_bytes=imported.content_size_bytes,
-                    ),
-                ),
+                attachments=(attachment(imported),),
                 attachment_egress_confirmed=True,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key="history-first",
             )
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
-            )
+            worker = _worker(service, command)
 
             async def wait_for_state(turn_id: str, expected: str) -> None:
                 current = None
@@ -155,8 +142,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 )
 
             async def exercise() -> str:
-                await worker.start()
-                try:
+                async with _running(worker):
                     await wait_for_state(
                         first.turn.turn_id,
                         AgentSessionTurnState.COMPLETED.value,
@@ -178,8 +164,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                         AgentSessionTurnState.COMPLETED.value,
                     )
                     return second.turn.turn_id
-                finally:
-                    await worker.stop()
 
             second_turn_id = asyncio.run(exercise())
             with closing(connect_database(database_path(service.app_home))) as connection:
@@ -313,15 +297,8 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                         AgentSessionTurnState.CANCELLED.value,
                     )
                     return
-                worker = AgentSessionWorker(
-                    service=service,
-                    command=command,
-                    authority_scope=AUTHORITY_SCOPE,
-                    generation_id=new_worker_generation_id(),
-                    poll_seconds=0.01,
-                )
-                await worker.start()
-                try:
+                worker = _worker(service, command)
+                async with _running(worker):
                     for _ in range(200):
                         current = service.get_turn(
                             session_id=created.session.session_id,
@@ -331,8 +308,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             return
                         await asyncio.sleep(0.01)
                     self.fail(f"turn {suffix} did not reach {expected_state}")
-                finally:
-                    await worker.stop()
 
             first_command = _SuccessfulAgentRunCommand(app_home=service.app_home)
             failed_command = _FailedAgentRunCommand(
@@ -485,30 +460,14 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 idempotency_key="history-hard-limit-current",
             )
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
+            run_until(
+                self,
+                service,
+                command,
+                current.turn,
+                AgentSessionTurnState.COMPLETED,
+                "complete history did not reach context preparation",
             )
-
-            async def exercise() -> None:
-                await worker.start()
-                try:
-                    for _ in range(200):
-                        reopened = service.get_turn(
-                            session_id=current.turn.session_id,
-                            turn_id=current.turn.turn_id,
-                        )
-                        if reopened.state == AgentSessionTurnState.COMPLETED.value:
-                            return
-                        await asyncio.sleep(0.01)
-                    self.fail("complete history did not reach context preparation")
-                finally:
-                    await worker.stop()
-
-            asyncio.run(exercise())
             reopened = service.get_turn(
                 session_id=current.turn.session_id,
                 turn_id=current.turn.turn_id,
@@ -521,12 +480,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 model_intents = events.list_events_by_type(
                     event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,)
                 )
-                lineage = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="brane",
-                    target_id=current.turn.submitted_message_id,
-                    relation_types=(CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
-                    limit=2,
-                )
+                lineage = model_input_relations(connection, current.turn.submitted_message_id)
 
         self.assertEqual(reopened.state, AgentSessionTurnState.COMPLETED.value)
         self.assertEqual(command.invocation_count, 1)
@@ -553,41 +507,20 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 suffix="worker-outcome-unknown-lineage",
             )
             command = _OutcomeUnknownAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
+            run_until(
+                self,
+                service,
+                command,
+                submitted,
+                AgentSessionTurnState.OUTCOME_UNKNOWN,
+                "durable session worker did not preserve the uncertain outcome",
             )
-
-            async def exercise() -> None:
-                await worker.start()
-                try:
-                    for _ in range(200):
-                        current = service.get_turn(
-                            session_id=submitted.session_id,
-                            turn_id=submitted.turn_id,
-                        )
-                        if current.state == AgentSessionTurnState.OUTCOME_UNKNOWN.value:
-                            return
-                        await asyncio.sleep(0.01)
-                    self.fail("durable session worker did not preserve the uncertain outcome")
-                finally:
-                    await worker.stop()
-
-            asyncio.run(exercise())
             reopened = service.get_turn(
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
             )
             with closing(connect_database(database_path(service.app_home))) as connection:
-                lineage = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="brane",
-                    target_id=reopened.submitted_message_id,
-                    relation_types=(CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
-                    limit=2,
-                )
+                lineage = model_input_relations(connection, reopened.submitted_message_id)
 
         self.assertEqual(command.latest_result.idempotency_record.state.value, "in_progress")
         self.assertEqual(reopened.state, AgentSessionTurnState.OUTCOME_UNKNOWN.value)
@@ -680,12 +613,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 turn_id=submitted.turn_id,
             )
             with closing(connect_database(database_path(service.app_home))) as connection:
-                lineage = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="brane",
-                    target_id=reopened.submitted_message_id,
-                    relation_types=(CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
-                    limit=2,
-                )
+                lineage = model_input_relations(connection, reopened.submitted_message_id)
 
         self.assertEqual(reopened.state, AgentSessionTurnState.RUNNING.value)
         self.assertIsNone(reopened.output_message_id)
@@ -780,12 +708,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     turn_id=submitted.turn_id,
                 )
                 with closing(connect_database(database_path(service.app_home))) as connection:
-                    lineage = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                        target_type="brane",
-                        target_id=reopened.submitted_message_id,
-                        relation_types=(CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,),
-                        limit=2,
-                    )
+                    lineage = model_input_relations(connection, reopened.submitted_message_id)
 
                 self.assertEqual(reopened.state, AgentSessionTurnState.RUNNING.value)
                 self.assertIsNone(reopened.output_message_id)
