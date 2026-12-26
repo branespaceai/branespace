@@ -243,12 +243,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                     connect_existing_database(database_path(arranged.base.app_home))
                 ) as connection,
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                _execute_with_new_foreground(owner, arranged, connection)
 
             self.assertEqual(owner._terminal_publication_state(), "cleanup_required")
             with self.assertRaises(RuntimeError):
@@ -320,12 +315,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                 ) as connection,
                 self.assertRaises(KeyboardInterrupt),
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                _execute_with_new_foreground(owner, arranged, connection)
 
             destination = owner._result_destination
             self.assertEqual(owner._terminal_publication_state(), "cleanup_required")
@@ -413,12 +403,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                 ) as connection,
                 self.assertRaises(KeyboardInterrupt),
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                _execute_with_new_foreground(owner, arranged, connection)
 
             self.assertEqual(calls, 1)
             self.assertEqual(owner._terminal_publication_state(), "result_ready")
@@ -530,12 +515,7 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                     with closing(
                         connect_existing_database(database_path(arranged.base.app_home))
                     ) as connection:
-                        _execute_local_cli_sequential_response_construction_production_owner(
-                            owner=owner,
-                            foreground=_open_sequential_agent_foreground_execution_owner(),
-                            computer_process_gates=arranged.base.computer_process_gates,
-                            event_reader=SQLiteEventStore(connection),
-                        )
+                        _execute_with_new_foreground(owner, arranged, connection)
                     result = owner._claim_terminal_result()
                     receipt = owner._claim_runtime_fence_result_retained_receipt()
                     fence_parts = _claim_fenced_evidence_parts(
@@ -648,6 +628,15 @@ def _production_owner(
         destination=owner,
     )
     return owner
+
+
+def _execute_with_new_foreground(owner, arranged, connection) -> None:
+    _execute_local_cli_sequential_response_construction_production_owner(
+        owner=owner,
+        foreground=_open_sequential_agent_foreground_execution_owner(),
+        computer_process_gates=arranged.base.computer_process_gates,
+        event_reader=SQLiteEventStore(connection),
+    )
 
 
 def _acknowledge_fenced_result(*, owner, result, arranged) -> None:

@@ -73,6 +73,7 @@ from tests.integration.agents.runs.response_construction.execution.test_producti
     _acknowledge_fenced_result,
     _arranged,
     _contains_private_text,
+    _execute_with_new_foreground,
     _initialized,
     _production_owner,
     _reaches_private_material,
@@ -375,12 +376,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
                     connect_existing_database(database_path(arranged.base.app_home))
                 ) as connection,
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                _execute_with_new_foreground(owner, arranged, connection)
                 result = owner._claim_terminal_result()
 
             self.assertEqual(result.state, "projected")
@@ -450,12 +446,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
                     connect_existing_database(database_path(arranged.base.app_home))
                 ) as connection,
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                _execute_with_new_foreground(owner, arranged, connection)
 
             result = owner._claim_terminal_result()
             self.assertEqual(calls, {"deposit": 2, "claim": 2})
@@ -499,12 +490,7 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
                     connect_existing_database(database_path(arranged.base.app_home))
                 ) as connection,
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                _execute_with_new_foreground(owner, arranged, connection)
             result = owner._claim_terminal_result()
             self.assertEqual(calls, 1)
             self.assertEqual(operation_adapter.call_count, 1)

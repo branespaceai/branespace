@@ -28,7 +28,6 @@ from branespace.app.services.agents.runs.sequential.construction.production.clea
 )
 from branespace.app.services.agents.runs.sequential.construction.production.execution import (
     _claim_initialized_local_cli_sequential_response_construction_production_execution,
-    _execute_local_cli_sequential_response_construction_production_owner,
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
 from branespace.app.services.agents.runs.sequential.execution.coordinator.preparation import (
@@ -44,7 +43,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.agents.runs.response_construction.execution import (
     test_production_result as result_fixture,
 )
@@ -131,12 +129,7 @@ class SequentialResponseConstructionProductionFenceAuthorityTests(unittest.TestC
                 ) as connection,
                 self.assertRaises(KeyboardInterrupt),
             ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                result_fixture._execute_with_new_foreground(owner, arranged, connection)
             retained = destination._result
             self.assertEqual(destination._result_publication.phase, "deposited")
             self.assertIsNotNone(retained)
@@ -192,12 +185,7 @@ class SequentialResponseConstructionProductionFenceAuthorityTests(unittest.TestC
             with closing(
                 connect_existing_database(database_path(arranged.base.app_home))
             ) as connection:
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=_open_sequential_agent_foreground_execution_owner(),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
+                result_fixture._execute_with_new_foreground(owner, arranged, connection)
             result = owner._claim_terminal_result()
             receipt = owner._claim_runtime_fence_result_retained_receipt()
             destination_binding, binding, fence, evidence = (
