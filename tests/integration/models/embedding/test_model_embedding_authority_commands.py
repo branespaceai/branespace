@@ -24,6 +24,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from tests.support.models.embedding_invocations import (
+    embedding_case,
     grant_embedding_authority,
     revoke_embedding_authority,
 )
@@ -32,15 +33,12 @@ from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID,
     FIXTURE_PROVIDER_ID,
     FIXTURE_PROVIDER_PLUGIN_ID,
-    build_model_embedding_fixture,
 )
 
 
 class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
     def test_grant_derives_exact_binding_and_persists_only_embedding_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-
+        with embedding_case() as fixture:
             result = grant_embedding_authority(fixture)
             records = read_scoped_permission_grants(
                 database_path(fixture.app_home),
@@ -102,9 +100,7 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
             )
 
     def test_grant_revoke_and_reactivation_are_exact_and_idempotent(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-
+        with embedding_case() as fixture:
             first = grant_embedding_authority(fixture)
             second = grant_embedding_authority(fixture)
             revoked = revoke_embedding_authority(fixture)
@@ -126,9 +122,7 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_unknown_model_cannot_create_or_revoke_a_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-
+        with embedding_case() as fixture:
             for command in (grant_model_embedding_authority, revoke_model_embedding_authority):
                 with (
                     self.subTest(command=command.__name__),
@@ -153,9 +147,7 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_revoke_missing_exact_authority_is_an_idempotent_noop(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-
+        with embedding_case() as fixture:
             result = revoke_embedding_authority(fixture)
             records = read_scoped_permission_grants(
                 database_path(fixture.app_home),

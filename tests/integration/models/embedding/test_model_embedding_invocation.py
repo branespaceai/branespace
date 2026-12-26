@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -78,9 +77,11 @@ from tests.support.models.embedding_invocations import (
     _child,
     _invoke,
     all_events,
+    embedding_case,
     embedding_event_types,
     forbidden_payload_key_present,
     grant_embedding_authority,
+    granted_embedding,
     revoke_embedding_authority,
 )
 from tests.support.models.embedding_provider import (
@@ -97,7 +98,6 @@ from tests.support.models.embedding_provider import (
     MODEL_EMBED_CONTRACT_ID,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
     ModelEmbeddingProviderFixture,
-    build_model_embedding_fixture,
     model_embedding_request,
 )
 
@@ -109,12 +109,6 @@ MODEL_EMBEDDING_EVENT_TYPES = frozenset(
         MODEL_EMBEDDING_RESPONSE_INVALID_EVENT_TYPE,
     )
 )
-
-
-@contextmanager
-def embedding_case(*, behavior="valid"):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        yield build_model_embedding_fixture(Path(tmpdir), behavior=behavior)
 
 
 class ModelEmbeddingInvocationTests(unittest.TestCase):
@@ -216,8 +210,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
         from branespace.app.services.extensions.runtime.loading import lifetime
         from branespace.app.services.governance.capabilities.admissions import queries
 
-        with embedding_case() as fixture:
-            grant_embedding_authority(fixture)
+        with granted_embedding() as fixture:
             loaded, closed = [], []
             original_load = queries.load_plugin_runtime_providers
             original_close = PluginRuntimeLoadingResult.close
@@ -344,8 +337,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_revocation_after_started_fact_prevents_provider_execution(self) -> None:
-        with embedding_case() as fixture:
-            grant_embedding_authority(fixture)
+        with granted_embedding() as fixture:
             original_record = model_embedding_commands.record_model_embedding_started_event
             revoked = False
 
@@ -379,8 +371,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
             )
 
     def test_runtime_uncertainty_after_started_fact_prevents_provider_execution(self) -> None:
-        with embedding_case() as fixture:
-            grant_embedding_authority(fixture)
+        with granted_embedding() as fixture:
             with (
                 load_plugin_runtime_providers(
                     home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,)
@@ -422,9 +413,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_wrong_fingerprint_and_malformed_vector_are_response_invalid(self) -> None:
         for behavior in ("wrong_fingerprint", "malformed_response"):
-            with self.subTest(behavior=behavior), embedding_case(behavior=behavior) as fixture:
-                grant_embedding_authority(fixture)
-
+            with self.subTest(behavior=behavior), granted_embedding(behavior=behavior) as fixture:
                 traced = invoke_embedding(
                     fixture,
                     model_embedding_request("invalid-provider-result"),
@@ -444,9 +433,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
     def test_raising_provider_is_an_unknown_attempt_with_no_vectors(self) -> None:
-        with embedding_case(behavior="raises") as fixture:
-            grant_embedding_authority(fixture)
-
+        with granted_embedding(behavior="raises") as fixture:
             traced = invoke_embedding(
                 fixture,
                 model_embedding_request("provider-exception-input"),
@@ -470,9 +457,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_core_persistence_contains_no_input_vector_or_private_revision(self) -> None:
         prompt_marker = "PRIVATE_EMBEDDING_INPUT_c10c24aa-c99d-4d5a-a990-85457dc028fa"
-        with embedding_case() as fixture:
-            grant_embedding_authority(fixture)
-
+        with granted_embedding() as fixture:
             traced = invoke_embedding(
                 fixture,
                 model_embedding_request(prompt_marker, purpose="retrieval_document"),

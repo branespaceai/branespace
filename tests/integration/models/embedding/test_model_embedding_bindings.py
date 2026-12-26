@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from contextlib import contextmanager
 from dataclasses import fields, replace
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -27,6 +24,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.models.embedding_invocations import embedding_case
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_DIMENSIONS,
@@ -34,7 +32,6 @@ from tests.support.models.embedding_provider import (
     FIXTURE_PROVIDER_ID,
     FIXTURE_PROVIDER_PLUGIN_ID,
     ModelEmbeddingProviderFixture,
-    build_model_embedding_fixture,
 )
 from tests.support.models.embedding_routes import _OTHER_DIGEST, _runtime
 
@@ -43,7 +40,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
     def test_resolves_callable_free_exact_binding_without_running_provider_handler(
         self,
     ) -> None:
-        with _binding_fixture() as (fixture, runtime):
+        with embedding_case() as fixture, _runtime(fixture) as runtime:
             resolution = _resolve(fixture, runtime)
             repeated = _resolve(fixture, runtime)
 
@@ -91,7 +88,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
                 self.assertNotIn(marker, repr(binding))
 
     def test_binding_uses_one_loader_produced_runtime_generation(self) -> None:
-        with _binding_fixture() as (fixture, runtime):
+        with embedding_case() as fixture, _runtime(fixture) as runtime:
             with patch(
                 "branespace.app.services.models.provider_options.queries."
                 "load_plugin_runtime_providers"
@@ -111,7 +108,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_fails_closed_on_missing_duplicate_or_stale_runtime_evidence(self) -> None:
-        with _binding_fixture() as (fixture, runtime):
+        with embedding_case() as fixture, _runtime(fixture) as runtime:
             provider_activation = next(
                 item
                 for item in runtime.activated_manifest_digests
@@ -170,7 +167,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_requires_high_risk_provider(self) -> None:
-        with _binding_fixture() as (fixture, runtime):
+        with embedding_case() as fixture, _runtime(fixture) as runtime:
             low_risk_registry = ActiveCapabilityRegistry.from_descriptors(
                 active_plugins=(
                     ActivePluginDescriptor(
@@ -198,7 +195,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_requires_callers_resolved_requirement_from_current_manifest(self) -> None:
-        with _binding_fixture() as (fixture, runtime):
+        with embedding_case() as fixture, _runtime(fixture) as runtime:
             caller_manifest = json.loads(fixture.caller_manifest_path.read_text(encoding="utf-8"))
             caller_manifest["capabilities"]["contract_requirements"] = []
             fixture.caller_manifest_path.write_text(
@@ -224,7 +221,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_rejects_sidecar_with_wrong_exact_contract_identity(self) -> None:
-        with _binding_fixture() as (fixture, runtime):
+        with embedding_case() as fixture, _runtime(fixture) as runtime:
             sidecar = next(
                 item
                 for item in runtime.provider_contract_sidecars
@@ -238,14 +235,6 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
                 replace(runtime, provider_contract_sidecars=(wrong_sidecar,)),
             )
             self.assertEqual(fixture.provider_call_count, 0)
-
-
-@contextmanager
-def _binding_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture = build_model_embedding_fixture(Path(tmpdir))
-        with _runtime(fixture) as runtime:
-            yield fixture, runtime
 
 
 def _resolve(fixture: ModelEmbeddingProviderFixture, runtime):

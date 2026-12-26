@@ -53,15 +53,16 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
-from tests.integration.models.embedding.test_model_embedding_invocation import embedding_case
 from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     _child,
     _invoke,
     all_events,
+    embedding_case,
     embedding_event_types,
     forbidden_payload_key_present,
     grant_embedding_authority,
+    granted_embedding,
     revoke_embedding_authority,
 )
 from tests.support.models.embedding_provider import (
@@ -72,15 +73,8 @@ from tests.support.models.embedding_provider import (
 
 
 @contextmanager
-def _granted_embedding(*, behavior="valid"):
-    with embedding_case(behavior=behavior) as fixture:
-        grant_embedding_authority(fixture)
-        yield fixture
-
-
-@contextmanager
 def _granted_query():
-    with _granted_embedding() as fixture:
+    with granted_embedding() as fixture:
         yield fixture, _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
 
 
@@ -333,7 +327,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
         for command_origin, purpose in cases:
             with (
                 self.subTest(command_origin=command_origin),
-                _granted_embedding() as fixture,
+                granted_embedding() as fixture,
             ):
                 result = _invoke(
                     fixture,
@@ -359,7 +353,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
     def test_document_child_injects_its_exact_purpose_without_plugin_override(self) -> None:
-        with _granted_embedding() as fixture:
+        with granted_embedding() as fixture:
             child = _child(fixture, purpose=MODEL_EMBED_DOCUMENT_PURPOSE)
 
             result = _invoke(
@@ -373,7 +367,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.response.float_vectors, ((1.0, 8.0, 2.0, 1.0),))
 
     def test_generic_trace_failure_does_not_suppress_valid_response(self) -> None:
-        with _granted_embedding() as fixture:
+        with granted_embedding() as fixture:
             with patch.object(
                 bound_invocations,
                 "record_bound_embedding_trace",
@@ -618,7 +612,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_wrong_fingerprint_and_malformed_response_are_never_released(self) -> None:
         for behavior in ("wrong_fingerprint", "malformed_response"):
-            with self.subTest(behavior=behavior), _granted_embedding(behavior=behavior) as fixture:
+            with self.subTest(behavior=behavior), granted_embedding(behavior=behavior) as fixture:
                 result = _invoke(
                     fixture,
                     child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
@@ -641,7 +635,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
     def test_provider_exception_is_outcome_unknown_and_is_not_retried(self) -> None:
-        with _granted_embedding(behavior="raises") as fixture:
+        with granted_embedding(behavior="raises") as fixture:
             result = _invoke(
                 fixture,
                 child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
@@ -668,7 +662,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             )
 
     def test_unexpected_typed_sink_exception_is_sanitized_outcome_unknown(self) -> None:
-        with _granted_embedding() as fixture:
+        with granted_embedding() as fixture:
             with patch.object(
                 bound_invocations,
                 "_invoke_typed_model_embedding_provider",
@@ -731,7 +725,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(trace.payload["provider_error_reason"])
 
     def test_typed_sink_contract_anomaly_is_not_labeled_provider_failure(self) -> None:
-        with _granted_embedding() as fixture:
+        with granted_embedding() as fixture:
             with patch.object(
                 bound_invocations,
                 "_invoke_typed_model_embedding_provider",
@@ -874,7 +868,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
         class _InjectedCancellation(BaseException):
             pass
 
-        with _granted_embedding() as fixture:
+        with granted_embedding() as fixture:
             with (
                 patch.object(
                     bound_invocations,

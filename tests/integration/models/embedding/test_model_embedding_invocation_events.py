@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -61,7 +61,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.models.embedding_invocations import (
     EmbeddingFactFaultProvider,
-    grant_embedding_authority,
+    granted_embedding,
 )
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
@@ -73,7 +73,6 @@ from tests.support.models.embedding_provider import (
     FIXTURE_QUERY_PREPROCESSING_ID,
     FIXTURE_REVISION_ID,
     FIXTURE_REVISION_KIND,
-    build_model_embedding_fixture,
     model_embedding_request,
 )
 from tests.support.substrate.home import initialized_home
@@ -121,14 +120,6 @@ def embedding_response_payload():
             "distance_metric": "cosine",
         },
     }
-
-
-@contextmanager
-def _granted_embedding_fixture():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        fixture = build_model_embedding_fixture(Path(tmpdir))
-        grant_embedding_authority(fixture)
-        yield fixture
 
 
 def _invoke_with_trace(fixture, *, storage_provider=None):
@@ -417,7 +408,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
         )
 
         for lock in ("IMMEDIATE", "EXCLUSIVE"):
-            with self.subTest(lock=lock), _granted_embedding_fixture() as fixture:
+            with self.subTest(lock=lock), granted_embedding() as fixture:
                 trace = bound_invocations.record_bound_embedding_trace
                 attempts = []
 
@@ -482,7 +473,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
 
     def test_committed_started_fact_with_lost_readback_suppresses_provider(self) -> None:
         with (
-            _granted_embedding_fixture() as fixture,
+            granted_embedding() as fixture,
             select_core_storage(fixture.app_home) as selected,
         ):
             provider = EmbeddingFactFaultProvider(selected.conversation_storage(), "missing")
@@ -504,7 +495,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
 
     def test_committed_terminal_fact_with_lost_readback_suppresses_vectors(self) -> None:
         with (
-            _granted_embedding_fixture() as fixture,
+            granted_embedding() as fixture,
             select_core_storage(fixture.app_home) as selected,
         ):
             provider = EmbeddingFactFaultProvider(
@@ -528,7 +519,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_confirmed_started_fact_precedes_provider_effect(self) -> None:
-        with _granted_embedding_fixture() as fixture:
+        with granted_embedding() as fixture:
             effects = []
             original_record = commands.record_model_embedding_started_event
             original_execute = commands._execute_model_embedding_provider
@@ -569,7 +560,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_started_record_failure_has_zero_connection_secret_or_provider_effects(
         self,
     ) -> None:
-        with _granted_embedding_fixture() as fixture:
+        with granted_embedding() as fixture:
             with patch.object(
                 commands,
                 "record_model_embedding_started_event",
@@ -588,7 +579,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_provider_attempt_unknown_records_one_sanitized_failed_terminal(self) -> None:
-        with _granted_embedding_fixture() as fixture:
+        with granted_embedding() as fixture:
 
             def provider_outcome_unknown(*, prepared):
                 preparation = prepared.preparation
@@ -648,7 +639,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_terminal_commit_uncertainty_returns_no_vectors_and_does_not_retry(
         self,
     ) -> None:
-        with _granted_embedding_fixture() as fixture:
+        with granted_embedding() as fixture:
             with patch.object(
                 invocation_events,
                 "record_model_embedding_terminal_event",
@@ -672,7 +663,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_terminal_readback_uncertainty_returns_no_vectors_and_does_not_retry(
         self,
     ) -> None:
-        with _granted_embedding_fixture() as fixture:
+        with granted_embedding() as fixture:
             with patch.object(
                 invocation_events,
                 "record_model_embedding_terminal_event",
@@ -694,7 +685,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ModelEmbeddingResponse.from_payload(response_payload)
 
-        with _granted_embedding_fixture() as fixture:
+        with granted_embedding() as fixture:
             result = _invoke_with_trace(fixture)
 
         rendered = repr(result)

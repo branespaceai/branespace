@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -27,12 +26,11 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
-from tests.support.models.embedding_invocations import grant_embedding_authority
+from tests.support.models.embedding_invocations import embedding_case, granted_embedding
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_MODEL_ID,
     FIXTURE_PROVIDER_ID,
-    build_model_embedding_fixture,
     model_embedding_request,
 )
 
@@ -41,9 +39,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
     def test_changed_model_between_shallow_selection_and_freeze_never_reaches_provider(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
+        with granted_embedding() as fixture:
             payload = _SwitchingModelRequest(
                 authorized_model_id=FIXTURE_MODEL_ID,
                 frozen_model_id="deterministic.embed.unauthorized.v1",
@@ -61,9 +57,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
     ) -> None:
         caller_selector = "os:caller-selector-regression-7b4d"
         provider_selector = "env:provider-selector-regression-7b4d"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-
+        with embedding_case() as fixture:
             result = invoke_model_embedding_with_trace(
                 home=fixture.app_home,
                 caller_plugin_id=caller_selector,
@@ -94,9 +88,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
     ) -> None:
         cases = ("runtime", "grant_read")
         for uncertainty in cases:
-            with self.subTest(uncertainty=uncertainty), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = build_model_embedding_fixture(Path(tmpdir))
-                grant_embedding_authority(fixture)
+            with self.subTest(uncertainty=uncertainty), granted_embedding() as fixture:
                 private_error = f"env:{uncertainty}-private-regression-9e2a"
 
                 if uncertainty == "runtime":
@@ -176,8 +168,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
                 )
 
     def test_none_provider_id_fails_closed_before_routing_or_payload_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             with (
                 patch.object(
                     model_embedding_commands,

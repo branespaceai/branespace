@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -31,8 +34,22 @@ from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID,
     FIXTURE_PROVIDER_ID,
     ModelEmbeddingProviderFixture,
+    build_model_embedding_fixture,
 )
 from tests.support.models.event_command_faults import canonical_event_fault
+
+
+@contextmanager
+def embedding_case(*, behavior: str = "valid") -> Iterator[ModelEmbeddingProviderFixture]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield build_model_embedding_fixture(Path(tmpdir), behavior=behavior)
+
+
+@contextmanager
+def granted_embedding(*, behavior: str = "valid") -> Iterator[ModelEmbeddingProviderFixture]:
+    with embedding_case(behavior=behavior) as fixture:
+        grant_embedding_authority(fixture)
+        yield fixture
 
 
 def grant_embedding_authority(fixture: ModelEmbeddingProviderFixture):
