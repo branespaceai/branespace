@@ -12,11 +12,11 @@ from branespace.data_layer.common.authorization_journal.source.current_slot impo
 )
 from branespace.data_layer.common.authorization_journal.source.provenance import (
     checked_selection_pair,
+    checked_selection_slot,
     current_selection_pair,
     provenance_dependencies,
-    provenance_readers_match,
-    read_provenance,
     selection_for_approval,
+    validated_selection,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
     parent_facts,
@@ -28,7 +28,6 @@ from branespace.data_layer.common.authorization_journal.source.selection_history
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.data_layer.oracle.database.records import project
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -133,19 +132,7 @@ class OracleAuthorizationRegistrationSelectionStore:
 
     def _validated_record(self, selection_id, **parent):
         identity(selection_id)
-        return read_provenance(
-            self,
-            ("selection", selection_id),
-            lambda: self._read_selection(selection_id, **parent),
-            implementations=_GRAPH_READERS,
-            dependencies=_PROVENANCE_READERS,
-            additional_readers=(
-                self._registrations,
-                self._registrations._events,
-                self._registrations._branes,
-                self._registrations._relations,
-            ),
-        )
+        return validated_selection(self, selection_id, parent, _GRAPH_READERS, _PROVENANCE_READERS)
 
     def _read_selection(self, selection_id, **parent):
         with self._snapshot():
@@ -222,21 +209,7 @@ class OracleAuthorizationRegistrationSelectionStore:
             return slot
 
     def _checked_slot(self, slot_digest):
-        if not provenance_readers_match(_PROVENANCE_READERS):
-            return self._read_checked_slot(slot_digest)
-        return read_graph_observation(
-            self,
-            ("slot", slot_digest),
-            lambda: self._read_phase_slot(slot_digest),
-            participant=None,
-            implementations=_GRAPH_READERS,
-            additional_readers=(
-                self._registrations,
-                self._registrations._events,
-                self._registrations._branes,
-                self._registrations._relations,
-            ),
-        )
+        return checked_selection_slot(self, slot_digest, _GRAPH_READERS, _PROVENANCE_READERS)
 
     def _read_phase_slot(self, slot_digest):
         observations = getattr(self._transactions, "observations", None)

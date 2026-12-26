@@ -99,6 +99,39 @@ def selection_for_approval(store, journal, approval, implementations, dependenci
     return store.get_selection(selection_id)
 
 
+def _registration_readers(store):
+    return (
+        store._registrations,
+        store._registrations._events,
+        store._registrations._branes,
+        store._registrations._relations,
+    )
+
+
+def validated_selection(store, selection_id, parent, implementations, dependencies):
+    return read_provenance(
+        store,
+        ("selection", selection_id),
+        lambda: store._read_selection(selection_id, **parent),
+        implementations=implementations,
+        dependencies=dependencies,
+        additional_readers=_registration_readers(store),
+    )
+
+
+def checked_selection_slot(store, slot_digest, implementations, dependencies):
+    if not provenance_readers_match(dependencies):
+        return store._read_checked_slot(slot_digest)
+    return read_graph_observation(
+        store,
+        ("slot", slot_digest),
+        lambda: store._read_phase_slot(slot_digest),
+        participant=None,
+        implementations=implementations,
+        additional_readers=_registration_readers(store),
+    )
+
+
 def current_selection_pair(
     store, registration_slot_digest, selection_slot_digest, implementations, dependencies
 ):
