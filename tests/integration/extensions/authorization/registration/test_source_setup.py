@@ -29,6 +29,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.authorizations.registration.clients import (
     ClientRegistrationDeclined,
     ClientRegistrationOutcomeUnknown,
@@ -63,7 +64,24 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.plugins.catalog import conformance_plugin_directory
+
+
+def _select_first_revision(commands, source):
+    return commands.select_from_controlling_terminal(
+        source_id=source.source_brane_id, expected_source_revision=1
+    )
+
+
+def _selection_commands(case, *, core_port):
+    return OAuthClientRegistrationSelectionCommands(
+        storage_provider=case.storage_provider,
+        home=case.home,
+        plugin_source_roots=case.roots,
+        mounted_runtime=case.commands._mounted,
+        core_port=core_port,
+    )
 
 
 class OAuthSourceSetupTests(unittest.TestCase):
@@ -104,9 +122,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.runtime.close()
         shutil.copyfile(self.template, database_path(self.home))
         self.runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
-        self.addCleanup(self.runtime.close)
-        self.storage_provider = self.runtime._publication_metadata.storage_provider
-        self.connection = self.new_connection()
+        with runtime_result_handoff(self.runtime, owned=True):
+            self.storage_provider = self.runtime._publication_metadata.storage_provider
+            self.connection = self.new_connection()
         self.commands = self.commands_for(self.runtime)
         self.body = {
             "connection_id": self.connection.connection_id,
@@ -117,11 +135,19 @@ class OAuthSourceSetupTests(unittest.TestCase):
             "command_origin": "local.cli",
         }
 
-    def commands_for(self, runtime):
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=runtime, source_roots=self.roots
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+    def commands_for(self, runtime, *, owner=None):
+        if owner is None:
+            with runtime_result_handoff(runtime, owned=True):
+                mounted = mount_plugin_runtime(
+                    home=self.home, loading_result=runtime, source_roots=self.roots
+                )
+            self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        else:
+            mounted = self.enterContext(
+                borrowed_mount(
+                    owner, home=self.home, loading_result=runtime, source_roots=self.roots
+                )
+            )
         asyncio.run(mounted.start())
         return CustomRemoteSourceCommands(
             storage_provider=runtime._publication_metadata.storage_provider,
@@ -142,7 +168,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
             command_origin="local.cli",
         )
 
-    def test_web_can_create_oauth_source_without_registration_or_network_effects(self):
+    def _source_http(self, storage_provider, commands):
         from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
             AppFunctionToolPresetEndpoint,
         )
@@ -151,13 +177,16 @@ class OAuthSourceSetupTests(unittest.TestCase):
         )
 
         profiles = AppFunctionToolPresetEndpoint(
-            storage_provider=self.storage_provider,
+            storage_provider=storage_provider,
             app_home=self.home,
             plugin_source_roots=self.roots,
-            mounted_runtime=self.commands._mounted,
+            mounted_runtime=commands._mounted,
         )
         self.addCleanup(profiles.close)
-        client = RemoteClientHttpTests.http(self, profiles)
+        return RemoteClientHttpTests.http(self, profiles)
+
+    def test_web_can_create_oauth_source_without_registration_or_network_effects(self):
+        client = self._source_http(self.storage_provider, self.commands)
         body = {name: value for name, value in self.body.items() if name != "command_origin"}
         before = last_event_sequence(self.home)
         with patch("socket.getaddrinfo", side_effect=AssertionError("source setup did DNS")):
@@ -173,31 +202,19 @@ class OAuthSourceSetupTests(unittest.TestCase):
             self.assertEqual(last_event_sequence(self.home), before + 1)
 
     def test_activation_without_runtime_reload_refuses_then_same_request_recovers(self):
-        from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
-            AppFunctionToolPresetEndpoint,
-        )
-        from tests.integration.extensions.mcp_gateway.commands.test_http_client_selection import (
-            RemoteClientHttpTests,
-        )
-
         lifecycle = dict(
             home=self.home, plugin_id=OAUTH_STEWARD_PLUGIN_ID, command_origin="local.cli"
         )
         disable_plugin(**lifecycle)
-        stale = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+        stale = self.enterContext(
+            load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+        )
         enable_plugin(**lifecycle)
         activate_plugin(**lifecycle, plugin_source_roots=self.roots)
 
         def http(runtime):
-            commands = self.commands_for(runtime)
-            profiles = AppFunctionToolPresetEndpoint(
-                storage_provider=runtime._publication_metadata.storage_provider,
-                app_home=self.home,
-                plugin_source_roots=self.roots,
-                mounted_runtime=commands._mounted,
-            )
-            self.addCleanup(profiles.close)
-            return RemoteClientHttpTests.http(self, profiles)
+            commands = self.commands_for(runtime, owner=runtime)
+            return self._source_http(runtime._publication_metadata.storage_provider, commands)
 
         body = {key: value for key, value in self.body.items() if key != "command_origin"}
         before = last_event_sequence(self.home)
@@ -208,7 +225,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
             self.assertEqual(refused.headers["cache-control"], "no-store")
             self.assertEqual(last_event_sequence(self.home), before)
 
-            current = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+            current = self.enterContext(
+                load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
+            )
             client = http(current)
             saved = client.post("/api/v1/agent-tool-remote-sources", json=body)
             self.assertEqual(saved.status_code, 200, saved.text)
@@ -252,6 +271,11 @@ class OAuthSourceSetupTests(unittest.TestCase):
             **kwargs,
         )
 
+    def _registration(self, registration_id):
+        return inspect_oauth_client_registration(
+            storage_provider=self.storage_provider, home=self.home, registration_id=registration_id
+        )
+
     def test_registration_reviews_exact_source_and_publishes_inspectable_metadata(self):
         commands, source, arguments = self.registration_command()
         before = last_event_sequence(self.home)
@@ -270,14 +294,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(result.payload["origin"]["source_revision"], source.revision)
         self.assertEqual(result.payload["origin"]["source_relation_digest"], source.relation_digest)
         self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertEqual(
-            inspect_oauth_client_registration(
-                storage_provider=self.storage_provider,
-                home=self.home,
-                registration_id=result.payload["registration_id"],
-            ),
-            result,
-        )
+        self.assertEqual(self._registration(result.payload["registration_id"]), result)
 
     def test_registration_decline_and_invalid_client_inputs_publish_nothing(self):
         commands, _, arguments = self.registration_command()
@@ -376,14 +393,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         with self.review_patch(side_effect=race), self.assertRaises(ClientRegistrationUnavailable):
             commands.register_from_controlling_terminal(**arguments)
         self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertEqual(
-            inspect_oauth_client_registration(
-                storage_provider=self.storage_provider,
-                home=self.home,
-                registration_id=winner[0].payload["registration_id"],
-            ),
-            winner[0],
-        )
+        self.assertEqual(self._registration(winner[0].payload["registration_id"]), winner[0])
 
     def test_registration_replacement_reviews_exact_prior_record_and_preserves_history(self):
         commands, _, arguments = self.registration_command()
@@ -404,14 +414,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         )
         self.assertNotEqual(first, second)
         self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertEqual(
-            inspect_oauth_client_registration(
-                storage_provider=self.storage_provider,
-                home=self.home,
-                registration_id=first.payload["registration_id"],
-            ),
-            first,
-        )
+        self.assertEqual(self._registration(first.payload["registration_id"]), first)
 
     def test_unconfirmed_registration_readback_is_unknown_without_automatic_republication(self):
         commands, _, arguments = self.registration_command()
@@ -426,13 +429,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         ):
             commands.register_from_controlling_terminal(**arguments)
         self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertIsNotNone(
-            inspect_oauth_client_registration(
-                storage_provider=self.storage_provider,
-                home=self.home,
-                registration_id=raised.exception.registration_id,
-            )
-        )
+        self.assertIsNotNone(self._registration(raised.exception.registration_id))
 
     def test_registration_requires_the_real_controlling_terminal_and_has_no_boolean_cli_flag(self):
         commands, _, arguments = self.registration_command()
@@ -520,7 +517,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
                 self.subTest(runtime=runtime.source_error_count),
                 self.assertRaises(CustomRemoteSourceCommandError),
             ):
-                self.commands_for(runtime).create(**self.body)
+                self.commands_for(runtime, owner=self.runtime).create(**self.body)
         self.assertEqual(last_event_sequence(self.home), before)
         self.assertFalse(self.commands.create(**self.body).duplicate)
 
@@ -628,13 +625,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         registration_commands, source, arguments = self.registration_command()
         with self.review_patch(return_value=True):
             registration = registration_commands.register_from_controlling_terminal(**arguments)
-        commands = OAuthClientRegistrationSelectionCommands(
-            storage_provider=self.storage_provider,
-            home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.commands._mounted,
-            core_port=8765,
-        )
+        commands = _selection_commands(self, core_port=8765)
         return commands, source, registration, registration_commands, arguments
 
     @staticmethod
@@ -721,20 +712,10 @@ class OAuthSourceSetupTests(unittest.TestCase):
                 self.selection_patch(return_value=choice),
                 self.assertRaises(error),
             ):
-                commands.select_from_controlling_terminal(
-                    source_id=source.source_brane_id, expected_source_revision=1
-                )
-        wrong_callback = OAuthClientRegistrationSelectionCommands(
-            storage_provider=self.storage_provider,
-            home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.commands._mounted,
-            core_port=8766,
-        )
+                _select_first_revision(commands, source)
+        wrong_callback = _selection_commands(self, core_port=8766)
         with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
-            wrong_callback.select_from_controlling_terminal(
-                source_id=source.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(wrong_callback, source)
         chooser.assert_not_called()
         self.assertEqual(last_event_sequence(self.home), before)
         unregistered = self.commands.create(
@@ -742,9 +723,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         ).source
         before = last_event_sequence(self.home)
         with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
-            commands.select_from_controlling_terminal(
-                source_id=unregistered.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(commands, unregistered)
         chooser.assert_not_called()
         self.assertEqual(last_event_sequence(self.home), before)
 
@@ -770,9 +749,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
             self.selection_patch(side_effect=choose),
             self.assertRaises(ClientSelectionUnavailable),
         ):
-            commands.select_from_controlling_terminal(
-                source_id=source.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(commands, source)
         self.assertEqual(last_event_sequence(self.home), before + 1)
 
     def test_registration_replacement_during_selection_never_substitutes_a_record(self):
@@ -793,9 +770,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
             self.selection_patch(side_effect=choose),
             self.assertRaises(ClientSelectionUnavailable),
         ):
-            commands.select_from_controlling_terminal(
-                source_id=source.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(commands, source)
         self.assertEqual(last_event_sequence(self.home), before + 1)
 
     def test_selection_expiry_and_lost_readback_preserve_exact_outcomes(self):
@@ -817,9 +792,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
                 self.selection_patch(side_effect=choose_expired),
                 self.assertRaises(ClientSelectionUnavailable),
             ):
-                commands.select_from_controlling_terminal(
-                    source_id=source.source_brane_id, expected_source_revision=1
-                )
+                _select_first_revision(commands, source)
         finally:
             if clock is not None:
                 clock.stop()
@@ -834,9 +807,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
             ),
             self.assertRaises(ClientSelectionOutcomeUnknown) as raised,
         ):
-            commands.select_from_controlling_terminal(
-                source_id=source.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(commands, source)
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertIsNotNone(
             inspect_oauth_registration_selection(
@@ -856,9 +827,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
             ),
             self.assertRaises(ClientSelectionUnavailable),
         ):
-            commands.select_from_controlling_terminal(
-                source_id=source.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(commands, source)
         self.assertEqual(last_event_sequence(self.home), before)
         disable_plugin(
             home=self.home,
@@ -868,8 +837,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
         )
         before = last_event_sequence(self.home)
         with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
-            commands.select_from_controlling_terminal(
-                source_id=source.source_brane_id, expected_source_revision=1
-            )
+            _select_first_revision(commands, source)
         chooser.assert_not_called()
         self.assertEqual(last_event_sequence(self.home), before)
