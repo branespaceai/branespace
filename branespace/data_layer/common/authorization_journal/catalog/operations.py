@@ -256,6 +256,32 @@ def rebuild(self, *, scope, operation_id: str):
         return self._readback(current)
 
 
+def create_catalog_brane(store, identity, event):
+    store._branes.create_brane(
+        brane_id=identity,
+        brane_type=CATALOG_OPERATION_SCHEMA_ID,
+        source_event_id=event.id,
+    )
+
+
+def create_catalog_relation(store, identity, first, participants):
+    store._relations.create_relation(
+        relation_id=identity,
+        relation_type=CATALOG_OPERATION_RELATION,
+        participants=participants,
+        source_event_id=first.id,
+    )
+
+
+def append_catalog_event(store, event_type, fact):
+    return store._events.append(
+        event_type=event_type,
+        source=CATALOG_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload=fact,
+    )
+
+
 def require_brane(brane, first):
     if brane is None or (brane.brane_type, brane.source_event_id) != (
         CATALOG_OPERATION_SCHEMA_ID,

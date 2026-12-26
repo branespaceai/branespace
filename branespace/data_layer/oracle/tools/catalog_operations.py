@@ -29,8 +29,11 @@ from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
 )
 from branespace.data_layer.common.authorization_journal.catalog import operations
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
+    append_catalog_event,
     catalog_lineages,
     catalog_relations,
+    create_catalog_brane,
+    create_catalog_relation,
     observation_conflict,
     read_server_batch,
     replay_lineage,
@@ -64,10 +67,8 @@ from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
-    CATALOG_EVENT_SOURCE,
     CATALOG_EVENTS,
     CATALOG_OPERATION_RELATION,
-    CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
 )
 from branespace.kernel.domain.tools.remote.selection import catalog_selection_matches
@@ -319,11 +320,7 @@ class OracleCatalogOperationStore:
 
     def _create_brane(self, identity, event):
         with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
-            self._branes.create_brane(
-                brane_id=identity,
-                brane_type=CATALOG_OPERATION_SCHEMA_ID,
-                source_event_id=event.id,
-            )
+            create_catalog_brane(self, identity, event)
 
     mark_dispatch_started = operations.mark_dispatch_started
     observe = operations.observe
@@ -414,21 +411,11 @@ class OracleCatalogOperationStore:
         with catalog_projection_write(self, self._relations, _PROJECTION_WRITERS):
             if existing is not None:
                 native_execute(self._connection, "DELETE FROM relations WHERE id = :1", (identity,))
-            self._relations.create_relation(
-                relation_id=identity,
-                relation_type=CATALOG_OPERATION_RELATION,
-                participants=participants,
-                source_event_id=first.id,
-            )
+            create_catalog_relation(self, identity, first, participants)
 
     def _append(self, event_type, fact):
         with catalog_projection_write(self, self._events, _PROJECTION_WRITERS):
-            return self._events.append(
-                event_type=event_type,
-                source=CATALOG_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=fact,
-            )
+            return append_catalog_event(self, event_type, fact)
 
     _readback = operations.server_readback
 
