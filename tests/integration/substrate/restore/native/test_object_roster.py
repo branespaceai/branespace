@@ -368,8 +368,9 @@ class PostgreSQLHistoricalFieldTests(fixture.PostgreSQLRestoreFixture):
         )
         from branespace.kernel.domain.governance.identity import PrincipalScope
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-        from branespace.kernel.services.branes.service import BraneRegistryService
+        from tests.integration.substrate.restore.contracts.record_commands import (
+            create_owned_record,
+        )
         from tests.unit.extensions.test_historical_record_references import report_declaration
         from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
 
@@ -385,25 +386,7 @@ class PostgreSQLHistoricalFieldTests(fixture.PostgreSQLRestoreFixture):
 
         def publish(declaration, document):
             with storage.session() as session, session.transaction() as scope:
-                registry = BraneRegistryService(
-                    branes=session.branes,
-                    relations=session.relations,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                record = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=declaration.stable_brane_type,
-                    actor_id=principal.principal_id,
-                )
-                record_resource_ownership(
-                    registry=registry,
-                    ownership=session.ownership,
-                    transaction_scope=scope,
-                    principal_scope=principal,
-                    resource_id=record.id,
-                    actor_id=principal.principal_id,
-                )
+                registry, record = create_owned_record(session, scope, declaration, principal)
                 version = registry.create_brane_in_current_transaction(
                     scope=scope,
                     brane_type=declaration.version_brane_type,

@@ -123,10 +123,7 @@ class RecordWriterContract:
         self.assertEqual(len(page.json()["records"]), 1)
 
 
-def create_record_version(session, scope, layout, principal, document):
-    from branespace.data_layer.common.domain_record_fields.rows import content_identity
-    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-    from branespace.kernel.domain.domain_records.storage import RecordVersion
+def create_owned_record(session, scope, declaration, principal):
     from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
     from branespace.kernel.services.branes.service import BraneRegistryService
 
@@ -138,7 +135,7 @@ def create_record_version(session, scope, layout, principal, document):
     )
     record = registry.create_brane_in_current_transaction(
         scope=scope,
-        brane_type=layout.declaration.stable_brane_type,
+        brane_type=declaration.stable_brane_type,
         actor_id=principal.principal_id,
     )
     record_resource_ownership(
@@ -149,6 +146,15 @@ def create_record_version(session, scope, layout, principal, document):
         resource_id=record.id,
         actor_id=principal.principal_id,
     )
+    return registry, record
+
+
+def create_record_version(session, scope, layout, principal, document):
+    from branespace.data_layer.common.domain_record_fields.rows import content_identity
+    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+    from branespace.kernel.domain.domain_records.storage import RecordVersion
+
+    registry, record = create_owned_record(session, scope, layout.declaration, principal)
     version = registry.create_brane_in_current_transaction(
         scope=scope,
         brane_type=layout.declaration.version_brane_type,

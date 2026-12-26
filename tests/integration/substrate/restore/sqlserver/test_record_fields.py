@@ -42,8 +42,9 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.extensions.record_recovery import record_catalog
         from branespace.data_layer.sqlserver.extensions.record_schema import record_schema_objects
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-        from branespace.kernel.services.branes.service import BraneRegistryService
+        from tests.integration.substrate.restore.contracts.record_commands import (
+            create_owned_record,
+        )
         from tests.support.substrate.sqlserver import initialize_fixture
 
         fixture = initialize_fixture(self)
@@ -74,24 +75,8 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
                     {row["table_name"] for row in observed["tables"]},
                     {obj.name for obj in objects if obj.kind == "table"},
                 )
-                registry = BraneRegistryService(
-                    branes=session.branes,
-                    relations=session.relations,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                record = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=layout.declaration.stable_brane_type,
-                    actor_id=principal.principal_id,
-                )
-                record_resource_ownership(
-                    registry=registry,
-                    ownership=session.ownership,
-                    transaction_scope=scope,
-                    principal_scope=principal,
-                    resource_id=record.id,
-                    actor_id=principal.principal_id,
+                registry, record = create_owned_record(
+                    session, scope, layout.declaration, principal
                 )
                 fields = SQLServerRecordFields(
                     session._connection,
@@ -182,8 +167,9 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
         from branespace.data_layer.sqlserver.runtime.privileges import require_runtime_privileges
         from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
         from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
-        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-        from branespace.kernel.services.branes.service import BraneRegistryService
+        from tests.integration.substrate.restore.contracts.record_commands import (
+            create_owned_record,
+        )
         from tests.support.substrate.sqlserver import initialize_fixture
 
         fixture = initialize_fixture(self)
@@ -239,25 +225,7 @@ class SQLServerNativeRecordFieldTests(unittest.TestCase):
                 principal = PrincipalScope(identity.principal_id, identity.private_space_id)
                 declaration = request.declarations[0]
                 layout = compile_record_layout(request.plugin_id, declaration)
-                registry = BraneRegistryService(
-                    branes=session.branes,
-                    relations=session.relations,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                record = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=declaration.stable_brane_type,
-                    actor_id=principal.principal_id,
-                )
-                record_resource_ownership(
-                    registry=registry,
-                    ownership=session.ownership,
-                    transaction_scope=scope,
-                    principal_scope=principal,
-                    resource_id=record.id,
-                    actor_id=principal.principal_id,
-                )
+                registry, record = create_owned_record(session, scope, declaration, principal)
                 version = registry.create_brane_in_current_transaction(
                     scope=scope,
                     brane_type=declaration.version_brane_type,
