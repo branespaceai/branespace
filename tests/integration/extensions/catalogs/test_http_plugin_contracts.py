@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing, contextmanager
 from json import dumps
 from pathlib import Path
 from unittest.mock import patch
@@ -27,7 +28,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
             enforce_projection_record_limit,
         )
 
-        enforce_projection_record_limit(
+        counts = dict(
             source_error_count=1,
             source_conflict_count=1,
             declaration_count=4_091,
@@ -36,18 +37,12 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
             capability_contract_diagnostic_count=1,
         )
 
+        enforce_projection_record_limit(**counts)
         with self.assertRaisesRegex(
             PluginContractProjectionLimitExceeded,
             r"^plugin contract source inspection exceeds its 4096-record projection limit\.$",
         ):
-            enforce_projection_record_limit(
-                source_error_count=1,
-                source_conflict_count=1,
-                declaration_count=4_092,
-                capability_contract_package_count=1,
-                capability_contract_reference_count=1,
-                capability_contract_diagnostic_count=1,
-            )
+            enforce_projection_record_limit(**(counts | {"declaration_count": 4_092}))
 
     def test_projection_limit_rejects_before_catalog_construction_or_sorting(self) -> None:
         from branespace.app.services.extensions.management.contract_inspection.queries import (
@@ -81,8 +76,6 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
     def test_plugin_contracts_endpoint_projects_declared_catalog_without_activation(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
             app_home = initialized_home(root)
@@ -102,14 +95,14 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 event_types=("fixture.message.created",),
             )
 
-            with TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
-            ) as client:
+            with _contract_client(app_home, plugin_source_root) as client:
                 response = client.get("/api/v1/plugin-contracts")
 
+            def declaration(kind, name, plugin_id):
+                return {"kind": kind, "contract_name": name, "plugin_id": plugin_id}
+
+            first = "ai.branespace.fixture.first"
+            second = "ai.branespace.fixture.second"
             self.assertEqual(response.status_code, 200)
             self.assertEqual(
                 response.json(),
@@ -127,36 +120,12 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                     "projection_count": 1,
                     "stream_count": 1,
                     "declarations": [
-                        {
-                            "kind": "brane_type",
-                            "contract_name": "fixture.conversation",
-                            "plugin_id": "ai.branespace.fixture.first",
-                        },
-                        {
-                            "kind": "event_type",
-                            "contract_name": "fixture.message.created",
-                            "plugin_id": "ai.branespace.fixture.first",
-                        },
-                        {
-                            "kind": "event_type",
-                            "contract_name": "fixture.message.created",
-                            "plugin_id": "ai.branespace.fixture.second",
-                        },
-                        {
-                            "kind": "projection",
-                            "contract_name": "fixture.conversation.list",
-                            "plugin_id": "ai.branespace.fixture.first",
-                        },
-                        {
-                            "kind": "relation_type",
-                            "contract_name": "fixture.references",
-                            "plugin_id": "ai.branespace.fixture.first",
-                        },
-                        {
-                            "kind": "stream",
-                            "contract_name": "fixture.tokens",
-                            "plugin_id": "ai.branespace.fixture.first",
-                        },
+                        declaration("brane_type", "fixture.conversation", first),
+                        declaration("event_type", "fixture.message.created", first),
+                        declaration("event_type", "fixture.message.created", second),
+                        declaration("projection", "fixture.conversation.list", first),
+                        declaration("relation_type", "fixture.references", first),
+                        declaration("stream", "fixture.tokens", first),
                     ],
                     "capability_contract_package_count": 0,
                     "capability_contract_packages": [],
@@ -173,8 +142,6 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
     def test_plugin_contracts_endpoint_projects_packages_and_references_without_bodies(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
             app_home = initialized_home(root)
@@ -189,12 +156,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 contracts=(package,),
             )
 
-            with TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
-            ) as client:
+            with _contract_client(app_home, plugin_source_root) as client:
                 initial_response = client.get("/api/v1/plugin-contracts")
                 self.assertEqual(initial_response.status_code, 200)
                 contract_digest = initial_response.json()["capability_contract_packages"][0][
@@ -209,17 +171,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                     contract_id="fixture.execute.missing.v1",
                     contract_digest=ZERO_DIGEST,
                 )
-                write_manifest(
-                    provider_path,
-                    plugin_id="ai.branespace.fixture.provider",
-                    provides=(
-                        {
-                            "name": CAPABILITY_NAME,
-                            "risk_class": "high",
-                            "contract_references": [resolved_reference],
-                        },
-                    ),
-                )
+                _write_provider(provider_path, resolved_reference)
                 write_manifest(
                     consumer_path,
                     plugin_id="ai.branespace.fixture.consumer",
@@ -315,8 +267,6 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
     def test_plugin_contracts_endpoint_projects_structural_diagnostics_deterministically(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             plugin_source_root = root / "plugin-sources"
@@ -340,12 +290,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
             )
 
             app_home = initialized_home(root)
-            with TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
-            ) as client:
+            with _contract_client(app_home, plugin_source_root) as client:
                 response = client.get("/api/v1/plugin-contracts")
 
             self.assertEqual(response.status_code, 200)
@@ -383,8 +328,6 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
     def test_plugin_contracts_endpoint_enforces_combined_projection_record_limit(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             plugin_source_root = root / "plugin-sources"
@@ -397,12 +340,7 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 event_types=tuple(f"fixture.event_{index:04d}" for index in range(4_095)),
             )
             app_home = initialized_home(root)
-            with TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
-            ) as client:
+            with _contract_client(app_home, plugin_source_root) as client:
                 exact_limit_response = client.get("/api/v1/plugin-contracts")
 
                 self.assertEqual(exact_limit_response.status_code, 200)
@@ -414,20 +352,11 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                 contract_digest = exact_limit_response.json()["capability_contract_packages"][0][
                     "contract_digest"
                 ]
-                write_manifest(
+                _write_provider(
                     plugin_source_root / "fixture.provider" / "plugin.json",
-                    plugin_id="ai.branespace.fixture.provider",
-                    provides=(
-                        {
-                            "name": CAPABILITY_NAME,
-                            "risk_class": "high",
-                            "contract_references": [
-                                contract_reference(
-                                    contract_id="fixture.execute.budget.v1",
-                                    contract_digest=contract_digest,
-                                )
-                            ],
-                        },
+                    contract_reference(
+                        contract_id="fixture.execute.budget.v1",
+                        contract_digest=contract_digest,
                     ),
                 )
 
@@ -443,6 +372,25 @@ class HttpPluginContractSurfaceTests(unittest.TestCase):
                     )
                 },
             )
+
+
+@contextmanager
+def _contract_client(home: Path, source: Path):
+    from branespace.app.server.application.main import create_server_app
+
+    app = create_server_app(app_home=home, plugin_source_roots=(source,))
+    with closing(TestClient(app)) as client, client:
+        yield client
+
+
+def _write_provider(path: Path, reference: dict[str, str]) -> None:
+    write_manifest(
+        path,
+        plugin_id="ai.branespace.fixture.provider",
+        provides=(
+            {"name": CAPABILITY_NAME, "risk_class": "high", "contract_references": [reference]},
+        ),
+    )
 
 
 def write_manifest(
