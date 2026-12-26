@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from oracledb import Error
 
 from branespace.data_layer.common.agent_custody.graph_sets.selections import (
+    _publish_selection,
     read_selection_snapshot,
     require_selection_brane,
     require_selection_connection_event,
@@ -96,30 +97,7 @@ class OracleRemoteClientSelectionStore:
     def compare_and_set(self, *, scope, expected, replacement):
         with self._mutation(scope):
             kind, payload = remote_client_selection_event(expected, replacement)
-            identity = replacement.payload["selection_id"]
-            if self.get(identity) != expected:
-                raise RemoteClientSelectionConflict("remote_client_selection_revision_conflict")
-            if replacement.payload["state"] == "selected":
-                self._require_current_connection(replacement)
-            event = self._events.append(
-                event_type=kind,
-                source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            if expected is None:
-                self._branes.create_brane(
-                    brane_id=identity,
-                    brane_type=REMOTE_CLIENT_SELECTION_SCHEMA_ID,
-                    source_event_id=event.id,
-                )
-            if replacement.payload["state"] == "selected":
-                self._write_relation(replacement, event.id)
-            if self.get(identity) != replacement:
-                raise RemoteClientSelectionPersistenceError(
-                    "remote_client_selection_readback_unavailable"
-                )
-            return replacement
+            return _publish_selection(self, expected, replacement, kind, payload)
 
     def rebuild(self, *, scope, selection_id):
         require_correlation_id(selection_id)

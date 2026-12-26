@@ -1,4 +1,4 @@
-"""Stream complete saved client history and graph in one native statement.
+"""Read and update the event-backed client selection graph.
 
 Connection parents travel beside their selection events. Neither long history
 nor an unusually large related graph introduces per-record database calls.
@@ -29,6 +29,7 @@ from branespace.kernel.domain.tools.remote.client_selections import (
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeReadError
 from branespace.kernel.ports.tools.remote_client_selections import (
+    RemoteClientSelectionConflict,
     RemoteClientSelectionPersistenceError,
 )
 
@@ -372,6 +373,32 @@ def _decode_selection_rows(store, identity, reader, *, dialect, event):
         **({"_adjacency": adjacency} if dialect == "sqlite" else {}),
     )
     return current
+
+
+def _publish_selection(store, expected, replacement, kind, payload):
+    """Apply the validated event inside the native selection mutation."""
+    identity = replacement.payload["selection_id"]
+    if store.get(identity) != expected:
+        raise RemoteClientSelectionConflict("remote_client_selection_revision_conflict")
+    if replacement.payload["state"] == "selected":
+        store._require_current_connection(replacement)
+    event = store._events.append(
+        event_type=kind,
+        source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload=payload,
+    )
+    if expected is None:
+        store._branes.create_brane(
+            brane_id=identity,
+            brane_type=REMOTE_CLIENT_SELECTION_SCHEMA_ID,
+            source_event_id=event.id,
+        )
+    if replacement.payload["state"] == "selected":
+        store._write_relation(replacement, event.id)
+    if store.get(identity) != replacement:
+        raise RemoteClientSelectionPersistenceError("remote_client_selection_readback_unavailable")
+    return replacement
 
 
 def read_agent_jobs(connection, *, job_type, invocation_id, limit, offset, dialect):
