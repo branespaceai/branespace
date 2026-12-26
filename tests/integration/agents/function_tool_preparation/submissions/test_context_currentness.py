@@ -11,9 +11,6 @@ from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation import initial_observation
 from branespace.app.services.agents.runs.function_tools.preparation import owner as initial_owner
-from branespace.app.services.agents.sequential_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
-)
 from branespace.app.services.agents.sessions.context import function_tool_context as context
 from branespace.app.services.agents.sessions.runtime import function_tool_execution as execution
 from branespace.app.services.agents.sessions.runtime import function_tool_web as web
@@ -49,18 +46,7 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         self.f.setUp()
         self.h = self.f.f.harness
         self.roles, self.registry = self.f.web_roles()
-        authority = FunctionToolProfileAuthority(
-            profile=self.roles.profile, computer=self.roles.computer
-        )
-        self.authority = authority
-        self.addCleanup(authority.close)
-        review = authority.inspect()
-        authority.authorize_all(
-            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
-            expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.http",
-        )
+        self.authority = fixture.authorize_web_roles(self, self.roles)
         _, self.turn = self.f.submit_web(self.roles)
         self.before_jobs = self.h.store.list_jobs()
         _, request, _ = consent_fixture.payloads(self.turn.execution_profile)
@@ -193,39 +179,19 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         self.assertNotIn("did not start", terminal.reason)
 
     def test_storage_detail_never_overrides_unknown_or_existing_run(self):
-        for unknown, bound_run in ((True, False), (False, True)):
-            retained = (
-                replace(
-                    self.turn,
-                    agent_run_invocation_id=str(uuid4()),
-                    job_id=str(uuid4()),
-                    run_id=str(uuid4()),
-                )
-                if bound_run
-                else self.turn
-            )
-            with (
-                self.subTest(unknown=unknown, bound_run=bound_run),
-                patch.object(execution, "require_function_tool_turn", return_value=retained),
-                patch.object(execution, "_inspect_bound_run", return_value=None),
-                patch.object(self.f.sessions, "fail_turn") as fail,
-            ):
-                fail_unpublished_function_tool_turn(
-                    self.f.sessions, self.turn, unknown=unknown, context_storage_busy=True
-                )
-            self.assertTrue(fail.call_args.kwargs["outcome_unknown"])
-            self.assertEqual(
-                fail.call_args.kwargs["reason_code"], "function_tool_turn_outcome_unknown"
-            )
-            self.assertNotIn("storage was busy", fail.call_args.kwargs["reason"])
+        self.assert_guarded_storage_detail(("storage was busy",), context_storage_busy=True)
 
     def test_initial_storage_check_detail_never_overrides_unknown_or_existing_run(self):
-        self.assert_guarded_initial_storage_detail(initial_storage_check_failed=True)
+        self.assert_guarded_storage_detail(
+            ("No Agent Run", "Send it again"), initial_storage_check_failed=True
+        )
 
     def test_initial_storage_busy_never_overrides_unknown_or_existing_run(self):
-        self.assert_guarded_initial_storage_detail(initial_storage_busy=True)
+        self.assert_guarded_storage_detail(
+            ("No Agent Run", "Send it again"), initial_storage_busy=True
+        )
 
-    def assert_guarded_initial_storage_detail(self, **detail):
+    def assert_guarded_storage_detail(self, forbidden, **detail):
         for unknown, bound_run in ((True, False), (False, True)):
             retained = (
                 replace(
@@ -250,8 +216,8 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
             self.assertEqual(
                 fail.call_args.kwargs["reason_code"], "function_tool_turn_outcome_unknown"
             )
-            self.assertNotIn("No Agent Run", fail.call_args.kwargs["reason"])
-            self.assertNotIn("Send it again", fail.call_args.kwargs["reason"])
+            for phrase in forbidden:
+                self.assertNotIn(phrase, fail.call_args.kwargs["reason"])
 
     def test_context_writer_checks_the_full_profile_once_through_its_web_roles(self):
         append = SQLiteEventStore.append
@@ -326,21 +292,42 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
 
 
 class FunctionToolWebPermissionFailureTests(unittest.TestCase):
-    def test_hosted_initial_writer_busy_after_acceptance_leaves_no_run_or_effect(self):
+    def _host(self, **options):
         host = fixture.FunctionToolHostedWebTurnTests()
         self.addCleanup(host.doCleanups)
-        host.setUp()
+        host.setUp(**options)
+        return host
+
+    def _submit_and_wait(self, host):
+        submitted = host.hosted.submit(**host.surface)
+        current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
+        while current.state == "preparing":
+            current = host.hosted.wait_for_initial(
+                after_revision=current.revision, wait_ms=30_000, **host.surface
+            )
+        return submitted, current
+
+    def assert_failed_turn(self, host, submitted, reason_code):
+        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
+        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
+        self.assertEqual(turn.reason_code, reason_code)
+        self.assertEqual(turn.state, "failed")
+        self.assertIsNone(turn.run_id)
+        return turn
+
+    def assert_no_effects(self, host):
+        self.assertEqual(host.h.requests(), [])
+        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
+        self.assertFalse(host.h.computer_calls.exists())
+
+    def test_hosted_initial_writer_busy_after_acceptance_leaves_no_run_or_effect(self):
+        host = self._host()
         with patch.object(
             initial_owner,
             "prepare_durable_sequential_run_challenge",
             side_effect=initial_owner.SequentialRunInitialChallengeStorageBusy,
         ) as persist:
-            submitted = host.hosted.submit(**host.surface)
-            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
-            while current.state == "preparing":
-                current = host.hosted.wait_for_initial(
-                    after_revision=current.revision, wait_ms=30_000, **host.surface
-                )
+            submitted, current = self._submit_and_wait(host)
         persist.assert_called_once()
         self.assertEqual(current.state, "unavailable")
         turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
@@ -355,9 +342,7 @@ class FunctionToolWebPermissionFailureTests(unittest.TestCase):
         self.assertFalse(host.h.computer_calls.exists())
 
     def test_hosted_owner_retains_initial_storage_check_failure_in_canonical_turn(self):
-        host = fixture.FunctionToolHostedWebTurnTests()
-        self.addCleanup(host.doCleanups)
-        host.setUp(explicit_initial=False)
+        host = self._host(explicit_initial=False)
         result = initial_owner.FunctionToolInitialStartResult(
             initial_owner.SequentialRunInitialChallengeState.UNAVAILABLE,
             failure_code="initial_storage_check_failed",
@@ -367,74 +352,39 @@ class FunctionToolWebPermissionFailureTests(unittest.TestCase):
             "consume_web_without_effect_delegation",
             return_value=result,
         ) as consume:
-            submitted = host.hosted.submit(**host.surface)
-            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
-            while current.state == "preparing":
-                current = host.hosted.wait_for_initial(
-                    after_revision=current.revision, wait_ms=30_000, **host.surface
-                )
+            submitted, _ = self._submit_and_wait(host)
         consume.assert_called_once()
-        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
-        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
-        self.assertEqual(turn.reason_code, "function_tool_initial_storage_check_failed")
-        self.assertEqual(turn.state, "failed")
-        self.assertIsNone(turn.run_id)
+        turn = self.assert_failed_turn(
+            host, submitted, "function_tool_initial_storage_check_failed"
+        )
         self.assertIn("internal startup storage check failed", turn.reason)
         self.assertNotIn("permission", turn.reason)
-        self.assertEqual(host.h.requests(), [])
-        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
-        self.assertFalse(host.h.computer_calls.exists())
+        self.assert_no_effects(host)
 
     def test_hosted_owner_retains_storage_contention_after_acceptance(self):
-        host = fixture.FunctionToolHostedWebTurnTests()
-        self.addCleanup(host.doCleanups)
-        host.setUp()
+        host = self._host()
         with patch.object(
             web,
             "prepare_function_tool_web_turn",
             side_effect=context.FunctionToolTurnContextStorageBusy(),
         ):
-            submitted = host.hosted.submit(**host.surface)
-            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
-            while current.state == "preparing":
-                current = host.hosted.wait_for_initial(
-                    after_revision=current.revision, wait_ms=30_000, **host.surface
-                )
-        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
-        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
-        self.assertEqual(turn.reason_code, "function_tool_context_storage_busy")
-        self.assertEqual(turn.state, "failed")
-        self.assertIsNone(turn.run_id)
+            submitted, _ = self._submit_and_wait(host)
+        turn = self.assert_failed_turn(host, submitted, "function_tool_context_storage_busy")
         self.assertIn("local storage was busy", turn.reason)
         self.assertNotIn("permission", turn.reason)
-        self.assertEqual(host.h.requests(), [])
-        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
-        self.assertFalse(host.h.computer_calls.exists())
+        self.assert_no_effects(host)
 
     def test_hosted_owner_retains_permission_failure_after_acceptance(self):
-        host = fixture.FunctionToolHostedWebTurnTests()
-        self.addCleanup(host.doCleanups)
-        host.setUp()
+        host = self._host()
         with patch.object(
             web,
             "prepare_function_tool_web_turn",
             side_effect=context.FunctionToolTurnContextPermissionRequired(),
         ):
-            submitted = host.hosted.submit(**host.surface)
-            current = host.hosted.wait_for_initial(wait_ms=30_000, **host.surface)
-            while current.state == "preparing":
-                current = host.hosted.wait_for_initial(
-                    after_revision=current.revision, wait_ms=30_000, **host.surface
-                )
+            submitted, current = self._submit_and_wait(host)
         self.assertEqual(current.state, "unavailable")
-        turn = host.f.sessions.get_session(session_id=host.f.session_id).turns[-1]
-        self.assertEqual(turn.turn_id, submitted.turn.turn_id)
-        self.assertEqual(turn.reason_code, "function_tool_context_permission_required")
-        self.assertEqual(turn.state, "failed")
-        self.assertIsNone(turn.run_id)
-        self.assertEqual(host.h.requests(), [])
-        self.assertEqual(host.h.store.list_jobs(), host.before_jobs)
-        self.assertFalse(host.h.computer_calls.exists())
+        self.assert_failed_turn(host, submitted, "function_tool_context_permission_required")
+        self.assert_no_effects(host)
 
 
 class FunctionToolContextFailureClassificationTests(unittest.TestCase):

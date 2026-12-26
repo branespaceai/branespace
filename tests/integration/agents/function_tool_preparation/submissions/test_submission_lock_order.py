@@ -10,9 +10,6 @@ from branespace.app.runtime.plugins import snapshot_imports
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
-from branespace.app.services.agents.sequential_presets.function_tool_authority import (
-    FunctionToolProfileAuthority,
-)
 from branespace.app.services.agents.sessions.personal import function_tools
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -36,15 +33,7 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.setUp()
         roles, presenters = f.web_roles()
-        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
-        self.addCleanup(grants.close)
-        review = grants.inspect()
-        grants.authorize_all(
-            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
-            expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.http",
-        )
+        fixture.authorize_web_roles(self, roles)
         parent = presenters.resolve_session(
             presenter_session_id=f.web_session.presenter_session_id,
             shell_origin=f.web_session.shell_origin,
