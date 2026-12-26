@@ -12,6 +12,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.conversations.test_private_conversation_storage import (
     ResourceOwnershipEvidenceContract,
 )
+from tests.integration.substrate.restore.contracts.recovery import require_replacement_history
 from tests.integration.substrate.restore.contracts.sessions import HistorySessionContract
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, OracleFixture
@@ -422,78 +423,7 @@ class OracleNativeRecoveryTests(OracleRestoreFixture):
     def test_replacement_publishes_new_history_and_never_replays_newer_work(self):
         from branespace.data_layer.oracle.runtime.restoration import OracleManagedStorageRestoration
 
-        history = self.enroll()
-        provider = self.provider(history)
-        key = dict(scope_type="test", scope_id="restore", key="document")
-        with provider.session() as session, session.transaction():
-            session.settings_registry.set_value(
-                **key, value={"body": "Unicode 🧠", "empty": "", "missing": None}
-            )
-        namespace = self.bound_namespace(history)
-        departed = namespace.drain()
-        restoration = OracleManagedStorageRestoration(
-            self.operator, self.runtime, self.revision, expected_history=history
-        )
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        with restoration.capture(
-            expected_history=history,
-            departed=departed,
-            native_tool_directory=None,
-            archive_path=home / "backup",
-        ) as backup:
-            self.assertEqual(backup.object_roster, ())
-        namespace.resume_after_drain()
-        with provider.session() as session, session.transaction():
-            session.settings_registry.set_value(**key, value={"body": "newer"})
-            newer = session.events.append(
-                event_type="test.newer.fact",
-                actor_id=None,
-                source="test",
-                payload={"value": "not replayed"},
-            )
-        departed = namespace.drain()
-        boundary = (
-            backup.fingerprint.history.history_id,
-            backup.fingerprint.event_id,
-            backup.fingerprint.event_sequence,
-        )
-        with restoration.capture(
-            expected_history=history,
-            departed=departed,
-            native_tool_directory=None,
-            archive_path=home / "safety",
-            boundary=boundary,
-        ) as current:
-            retention = current.retention
-        transition = replace(
-            self.transition(history, departed),
-            backup_event_id=backup.fingerprint.event_id,
-            backup_event_sequence=backup.fingerprint.event_sequence,
-            backup_digest=backup.archive_digest,
-            fingerprint_digest=backup.fingerprint.digest,
-            tail_digest=retention.tail_digest,
-            review_digest=retention.review_digest,
-            exclusions_digest=retention.exclusions_digest,
-        )
-        with restoration.restoration(expected_history=history, departed=departed) as lease:
-            with lease.prepare_replacement(
-                native_tool_directory=None,
-                archive_path=home / "backup",
-                archive_digest=backup.archive_digest,
-                fingerprint=backup.fingerprint,
-                tool_version=backup.tool_version,
-            ) as prepared:
-                self.assertEqual(prepared.replace(), backup.fingerprint)
-            admission = lease.publish_history(transition, retention)
-        restoration.verify_publication(admission, retention)
-        stamp = restoration.finish_restoration(transition, admission)
-        self.assertEqual(stamp.history_id, transition.history_id)
-        with self.provider(admission).session() as session, session.read_snapshot():
-            self.assertIsNone(session.events.get_event(newer.id))
-            self.assertEqual(session.settings_registry.get(**key).value["body"], "Unicode 🧠")
-            self.assertEqual(session.history.current(), admission)
-        with self.assertRaises(CoreStorageUnavailable), provider.session():
-            self.fail("old history reopened after restoration")
+        require_replacement_history(self, OracleManagedStorageRestoration)
 
     def test_unknown_native_replacement_cannot_retry_or_reopen(self):
         from branespace.data_layer.oracle.runtime import archive

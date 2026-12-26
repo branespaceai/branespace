@@ -1,9 +1,12 @@
 """Native replacement boundaries and readback after history publication."""
 
+import tempfile
+from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 
 from branespace.kernel.domain.agents.sessions.deletion import permanent_exclusions_digest
-from branespace.kernel.domain.substrate.storage import CoreHistoryTransition
+from branespace.kernel.domain.substrate.storage import CoreHistoryTransition, CoreStorageUnavailable
 
 
 def history_transition(identity, history, departed, head):
@@ -26,3 +29,78 @@ def history_transition(identity, history, departed, head):
         history.anchor_id,
         history.anchor_digest,
     )
+
+
+def require_replacement_history(case, restoration_type):
+    history = case.enroll()
+    provider = case.provider(history)
+    key = dict(scope_type="test", scope_id="restore", key="document")
+    with provider.session() as session, session.transaction():
+        session.settings_registry.set_value(
+            **key, value={"body": "Unicode 🧠", "empty": "", "missing": None}
+        )
+    namespace = case.bound_namespace(history)
+    departed = namespace.drain()
+    restoration = restoration_type(
+        case.operator, case.runtime, case.revision, expected_history=history
+    )
+    home = Path(case.enterContext(tempfile.TemporaryDirectory()))
+    with restoration.capture(
+        expected_history=history,
+        departed=departed,
+        native_tool_directory=None,
+        archive_path=home / "backup",
+    ) as backup:
+        case.assertEqual(backup.object_roster, ())
+    namespace.resume_after_drain()
+    with provider.session() as session, session.transaction():
+        session.settings_registry.set_value(**key, value={"body": "newer"})
+        newer = session.events.append(
+            event_type="test.newer.fact",
+            actor_id=None,
+            source="test",
+            payload={"value": "not replayed"},
+        )
+    departed = namespace.drain()
+    boundary = (
+        backup.fingerprint.history.history_id,
+        backup.fingerprint.event_id,
+        backup.fingerprint.event_sequence,
+    )
+    with restoration.capture(
+        expected_history=history,
+        departed=departed,
+        native_tool_directory=None,
+        archive_path=home / "safety",
+        boundary=boundary,
+    ) as current:
+        retention = current.retention
+    transition = replace(
+        case.transition(history, departed),
+        backup_event_id=backup.fingerprint.event_id,
+        backup_event_sequence=backup.fingerprint.event_sequence,
+        backup_digest=backup.archive_digest,
+        fingerprint_digest=backup.fingerprint.digest,
+        tail_digest=retention.tail_digest,
+        review_digest=retention.review_digest,
+        exclusions_digest=retention.exclusions_digest,
+    )
+    with restoration.restoration(expected_history=history, departed=departed) as lease:
+        with lease.prepare_replacement(
+            native_tool_directory=None,
+            archive_path=home / "backup",
+            archive_digest=backup.archive_digest,
+            fingerprint=backup.fingerprint,
+            tool_version=backup.tool_version,
+        ) as prepared:
+            case.assertEqual(prepared.replace(), backup.fingerprint)
+        admission = lease.publish_history(transition, retention)
+    restoration.verify_publication(admission, retention)
+    stamp = restoration.finish_restoration(transition, admission)
+    case.assertEqual(stamp.history_id, transition.history_id)
+    with case.provider(admission).session() as session, session.read_snapshot():
+        case.assertIsNone(session.events.get_event(newer.id))
+        case.assertEqual(session.settings_registry.get(**key).value["body"], "Unicode 🧠")
+        case.assertEqual(session.history.current(), admission)
+    with case.assertRaises(CoreStorageUnavailable), provider.session():
+        case.fail("old history reopened after restoration")
