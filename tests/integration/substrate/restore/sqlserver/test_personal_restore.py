@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations import create_text_message
-from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.backups.personal_restore import (
     apply_personal_restore,
     inspect_personal_restore,
@@ -21,10 +20,12 @@ from branespace.data_layer.sqlserver.runtime.privileges import require_runtime_p
 from branespace.data_layer.sqlserver.runtime.restoration import SQLServerPersonalRestoreLease
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+from tests.integration.substrate.restore.contracts.personal_restore import (
+    require_permanent_deletion_hidden,
+)
 from tests.integration.substrate.restore.sqlserver import test_personal_backup as fixture
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 
@@ -606,31 +607,7 @@ class SQLServerPersonalRestoreTests(unittest.TestCase):
         self.assert_phase(record, "prepared")
 
     def test_later_permanent_deletion_remains_hidden_after_native_restore(self):
-        def service():
-            return AgentSessionService(
-                app_home=self.home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                storage_provider=select_core_storage(
-                    self.home, vault=self.vault
-                ).conversation_storage(),
-            )
-
-        arguments = dict(command_origin="local.cli", authority_scope="test:restore")
-        doomed = service().create_session(**arguments, idempotency_key="create").session.session_id
-        self.create()
-        service().archive_session(**arguments, session_id=doomed, idempotency_key="archive")
-        service().delete_archived_session(**arguments, session_id=doomed, idempotency_key="delete")
-        self.apply(self.prepare())
-        with (
-            select_core_storage(self.home, vault=self.vault)
-            .conversation_storage()
-            .session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            identity = session.local_identity.read()
-            scope = PrincipalScope(identity.principal_id, identity.private_space_id)
-            self.assertIsNone(session.conversations.get_private_session(doomed, scope))
-            self.assertIsNone(session.ownership.get_owned(doomed, scope))
+        require_permanent_deletion_hidden(self)
 
     def test_writer_commit_rollback_and_same_owner_maintenance_custody(self):
         class CancelProbe(Exception):

@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations import create_text_message
-from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.backups.personal_restore import (
     apply_personal_restore,
     inspect_personal_restore,
@@ -24,13 +23,15 @@ from branespace.data_layer.postgresql.runtime.provider import compose_core_stora
 from branespace.data_layer.postgresql.runtime.restoration import PostgreSQLPersonalCoreRestoration
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from branespace.plugin_api.infrastructure.core_storage_v1 import CoreStorageContext
 from tests.integration.memory.operations.native_vectors import postgresql_fixture as memory_fixture
+from tests.integration.substrate.restore.contracts.personal_restore import (
+    require_permanent_deletion_hidden,
+)
 from tests.integration.substrate.restore.custody import test_personal_backup as backup_fixture
 from tests.integration.substrate.restore.native_vectors.fixture import VectorContainerTools
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
@@ -382,28 +383,4 @@ class PostgreSQLPersonalRestoreTests(unittest.TestCase):
         self.assert_phase(record, "prepared")
 
     def test_later_permanent_deletion_remains_hidden_after_native_restore(self):
-        def service():
-            return AgentSessionService(
-                app_home=self.home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                storage_provider=select_core_storage(
-                    self.home, vault=self.vault
-                ).conversation_storage(),
-            )
-
-        arguments = dict(command_origin="local.cli", authority_scope="test:restore")
-        doomed = service().create_session(**arguments, idempotency_key="create").session.session_id
-        self.create()
-        service().archive_session(**arguments, session_id=doomed, idempotency_key="archive")
-        service().delete_archived_session(**arguments, session_id=doomed, idempotency_key="delete")
-        self.apply(self.prepare())
-        with (
-            select_core_storage(self.home, vault=self.vault)
-            .conversation_storage()
-            .session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            identity = session.local_identity.read()
-            scope = PrincipalScope(identity.principal_id, identity.private_space_id)
-            self.assertIsNone(session.conversations.get_private_session(doomed, scope))
-            self.assertIsNone(session.ownership.get_owned(doomed, scope))
+        require_permanent_deletion_hidden(self)
