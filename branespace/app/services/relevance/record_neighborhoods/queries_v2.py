@@ -296,7 +296,8 @@ class SpatialSemanticRecordNeighborhoodV2Service:
                 record_watermark=record_watermark,
                 candidate_snapshot_truncated=candidate_truncated,
             )
-        if not first_page.records:
+
+        def require_current_inputs() -> None:
             self._require_inputs_current(
                 revision=revision,
                 selection=selection,
@@ -306,37 +307,33 @@ class SpatialSemanticRecordNeighborhoodV2Service:
                 candidate_truncated=candidate_truncated,
                 deadline=deadline,
             )
+
+        def empty_result(
+            reason_code: str, reason: str
+        ) -> SpatialSemanticRecordNeighborhoodV2Result:
             return _result(
                 state="empty",
-                reason_code="focus_has_no_completed_turns",
-                reason="The focus session has no completed turns yet.",
+                reason_code=reason_code,
+                reason=reason,
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
                 revision=revision,
                 record_watermark=record_watermark,
                 provider=selection.provider,
                 candidate_snapshot_truncated=candidate_truncated,
+            )
+
+        if not first_page.records:
+            require_current_inputs()
+            return empty_result(
+                "focus_has_no_completed_turns",
+                "The focus session has no completed turns yet.",
             )
         if not record_items:
-            self._require_inputs_current(
-                revision=revision,
-                selection=selection,
-                record_snapshot=record_snapshot,
-                catalog=catalog,
-                record_items=record_items,
-                candidate_truncated=candidate_truncated,
-                deadline=deadline,
-            )
-            return _result(
-                state="empty",
-                reason_code="no_active_domain_record_candidates",
-                reason="No eligible active plugin domain records are available.",
-                focus_session_id=focus_session_id,
-                focus_turn_id=focus_turn_id,
-                revision=revision,
-                record_watermark=record_watermark,
-                provider=selection.provider,
-                candidate_snapshot_truncated=candidate_truncated,
+            require_current_inputs()
+            return empty_result(
+                "no_active_domain_record_candidates",
+                "No eligible active plugin domain records are available.",
             )
 
         snapshot_id = str(uuid.uuid4())
@@ -372,26 +369,11 @@ class SpatialSemanticRecordNeighborhoodV2Service:
             )
             if generation == 0:
                 self._require_query_deadline(deadline)
-                return _result(
-                    state="empty",
-                    reason_code="focus_has_no_supported_text",
-                    reason="The focus session has no eligible object-backed text messages.",
-                    focus_session_id=focus_session_id,
-                    focus_turn_id=focus_turn_id,
-                    revision=revision,
-                    record_watermark=record_watermark,
-                    provider=selection.provider,
-                    candidate_snapshot_truncated=candidate_truncated,
+                return empty_result(
+                    "focus_has_no_supported_text",
+                    "The focus session has no eligible object-backed text messages.",
                 )
-            self._require_inputs_current(
-                revision=revision,
-                selection=selection,
-                record_snapshot=record_snapshot,
-                catalog=catalog,
-                record_items=record_items,
-                candidate_truncated=candidate_truncated,
-                deadline=deadline,
-            )
+            require_current_inputs()
 
             rank_request = build_rank_request(
                 {
@@ -433,15 +415,7 @@ class SpatialSemanticRecordNeighborhoodV2Service:
                 raise SpatialSemanticRecordNeighborhoodUnavailable(
                     "whole-conversation semantic-record provider response is invalid."
                 ) from exc
-            self._require_inputs_current(
-                revision=revision,
-                selection=selection,
-                record_snapshot=record_snapshot,
-                catalog=catalog,
-                record_items=record_items,
-                candidate_truncated=candidate_truncated,
-                deadline=deadline,
-            )
+            require_current_inputs()
 
             rows_by_identity = {
                 (item.row.record_type_id, item.row.record_id, item.row.revision): item.row
