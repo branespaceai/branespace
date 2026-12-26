@@ -9,6 +9,11 @@ from typing import Any
 
 from pyodbc import Connection, Error
 
+from branespace.data_layer.common.agent_custody.tool_invocations import checks
+from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
+    checked_run_limits,
+    require_new_move_prefix,
+)
 from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
     capture_history_readers,
     pending_history_inputs,
@@ -66,8 +71,6 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import (
-    MAX_ARGUMENT_BYTES,
-    MAX_RESULT_BYTES,
     MAX_TOOL_CALLS,
     require_correlation_id,
     require_digest,
@@ -625,21 +628,7 @@ class SQLServerToolInvocationStore:
     def _require_new_move_prefix(self, reservation: ToolInvocationReservation) -> None:
         approved = reservation.approval
         moves = self._runtime.list_moves_for_run(approved.payload["run_id"])
-        if (
-            len(moves) < 2
-            or moves[-1].id != reservation.payload["move_id"]
-            or moves[-2].id != approved.payload["source_model_move_id"]
-            or any((move.sequence != index for index, move in enumerate(moves, 1)))
-            or any(move.state is not MoveState.COMPLETED for move in moves[:-1])
-            or (
-                moves[-1].payload
-                != tool_invocation_move_metadata(
-                    invocation_id=reservation.payload["invocation_id"], approval=approved
-                )
-            )
-            or (moves[-1].move_type != TOOL_INVOCATION_MOVE_TYPE)
-        ):
-            raise ToolInvocationPersistenceError("tool_invocation_prefix_invalid")
+        require_new_move_prefix(reservation, approved, moves)
 
     def _require_budget(self, reservation: ToolInvocationReservation) -> None:
         approval = reservation.approval.payload
@@ -747,15 +736,7 @@ class SQLServerToolInvocationStore:
             rejected = _history_inputs.rejected()
         if rejected:
             raise ToolInvocationPersistenceError("tool_proposal_already_rejected")
-        if (
-            type(limits) is not RunToolLimits
-            or type(argument_bytes) is not int
-            or (not 2 <= argument_bytes <= MAX_ARGUMENT_BYTES)
-            or (type(result_limit_bytes) is not int)
-            or (not 1 <= result_limit_bytes <= MAX_RESULT_BYTES)
-        ):
-            raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
-        limits = limits.payload
+        limits = checked_run_limits(limits, argument_bytes, result_limit_bytes)
         rows = (
             acquired
             if acquired is not None
@@ -916,4 +897,4 @@ _PENDING_HISTORY_READERS = capture_history_readers(
 )
 
 
-_INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(globals())
+_INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(globals(), vars(checks))
