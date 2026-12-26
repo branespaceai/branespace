@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -32,6 +29,7 @@ from tests.support.memory.providers.provider_database import (
     _exact_route,
     _mount_with_unrelated_sidecar,
     _profile_currentness,
+    _provider_fixture,
     selected_corpus_binding,
 )
 
@@ -43,7 +41,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
     def test_exact_profile_prepare_open_and_transactions_never_use_generic_helpers(
         self,
     ) -> None:
-        with _profile_fixture("profile_task_7") as (fixture, provider):
+        with _provider_fixture("profile_task_7") as (fixture, provider):
             mounted, route = _mount_with_unrelated_sidecar(fixture, provider)
             currentness = _profile_currentness(fixture, mounted, provider, route)
 
@@ -114,7 +112,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
     def test_profile_and_generic_preparations_cannot_cross_openers_or_substitute_digest(
         self,
     ) -> None:
-        with _profile_fixture("profile_types") as (fixture, provider):
+        with _provider_fixture("profile_types") as (fixture, provider):
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
             prepared = _prepare_profile(fixture, mounted, provider, route)
@@ -151,7 +149,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                 _revalidate_prepared_memory_profile_provider_database(forged)
 
     def test_published_contract_survives_source_drift(self) -> None:
-        with _profile_fixture("profile_contract_drift") as (fixture, provider):
+        with _provider_fixture("profile_contract_drift") as (fixture, provider):
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
             currentness = _profile_currentness(fixture, mounted, provider, route)
@@ -166,7 +164,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             self.assertEqual(prepared.binding.contract_digest, route[2].contract_digest)
 
     def test_profile_handle_opens_no_storage_and_revocation_blocks_first_use(self):
-        with _profile_fixture("profile_inert_handle") as (fixture, provider):
+        with _provider_fixture("profile_inert_handle") as (fixture, provider):
             mounted = fixture.mount()
             currentness = _profile_currentness(
                 fixture, mounted, provider, _exact_route(mounted, provider)
@@ -214,7 +212,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
     def test_provider_disable_between_transactions_blocks_callback_and_revokes(
         self,
     ) -> None:
-        with _profile_fixture("profile_steward_disable") as (fixture, provider):
+        with _provider_fixture("profile_steward_disable") as (fixture, provider):
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
             prepared = _prepare_profile(fixture, mounted, provider, route)
@@ -243,7 +241,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             self.assertFalse(callback_called)
 
     def test_both_entry_points_require_explicit_typed_corpus_coordinates(self):
-        with _profile_fixture("required_corpus") as (fixture, provider):
+        with _provider_fixture("required_corpus") as (fixture, provider):
             mounted = fixture.mount()
             generic = fixture.prepare(mounted, provider)
             profile = _prepare_profile(fixture, mounted, provider, _exact_route(mounted, provider))
@@ -268,15 +266,6 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             work()
         self.assertEqual(str(raised.exception), "Memory corpus operation is unavailable.")
         self.assertIsNone(raised.exception.__cause__)
-
-
-@contextmanager
-def _profile_fixture(suffix: str):
-    with (
-        tempfile.TemporaryDirectory() as tmpdir,
-        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
-    ):
-        yield fixture, fixture.add_provider(suffix)
 
 
 def _prepare_profile(

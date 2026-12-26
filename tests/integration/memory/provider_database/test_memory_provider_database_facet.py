@@ -60,21 +60,12 @@ from tests.support.memory.providers.provider_database import (
     OPERATION_BINDING_DIGEST,
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,
+    _mounted_provider,
     selected_corpus_binding,
 )
 from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
-
-
-@contextmanager
-def _mounted_provider(suffix: str):
-    with (
-        tempfile.TemporaryDirectory() as tmpdir,
-        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
-    ):
-        provider = fixture.add_provider(suffix)
-        yield fixture, provider, fixture.mount()
 
 
 def _operation(prepared):
@@ -85,7 +76,7 @@ def _operation(prepared):
 
 class MemoryProviderDatabaseFacetTests(unittest.TestCase):
     def test_controller_entry_constructs_an_inert_handle_without_currentness_reads(self):
-        with _mounted_provider("single_entry") as (fixture, provider, mounted):
+        with _mounted_provider("single_entry") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             with (
                 patch.object(
@@ -98,7 +89,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                 revalidate.assert_not_called()
 
     def test_source_only_contract_steward_admits_selected_corpus(self):
-        with _mounted_provider("source_only_steward") as (fixture, provider, mounted):
+        with _mounted_provider("source_only_steward") as (fixture, mounted, provider):
             self.assertNotIn(
                 MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
                 {
@@ -117,7 +108,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertFalse(private.exists())
 
     def test_mount_home_and_source_roots_cannot_be_substituted(self) -> None:
-        with _mounted_provider("mount_identity") as (fixture, provider, mounted):
+        with _mounted_provider("mount_identity") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             other_home = fixture.root / "other-home"
             other_root = fixture.root / "other-plugins"
@@ -171,7 +162,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                     resolver.assert_not_called()
 
     def test_exact_binding_and_multiple_sequential_transactions(self) -> None:
-        with _mounted_provider("first") as (fixture, provider, mounted):
+        with _mounted_provider("first") as (fixture, mounted, provider):
             tmpdir = str(fixture.root)
             prepared = fixture.prepare(mounted, provider)
 
@@ -352,7 +343,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
         )
 
     def test_snapshot_mapping_failure_is_sanitized_and_revokes_every_lifetime(self) -> None:
-        with _mounted_provider("snapshot_mapping_failure") as (fixture, provider, mounted):
+        with _mounted_provider("snapshot_mapping_failure") as (fixture, mounted, provider):
             operation = _open_memory_provider_database(
                 fixture.prepare(mounted, provider),
                 corpus_binding=selected_corpus_binding(fixture.prepare(fixture.mount(), provider)),
@@ -419,7 +410,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def test_disable_and_artifact_drift_fail_closed_without_deleting_database(self) -> None:
-        with _mounted_provider("disabled") as (fixture, provider, mounted):
+        with _mounted_provider("disabled") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             database_file = database_path(fixture.app_home)
             self.assertTrue(database_file.is_file())
@@ -433,7 +424,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_first_use_unavailable(prepared)
             self.assertTrue(database_file.is_file())
 
-        with _mounted_provider("drifted") as (fixture, provider, mounted):
+        with _mounted_provider("drifted") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             staged = verify_plugin_runtime_artifact_stage(
                 app_home=fixture.app_home,
@@ -448,7 +439,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_first_use_unavailable(prepared)
 
     def test_exact_sidecar_and_current_runtime_scope_are_revalidated(self) -> None:
-        with _mounted_provider("sidecar") as (fixture, provider, mounted):
+        with _mounted_provider("sidecar") as (fixture, mounted, provider):
             forged_mount = fixture.remount(
                 replace(mounted.loading_result, provider_contract_sidecars=())
             )
@@ -467,7 +458,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
                 self._assert_facet_unavailable(lambda: cleanup.enter_context(_operation(prepared)))
 
     def test_registry_and_selected_loaded_result_must_be_exact(self) -> None:
-        with _mounted_provider("runtime_identity") as (fixture, provider, mounted):
+        with _mounted_provider("runtime_identity") as (fixture, mounted, provider):
             loading = mounted.loading_result
             descriptors = loading.active_capabilities.descriptors()
             unsealed_registry = ActiveCapabilityRegistry.from_descriptors(
@@ -533,14 +524,14 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
     def test_current_contract_package_is_revalidated_before_each_transaction(
         self,
     ) -> None:
-        with _mounted_provider("steward_open") as (fixture, provider, mounted):
+        with _mounted_provider("steward_open") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
 
             _drift_memory_contract_package(fixture)
 
             self._assert_first_use_unavailable(prepared)
 
-        with _mounted_provider("steward_transaction") as (fixture, provider, mounted):
+        with _mounted_provider("steward_transaction") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             callback_called = False
 
@@ -556,14 +547,14 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self.assertFalse(callback_called)
 
     def test_missing_or_conflicting_contract_steward_source_fails_closed(self) -> None:
-        with _mounted_provider("missing_steward") as (fixture, provider, mounted):
+        with _mounted_provider("missing_steward") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
 
             (fixture.plugin_root / "core-memory" / "plugin.json").unlink()
 
             self._assert_first_use_unavailable(prepared)
 
-        with _mounted_provider("conflicting_steward") as (fixture, provider, mounted):
+        with _mounted_provider("conflicting_steward") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             steward_manifest = fixture.plugin_root / "core-memory" / "plugin.json"
             conflicting_dir = fixture.plugin_root / "core-memory-conflict"
@@ -573,7 +564,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             self._assert_first_use_unavailable(prepared)
 
     def test_failure_async_and_control_flow_revoke_provider_context(self) -> None:
-        with _mounted_provider("failures") as (fixture, provider, mounted):
+        with _mounted_provider("failures") as (fixture, mounted, provider):
             tmpdir = str(fixture.root)
             prepared = fixture.prepare(mounted, provider)
 
@@ -613,7 +604,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             )
 
     def test_host_can_interrupt_an_in_flight_callback_without_provider_control(self) -> None:
-        with _mounted_provider("interrupt") as (fixture, provider, mounted):
+        with _mounted_provider("interrupt") as (fixture, mounted, provider):
             prepared = fixture.prepare(mounted, provider)
             callback_started = threading.Event()
             callback_release = threading.Event()

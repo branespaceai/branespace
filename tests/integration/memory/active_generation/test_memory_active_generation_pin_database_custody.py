@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import contextmanager
 from functools import partial
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -29,6 +27,7 @@ from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
+    _mounted_provider,
 )
 
 _PROFILE_DIGEST = "sha256:" + ("c" * 64)
@@ -357,16 +356,6 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                     revalidate=lambda: None,
                 )
             self.assertFalse(callback_called)
-
-
-@contextmanager
-def _mounted_provider(suffix: str):
-    with (
-        tempfile.TemporaryDirectory() as tmpdir,
-        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
-    ):
-        provider = fixture.add_provider(suffix)
-        yield fixture, fixture.mount(), provider
 
 
 @contextmanager

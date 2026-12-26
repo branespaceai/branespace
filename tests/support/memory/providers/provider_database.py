@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import ExitStack, closing
+import tempfile
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -168,6 +169,21 @@ class MemoryDatabaseFacetFixture:
             raise AssertionError(result.failure_detail)
         if any((self.app_home / "data" / "plugins").rglob("*.sqlite3")):
             raise AssertionError("Memory fixture activation created a private database")
+
+
+@contextmanager
+def _provider_fixture(suffix: str):
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+    ):
+        yield fixture, fixture.add_provider(suffix)
+
+
+@contextmanager
+def _mounted_provider(suffix: str):
+    with _provider_fixture(suffix) as (fixture, provider):
+        yield fixture, fixture.mount(), provider
 
 
 def _provider_manifest(*, plugin_id: str) -> dict[str, Any]:

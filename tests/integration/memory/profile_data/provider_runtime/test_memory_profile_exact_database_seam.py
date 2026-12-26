@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any
 
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as plans
@@ -26,6 +24,7 @@ from tests.support.memory.providers.provider_database import (
     _exact_route,
     _mount_with_unrelated_sidecar,
     _profile_currentness,
+    _provider_fixture,
     _remount_with_sidecars,
     _unrelated_sidecar,
 )
@@ -231,11 +230,7 @@ class MemoryProfileExactDatabaseSeamTests(unittest.TestCase):
 
 @contextmanager
 def _profile_route(suffix: str, *, unrelated_sidecar: bool = False):
-    with (
-        tempfile.TemporaryDirectory() as tmpdir,
-        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
-    ):
-        provider = fixture.add_provider(suffix)
+    with _provider_fixture(suffix) as (fixture, provider):
         if unrelated_sidecar:
             mounted, route = _mount_with_unrelated_sidecar(fixture, provider)
         else:

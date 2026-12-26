@@ -55,6 +55,7 @@ from tests.support.memory.providers.provider_database import (
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,
     _exact_route,
+    _mounted_provider,
     _profile_currentness,
     selected_corpus_binding,
 )
@@ -220,10 +221,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         self.assertEqual(counts[0], counts[1])
 
     def _database_preparation(self, suffix="release_reuse"):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        fixture = self.enterContext(MemoryDatabaseFacetFixture(root))
-        provider = fixture.add_provider(suffix)
-        mounted = fixture.mount()
+        fixture, mounted, provider = self.enterContext(_mounted_provider(suffix))
         proof = _profile_currentness(fixture, mounted, provider, _exact_route(mounted, provider))
         self.assertIsNotNone(proof._published)
         prepared = _prepare_database(fixture, mounted, proof, "sha256:" + "a" * 64)
