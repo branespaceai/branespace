@@ -167,22 +167,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             WHERE preset_id = ? AND status = 'active'
             """,
             (
-                document.display_name,
-                document.agent_provider_id,
-                document.agent_provider_plugin_id,
-                document.model_provider_id,
-                document.model_provider_plugin_id,
-                document.model_id,
-                document.compaction_provider_id,
-                document.compaction_provider_plugin_id,
-                document.memory_mode.value,
-                document.memory_plugin_id,
-                document.memory_recall_provider_id,
-                document.memory_observe_provider_id,
-                document.memory_scope_id,
-                *_computer_selection_write_values(document),
-                *_tool_selection_write_values(document),
-                *_function_tool_write_values(document),
+                *_document_write_values(document),
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -531,6 +516,17 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
     return (
         record.preset_id,
         sequential_preset_family(document),
+        *_document_write_values(document),
+        record.revision,
+        record.created_at,
+        record.updated_at,
+    )
+
+
+def _document_write_values(
+    document: SequentialAgentRunCompositionPresetAnyDocument,
+) -> tuple[object, ...]:
+    return (
         document.display_name,
         document.agent_provider_id,
         document.agent_provider_plugin_id,
@@ -547,9 +543,6 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
         *_computer_selection_write_values(document),
         *_tool_selection_write_values(document),
         *_function_tool_write_values(document),
-        record.revision,
-        record.created_at,
-        record.updated_at,
     )
 
 
