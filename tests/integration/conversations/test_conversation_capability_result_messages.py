@@ -18,6 +18,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.substrate.events.store import read_event_result_by_id
 from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -110,6 +111,14 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 target_id=result.message_id,
                 limit=10,
             )
+            provenance_relation = next(
+                relation
+                for relation in relations
+                if relation.id == result.capability_result_provenance_relation_id
+            )
+            link_event = read_event_result_by_id(
+                database_path(app_home), event_id=provenance_relation.source_event_id
+            )
 
         self.assertEqual(
             result.command_name,
@@ -141,11 +150,8 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
             CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
             relation_types,
         )
-        provenance_relation = next(
-            relation
-            for relation in relations
-            if relation.id == result.capability_result_provenance_relation_id
-        )
+        assert link_event is not None and link_event.event is not None
+        self.assertEqual(link_event.event.actor_id, "local-user")
         self.assertEqual(
             [
                 (
