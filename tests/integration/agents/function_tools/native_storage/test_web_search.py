@@ -14,6 +14,12 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    RunStorage,
+)
+from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
+    SelectedFunctionToolCurrentness,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialNativeToolMoveFacts,
 )
@@ -58,14 +64,32 @@ def handle(request, context):
 """
 
 
+def _before_phase_ledger(callback):
+    initialize = SequentialNativeToolMoveFacts.__init__
+
+    def substituted(owner, **values):
+        initialize(owner, **values)
+        original = owner._ledger_for_phase
+
+        def ledger(phase):
+            callback(phase)
+            return original(phase)
+
+        owner._ledger_for_phase = ledger
+
+    return patch.object(SequentialNativeToolMoveFacts, "__init__", substituted)
+
+
 class SelectedWebSearchContract(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
 
-    def test_native_intent_preserves_actual_worker_and_independent_readback(self):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
+    @contextmanager
+    def _snapshot_without_provider_call(self):
+        self.assertFalse(self.source.native_calls.exists())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            yield reader
 
+    def test_native_intent_preserves_actual_worker_and_independent_readback(self):
         apply = RunStorage.start_native_move
         prepare = SequentialNativeToolMoveFacts.prepare_native_move
         seen, prepared = [], []
@@ -96,10 +120,6 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         self.assertIs(seen[0].command, prepared[0])
 
     def test_native_intent_outer_catch_cannot_commit_a_failed_fragment(self):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-
         custody = self.consume()
         with self.reopen().session(readonly=True) as reader:
             runtime_type = type(reader.runtime)
@@ -126,8 +146,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(caught, [True])
         self.assertEqual(len(inserted), 1)
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(inserted[0].run_id), ())
 
     def test_native_intent_refuses_changed_original_native_witness(self):
@@ -153,17 +172,12 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(len(mutations), 1)
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(commands[0].run_id), ())
             self.assertIsNone(reader.events.get_event(mutations[0].id))
 
     def test_native_intent_false_cleanup_withholds_provider_after_commit(self):
         from types import SimpleNamespace
-
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
 
         custody = self.consume()
         writer = RunStorage.native_intent_writer
@@ -189,28 +203,15 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
         self.assertEqual(len(sessions), 1)
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(len(reader.runtime.list_moves_for_run(result.run_id)), 1)
 
     def test_native_intent_preserves_substituted_ledger_callback(self):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-
         custody = self.consume()
-        initialize = SequentialNativeToolMoveFacts.__init__
         calls = []
 
-        def substituted(owner, **values):
-            initialize(owner, **values)
-            original = owner._ledger_for_phase
-
-            def ledger(phase):
-                calls.append(phase.operation)
-                return original(phase)
-
-            owner._ledger_for_phase = ledger
+        def observe(phase):
+            calls.append(phase.operation)
 
         start, claims = RunStorage.start_native_move, []
 
@@ -219,7 +220,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             return start(owner, command, phase=phase)
 
         with (
-            patch.object(SequentialNativeToolMoveFacts, "__init__", substituted),
+            _before_phase_ledger(observe),
             patch.object(RunStorage, "start_native_move", claim),
         ):
             result = execute_function_tool_cli_launch(custody)
@@ -251,8 +252,7 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(len(observed), 1)
         self.assertEqual(result.state, "failed", result.reason_code)
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertIsNone(reader.runtime.get_move(observed[0].id))
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
             self.assertEqual(
@@ -261,41 +261,28 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
 
     def test_native_intent_rejects_unowned_write_from_phase_ledger_factory(self):
         custody = self.consume()
-        initialize = SequentialNativeToolMoveFacts.__init__
         mutations = []
 
-        def substituted(owner, **values):
-            initialize(owner, **values)
-            original = owner._ledger_for_phase
-
-            def ledger(phase):
-                if phase.operation == "move.intent":
-                    mutations.append(
-                        phase.session.events.append(
-                            event_type="fixture.native_intent.foreign_write",
-                            source="fixture",
-                            actor_id="fixture",
-                            payload={},
-                        )
+        def mutate(phase):
+            if phase.operation == "move.intent":
+                mutations.append(
+                    phase.session.events.append(
+                        event_type="fixture.native_intent.foreign_write",
+                        source="fixture",
+                        actor_id="fixture",
+                        payload={},
                     )
-                return original(phase)
+                )
 
-            owner._ledger_for_phase = ledger
-
-        with patch.object(SequentialNativeToolMoveFacts, "__init__", substituted):
+        with _before_phase_ledger(mutate):
             result = execute_function_tool_cli_launch(custody)
         self.assertEqual(len(mutations), 1)
         self.assertNotEqual(result.state, "succeeded")
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
             self.assertIsNone(reader.events.get_event(mutations[0].id))
 
     def test_native_intent_checks_revocation_after_writer_wait(self):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-
         custody = self.consume()
         writer = RunStorage.native_intent_writer
         revoked = []
@@ -311,18 +298,13 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(revoked, [True])
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
 
     def test_native_intent_rejects_wrapper_backing_before_callback_execution(self):
         from collections.abc import Mapping
         from dataclasses import fields
         from types import MappingProxyType
-
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
 
         custody = self.consume()
         apply = RunStorage.start_native_move
@@ -360,14 +342,10 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(calls, [])
         self.assertEqual(len(attempted), 1)
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(attempted[0]), ())
 
     def test_native_currentness_preserves_actual_worker_result(self):
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            SelectedFunctionToolCurrentness,
-        )
         from branespace.kernel.ports.tools.currentness import FunctionToolMoveCurrentnessRequest
 
         observe = SelectedFunctionToolCurrentness.observe_move_currentness
@@ -404,12 +382,6 @@ class SelectedWebSearchContract(SelectedWorkerFixture):
         self._native_callback_change("extra_move")
 
     def _native_callback_change(self, change):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            SelectedFunctionToolCurrentness,
-        )
         from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
             SequentialComputerCurrentnessProof,
         )
@@ -658,8 +630,7 @@ def handler(request, context):
         self.revoke_search()
         result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
             self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT,)), ())
 
@@ -742,10 +713,6 @@ def handler(request, context):
             self.assertEqual(len(self.native_traces(reader)), 1)
 
     def lost_acknowledgement(self, event_type):
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-
         write, lost = RunStorage.write, []
         target = "move.intent" if event_type == INTENT else "move.terminal"
 
@@ -786,8 +753,7 @@ def handler(request, context):
             result = execute_function_tool_cli_launch(self.consume())
         self.assertEqual(len(appended), 1)
         self.assertEqual(result.state, "failed", result.reason_code)
-        self.assertFalse(self.source.native_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+        with self._snapshot_without_provider_call() as reader:
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
             self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT,)), ())
             self.assertEqual(self.native_traces(reader), ())

@@ -93,7 +93,7 @@ class ConnectedSearchFixture(SelectedWorkerFixture):
         ):
             SelectedWebSearchContract.setup_search(self, setup)
 
-    def run_captured_connection(self):
+    def test_saved_search_connection_is_read_from_captured_provider(self):
         custody = self.consume()
         capture = queries.connection_storage
         expected = self.profile.agent.generation._publication_metadata.storage_provider
@@ -118,9 +118,6 @@ class SQLiteConnectedSearchTests(ConnectedSearchFixture, unittest.TestCase):
 
     reopen = test_profile.SQLiteProfileTests.reopen
 
-    def test_saved_search_connection_is_read_from_captured_provider(self):
-        self.run_captured_connection()
-
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
@@ -130,9 +127,6 @@ class PostgreSQLConnectedSearchTests(ConnectedSearchFixture, unittest.TestCase):
         self.setup_connected(test_profile.PostgreSQLProfileTests.setUp)
 
     reopen = test_profile.PostgreSQLProfileTests.reopen
-
-    def test_saved_search_connection_is_read_from_captured_provider(self):
-        self.run_captured_connection()
 
 
 if __name__ == "__main__":
