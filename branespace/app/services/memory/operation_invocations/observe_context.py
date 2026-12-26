@@ -34,6 +34,7 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
     _child_failure_state,
     _close_escaped_callable_result,
     _context_unavailable,
+    _CurrentMemoryObserveParticipant,
     _CurrentMemoryObserveState,
     _inspect_current_participant,
     _inspect_outer_revalidation,
@@ -786,6 +787,15 @@ class _MemoryObserveContextController:
     def _revalidate_before_embedding_provider(self) -> str | None:
         return self._revalidate_current_operation(expected_activity="document_embedding")
 
+    def _inspect_participant(self) -> _CurrentMemoryObserveParticipant:
+        return _inspect_current_participant(
+            app_home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            participant=self._participant,
+            input_owner=self._input_owner,
+        )
+
     def _revalidate_current_operation(
         self, *, expected_activity: str, _defer_final_read=False
     ) -> str | None:
@@ -854,13 +864,7 @@ class _MemoryObserveContextController:
                 except Exception:
                     return "unavailable"
         else:
-            current = _inspect_current_participant(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-                mounted_runtime=self._mounted_runtime,
-                participant=self._participant,
-                input_owner=self._input_owner,
-            )
+            current = self._inspect_participant()
             if current.state is not _CurrentMemoryObserveState.READY:
                 return (
                     _OUTER_AUTHORITY_DENIED
@@ -881,13 +885,7 @@ class _MemoryObserveContextController:
                     else "unavailable"
                 )
             if not _defer_final_read:
-                current = _inspect_current_participant(
-                    app_home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                    mounted_runtime=self._mounted_runtime,
-                    participant=self._participant,
-                    input_owner=self._input_owner,
-                )
+                current = self._inspect_participant()
                 if current.state is not _CurrentMemoryObserveState.READY:
                     return (
                         _OUTER_AUTHORITY_DENIED
@@ -932,13 +930,7 @@ class _MemoryObserveContextController:
             if profile_state is not _CurrentMemoryObserveState.READY:
                 return "unavailable"
             return "provider_failed" if provider_work_failed else "unavailable"
-        current = _inspect_current_participant(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            mounted_runtime=self._mounted_runtime,
-            participant=self._participant,
-            input_owner=self._input_owner,
-        )
+        current = self._inspect_participant()
         if current.state is _CurrentMemoryObserveState.DENIED:
             return "authority_denied"
         if current.state is not _CurrentMemoryObserveState.READY:
@@ -948,13 +940,7 @@ class _MemoryObserveContextController:
             return "authority_denied"
         if outer_state is not _CurrentMemoryObserveState.READY:
             return "unavailable"
-        current = _inspect_current_participant(
-            app_home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            mounted_runtime=self._mounted_runtime,
-            participant=self._participant,
-            input_owner=self._input_owner,
-        )
+        current = self._inspect_participant()
         if current.state is _CurrentMemoryObserveState.DENIED:
             return "authority_denied"
         if current.state is not _CurrentMemoryObserveState.READY:

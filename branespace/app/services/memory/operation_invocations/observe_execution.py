@@ -53,7 +53,6 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
     _CurrentMemoryObserveState,
     _inspect_current_participant,
     _inspect_outer_revalidation,
-    _inspect_profile_revalidation,
     _MemoryObserveContextSnapshot,
     _MemoryObserveParticipantInvocationResult,
     _MemoryObserveProviderContext,
@@ -103,25 +102,19 @@ def _invoke_memory_observe_participant(
     materialized = (
         participant if type(participant) is _MaterializedMemoryObserveParticipant else None
     )
-    certified_unpinned = (
-        participant if type(participant) is _CertifiedUnpinnedMemoryObserveParticipant else None
+    admitted = (
+        participant
+        if type(participant) is _CertifiedUnpinnedMemoryObserveParticipant
+        else materialized
     )
-    exact_participant: PreparedMemoryObserveParticipant | None = None
     try:
-        if certified_unpinned is not None:
-            certified_unpinned.__post_init__()
-            if certified_unpinned.operation_nonce != operation_id:
-                return _result("unavailable")
-            certified_unpinned._claim._claim_for_semantic_invocation()
-            exact_participant = certified_unpinned.participant
-        elif materialized is not None:
-            materialized.__post_init__()
-            if materialized.operation_nonce != operation_id:
-                return _result("unavailable")
-            materialized._claim._claim_for_semantic_invocation()
-            exact_participant = materialized.participant
-        else:
+        if admitted is None:
             return _result("unavailable")
+        admitted.__post_init__()
+        if admitted.operation_nonce != operation_id:
+            return _result("unavailable")
+        admitted._claim._claim_for_semantic_invocation()
+        exact_participant = admitted.participant
         return _run_memory_observe_participant(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -137,9 +130,7 @@ def _invoke_memory_observe_participant(
     except Exception:
         return _result("unavailable")
     finally:
-        _revoke_admitted_observe_no_raise(
-            materialized if materialized is not None else certified_unpinned
-        )
+        _revoke_admitted_observe_no_raise(admitted)
 
 
 def _invoke_memory_observe_profile_participant(
@@ -360,14 +351,9 @@ def _run_memory_observe_profile_participant(
     # Inert handle construction consumes the acknowledged claim. Standalone
     # callers retain their pre-write check; every provider entry remains fresh.
     if proven_intent is None:
-        initial_state = _inspect_profile_revalidation(profile_revalidation)
-        if initial_state is not _CurrentMemoryObserveState.READY:
-            state = (
-                "authority_denied"
-                if initial_state is _CurrentMemoryObserveState.DENIED
-                else "unavailable"
-            )
-            return _result(state)
+        initial_state = _profile_revalidation_result_state(profile_revalidation)
+        if initial_state is not None:
+            return _result(initial_state)
 
     materialized = (
         admitted_lane if type(admitted_lane) is _MaterializedMemoryObserveParticipant else None
