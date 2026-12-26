@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from branespace.app.services.governance.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
     BrowserBindingProtocolError,
@@ -50,6 +52,19 @@ from branespace.surfaces.http.features.governance.local_access.contracts import 
     ShellSessionReattachmentResultProjection,
     WebShellPresenterSessionProjection,
 )
+
+_BINDING_FIELDS = frozenset({"schema", "version", "binding_id"})
+_CHALLENGE_FIELDS = _BINDING_FIELDS | {"page_instance_id"}
+_PROOF_FIELDS = _BINDING_FIELDS | {"challenge_id", "ecdsa_signature_base64url"}
+
+
+def _binding_payload(
+    payload: dict[str, object], *, binding_id: str, schema: str, fields: frozenset[str]
+) -> dict[str, Any]:
+    exact = exact_payload(payload, schema=schema, fields=fields)
+    if exact["binding_id"] != binding_id:
+        raise BrowserBindingProtocolError("invalid_request")
+    return exact
 
 
 class AppBrowserBindingEndpoint:
@@ -142,21 +157,12 @@ class AppBrowserBindingEndpoint:
         self, *, binding_id: str, payload: dict[str, object]
     ) -> BrowserBindingHttpProjection:
         try:
-            exact = exact_payload(
+            exact = _binding_payload(
                 payload,
+                binding_id=binding_id,
                 schema=RENEWAL_CHALLENGE_REQUEST_SCHEMA,
-                fields=frozenset(
-                    {
-                        "schema",
-                        "version",
-                        "binding_id",
-                        "page_instance_id",
-                        "renewal_request_id",
-                    }
-                ),
+                fields=_CHALLENGE_FIELDS | {"renewal_request_id"},
             )
-            if exact["binding_id"] != binding_id:
-                raise BrowserBindingProtocolError("invalid_request")
             result = self._coordinator.create_renewal_challenge(
                 RenewalChallengeRequest(
                     binding_id=exact["binding_id"],
@@ -177,21 +183,12 @@ class AppBrowserBindingEndpoint:
         self, *, binding_id: str, payload: dict[str, object]
     ) -> BrowserBindingHttpProjection:
         try:
-            exact = exact_payload(
+            exact = _binding_payload(
                 payload,
+                binding_id=binding_id,
                 schema=RENEWAL_PROOF_SCHEMA,
-                fields=frozenset(
-                    {
-                        "schema",
-                        "version",
-                        "challenge_id",
-                        "binding_id",
-                        "ecdsa_signature_base64url",
-                    }
-                ),
+                fields=_PROOF_FIELDS,
             )
-            if exact["binding_id"] != binding_id:
-                raise BrowserBindingProtocolError("invalid_request")
             result = self._coordinator.complete_renewal(
                 RenewalProof(
                     challenge_id=exact["challenge_id"],
@@ -212,22 +209,12 @@ class AppBrowserBindingEndpoint:
         self, *, binding_id: str, payload: dict[str, object]
     ) -> BrowserBindingHttpProjection:
         try:
-            exact = exact_payload(
+            exact = _binding_payload(
                 payload,
+                binding_id=binding_id,
                 schema=PAIRING_CHALLENGE_REQUEST_SCHEMA,
-                fields=frozenset(
-                    {
-                        "schema",
-                        "version",
-                        "binding_id",
-                        "page_instance_id",
-                        "pairing_request_id",
-                        "target_browser",
-                    }
-                ),
+                fields=_CHALLENGE_FIELDS | {"pairing_request_id", "target_browser"},
             )
-            if exact["binding_id"] != binding_id:
-                raise BrowserBindingProtocolError("invalid_request")
             result = self._coordinator.create_pairing_challenge(
                 PairingChallengeRequest(
                     binding_id=exact["binding_id"],
@@ -249,21 +236,12 @@ class AppBrowserBindingEndpoint:
         self, *, binding_id: str, payload: dict[str, object]
     ) -> BrowserBindingHttpProjection:
         try:
-            exact = exact_payload(
+            exact = _binding_payload(
                 payload,
+                binding_id=binding_id,
                 schema=PAIRING_PROOF_SCHEMA,
-                fields=frozenset(
-                    {
-                        "schema",
-                        "version",
-                        "challenge_id",
-                        "binding_id",
-                        "ecdsa_signature_base64url",
-                    }
-                ),
+                fields=_PROOF_FIELDS,
             )
-            if exact["binding_id"] != binding_id:
-                raise BrowserBindingProtocolError("invalid_request")
             result = self._coordinator.complete_pairing(
                 PairingProof(
                     challenge_id=exact["challenge_id"],
@@ -284,24 +262,13 @@ class AppBrowserBindingEndpoint:
         self, *, binding_id: str, payload: dict[str, object]
     ) -> BrowserBindingHttpProjection:
         try:
-            exact = exact_payload(
+            exact = _binding_payload(
                 payload,
+                binding_id=binding_id,
                 schema=MANAGEMENT_CHALLENGE_REQUEST_SCHEMA,
-                fields=frozenset(
-                    {
-                        "schema",
-                        "version",
-                        "binding_id",
-                        "page_instance_id",
-                        "management_request_id",
-                        "operation",
-                        "target_binding_id",
-                        "reason_code",
-                    }
-                ),
+                fields=_CHALLENGE_FIELDS
+                | {"management_request_id", "operation", "target_binding_id", "reason_code"},
             )
-            if exact["binding_id"] != binding_id:
-                raise BrowserBindingProtocolError("invalid_request")
             result = self._coordinator.create_management_challenge(
                 ManagementChallengeRequest(
                     binding_id=exact["binding_id"],
@@ -350,21 +317,12 @@ class AppBrowserBindingEndpoint:
         operation: str,
     ) -> BrowserBindingHttpProjection:
         try:
-            exact = exact_payload(
+            exact = _binding_payload(
                 payload,
+                binding_id=binding_id,
                 schema=schema,
-                fields=frozenset(
-                    {
-                        "schema",
-                        "version",
-                        "challenge_id",
-                        "binding_id",
-                        "ecdsa_signature_base64url",
-                    }
-                ),
+                fields=_PROOF_FIELDS,
             )
-            if exact["binding_id"] != binding_id:
-                raise BrowserBindingProtocolError("invalid_request")
             proof_type = InventoryProof if operation == "inventory" else RevocationProof
             proof = proof_type(
                 challenge_id=exact["challenge_id"],
