@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_observe_authority,
     grant_memory_recall_authority,
@@ -41,7 +41,7 @@ class SelectedMemoryRuntimeTests(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.fixture = build_fixture(self, root)
-        self.provider = select_core_storage(self.fixture.app_home).conversation_storage()
+        self.provider = self.enterContext(conversation_storage_scope(self.fixture.app_home))
         self.owner = MemoryCorpusOwner(pins.MEMORY_PLUGIN_ID, pins.EMPTY_SCOPE_ID)
         self.private_path = (
             self.fixture.app_home / "data" / "plugins" / pins.MEMORY_PLUGIN_ID / "plugin.sqlite3"

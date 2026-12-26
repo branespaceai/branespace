@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
@@ -35,6 +35,11 @@ from tests.integration.memory.profile_data.operation_facets.memory_profile_opera
     _set_exact_authority,
 )
 from tests.support.memory.profiles.profile_coordination import _build_join_fixture
+
+
+def _decline(view):
+    view.reserve()
+    return view.decline()
 
 
 class SelectedMemoryProfileTests(unittest.TestCase):
@@ -81,15 +86,10 @@ class SelectedMemoryProfileTests(unittest.TestCase):
         with _open_memory_profile_operation_database_facet(
             prepared, corpus_binding=binding
         ) as operation:
-
-            def decline(view):
-                view.reserve()
-                return view.decline()
-
-            receipt = operation.provider_context.with_transaction(decline)
+            receipt = operation.provider_context.with_transaction(_decline)
         self.assertEqual(receipt.disposition, "declined")
         self.assertEqual(operation.snapshot.sessions[0].outcome, Outcome.KNOWN_COMMITTED)
-        provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
+        provider = self.enterContext(conversation_storage_scope(joined.fixture.memory.app_home))
         with provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(
                 session.memory_corpus.read_receipt(
@@ -101,7 +101,7 @@ class SelectedMemoryProfileTests(unittest.TestCase):
 
     def test_profile_commit_ack_loss_preserves_receipt_and_uncertainty_without_retry(self):
         joined, _participant, private, prepared, envelope, binding = self.fixture("observe")
-        provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
+        provider = self.enterContext(conversation_storage_scope(joined.fixture.memory.app_home))
         commits = []
         session_owner = commands._MemoryProviderSessionAuthority.session_owner
 
@@ -126,13 +126,8 @@ class SelectedMemoryProfileTests(unittest.TestCase):
                 prepared, corpus_binding=binding
             ) as operation,
         ):
-
-            def decline(view):
-                view.reserve()
-                return view.decline()
-
             with self.assertRaises(RuntimeError):
-                operation.provider_context.with_transaction(decline)
+                operation.provider_context.with_transaction(_decline)
             with self.assertRaises(RuntimeError):
                 operation.provider_context.with_transaction(
                     lambda view: self.fail("Uncertain operation cannot be reused")
