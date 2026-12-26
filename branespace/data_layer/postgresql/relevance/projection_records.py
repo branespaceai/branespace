@@ -7,14 +7,20 @@ from typing import Any
 from psycopg import Connection
 
 from branespace.data_layer.common.relevance.current.abandonment import (
+    ABANDONMENT_COLUMNS,
+    EVENT_COLUMNS,
     decode_promotion_parts,
+    extend_abandonment_columns,
     promotion_query_parts,
 )
 from branespace.data_layer.common.relevance.current.projection_checks import abandonment_from_rows
 from branespace.data_layer.common.relevance.current.projection_records import (
     COLUMN_NAMES,
     COLUMNS,
+    JOB_COLUMNS,
     coordination_record_from_row,
+    operation_columns,
+    operation_parameters,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     QUALIFIED_COLUMNS as QUALIFIED_COLUMNS,
@@ -89,25 +95,8 @@ def list_unresolved_operational_records(
     return tuple(record_from_row(row) for row in rows)
 
 
-JOB_COLUMNS = ("id", "job_type", "state", "payload_json", "created_at", "updated_at")
-EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
-ABANDONMENT_COLUMNS = (
-    "event_id",
-    "request_digest",
-    "provider_receipt_digest",
-    "provider_runtime_artifact_digest",
-)
-
-
 def current_operation_query_parts(request, *, known_grant_head=None):
-    record = request.record
-    parameters = {
-        "operation_job": record.job_id,
-        **{
-            "operation_" + name: record.authorization.payload[name]
-            for name in ("source_authority_id", "source_corpus_id", "source_plugin_id")
-        },
-    }
+    parameters = operation_parameters(request.record)
     ctes = [
         "operation_durable AS (SELECT * FROM relevance_host_projection_coordination "
         "WHERE job_id=%(operation_job)s)",
@@ -129,11 +118,7 @@ def current_operation_query_parts(request, *, known_grant_head=None):
         "SELECT 'operation_frozen',job_id,NULL FROM operation_frozen",
         "SELECT 'operation_job',%(operation_job)s,NULL",
     ]
-    columns = [
-        *("operation_durable." + name + " AS operation_durable_" + name for name in COLUMN_NAMES),
-        *("operation_frozen." + name + " AS operation_frozen_" + name for name in COLUMN_NAMES),
-        *("operation_job." + name + " AS operation_job_" + name for name in JOB_COLUMNS),
-    ]
+    columns = operation_columns()
     joins = [
         "LEFT JOIN operation_durable ON k.record_role='operation_durable' "
         "AND operation_durable.job_id=k.record_key",
@@ -153,18 +138,7 @@ def current_operation_query_parts(request, *, known_grant_head=None):
             "WHERE job_id=%(operation_job)s)"
         )
         keys.append("SELECT 'operation_abandoned',%(operation_job)s,NULL")
-        columns.extend(
-            "operation_abandoned." + name + " AS operation_abandoned_" + name
-            for name in ABANDONMENT_COLUMNS
-        )
-        columns.extend(
-            "operation_abandonment_event." + name + " AS operation_abandonment_event_" + name
-            for name in EVENT_COLUMNS
-        )
-        columns.extend(
-            "operation_automatic_claim." + name + " AS operation_automatic_claim_" + name
-            for name in EVENT_COLUMNS
-        )
+        extend_abandonment_columns(columns)
         joins.extend(
             (
                 "LEFT JOIN operation_abandoned ON k.record_role='operation_abandoned' "

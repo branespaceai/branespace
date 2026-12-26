@@ -1,10 +1,18 @@
 """Bounded native facts for one exact host projection operation."""
 
 from branespace.data_layer.common.relevance.current.abandonment import (
+    ABANDONMENT_COLUMNS,
+    EVENT_COLUMNS,
     decode_promotion_parts,
+    extend_abandonment_columns,
     promotion_query_parts,
 )
 from branespace.data_layer.common.relevance.current.projection_checks import abandonment_from_rows
+from branespace.data_layer.common.relevance.current.projection_records import (
+    JOB_COLUMNS,
+    operation_columns,
+    operation_parameters,
+)
 from branespace.data_layer.sqlite.extensions.runtime.store import job_from_row
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     current_grant_query_parts,
@@ -17,7 +25,6 @@ from branespace.data_layer.sqlite.relevance.projections._records import (
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
 
-JOB_COLUMNS = ("id", "job_type", "state", "payload_json", "created_at", "updated_at")
 GRANT_KEY = (
     "caller_plugin_id",
     "capability_name",
@@ -34,24 +41,10 @@ GRANT_COLUMNS = (
     "revoked_by",
     "revoked_at",
 )
-EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
-ABANDONMENT_COLUMNS = (
-    "event_id",
-    "request_digest",
-    "provider_receipt_digest",
-    "provider_runtime_artifact_digest",
-)
 
 
 def query_parts(request, *, known_grant_head=None):
-    record = request.record
-    parameters = {
-        "operation_job": record.job_id,
-        **{
-            "operation_" + name: record.authorization.payload[name]
-            for name in ("source_authority_id", "source_corpus_id", "source_plugin_id")
-        },
-    }
+    parameters = operation_parameters(request.record)
     ctes = [
         "operation_frozen AS (SELECT * FROM relevance_host_projection_coordination c "
         "WHERE source_authority_id=:operation_source_authority_id "
@@ -67,11 +60,7 @@ def query_parts(request, *, known_grant_head=None):
         "SELECT 'operation_frozen',job_id,NULL FROM operation_frozen",
         "SELECT 'operation_job',:operation_job,NULL",
     ]
-    columns = [
-        *("operation_durable." + name + " AS operation_durable_" + name for name in COLUMN_NAMES),
-        *("operation_frozen." + name + " AS operation_frozen_" + name for name in COLUMN_NAMES),
-        *("operation_job." + name + " AS operation_job_" + name for name in JOB_COLUMNS),
-    ]
+    columns = operation_columns()
     joins = [
         "LEFT JOIN relevance_host_projection_coordination operation_durable "
         "ON k.record_role='operation_durable' AND operation_durable.job_id=k.record_key",
@@ -87,18 +76,7 @@ def query_parts(request, *, known_grant_head=None):
         parameters.update(grant_parts[4])
     if request.mode == "abandon_generation":
         keys.append("SELECT 'operation_abandoned',:operation_job,NULL")
-        columns.extend(
-            "operation_abandoned." + name + " AS operation_abandoned_" + name
-            for name in ABANDONMENT_COLUMNS
-        )
-        columns.extend(
-            "operation_abandonment_event." + name + " AS operation_abandonment_event_" + name
-            for name in EVENT_COLUMNS
-        )
-        columns.extend(
-            "operation_automatic_claim." + name + " AS operation_automatic_claim_" + name
-            for name in EVENT_COLUMNS
-        )
+        extend_abandonment_columns(columns)
         joins.extend(
             (
                 "LEFT JOIN relevance_host_projection_abandonments operation_abandoned "

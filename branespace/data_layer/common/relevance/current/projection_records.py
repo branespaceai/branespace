@@ -71,6 +71,25 @@ COLUMN_NAMES = (
 )
 COLUMNS = ",\n".join(COLUMN_NAMES)
 QUALIFIED_COLUMNS = ",\n".join(f"coordination.{name} AS {name}" for name in COLUMN_NAMES)
+JOB_COLUMNS = ("id", "job_type", "state", "payload_json", "created_at", "updated_at")
+
+
+def operation_parameters(record):
+    return {
+        "operation_job": record.job_id,
+        **{
+            "operation_" + name: record.authorization.payload[name]
+            for name in ("source_authority_id", "source_corpus_id", "source_plugin_id")
+        },
+    }
+
+
+def operation_columns() -> list[str]:
+    return [
+        *("operation_durable." + name + " AS operation_durable_" + name for name in COLUMN_NAMES),
+        *("operation_frozen." + name + " AS operation_frozen_" + name for name in COLUMN_NAMES),
+        *("operation_job." + name + " AS operation_job_" + name for name in JOB_COLUMNS),
+    ]
 
 
 def initial_coordination_values(

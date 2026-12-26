@@ -2,6 +2,29 @@
 
 from branespace.data_layer.common.relevance.commands.automatic_recovery import _completed, _job_join
 
+EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+ABANDONMENT_COLUMNS = (
+    "event_id",
+    "request_digest",
+    "provider_receipt_digest",
+    "provider_runtime_artifact_digest",
+)
+
+
+def extend_abandonment_columns(columns: list[str]) -> None:
+    columns.extend(
+        "operation_abandoned." + name + " AS operation_abandoned_" + name
+        for name in ABANDONMENT_COLUMNS
+    )
+    columns.extend(
+        "operation_abandonment_event." + name + " AS operation_abandonment_event_" + name
+        for name in EVENT_COLUMNS
+    )
+    columns.extend(
+        "operation_automatic_claim." + name + " AS operation_automatic_claim_" + name
+        for name in EVENT_COLUMNS
+    )
+
 
 def _json_string(dialect, expression, field):
     if dialect == "sqlite":
