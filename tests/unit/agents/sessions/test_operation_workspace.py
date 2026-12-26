@@ -375,22 +375,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
             },
             {
                 "workspace": (_draft(1, "one.bin", b"x"),),
-                "generated": AgentRunNativeImageArtifactDrafts(
-                    (
-                        _draft(
-                            1,
-                            "one.png",
-                            _png_of_size(AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES),
-                            "image/png",
-                        ),
-                        _draft(
-                            2,
-                            "two.png",
-                            _png_of_size(AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES),
-                            "image/png",
-                        ),
-                    )
-                ),
+                "generated": _maximum_native_images(),
             },
         )
         for conflict in conflicts:
@@ -401,22 +386,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
                 operation_workspace.merge_agent_session_output_drafts(**conflict)
 
     def test_mixed_publication_accepts_exact_sixteen_mebibyte_native_boundary(self) -> None:
-        generated = AgentRunNativeImageArtifactDrafts(
-            (
-                _draft(
-                    1,
-                    "one.png",
-                    _png_of_size(AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES),
-                    "image/png",
-                ),
-                _draft(
-                    2,
-                    "two.png",
-                    _png_of_size(AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES),
-                    "image/png",
-                ),
-            )
-        )
+        generated = _maximum_native_images()
 
         publication = operation_workspace.merge_agent_session_output_drafts(
             workspace=(),
@@ -443,6 +413,16 @@ def _draft(
         display_name=display_name,
         media_type=media_type,
         content=content,
+    )
+
+
+def _maximum_native_images() -> AgentRunNativeImageArtifactDrafts:
+    size = AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES
+    return AgentRunNativeImageArtifactDrafts(
+        (
+            _draft(1, "one.png", _png_of_size(size), "image/png"),
+            _draft(2, "two.png", _png_of_size(size), "image/png"),
+        )
     )
 
 
