@@ -15,6 +15,9 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.extensions.management.lifecycle.dtos import (
+    PluginActivationCommandResult,
+)
 from branespace.app.services.models.inference import grant_model_inference_authority
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -80,6 +83,18 @@ def install_lifecycle_record(
         store.update_state(plugin_id=plugin_id, state=state)
 
 
+def install_enable_activate_once(
+    app_home: Path,
+    plugin_id: str,
+    plugin_source_root: Path = PLUGIN_SOURCE_ROOT,
+) -> PluginActivationCommandResult:
+    """Make one activation attempt without preparing a record schema or retrying."""
+    arguments = dict(home=app_home, plugin_id=plugin_id, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+    install_plugin(**arguments, plugin_source_roots=(plugin_source_root,))
+    enable_plugin(**arguments)
+    return activate_plugin(**arguments, plugin_source_roots=(plugin_source_root,))
+
+
 def install_enable_activate_plugin(
     app_home: Path,
     plugin_id: str,
@@ -87,28 +102,11 @@ def install_enable_activate_plugin(
     *,
     require_activated: bool = False,
 ) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
     from branespace.kernel.services.extensions.plugins.activation import (
         ACTIVATION_RECORD_SCHEMA_REQUIRED,
     )
 
-    arguments = dict(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    result = activate_plugin(**arguments)
+    result = install_enable_activate_once(app_home, plugin_id, plugin_source_root)
     prepare_schema = result.failure_code == ACTIVATION_RECORD_SCHEMA_REQUIRED
     if prepare_schema:
         from branespace.app.services.extensions.management.lifecycle.record_preparation import (
@@ -116,14 +114,12 @@ def install_enable_activate_plugin(
         )
         from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 
+        arguments = dict(
+            home=app_home, plugin_id=plugin_id, plugin_source_roots=(plugin_source_root,)
+        )
         with personal_storage_maintenance(app_home) as custody:
-            prepare_record_schema_under_maintenance(
-                home=app_home,
-                plugin_id=plugin_id,
-                plugin_source_roots=(plugin_source_root,),
-                custody=custody,
-            )
-        result = activate_plugin(**arguments)
+            prepare_record_schema_under_maintenance(**arguments, custody=custody)
+        result = activate_plugin(**arguments, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
     if not result.activated and (require_activated or prepare_schema):
         detail = (result.failure_detail or "")[:600]
         raise AssertionError(f"{plugin_id}: {result.failure_code}: {detail}")
