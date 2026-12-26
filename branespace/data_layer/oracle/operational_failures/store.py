@@ -6,7 +6,7 @@ import json
 
 import oracledb
 
-from branespace.data_layer.common.transactions.phase import read_observed_record
+from branespace.data_layer.common.runtime import operational_failures as projection
 from branespace.data_layer.oracle.database.event_queries import (
     execution_identity_match,
     identity_match,
@@ -59,27 +59,12 @@ class OracleOperationalFailureStore:
         self._read_ready_projection()
 
     def _read_ready_projection(self):
-        """Revalidate raw facts on every use; reuse only inside an owned read phase."""
         try:
-            row = read_observed_record(
-                self,
-                participant="operational_failures",
-                key=("projection_readiness",),
-                read=self._read_projection_row,
-            )
-            if (
-                row is None
-                or row["event_sequence"] != row["canonical_sequence"]
-                or (row["event_sequence"] > 0 and (not row["latest_present"]))
-                or (bool(row["active_count"]) != bool(row["active_present"]))
-            ):
-                raise OperationalStatusUnavailable("operational status projection is incomplete")
+            return projection.read_ready_projection(self, self._read_projection_row)
         except oracledb.Error:
             raise OperationalStatusUnavailable(
                 "operational status projection is unavailable"
             ) from None
-
-        return row
 
     def _read_projection_row(self):
         row = native_row(
@@ -105,18 +90,7 @@ class OracleOperationalFailureStore:
                 "actual_observations,                 (SELECT COUNT(*) FROM operational_failure_requests) AS "
                 "actual_requests                FROM operational_failure_projection p WHERE singleton=1",
             )
-            if any(
-                (
-                    row[left] != row[right]
-                    for left, right in (
-                        ("episode_count", "actual_episodes"),
-                        ("active_count", "actual_active"),
-                        ("observation_count", "actual_observations"),
-                        ("request_count", "actual_requests"),
-                    )
-                )
-            ):
-                raise OperationalStatusUnavailable("operational status projection is incomplete")
+            projection.require_complete_counts(row)
 
     def get(self, failure_id: str) -> OperationalFailure | None:
         identity(failure_id)
@@ -176,10 +150,7 @@ class OracleOperationalFailureStore:
             return self._read_ready_projection()["event_sequence"]
 
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
-        if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:
-            raise ValueError("operational failure page is invalid")
-        if after:
-            identity(after)
+        projection.require_active_page(limit, after)
         with authority_snapshot(self._connection, self._transactions):
             self.require_ready()
             records = native_rows(
@@ -191,9 +162,7 @@ class OracleOperationalFailureStore:
             return tuple(self._decode(record["payload_json"]) for record in records)
 
     def history(self, failure_id: str, *, limit: int = 50, after: int = 0) -> tuple[Event, ...]:
-        identity(failure_id)
-        if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not int or (after < 0):
-            raise ValueError("operational failure history page is invalid")
+        projection.require_history_page(failure_id, limit, after)
         with authority_snapshot(self._connection, self._transactions):
             records = native_rows(
                 self._connection,
@@ -207,10 +176,7 @@ class OracleOperationalFailureStore:
     def list_active_for_scope(
         self, *, operation: str, scope_id: str, plugin_id: str, limit: int = 128
     ) -> tuple[OperationalFailure, ...]:
-        for value in (operation, scope_id, plugin_id):
-            identity(value)
-        if type(limit) is not int or not 1 <= limit <= 256:
-            raise ValueError("operational failure page is invalid")
+        projection.require_scope_page(operation, scope_id, plugin_id, limit)
         with authority_snapshot(self._connection, self._transactions):
             self.require_ready()
             records = native_rows(

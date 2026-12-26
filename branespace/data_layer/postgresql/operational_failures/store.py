@@ -6,7 +6,7 @@ import json
 
 import psycopg
 
-from branespace.data_layer.common.transactions.phase import read_observed_record
+from branespace.data_layer.common.runtime import operational_failures as projection
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
@@ -37,27 +37,12 @@ class PostgreSQLOperationalFailureStore:
         self._read_ready_projection()
 
     def _read_ready_projection(self):
-        """Revalidate raw facts on every use; reuse only inside an owned read phase."""
         try:
-            row = read_observed_record(
-                self,
-                participant="operational_failures",
-                key=("projection_readiness",),
-                read=self._read_projection_row,
-            )
-            if (
-                row is None
-                or row["event_sequence"] != row["canonical_sequence"]
-                or (row["event_sequence"] > 0 and not row["latest_present"])
-                or bool(row["active_count"]) != bool(row["active_present"])
-            ):
-                raise OperationalStatusUnavailable("operational status projection is incomplete")
+            return projection.read_ready_projection(self, self._read_projection_row)
         except psycopg.Error:
             raise OperationalStatusUnavailable(
                 "operational status projection is unavailable"
             ) from None
-
-        return row
 
     def _read_projection_row(self):
         row = self._connection.execute(
@@ -82,16 +67,7 @@ class PostgreSQLOperationalFailureStore:
                 (SELECT COUNT(*) FROM operational_failure_requests) AS actual_requests
                FROM operational_failure_projection p WHERE singleton=1"""
         ).fetchone()
-        if any(
-            row[left] != row[right]
-            for left, right in (
-                ("episode_count", "actual_episodes"),
-                ("active_count", "actual_active"),
-                ("observation_count", "actual_observations"),
-                ("request_count", "actual_requests"),
-            )
-        ):
-            raise OperationalStatusUnavailable("operational status projection is incomplete")
+        projection.require_complete_counts(row)
 
     def get(self, failure_id: str) -> OperationalFailure | None:
         identity(failure_id)
@@ -145,10 +121,7 @@ class PostgreSQLOperationalFailureStore:
 
     def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
         self.require_ready()
-        if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:
-            raise ValueError("operational failure page is invalid")
-        if after:
-            identity(after)
+        projection.require_active_page(limit, after)
         rows = self._connection.execute(
             "SELECT payload_json FROM operational_failures WHERE active=1 AND failure_id>%s "
             "ORDER BY failure_id LIMIT %s",
@@ -157,9 +130,7 @@ class PostgreSQLOperationalFailureStore:
         return tuple(self._decode(row["payload_json"]) for row in rows)
 
     def history(self, failure_id: str, *, limit: int = 50, after: int = 0) -> tuple[Event, ...]:
-        identity(failure_id)
-        if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not int or after < 0:
-            raise ValueError("operational failure history page is invalid")
+        projection.require_history_page(failure_id, limit, after)
         rows = self._connection.execute(
             "SELECT * FROM events WHERE source='kernel.operational_failures' "
             "AND (payload_json::jsonb->>'failure_id') COLLATE \"C\"=%s AND sequence>%s "
@@ -173,10 +144,7 @@ class PostgreSQLOperationalFailureStore:
     ) -> tuple[OperationalFailure, ...]:
         """Capture a bounded owner scope; filter before limiting the active projection."""
         self.require_ready()
-        for value in (operation, scope_id, plugin_id):
-            identity(value)
-        if type(limit) is not int or not 1 <= limit <= 256:
-            raise ValueError("operational failure page is invalid")
+        projection.require_scope_page(operation, scope_id, plugin_id, limit)
         rows = self._connection.execute(
             "SELECT payload_json FROM operational_failures WHERE active=1 "
             "AND (payload_json::jsonb->'observation'->>'operation') COLLATE \"C\"=%s "
