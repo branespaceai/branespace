@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENTS,
+    CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
+    CatalogOperationRecord,
     catalog_dispatch_fact,
     catalog_observed_fact,
     catalog_rejected_fact,
+    catalog_reservation_fact,
     replay_catalog_event,
 )
 from branespace.kernel.ports.tools.catalog_operations import CatalogCompareAndSetLost
@@ -191,3 +195,42 @@ def transition(self, scope, expected, event_type, fact, *, require_current):
         replacement = replay_catalog_event(expected, event_type, fact)
         self._append(event_type, fact)
         return self._readback(replacement)
+
+
+def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
+    with self._mutation(scope):
+        fact = catalog_reservation_fact(record)
+        identity = record.payload["operation_id"]
+        if self.get(identity) is not None:
+            raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
+        self._require_current(record)
+        published = self._publish_reservation(scope, record, fact)
+        if published is not NotImplemented:
+            return published
+        event = self._append(CATALOG_EVENTS[0], fact)
+        self._create_brane(identity, event)
+        self._write_relation(record, event, self._participants(record, event))
+        return self._readback(replay_catalog_event(None, event.event_type, fact))
+
+
+def rebuild(self, *, scope, operation_id: str):
+    require_correlation_id(operation_id)
+    with self._mutation(scope):
+        current, first, participants = self._lineage(operation_id)
+        if current is None:
+            raise ValueError
+        brane = self._branes.get_brane(operation_id)
+        if brane is None:
+            self._create_brane(operation_id, first)
+        else:
+            self._require_brane(brane, first)
+        self._write_relation(current.record, first, participants)
+        return self._readback(current)
+
+
+def require_brane(brane, first):
+    if brane is None or (brane.brane_type, brane.source_event_id) != (
+        CATALOG_OPERATION_SCHEMA_ID,
+        first.id,
+    ):
+        raise ValueError

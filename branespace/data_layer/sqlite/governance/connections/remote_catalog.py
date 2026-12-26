@@ -72,8 +72,6 @@ from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_RELATION,
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
-    CatalogOperationRecord,
-    catalog_reservation_fact,
     replay_catalog_event,
 )
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
@@ -521,51 +519,27 @@ class SQLiteCatalogOperationStore:
     require_oauth_dispatch_current = operations.require_oauth_dispatch_current
     _require_dispatch = operations.require_dispatch
 
-    def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
-        with self._mutation(scope):
-            fact = catalog_reservation_fact(record)
-            identity = record.payload["operation_id"]
-            if self.get(identity) is not None:
-                raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
-            self._require_current(record)
-            published = publish_reservation(
-                self, scope, record, fact, dialect="sqlite", implementations=_SAVED_READERS
+    reserve = operations.reserve
+
+    def _publish_reservation(self, scope, record, fact):
+        return publish_reservation(
+            self, scope, record, fact, dialect="sqlite", implementations=_SAVED_READERS
+        )
+
+    def _create_brane(self, identity, event):
+        with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
+            self._branes.create_brane(
+                brane_id=identity,
+                brane_type=CATALOG_OPERATION_SCHEMA_ID,
+                source_event_id=event.id,
             )
-            if published is not NotImplemented:
-                return published
-            event = self._append(CATALOG_EVENTS[0], fact)
-            with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
-                self._branes.create_brane(
-                    brane_id=identity,
-                    brane_type=CATALOG_OPERATION_SCHEMA_ID,
-                    source_event_id=event.id,
-                )
-            self._write_relation(record, event, self._participants(record, event))
-            return self._readback(replay_catalog_event(None, event.event_type, fact))
 
     mark_dispatch_started = operations.mark_dispatch_started
     observe = operations.observe
     reject = operations.reject
     _transition = operations.transition
 
-    def rebuild(self, *, scope, operation_id: str):
-        require_correlation_id(operation_id)
-        with self._mutation(scope):
-            current, first, participants = self._lineage(operation_id)
-            if current is None:
-                raise ValueError
-            brane = self._branes.get_brane(operation_id)
-            if brane is None:
-                with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
-                    self._branes.create_brane(
-                        brane_id=operation_id,
-                        brane_type=CATALOG_OPERATION_SCHEMA_ID,
-                        source_event_id=first.id,
-                    )
-            else:
-                self._require_brane(brane, first)
-            self._write_relation(current.record, first, participants)
-            return self._readback(current)
+    rebuild = operations.rebuild
 
     def _lineage(self, identity):
         rows = self._connection.execute(
@@ -695,13 +669,7 @@ class SQLiteCatalogOperationStore:
             parent_events.append(event_from_row(row))
         return reservation_participants(record, first.id, *parent_events)
 
-    @staticmethod
-    def _require_brane(brane, first):
-        if brane is None or (brane.brane_type, brane.source_event_id) != (
-            CATALOG_OPERATION_SCHEMA_ID,
-            first.id,
-        ):
-            raise ValueError
+    _require_brane = staticmethod(operations.require_brane)
 
     def _write_relation(self, record, first, participants):
         identity = record.payload["operation_id"]
