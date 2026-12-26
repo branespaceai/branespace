@@ -486,13 +486,7 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
                 )
             return self.control(session_id)
 
-    @_native_operation
-    def rebuild_commands(self, input_id):
-        record = self.get(input_id)
-        if record is None or record.mode != "queue":
-            raise PendingInputConflict("Captured execution input is unavailable.")
-        with self._atomic():
-            self._commands.rebuild(brane_id=input_id, scope=self._scope)
+    rebuild_commands = handoff.rebuild_commands
 
     command = handoff.command
     steering_command = handoff.steering_command

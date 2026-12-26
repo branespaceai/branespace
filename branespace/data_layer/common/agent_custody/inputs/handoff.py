@@ -575,6 +575,15 @@ def _create_relation(self, *args, **kwargs):
 
 
 @native_operation
+def rebuild_commands(self, input_id):
+    record = self.get(input_id)
+    if record is None or record.mode != "queue":
+        raise PendingInputConflict("Captured execution input is unavailable.")
+    with self._atomic():
+        self._commands.rebuild(brane_id=input_id, scope=self._scope)
+
+
+@native_operation
 def command(self, record):
     from branespace.kernel.domain.substrate.objects import ObjectId
 
