@@ -67,6 +67,17 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 
 
+def _single_model_home(root: Path) -> tuple[Path, Path, Path]:
+    home = initialized_home(root)
+    source = root / "plugins"
+    calls = root / "model-provider-calls.log"
+    write_model_provider_fixture(source, call_log_path=calls)
+    write_model_caller_fixture(source)
+    install_enable_activate_plugin(home, MODEL_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_plugin(home, MODEL_CALLER_PLUGIN_ID, source)
+    return home, source, calls
+
+
 class ModelInferenceInvocationTests(unittest.TestCase):
     def test_model_binding_uses_complete_registry_beyond_diagnostic_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
@@ -124,14 +135,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            call_log_path = root / "model-provider-calls.log"
-            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             grant_model_infer(app_home)
             actual_loader = capability_admission_queries.load_plugin_runtime_providers
             load_count = 0
@@ -175,14 +179,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
     def test_prepared_model_invocation_uses_one_supplied_runtime_generation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as runtimes:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            call_log_path = root / "model-provider-calls.log"
-            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             grant_model_infer(app_home)
             runtime_generation = runtimes.enter_context(
                 load_plugin_runtime_providers(
@@ -211,14 +208,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
     def test_denies_high_risk_model_infer_before_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            call_log_path = root / "model-provider-calls.log"
-            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             traced = invoke_model_inference_with_trace(
                 home=app_home,
                 caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
@@ -235,14 +225,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            call_log_path = root / "model-provider-calls.log"
-            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             payload = {
                 "schema_version": 1,
                 "input": [
@@ -274,14 +257,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
     def test_valid_model_infer_request_invokes_provider_and_records_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            call_log_path = root / "model-provider-calls.log"
-            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             grant_model_infer(app_home)
 
             traced = invoke_model_inference_with_trace(
@@ -327,22 +303,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
     def test_caller_cannot_inject_downstream_requirement_topology(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            call_log_path = root / "model-provider-calls.log"
-            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root, call_log_path = _single_model_home(Path(tmpdir))
             grant_model_infer(app_home)
 
             traced = invoke_model_inference_with_trace(
