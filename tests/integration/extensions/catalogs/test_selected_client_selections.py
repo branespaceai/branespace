@@ -106,7 +106,32 @@ def remote_client(case, endpoint):
     return client
 
 
+def _drop_participant(storage, relation_id):
+    write_graph_fixture(
+        storage,
+        "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
+        (relation_id,),
+    )
+
+
+def _append_revision(storage, current, *, actor_id, **changes):
+    replacement = SavedRemoteClientSelection(dict(current.payload, **changes))
+    kind, payload = remote_client_selection_event(current, replacement)
+    storage.events.append(
+        event_type=kind,
+        source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+        actor_id=actor_id,
+        payload=payload,
+    )
+    return replacement
+
+
 class SelectionAcquisitionContract:
+    def _saved_selection(self):
+        self.prepare()
+        saved = self.catalog.save_selection(**self.review()).selection
+        return saved, saved.payload["selection_id"]
+
     def acquire_selection(self, storage, identity):
         from importlib import import_module
 
@@ -124,9 +149,7 @@ class SelectionAcquisitionContract:
         )
 
     def test_selection_acquisition_streams_complete_history_and_graph_once(self):
-        self.prepare()
-        expected = self.catalog.save_selection(**self.review()).selection
-        identity = expected.payload["selection_id"]
+        expected, identity = self._saved_selection()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
         with (
             self.reopen().session(readonly=True) as storage,
@@ -149,21 +172,13 @@ class SelectionAcquisitionContract:
             # Fixture events are outside the measured window. SQLite also
             # crosses 512 history rows; no production read is truncated.
             for revision in range(2, 521 if self.dialect == "sqlite" else 17):
-                replacement = SavedRemoteClientSelection(
-                    dict(
-                        expected.payload,
-                        revision=revision,
-                        state="selected" if revision % 2 else "cleared",
-                    )
-                )
-                kind, payload = remote_client_selection_event(expected, replacement)
-                storage.events.append(
-                    event_type=kind,
-                    source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+                expected = _append_revision(
+                    storage,
+                    expected,
                     actor_id="local.node.operator",
-                    payload=payload,
+                    revision=revision,
+                    state="selected" if revision % 2 else "cleared",
                 )
-                expected = replacement
             storage.remote_client_selections.rebuild(scope=scope, selection_id=identity)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             with meter.enabled(), meter.measure("large"):
@@ -184,9 +199,7 @@ class SelectionAcquisitionContract:
             self.assertEqual(meter.report()["windows"][name]["product"]["execute"], 2)
 
     def test_selection_acquisition_rejects_graph_and_canonical_damage(self):
-        self.prepare()
-        expected = self.catalog.save_selection(**self.review()).selection
-        identity = expected.payload["selection_id"]
+        expected, identity = self._saved_selection()
         write = write_graph_fixture
 
         class RollbackFixture(Exception):
@@ -220,11 +233,7 @@ class SelectionAcquisitionContract:
                 elif defect == "relation":
                     write(storage, "DELETE FROM relations WHERE id=?", (expected.relation_id,))
                 elif defect == "participant":
-                    write(
-                        storage,
-                        "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
-                        (expected.relation_id,),
-                    )
+                    _drop_participant(storage, expected.relation_id)
                 elif defect == "weight":
                     write(
                         storage, "UPDATE relations SET weight=2 WHERE id=?", (expected.relation_id,)
@@ -252,26 +261,15 @@ class SelectionAcquisitionContract:
                         source_event_id=expected.payload["connection_event_id"],
                     )
                     if defect == "unrelated":
-                        write(
-                            storage,
-                            "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
-                            (relation_id,),
-                        )
+                        _drop_participant(storage, relation_id)
                 else:
-                    replacement = SavedRemoteClientSelection(
-                        dict(
-                            expected.payload,
-                            revision=2,
-                            state="cleared" if defect == "actor" else "selected",
-                            **({"connection_event_id": str(uuid4())} if defect == "parent" else {}),
-                        )
-                    )
-                    kind, payload = remote_client_selection_event(expected, replacement)
-                    storage.events.append(
-                        event_type=kind,
-                        source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+                    _append_revision(
+                        storage,
+                        expected,
                         actor_id="foreign.actor" if defect == "actor" else "local.node.operator",
-                        payload=payload,
+                        revision=2,
+                        state="cleared" if defect == "actor" else "selected",
+                        **({"connection_event_id": str(uuid4())} if defect == "parent" else {}),
                     )
                 with self.assertRaises((ValueError, RemoteClientSelectionPersistenceError)):
                     self.acquire_selection(storage, identity)
@@ -281,9 +279,7 @@ class SelectionAcquisitionContract:
         self.assertEqual(self.catalog.read_selection(**self.query), expected)
 
     def test_owned_selection_reads_retain_only_readonly_graphs_on_mysql(self):
-        self.prepare()
-        expected = self.catalog.save_selection(**self.review()).selection
-        identity = expected.payload["selection_id"]
+        expected, identity = self._saved_selection()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
         for readonly in (True, False):
             with self.reopen().phase_session(readonly=readonly) as owner:
@@ -312,9 +308,7 @@ class SelectionAcquisitionContract:
         self.assertTrue(meter.report()["valid"])
 
     def test_owned_selection_writer_refuses_same_head_projection_damage(self):
-        self.prepare()
-        expected = self.catalog.save_selection(**self.review()).selection
-        identity = expected.payload["selection_id"]
+        expected, identity = self._saved_selection()
 
         class RollbackFixture(Exception):
             pass
@@ -327,11 +321,7 @@ class SelectionAcquisitionContract:
             checkpoint = storage.transactions.phase_checkpoint(scope)
             head = storage.events.head_sequence()
             self.assertEqual(storage.remote_client_selections.get(identity), expected)
-            write_graph_fixture(
-                storage,
-                "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
-                (expected.relation_id,),
-            )
+            _drop_participant(storage, expected.relation_id)
             self.assertEqual(storage.events.head_sequence(), head)
             with self.assertRaises(RemoteClientSelectionPersistenceError):
                 storage.remote_client_selections.get(identity)
@@ -351,9 +341,7 @@ class SelectionAcquisitionContract:
 
         from branespace.data_layer.common.transactions.observations import read_graph_observation
 
-        self.prepare()
-        expected = self.catalog.save_selection(**self.review()).selection
-        identity = expected.payload["selection_id"]
+        expected, identity = self._saved_selection()
         meter = PortableDriverCalls(root=REPOSITORY_ROOT)
         with (
             self.reopen().phase_session() as owner,
@@ -478,30 +466,24 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         with patch(
             "socket.getaddrinfo", side_effect=AssertionError("metadata issued network request")
         ):
-            options = self.catalog.issue(**self.query)
-            self.assertEqual(len(options.options), 1)
-            body = dict(
-                self.query,
-                remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
-                option_id=options.options[0].option_id,
-                expected_revision=0,
-                idempotency_key=str(uuid4()),
-                command_origin="local.cli",
-            )
+            body = self.review()
             saved = self.catalog.save_selection(**body)
             self.assertFalse(saved.duplicate)
             self.assertEqual(self.new_catalog().read_selection(**self.query), saved.selection)
-            cleared = self.catalog.clear_selection(
-                **self.query,
-                expected_revision=1,
-                idempotency_key=str(uuid4()),
-                command_origin="local.cli",
-            )
+            cleared = self._clear_selection()
             self.assertEqual(cleared.selection.payload["state"], "cleared")
             duplicate = self.new_catalog().save_selection(**body)
             self.assertTrue(duplicate.duplicate)
             self.assertEqual(duplicate.selection, cleared.selection)
         self.assertEqual(len(self.events()), len(before) + 2)
+
+    def _clear_selection(self):
+        return self.catalog.clear_selection(
+            **self.query,
+            expected_revision=1,
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
+        )
 
     def review(self, catalog=None):
         catalog = self.catalog if catalog is None else catalog
@@ -550,12 +532,7 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         self.assertEqual(self.events(), before)
         self.catalog.close()
         asyncio.run(self.mounted.stop())
-        cleared = self.catalog.clear_selection(
-            **self.query,
-            expected_revision=1,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
+        cleared = self._clear_selection()
         self.assertEqual(cleared.selection.payload["state"], "cleared")
 
     def test_custom_source_revision_invalidates_options_without_rewriting_saved_intent(self):
@@ -836,12 +813,6 @@ class PostgreSQLClientSelectionTests(SelectedClientSelectionContract, unittest.T
     setUp = inbox.PostgreSQLInboxTests.setUp
 
     reopen = inbox.PostgreSQLInboxTests.reopen
-
-    def fault_catalog(self, provider, session):
-        # Live read admission precedes the write whose failure is under test.
-        return self.new_catalog(
-            storage_provider=SimpleNamespace(phase_session=provider.phase_session, session=session)
-        )
 
     def test_real_option_save_clear_and_reopen_preserve_intent_without_network(self):
         with patch("sqlite3.connect", side_effect=AssertionError("unselected SQLite")) as opened:
