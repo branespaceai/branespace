@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.extensions.runtime import ProviderContractSidecarResult
 from branespace.app.services.models.embedding.bindings import (
     MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
@@ -43,10 +43,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
     def test_resolves_callable_free_exact_binding_without_running_provider_handler(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
-
+        with _binding_fixture() as (fixture, runtime):
             resolution = _resolve(fixture, runtime)
             repeated = _resolve(fixture, runtime)
 
@@ -94,9 +91,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
                 self.assertNotIn(marker, repr(binding))
 
     def test_binding_uses_one_loader_produced_runtime_generation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+        with _binding_fixture() as (fixture, runtime):
             with patch(
                 "branespace.app.services.models.provider_options.queries."
                 "load_plugin_runtime_providers"
@@ -116,9 +111,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_fails_closed_on_missing_duplicate_or_stale_runtime_evidence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+        with _binding_fixture() as (fixture, runtime):
             provider_activation = next(
                 item
                 for item in runtime.activated_manifest_digests
@@ -177,9 +170,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_requires_high_risk_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+        with _binding_fixture() as (fixture, runtime):
             low_risk_registry = ActiveCapabilityRegistry.from_descriptors(
                 active_plugins=(
                     ActivePluginDescriptor(
@@ -207,9 +198,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_requires_callers_resolved_requirement_from_current_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+        with _binding_fixture() as (fixture, runtime):
             caller_manifest = json.loads(fixture.caller_manifest_path.read_text(encoding="utf-8"))
             caller_manifest["capabilities"]["contract_requirements"] = []
             fixture.caller_manifest_path.write_text(
@@ -235,24 +224,13 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_rejects_sidecar_with_wrong_exact_contract_identity(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+        with _binding_fixture() as (fixture, runtime):
             sidecar = next(
                 item
                 for item in runtime.provider_contract_sidecars
                 if item.provider_id == FIXTURE_PROVIDER_ID
             )
-            wrong_sidecar = ProviderContractSidecarResult(
-                provider_id=sidecar.provider_id,
-                provider_plugin_id=sidecar.provider_plugin_id,
-                capability_name=sidecar.capability_name,
-                activated_manifest_digest=sidecar.activated_manifest_digest,
-                runtime_artifact_revision=sidecar.runtime_artifact_revision,
-                steward_plugin_id=sidecar.steward_plugin_id,
-                contract_id=sidecar.contract_id,
-                contract_digest=_OTHER_DIGEST,
-            )
+            wrong_sidecar = replace(sidecar, contract_digest=_OTHER_DIGEST)
 
             _assert_binding_denied(
                 self,
@@ -260,6 +238,14 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
                 replace(runtime, provider_contract_sidecars=(wrong_sidecar,)),
             )
             self.assertEqual(fixture.provider_call_count, 0)
+
+
+@contextmanager
+def _binding_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = build_model_embedding_fixture(Path(tmpdir))
+        with _runtime(fixture) as runtime:
+            yield fixture, runtime
 
 
 def _resolve(fixture: ModelEmbeddingProviderFixture, runtime):
