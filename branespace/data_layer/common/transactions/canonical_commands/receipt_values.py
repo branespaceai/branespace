@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from dataclasses import asdict
 from datetime import UTC, datetime
 
 from branespace.kernel.domain.governance.command_idempotency import (
@@ -11,6 +14,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
     require_non_empty,
+    validate_idempotency_key,
 )
 
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -139,3 +143,63 @@ def _duplicate_reservation_state(
     if record_state is CommandIdempotencyRecordState.FAILED:
         return CommandIdempotencyReservationState.DUPLICATE_FAILED
     raise CommandIdempotencyValidationError("unsupported command idempotency state.")
+
+
+# MySQL, Oracle and SQL Server index a framed scope and key, then verify the row.
+_SCOPE_FIELDS = (
+    "command_name",
+    "command_origin",
+    "authority_scope",
+    "caller_plugin_id",
+    "capability_name",
+    "requested_provider_id",
+    "profile_namespace",
+)
+
+
+def _indexed_record(stored, scope, idempotency_key) -> CommandIdempotencyRecord | None:
+    if stored is None:
+        return None
+    stored.pop("storage_key")
+    stored_scope = CommandIdempotencyScope(**{name: stored.pop(name) for name in _SCOPE_FIELDS})
+    # The bounded physical index is never authority for a scope. A collision
+    # or corrupt index binding fails closed without revealing another receipt.
+    if stored_scope != scope or stored["idempotency_key"] != idempotency_key:
+        raise CommandIdempotencyValidationError("command receipt identity is inconsistent.")
+    return CommandIdempotencyRecord(scope=stored_scope, **stored)
+
+
+def _storage_key(scope: CommandIdempotencyScope, idempotency_key: str) -> bytes:
+    _validate_scope(scope)
+    key = validate_idempotency_key(idempotency_key)
+    # Typed JSON framing separates absent values and every tuple component. All
+    # logical fields remain separate columns; this is only a bounded index key.
+    framed = json.dumps(
+        [*(getattr(scope, name) for name in _SCOPE_FIELDS), key],
+        ensure_ascii=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(framed.encode("ascii")).digest()
+
+
+def _parameters(record: CommandIdempotencyRecord) -> dict:
+    parameters = asdict(record)
+    parameters.update(parameters.pop("scope"))
+    parameters["state"] = record.state.value
+    parameters["storage_key"] = _storage_key(record.scope, record.idempotency_key)
+    return parameters
+
+
+def _indexed_timestamp(field_name: str, value: str) -> str:
+    normalized = require_non_empty(field_name, value)
+    try:
+        parsed = datetime.strptime(normalized, _CANONICAL_TIMESTAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError:
+        raise CommandIdempotencyValidationError(
+            f"{field_name} must be a canonical UTC timestamp with second precision."
+        ) from None
+    if parsed.strftime(_CANONICAL_TIMESTAMP_FORMAT) != normalized:
+        raise CommandIdempotencyValidationError(
+            f"{field_name} must be a canonical UTC timestamp with second precision."
+        )
+    return normalized

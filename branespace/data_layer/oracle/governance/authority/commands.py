@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-from dataclasses import asdict, replace
-from datetime import UTC, datetime
+from dataclasses import replace
 from types import MappingProxyType
 
 from oracledb import Connection
@@ -13,10 +10,21 @@ from oracledb import Connection
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
+    receipt_values,
 )
 from branespace.data_layer.common.transactions.canonical_commands.command_receipts import (
     command_receipt_write,
     expiry_already_checked,
+)
+from branespace.data_layer.common.transactions.canonical_commands.receipt_values import (
+    _SCOPE_FIELDS,
+    _indexed_record,
+    _parameters,
+    _storage_key,
+    _validate_expected_reservation,
+)
+from branespace.data_layer.common.transactions.canonical_commands.receipt_values import (
+    _indexed_timestamp as _canonical_timestamp,
 )
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
@@ -27,22 +35,10 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
-    require_non_empty,
     validate_failure_category,
     validate_failure_reason,
-    validate_idempotency_key,
 )
 
-_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-_SCOPE_FIELDS = (
-    "command_name",
-    "command_origin",
-    "authority_scope",
-    "caller_plugin_id",
-    "capability_name",
-    "requested_provider_id",
-    "profile_namespace",
-)
 _RECEIPT_CLOBS = frozenset(
     (*_SCOPE_FIELDS[:-1], "selected_provider_id", "invocation_id", "trace_event_id")
 )
@@ -131,15 +127,7 @@ class OracleCommandIdempotencyRegistry:
             "SELECT * FROM command_idempotency WHERE storage_key=:storage_key",
             {"storage_key": storage_key},
         )
-        if stored is None:
-            return None
-        stored.pop("storage_key")
-        stored_scope = CommandIdempotencyScope(**{name: stored.pop(name) for name in _SCOPE_FIELDS})
-        # The bounded physical index is never authority for a scope. A collision
-        # or corrupt index binding fails closed without revealing another receipt.
-        if stored_scope != scope or stored["idempotency_key"] != idempotency_key:
-            raise CommandIdempotencyValidationError("command receipt identity is inconsistent.")
-        return CommandIdempotencyRecord(scope=stored_scope, **stored)
+        return _indexed_record(stored, scope, idempotency_key)
 
     def reserve(
         self,
@@ -275,20 +263,9 @@ class OracleCommandIdempotencyRegistry:
     ) -> CommandIdempotencyRecord:
         self._transactions.require_writable(self._connection)
         storage_key = _storage_key(scope, idempotency_key)
-        expected = expected_reservation
-        if (
-            type(expected) is not CommandIdempotencyRecord
-            or expected.scope != scope
-            or expected.idempotency_key != idempotency_key
-            or expected.state is not CommandIdempotencyRecordState.IN_PROGRESS
-            or expected.trace_event_id is not None
-            or expected.trace_event_sequence is not None
-            or expected.failure_category is not None
-            or expected.failure_reason is not None
-        ):
-            raise CommandIdempotencyValidationError(
-                "expected_reservation must be the exact in-progress reservation."
-            )
+        expected = _validate_expected_reservation(
+            expected_reservation, scope=scope, idempotency_key=idempotency_key
+        )
         if (trace_event_id is None) != (trace_event_sequence is None):
             raise CommandIdempotencyValidationError(
                 "trace_event_id and trace_event_sequence must be paired."
@@ -331,41 +308,4 @@ class OracleCommandIdempotencyRegistry:
         return finished
 
 
-def _storage_key(scope: CommandIdempotencyScope, idempotency_key: str) -> bytes:
-    if not isinstance(scope, CommandIdempotencyScope):
-        raise CommandIdempotencyValidationError("scope must be a CommandIdempotencyScope.")
-    key = validate_idempotency_key(idempotency_key)
-    # Typed JSON framing separates absent values and every tuple component. All
-    # logical fields remain separate columns; this is only a bounded index key.
-    framed = json.dumps(
-        [*(getattr(scope, name) for name in _SCOPE_FIELDS), key],
-        ensure_ascii=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(framed.encode("ascii")).digest()
-
-
-def _parameters(record: CommandIdempotencyRecord) -> dict:
-    parameters = asdict(record)
-    parameters.update(parameters.pop("scope"))
-    parameters["state"] = record.state.value
-    parameters["storage_key"] = _storage_key(record.scope, record.idempotency_key)
-    return parameters
-
-
-def _canonical_timestamp(field_name: str, value: str) -> str:
-    normalized = require_non_empty(field_name, value)
-    try:
-        parsed = datetime.strptime(normalized, _TIMESTAMP_FORMAT).replace(tzinfo=UTC)
-    except ValueError:
-        raise CommandIdempotencyValidationError(
-            f"{field_name} must be a canonical UTC timestamp with second precision."
-        ) from None
-    if parsed.strftime(_TIMESTAMP_FORMAT) != normalized:
-        raise CommandIdempotencyValidationError(
-            f"{field_name} must be a canonical UTC timestamp with second precision."
-        )
-    return normalized
-
-
-_RECEIPT_IMPLEMENTATIONS = capture_command_implementations(globals())
+_RECEIPT_IMPLEMENTATIONS = capture_command_implementations(globals(), vars(receipt_values))
