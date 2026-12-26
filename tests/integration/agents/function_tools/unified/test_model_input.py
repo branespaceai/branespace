@@ -6,6 +6,7 @@ is the existing explicit fixture; no real native provider or external API runs.
 
 import json
 import unittest
+from contextlib import ExitStack
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -25,19 +26,23 @@ from tests.integration.agents.function_tools.execution import test_model_moves a
 from tests.integration.agents.function_tools.instructions.test_model_input import selected_layout
 
 
+def _set_assistant_response(harness):
+    harness.set_response(
+        {
+            "schema_version": 2,
+            "response_kind": "assistant",
+            "assistant_text": "Fixture complete",
+            "stop_reason": "complete",
+        }
+    )
+
+
 class UnifiedModelInputTests(unittest.TestCase):
     def harness(self):
         harness = fixture.FunctionToolModelMoveTests()
-        self.addCleanup(harness.doCleanups)
+        harness.addCleanup = self.enterContext(ExitStack()).callback
         harness.setUp(profile=UNIFIED_FUNCTION_TOOLS_PROFILE)
-        harness.set_response(
-            {
-                "schema_version": 2,
-                "response_kind": "assistant",
-                "assistant_text": "Fixture complete",
-                "stop_reason": "complete",
-            }
-        )
+        _set_assistant_response(harness)
         native = RunOperationCustody(
             saved_bindings=harness.bindings,
             run_binding_digest=harness.binding.digest,
@@ -80,14 +85,7 @@ class UnifiedModelInputTests(unittest.TestCase):
             ),
         )
         native.acknowledge()
-        h.set_response(
-            {
-                "schema_version": 2,
-                "response_kind": "assistant",
-                "assistant_text": "Fixture complete",
-                "stop_reason": "complete",
-            }
-        )
+        _set_assistant_response(h)
         h.invoke(layout=selected_layout())
         requests = h.requests()
         self.assertEqual(len(requests), 2)
