@@ -169,8 +169,7 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
             owner.closed_approval_presentation(**values)
         self.f.assert_no_tool_move()
 
-    def test_http_observation_keeps_proved_closure_across_hosted_owner_teardown(self):
-        owner, values = self.closed_web_owner()
+    def _web_endpoint(self):
         endpoint = AppFunctionToolWebEndpoint(
             storage_provider=sqlite_storage_provider(self.f.h.home),
             app_home=self.f.h.home,
@@ -181,8 +180,11 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
             shell_origin=self.f.parent.shell_origin,
             computer_process_gates=None,
         )
-        endpoint._owner = lambda **_: owner
-        app = create_asgi_app(
+        self.addCleanup(endpoint.close)
+        return endpoint
+
+    def _web_app(self, endpoint):
+        return create_asgi_app(
             services=replace(
                 services(
                     None,
@@ -191,6 +193,8 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
                 function_tool_web_endpoint=endpoint,
             )
         )
+
+    def _approval_request(self):
         headers = AUTHORIZATION | {
             "Branespace-Presenter-Session-Id": self.f.parent.presenter_session_id
         }
@@ -199,6 +203,14 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
             "wait_ms": 5000,
             "tool_presenter_session_id": self.f.session.presenter_session_id,
         }
+        return headers, query
+
+    def test_http_observation_keeps_proved_closure_across_hosted_owner_teardown(self):
+        owner, values = self.closed_web_owner()
+        endpoint = self._web_endpoint()
+        endpoint._owner = lambda **_: owner
+        app = self._web_app(endpoint)
+        headers, query = self._approval_request()
         paths = [
             f"/api/v1/agent-runs/{self.f.h.job.id}/{suffix}"
             for suffix in ("function-tool-operation-approval", "computer-artifact-approval")
@@ -416,41 +428,12 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         self.f.assert_no_tool_move()
 
     def test_http_closed_projection_requires_the_known_hosted_owner(self):
-        endpoint = AppFunctionToolWebEndpoint(
-            storage_provider=sqlite_storage_provider(self.f.h.home),
-            app_home=self.f.h.home,
-            plugin_source_roots=(self.f.h.root,),
-            mounted_runtime=self.f.h.mounted,
-            remote_catalog=None,
-            presenter_registry=self.f.registry,
-            shell_origin=self.f.parent.shell_origin,
-            computer_process_gates=None,
-        )
-        self.addCleanup(endpoint.close)
+        endpoint = self._web_endpoint()
         owner, _ = self.closed_web_owner()
-        client = TestClient(
-            create_asgi_app(
-                services=replace(
-                    services(
-                        None,
-                        verifier=FakeAuthorityVerifier(
-                            authority_scope=self.f.parent.authority_scope
-                        ),
-                    ),
-                    function_tool_web_endpoint=endpoint,
-                )
-            )
-        )
+        client = TestClient(self._web_app(endpoint))
         self.addCleanup(client.close)
         path = f"/api/v1/agent-runs/{self.f.h.job.id}/function-tool-operation-approval"
-        headers = AUTHORIZATION | {
-            "Branespace-Presenter-Session-Id": self.f.parent.presenter_session_id
-        }
-        query = {
-            "after_revision": 0,
-            "wait_ms": 5000,
-            "tool_presenter_session_id": self.f.session.presenter_session_id,
-        }
+        headers, query = self._approval_request()
         with patch.object(endpoint, "_owner", return_value=owner) as lookup:
             response = self.during_wait(
                 self.presenter.close,
