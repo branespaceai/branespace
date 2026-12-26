@@ -8,11 +8,13 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     ScopedPermissionGrant,
+    ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
     CONNECTION_UPDATED_EVENT_TYPE,
+    connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
 )
@@ -32,6 +34,40 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
 from branespace.kernel.ports.tools.recipient_acceptance import (
     RecipientAcceptanceConflict,
 )
+
+
+def publish_recipient_acceptance(
+    store, expected, replacement, payload, grant_event, record, revision
+):
+    if (
+        record is None
+        or record.status is not ScopedPermissionGrantStatus.ACTIVE
+        or revision != grant_event.sequence
+    ):
+        raise RecipientAcceptanceConflict("recipient_acceptance_grant_stale")
+    event = store._append(RECIPIENT_ACCEPTANCE_EVENTS[0], payload)
+    if expected is None:
+        store._branes.create_brane(
+            brane_id=replacement.payload["acceptance_id"],
+            brane_type=STATIC_MCP_RECIPIENT_SCHEMA_ID,
+            source_event_id=event.id,
+        )
+    store._write_relation(replacement, event.id)
+    if store.get(replacement.payload["acceptance_id"]) != replacement:
+        raise ValueError
+    return replacement
+
+
+def require_recipient_connection(store, value, connection, revision):
+    event = store._events.get_event(value["connection_event_id"])
+    if (
+        revision != value["connection_revision"]
+        or event is None
+        or event.sequence != revision
+        or connection_binding_digest(connection) != value["connection_binding_digest"]
+        or "bearer_token" not in connection.secret_refs
+    ):
+        raise RecipientAcceptanceConflict("recipient_acceptance_connection_stale")
 
 
 def replay_recipient_rows(store, identity, rows, decode_event):

@@ -9,7 +9,9 @@ from oracledb import Error
 
 from branespace.data_layer.common.authorization_journal.resource.recipient_acceptance import (
     RecipientAcceptanceJournal,
+    publish_recipient_acceptance,
     replay_recipient_rows,
+    require_recipient_connection,
 )
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
@@ -23,16 +25,9 @@ from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrantStatus,
-)
-from branespace.kernel.domain.substrate.connections import (
-    connection_binding_digest,
-)
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENTS,
     RECIPIENT_ACCEPTANCE_RELATION,
-    STATIC_MCP_RECIPIENT_SCHEMA_ID,
     recipient_accepted_event,
 )
 from branespace.kernel.ports.tools.recipient_acceptance import (
@@ -80,23 +75,9 @@ class OracleRecipientAcceptanceStore(RecipientAcceptanceJournal):
             record, revision = OracleScopedPermissionGrantStore(
                 self._connection, self._transactions
             ).get_current_with_event_revision(**asdict(grant))
-            if (
-                record is None
-                or record.status is not ScopedPermissionGrantStatus.ACTIVE
-                or revision != grant_event.sequence
-            ):
-                raise RecipientAcceptanceConflict("recipient_acceptance_grant_stale")
-            event = self._append(RECIPIENT_ACCEPTANCE_EVENTS[0], payload)
-            if expected is None:
-                self._branes.create_brane(
-                    brane_id=replacement.payload["acceptance_id"],
-                    brane_type=STATIC_MCP_RECIPIENT_SCHEMA_ID,
-                    source_event_id=event.id,
-                )
-            self._write_relation(replacement, event.id)
-            if self.get(replacement.payload["acceptance_id"]) != replacement:
-                raise ValueError
-            return replacement
+            return publish_recipient_acceptance(
+                self, expected, replacement, payload, grant_event, record, revision
+            )
 
     def _lineage(self, identity):
         rows = iter_rows(
@@ -113,15 +94,7 @@ class OracleRecipientAcceptanceStore(RecipientAcceptanceJournal):
         connection, revision = OracleConnectionStore(
             self._connection, self._transactions
         ).get_active_with_event_revision(value["connection_id"])
-        event = self._events.get_event(value["connection_event_id"])
-        if (
-            revision != value["connection_revision"]
-            or event is None
-            or event.sequence != revision
-            or (connection_binding_digest(connection) != value["connection_binding_digest"])
-            or ("bearer_token" not in connection.secret_refs)
-        ):
-            raise RecipientAcceptanceConflict("recipient_acceptance_connection_stale")
+        require_recipient_connection(self, value, connection, revision)
 
     def _write_relation(self, record, event_id):
         relation = self._relations.get_relation(record.relation_id)
