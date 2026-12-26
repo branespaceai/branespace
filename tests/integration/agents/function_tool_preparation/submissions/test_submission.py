@@ -109,6 +109,19 @@ from tests.unit.agents.run_contracts import test_function_tool_initial_challenge
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
+def authorize_web_roles(test, roles):
+    grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
+    test.addCleanup(grants.close)
+    review = grants.inspect()
+    grants.authorize_all(
+        grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+        expected_preset_revision=review.preset_revision,
+        idempotency_key=str(uuid4()),
+        command_origin="local.http",
+    )
+    return grants
+
+
 class FunctionToolHostedWebTurnTests(unittest.TestCase):
     def setUp(self, *, with_memory=False, tool_names=("first", "second"), explicit_initial=True):
         self.f = FunctionToolSubmissionTests()
@@ -205,6 +218,13 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
             current = next_snapshot
         return current
 
+    def assert_challenge_state(self, initial, expected):
+        challenge = read_durable_sequential_run_challenge(
+            app_home=self.h.home,
+            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
+        )
+        self.assertEqual(challenge.state.value, expected)
+
     def test_signed_denial_finishes_canonical_turn_without_a_run_or_effect(self):
         before = self.h.events.list_events()
         with self.assertRaises(FunctionToolWebTurnUnavailable):
@@ -280,11 +300,7 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
         current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
         self.assertEqual(current.state, "cancelled")
         self.assertIsNone(current.job_id)
-        challenge = read_durable_sequential_run_challenge(
-            app_home=self.h.home,
-            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
-        )
-        self.assertEqual(challenge.state.value, "prepared")
+        self.assert_challenge_state(initial, "prepared")
         self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
         self.assertEqual(self.h.requests(), [])
 
@@ -297,11 +313,7 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
         self.assertIsNone(current.job_id)
         self.assertIsNone(self.hosted._initial_owner)
         self.assertIsNone(self.hosted._blocks)
-        challenge = read_durable_sequential_run_challenge(
-            app_home=self.h.home,
-            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
-        )
-        self.assertEqual(challenge.state.value, "prepared")
+        self.assert_challenge_state(initial, "prepared")
         self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
         self.assertEqual(self.h.requests(), [])
 
@@ -323,11 +335,7 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
         current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
         self.assertEqual(current.state, "outcome_unknown")
         self.assertIsNone(current.job_id)
-        challenge = read_durable_sequential_run_challenge(
-            app_home=self.h.home,
-            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
-        )
-        self.assertEqual(challenge.state.value, "approved")
+        self.assert_challenge_state(initial, "approved")
         before = self.h.events.list_events()
         self.assertEqual(self.hosted.decide_initial(**inputs), receipt)
         self.assertEqual(self.h.events.list_events(), before)
@@ -668,20 +676,19 @@ class FunctionToolSubmissionTests(unittest.TestCase):
         self.session_id = created.session.session_id
         self.generation, self.key = str(uuid4()), str(uuid4())
 
-    def submit(self, **changes):
-        return submit_function_tool_cli_turn(
-            **(
-                {
-                    "service": self.sessions,
-                    "profile": self.f.profile,
-                    "session_id": self.session_id,
-                    "text_blocks": ("  Inspect this.\n", " "),
-                    "generation_id": self.generation,
-                    "idempotency_key": self.key,
-                }
-                | changes
-            )
+    def _turn_arguments(self, text_blocks, **selectors):
+        return dict(
+            service=self.sessions,
+            **selectors,
+            session_id=self.session_id,
+            text_blocks=text_blocks,
+            generation_id=self.generation,
+            idempotency_key=self.key,
         )
+
+    def submit(self, **changes):
+        arguments = self._turn_arguments(("  Inspect this.\n", " "), profile=self.f.profile)
+        return submit_function_tool_cli_turn(**(arguments | changes))
 
     def web_roles(self):
         origin, scope = "http://127.0.0.1:18873", f"app_home:{self.sessions.app_home}"
@@ -714,31 +721,12 @@ class FunctionToolSubmissionTests(unittest.TestCase):
         return roles, registry
 
     def submit_web(self, roles, **changes):
-        return submit_function_tool_web_turn(
-            **(
-                dict(
-                    service=self.sessions,
-                    roles=roles,
-                    session_id=self.session_id,
-                    text_blocks=("  Inspect the Web submission.\n", " "),
-                    generation_id=self.generation,
-                    idempotency_key=self.key,
-                )
-                | changes
-            )
-        )
+        arguments = self._turn_arguments(("  Inspect the Web submission.\n", " "), roles=roles)
+        return submit_function_tool_web_turn(**(arguments | changes))
 
     def test_web_turn_acceptance_and_canonical_context_keep_the_actual_presenter(self):
         roles, _ = self.web_roles()
-        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
-        self.addCleanup(grants.close)
-        review = grants.inspect()
-        grants.authorize_all(
-            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
-            expected_preset_revision=review.preset_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.http",
-        )
+        authorize_web_roles(self, roles)
         result, claimed = self.submit_web(roles)
         self.assertFalse(result.duplicate)
         self.assertEqual(claimed.revision, 2)
