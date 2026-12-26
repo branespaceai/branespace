@@ -48,6 +48,20 @@ from tests.integration.agents.function_tools.execution import (
 )
 
 
+def _text_artifact(content, display_name):
+    return dict(
+        type="artifact",
+        artifact_id=str(uuid4()),
+        artifact_version_id=str(uuid4()),
+        content_object_id=hashlib.sha256(content).hexdigest(),
+        display_name=display_name,
+        media_type="text/plain",
+        size_bytes=len(content),
+        encoding="base64",
+        data=base64.b64encode(content).decode(),
+    )
+
+
 class FunctionToolModelMoveLimitTests(unittest.TestCase):
     def harness(self, **values):
         harness = fixture.FunctionToolModelMoveTests()
@@ -167,20 +181,7 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
 
     def test_composed_context_keeps_all_eight_artifacts_separate_and_unchanged(self):
         artifacts = tuple(
-            dict(
-                type="artifact",
-                artifact_id=str(uuid4()),
-                artifact_version_id=str(uuid4()),
-                content_object_id=hashlib.sha256(
-                    content := f"private artifact {i}".encode()
-                ).hexdigest(),
-                display_name=f"fixture-{i}.txt",
-                media_type="text/plain",
-                size_bytes=len(content),
-                encoding="base64",
-                data=base64.b64encode(content).decode(),
-            )
-            for i in range(8)
+            _text_artifact(f"private artifact {i}".encode(), f"fixture-{i}.txt") for i in range(8)
         )
         harness = self.harness(profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE, artifacts=artifacts)
         texts = tuple(f"private input {i}" for i in range(32))
@@ -203,24 +204,10 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
             text_composition="ordered_text.v1",
         )
         harness.outer.current = False
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke(layout=layout)
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        fixture.assert_refused_before_move(self, harness=harness, layout=layout)
 
     def test_contextual_model_requires_private_exact_artifacts_and_its_own_contract(self):
-        content = b"private artifact content"
-        artifact = dict(
-            type="artifact",
-            artifact_id=str(uuid4()),
-            artifact_version_id=str(uuid4()),
-            content_object_id=hashlib.sha256(content).hexdigest(),
-            display_name="fixture.txt",
-            media_type="text/plain",
-            size_bytes=len(content),
-            encoding="base64",
-            data=base64.b64encode(content).decode(),
-        )
+        artifact = _text_artifact(b"private artifact content", "fixture.txt")
         harness = self.harness(profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE, artifacts=(artifact,))
         with self.assertRaises(ValueError):
             _BoundFunctionToolModel(**(harness.bound_arguments() | {"artifact_inputs": ()}))
@@ -239,10 +226,7 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
     def test_elapsed_deadline_prevents_a_model_move_and_erases_custody(self):
         harness = self.harness()
         harness.now += timedelta(minutes=3)
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        fixture.assert_refused_before_move(self, harness=harness)
         with self.assertRaises(ToolCustodyError):
             harness.custody.transcript_handle()
 
@@ -256,10 +240,7 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
             harness.prepared_model,
             handler=replace(harness.prepared_model.handler, handler=substituted),
         )
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        fixture.assert_refused_before_move(self, harness=harness)
 
     def test_uncertain_membrane_return_cannot_be_recorded_as_known_failure(self):
         from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (

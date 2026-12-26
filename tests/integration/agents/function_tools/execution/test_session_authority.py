@@ -138,10 +138,7 @@ class FunctionToolSessionAuthorityTests(unittest.TestCase):
     def test_revoked_context_scope_blocks_first_model_without_consuming_a_move(self):
         harness = self.harness()
         self.revoke_context(harness)
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        fixture.assert_refused_before_move(self, harness=harness)
 
     def test_revoked_context_scope_after_tool_success_prevents_result_disclosure(self):
         harness = self.harness()

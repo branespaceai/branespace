@@ -125,6 +125,13 @@ def _assistant_response():
     }
 
 
+def assert_refused_before_move(case, *, harness, **changes):
+    with case.assertRaises(SequentialAgentModelCallbackUnavailable):
+        harness.invoke(**changes)
+    case.assertEqual(harness.requests(), [])
+    case.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+
+
 class FunctionToolModelMoveTests(unittest.TestCase):
     def setUp(
         self,
@@ -510,10 +517,7 @@ def register(context):
 
     def test_model_revocation_before_admission_creates_no_move_or_disclosure(self):
         self.revoke_model()
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            self.invoke()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.store.list_moves_for_run(self.run.id), ())
+        assert_refused_before_move(self, harness=self)
 
     def test_late_revocation_before_handler_settles_known_failure_without_provider_call(self):
         release = self.custody.release_for_model
@@ -656,10 +660,7 @@ def register(context):
 
     def test_stale_available_option_never_creates_a_move(self):
         self.unavailable.touch()
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            self.invoke()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.store.list_moves_for_run(self.run.id), ())
+        assert_refused_before_move(self, harness=self)
 
     def test_session_loss_after_settlement_suppresses_response_and_erases_custody(self):
         self.outer.delivery = False
