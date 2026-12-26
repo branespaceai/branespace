@@ -30,7 +30,7 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
 
     def _exercise_competing_admission(self, *, retire_presenter):
         f = fixture.FunctionToolSubmissionTests()
-        self.addCleanup(f.doCleanups)
+        f.addCleanup = self.addCleanup
         f.setUp()
         roles, presenters = f.web_roles()
         fixture.authorize_web_roles(self, roles)

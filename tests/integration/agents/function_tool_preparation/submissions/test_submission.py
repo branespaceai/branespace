@@ -125,7 +125,7 @@ def authorize_web_roles(test, roles):
 class FunctionToolHostedWebTurnTests(unittest.TestCase):
     def setUp(self, *, with_memory=False, tool_names=("first", "second"), explicit_initial=True):
         self.f = FunctionToolSubmissionTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp(with_memory=with_memory, tool_names=tool_names)
         # The hosted service uses the same supplied source catalog for both
         # Agent roles and canonical conversation contracts.
@@ -346,7 +346,7 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
 class FunctionToolHostedWebEndpointTests(unittest.TestCase):
     def setUp(self, *, with_memory=False, tool_names=("first", "second")):
         self.f = FunctionToolHostedWebTurnTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         worker_source = run_fixture.worker_fixture.WORKER_SOURCE
         if with_memory:
             worker_source = worker_source.replace(
@@ -661,7 +661,7 @@ class FunctionToolPresenterConcurrencyTests(unittest.TestCase):
 class FunctionToolSubmissionTests(unittest.TestCase):
     def setUp(self, *, with_memory=False, tool_names=("first", "second")):
         self.f = fixture.RemoteFunctionToolAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp(with_memory=with_memory, tool_names=tool_names)
         self.sessions = AgentSessionService(
             app_home=self.f.profile.home,
@@ -957,7 +957,7 @@ class FunctionToolSubmissionTests(unittest.TestCase):
 class FunctionToolPublicRunTests(unittest.TestCase):
     def test_public_session_submission_completes_a_real_model_tool_model_turn(self):
         run = run_fixture.FunctionToolCoordinatorTests()
-        self.addCleanup(run.doCleanups)
+        run.addCleanup = self.addCleanup
         from tests.integration.models.context.agent_fixture import setup_context_worker
 
         setup_context_worker(

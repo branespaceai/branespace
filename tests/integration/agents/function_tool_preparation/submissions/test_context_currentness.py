@@ -42,7 +42,7 @@ from tests.unit.agents.run_contracts import test_function_tool_initial_challenge
 class FunctionToolContextCurrentnessTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolSubmissionTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
         self.h = self.f.f.harness
         self.roles, self.registry = self.f.web_roles()
@@ -294,7 +294,7 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
 class FunctionToolWebPermissionFailureTests(unittest.TestCase):
     def _host(self, **options):
         host = fixture.FunctionToolHostedWebTurnTests()
-        self.addCleanup(host.doCleanups)
+        host.addCleanup = self.addCleanup
         host.setUp(**options)
         return host
 
