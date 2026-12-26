@@ -1,29 +1,37 @@
 """Shared personal turn operations for native stores.
 
-The stores supply their own snapshots, candidate queries, native reads and mutations.
+The stores supply native transactions, candidate queries, reads and mutations.
 Direct bindings keep shared methods visible to the native reader checks.
 """
+
+from contextlib import contextmanager
 
 from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkWitness
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
 )
+from branespace.data_layer.common.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
+    require_local_scope,
+    require_profiles,
     require_terminal_turn_event_facts,
+    require_turn_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnState,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     storage_payload_digest,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 def __init__(
@@ -44,6 +52,52 @@ def __init__(
     self._history, self._expected_history = history, expected_history
     self._no_work_proof = no_work_proof
     self._read_adapter = read_adapter
+
+
+@contextmanager
+def server_snapshot(self, principal_scope, allowed_profiles, scope):
+    # The host selects its worker profiles. Native reads validate canonical
+    # custody for that exact set; new-turn support is enforced at insertion.
+    require_profiles(allowed_profiles)
+    for participant in (self._turns, self._identities, self._ownership, self._history):
+        if (
+            participant._connection is not self._connection
+            or participant._transactions is not self._transactions
+        ):
+            raise TransactionScopeError("Personal turn participant belongs to another session.")
+    if scope is not None:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+    with self._transactions.coherent_read():
+        self._transactions.require_readable(self._connection)
+        require_local_scope(self._identities.read(), principal_scope)
+        current = self._history.require_current(self._expected_history, scope=scope)
+        if current.history_id != current.identity.history_id:
+            raise AgentSessionTurnValidationError("Personal turns require initial Core history.")
+        yield current
+
+
+def require_server_turn_history(self, record, events, principal_scope, current, ownership):
+    managed = require_turn_facts(record, events)
+    owner = (
+        principal_scope
+        if managed is None
+        else PrincipalScope(managed.principal_id, managed.private_space_id)
+    )
+    if ownership is None:
+        self._ownership.require_private_scope(owner)
+        ownership = self._ownership.get_owned(record.conversation_id, owner)
+    # The inventory owner supplies only its just-read canonical ownership;
+    # no callback or write separates that acquisition from these predicates.
+    require_turn_ownership(record, owner, ownership)
+    history_id = current.identity.history_id
+    if managed is not None:
+        if managed.store_id != current.identity.store_id:
+            raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
+        history_id = managed.history_id
+    self._history.require_fact_history(
+        history_id, events[0].sequence, last_sequence=events[-1].sequence
+    )
+    return history_id
 
 
 def read_server_turn(

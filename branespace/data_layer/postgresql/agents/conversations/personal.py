@@ -15,12 +15,12 @@ from branespace.data_layer.common.agent_custody.turns.personal_operations import
     earlier_queued,
     idle_witness,
     require_server_projection,
+    require_server_turn_history,
     select_worker_turns,
 )
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     read_complete_history,
 )
-from branespace.data_layer.common.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.postgresql.agents.conversations.attachments import (
     first_appearance_attachment_versions,
 )
@@ -31,14 +31,12 @@ from branespace.kernel.domain.agents.sessions.personal_turns import (
     TURN_EVENT_TYPES,
     require_local_scope,
     require_profiles,
-    require_turn_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     TERMINAL_AGENT_SESSION_TURN_STATES,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
@@ -88,25 +86,8 @@ class PostgreSQLPersonalTurnStore:
         )
 
     def _validate(self, record, events, principal_scope, current, *, ownership=None):
-        managed = require_turn_facts(record, events)
-        owner = (
-            principal_scope
-            if managed is None
-            else PrincipalScope(managed.principal_id, managed.private_space_id)
-        )
-        if ownership is None:
-            self._ownership.require_private_scope(owner)
-            ownership = self._ownership.get_owned(record.conversation_id, owner)
-        # The inventory owner supplies only its just-read canonical ownership;
-        # no callback or write separates that acquisition from these predicates.
-        require_turn_ownership(record, owner, ownership)
-        history_id = current.identity.history_id
-        if managed is not None:
-            if managed.store_id != current.identity.store_id:
-                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
-            history_id = managed.history_id
-        self._history.require_fact_history(
-            history_id, events[0].sequence, last_sequence=events[-1].sequence
+        history_id = require_server_turn_history(
+            self, record, events, principal_scope, current, ownership
         )
         projected = self._connection.execute(
             "SELECT history_id FROM conversation_agent_turns WHERE turn_id = %s", (record.turn_id,)

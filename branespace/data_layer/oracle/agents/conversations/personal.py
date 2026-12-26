@@ -10,12 +10,12 @@ from branespace.data_layer.common.agent_custody.turns.personal_operations import
     earlier_queued,
     idle_witness,
     require_server_projection,
+    require_server_turn_history,
     select_worker_turns,
 )
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     read_complete_history,
 )
-from branespace.data_layer.common.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.oracle.agents.conversations import personal_queries
 from branespace.data_layer.oracle.agents.conversations.attachments import (
     first_appearance_attachment_versions,
@@ -24,20 +24,15 @@ from branespace.data_layer.oracle.database.statements import row
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
-    require_local_scope,
-    require_profiles,
-    require_turn_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     TERMINAL_AGENT_SESSION_TURN_STATES,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class OraclePersonalTurnStore:
@@ -45,28 +40,7 @@ class OraclePersonalTurnStore:
 
     __init__ = personal_operations.__init__
 
-    @contextmanager
-    def _snapshot(self, principal_scope, allowed_profiles, scope):
-        # The host selects its worker profiles. Native reads validate canonical
-        # custody for that exact set; new-turn support is enforced at insertion.
-        require_profiles(allowed_profiles)
-        for participant in (self._turns, self._identities, self._ownership, self._history):
-            if (
-                participant._connection is not self._connection
-                or participant._transactions is not self._transactions
-            ):
-                raise TransactionScopeError("Personal turn participant belongs to another session.")
-        if scope is not None:
-            self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with self._transactions.coherent_read():
-            self._transactions.require_readable(self._connection)
-            require_local_scope(self._identities.read(), principal_scope)
-            current = self._history.require_current(self._expected_history, scope=scope)
-            if current.history_id != current.identity.history_id:
-                raise AgentSessionTurnValidationError(
-                    "Personal turns require initial Core history."
-                )
-            yield current
+    _snapshot = personal_operations.server_snapshot
 
     def _facts(self, turn_id, before_sequence=None):
         return tuple(
@@ -75,25 +49,8 @@ class OraclePersonalTurnStore:
         )
 
     def _validate(self, record, events, principal_scope, current, *, ownership=None):
-        managed = require_turn_facts(record, events)
-        owner = (
-            principal_scope
-            if managed is None
-            else PrincipalScope(managed.principal_id, managed.private_space_id)
-        )
-        if ownership is None:
-            self._ownership.require_private_scope(owner)
-            ownership = self._ownership.get_owned(record.conversation_id, owner)
-        # The inventory owner supplies only its just-read canonical ownership;
-        # no callback or write separates that acquisition from these predicates.
-        require_turn_ownership(record, owner, ownership)
-        history_id = current.identity.history_id
-        if managed is not None:
-            if managed.store_id != current.identity.store_id:
-                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
-            history_id = managed.history_id
-        self._history.require_fact_history(
-            history_id, events[0].sequence, last_sequence=events[-1].sequence
+        history_id = require_server_turn_history(
+            self, record, events, principal_scope, current, ownership
         )
         projected = row(
             self._connection,
