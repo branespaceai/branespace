@@ -232,18 +232,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
             self.assertIs(gate_fixture.settle(), True)
 
         scope_fixture = self._new_fixture("scope-interrupt")
-        original_revoke = PluginRuntimeOperationScope.revoke
-        interrupted = False
-
-        def interrupted_revoke(scope):
-            nonlocal interrupted
-            result = original_revoke(scope)
-            if scope is scope_fixture.scope and not interrupted:
-                interrupted = True
-                raise KeyboardInterrupt
-            return result
-
-        with patch.object(PluginRuntimeOperationScope, "revoke", interrupted_revoke):
+        with _interrupt_revoke(scope_fixture.scope):
             self.assertIs(scope_fixture.settle(), False)
             self.assertIs(scope_fixture.scope.active, False)
             self.assertIs(scope_fixture.settle(), True)
@@ -288,22 +277,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         fixture = self.fixture
         registry = fixture.binding._runtime_stop_binding._operation_scope_registry
         extra_scope = registry.open_scope()
-        original_revoke = PluginRuntimeOperationScope.revoke
-        interrupted = False
-
-        def interrupted_extra_revoke(scope):
-            nonlocal interrupted
-            result = original_revoke(scope)
-            if scope is extra_scope and not interrupted:
-                interrupted = True
-                raise KeyboardInterrupt
-            return result
-
-        with patch.object(
-            PluginRuntimeOperationScope,
-            "revoke",
-            interrupted_extra_revoke,
-        ):
+        with _interrupt_revoke(extra_scope):
             self.assertIs(fixture.settle(), False)
             self.assertIs(extra_scope.active, False)
             self.assertIs(fixture.settle(), True)
@@ -584,6 +558,17 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         registry = binding._runtime_stop_binding._operation_scope_registry
         with registry._lock:
             return len(registry._scopes)
+
+
+def _interrupt_revoke(target: PluginRuntimeOperationScope):
+    original_revoke = PluginRuntimeOperationScope.revoke
+    loss = FirstReturnLoss()
+
+    def interrupted_revoke(scope):
+        result = original_revoke(scope)
+        return loss.after(result) if scope is target else result
+
+    return patch.object(PluginRuntimeOperationScope, "revoke", interrupted_revoke)
 
 
 class _Fixture(RuntimeFence):
