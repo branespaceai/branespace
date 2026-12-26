@@ -30,9 +30,6 @@ from branespace.app.services.agents.runs.function_tools.preparation.initial impo
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agents.runs.function_tools.preparation.owner import (
-    prepare_function_tool_cli_initial_run,
-)
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     SQLiteFunctionToolTurnStore,
 )
@@ -49,12 +46,19 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
+def _observe_content_read():
+    return patch.object(
+        MessageContentReader,
+        "get_bounded",
+        autospec=True,
+        side_effect=MessageContentReader.get_bounded,
+    )
+
+
 class FunctionToolTurnInputTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolInitialAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
-        self.f.owner.authorize(self.f.owner.grants.inspect())
+        self.f.set_up_authorized(self)
         self.home = self.f.prepared.profile.home
 
     @contextmanager
@@ -153,12 +157,7 @@ class FunctionToolTurnInputTests(unittest.TestCase):
             with (
                 self.subTest(replacement=replacement),
                 self.damaged_input(replacement),
-                patch.object(
-                    MessageContentReader,
-                    "get_bounded",
-                    autospec=True,
-                    side_effect=MessageContentReader.get_bounded,
-                ) as read,
+                _observe_content_read() as read,
             ):
                 with self.assertRaises(FunctionToolInitialConsentUnavailable):
                     capture_function_tool_initial_authority(self.f.prepared)
@@ -172,12 +171,7 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         before = self.f.owner.harness.events.list_events()
         with (
             self.damaged_input(None),
-            patch.object(
-                MessageContentReader,
-                "get_bounded",
-                autospec=True,
-                side_effect=MessageContentReader.get_bounded,
-            ) as read,
+            _observe_content_read() as read,
         ):
             result = self.f.consume(approved, authority)
         read.assert_called_once()
@@ -190,24 +184,11 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         self.assertEqual(self.f.owner.harness.requests(), [])
 
     def test_lost_input_after_consumption_refuses_disclosure_and_retains_bound_run(self):
-        owner = prepare_function_tool_cli_initial_run(self.f.prepared)
-        self.addCleanup(owner.close)
-        with patch(
-            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
-            return_value=True,
-        ):
-            initialized = owner.present_and_consume()
-        self.assertEqual(initialized.state.value, "initialized")
-        self.addCleanup(initialized.custody.close)
+        initialized = self.f.initialize_cli(self)
         before = self.f.owner.harness.events.list_events()
         with (
             self.damaged_input(None),
-            patch.object(
-                MessageContentReader,
-                "get_bounded",
-                autospec=True,
-                side_effect=MessageContentReader.get_bounded,
-            ) as read,
+            _observe_content_read() as read,
             patch.object(
                 worker_session, "_send_semantic_start", wraps=worker_session._send_semantic_start
             ) as semantic,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -24,6 +25,9 @@ from branespace.app.services.agents.runs.function_tools.preparation.authority im
 from branespace.app.services.agents.runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
+)
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
+    prepare_function_tool_cli_initial_run,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
@@ -86,7 +90,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 class FunctionToolInitialAuthorityTests(unittest.TestCase):
     def setUp(self, *, with_context=True, public_submission=False):
         self.owner = fixture.RemoteFunctionToolAuthorityTests()
-        self.addCleanup(self.owner.doCleanups)
+        self.owner.addCleanup = self.enterContext(ExitStack()).callback
         self.owner.setUp()
         profile, computer = self.owner.profile, self.owner.computer
         binding = profile.bind_memory_disabled(computer=computer)
@@ -181,6 +185,29 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
                 computer_predicates=request["computer_predicates"],
                 operation_workspace=workspace,
             )
+
+    def set_up_authorized(self, case):
+        self.addCleanup = case.enterContext(ExitStack()).callback
+        self.setUp()
+        self.owner.authorize(self.owner.grants.inspect())
+
+    def revoke_agent_use(self):
+        inspection = self.owner.grants.inspect()
+        selected = next(item for item in inspection.requirements if item.role == "agent_use")
+        self.owner.revoke(inspection, selected)
+
+    def initialize_cli(self, case):
+        owner = prepare_function_tool_cli_initial_run(self.prepared)
+        case.addCleanup(owner.close)
+        with patch(
+            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
+            return_value=True,
+        ):
+            initialized = owner.present_and_consume()
+        if initialized.custody is not None:
+            case.addCleanup(initialized.custody.close)
+        case.assertEqual(initialized.state.value, "initialized")
+        return initialized
 
     def approve(self):
         result = self.prepared.prepare_result
@@ -337,15 +364,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
     def test_revoked_exact_use_grant_cannot_be_sealed_or_renewed_by_capture(self):
         self.owner.authorize(self.owner.grants.inspect())
         captured = capture_function_tool_initial_authority(self.prepared)
-        inspection = self.owner.grants.inspect()
-        selected = next(item for item in inspection.requirements if item.role == "agent_use")
-        self.owner.grants.revoke(
-            requirement_id=selected.requirement_id,
-            expected_preset_revision=inspection.preset_revision,
-            expected_grant_revision=selected.grant_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
+        self.revoke_agent_use()
         before = self.owner.harness.events.list_events()
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(self.prepared)
@@ -417,15 +436,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
         self.owner.authorize(self.owner.grants.inspect())
         approved = self.approve()
         authority = capture_function_tool_initial_authority(self.prepared)
-        inspection = self.owner.grants.inspect()
-        selected = next(item for item in inspection.requirements if item.role == "agent_use")
-        self.owner.grants.revoke(
-            requirement_id=selected.requirement_id,
-            expected_preset_revision=inspection.preset_revision,
-            expected_grant_revision=selected.grant_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
+        self.revoke_agent_use()
         before = self.owner.harness.events.list_events()
         before_jobs = self.owner.harness.store.list_jobs()
         result = self.consume(approved, authority)

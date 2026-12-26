@@ -29,9 +29,6 @@ from branespace.app.services.agents.runs.function_tools.preparation.initial impo
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agents.runs.function_tools.preparation.owner import (
-    prepare_function_tool_cli_initial_run,
-)
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
@@ -60,9 +57,7 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 class FunctionToolTurnBindingTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolInitialAuthorityTests()
-        self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
-        self.f.owner.authorize(self.f.owner.grants.inspect())
+        self.f.set_up_authorized(self)
         self.home = self.f.prepared.profile.home
         self.sessions = AgentSessionService(
             app_home=self.home,
@@ -195,16 +190,8 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         self.assertEqual(self.f.owner.harness.requests(), [])
 
     def test_cancellation_after_consumption_refuses_initial_disclosure(self):
-        owner = prepare_function_tool_cli_initial_run(self.f.prepared)
-        self.addCleanup(owner.close)
-        with patch(
-            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
-            return_value=True,
-        ):
-            initialized = owner.present_and_consume()
-        self.assertEqual(initialized.state.value, "initialized")
+        initialized = self.f.initialize_cli(self)
         custody = initialized.custody
-        self.addCleanup(custody.close)
         self.assertEqual(custody._turn.revision, 3)
         self.cancel()
         before = self.inspect(initialized.challenge)
@@ -262,15 +249,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         self.assertEqual(self.f.owner.harness.requests(), [])
 
     def test_bound_turn_cancellation_revokes_live_model_and_tool_admission(self):
-        owner = prepare_function_tool_cli_initial_run(self.f.prepared)
-        self.addCleanup(owner.close)
-        with patch(
-            "branespace.app.services.agents.runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
-            return_value=True,
-        ):
-            initialized = owner.present_and_consume()
-        self.assertEqual(initialized.state.value, "initialized")
-        self.addCleanup(initialized.custody.close)
+        initialized = self.f.initialize_cli(self)
         prepared, _, claim, _ = initialized.custody._claim_for_worker_launch()
         profile, computer = prepared.profile, prepared.computer
         worker = launch_agent_run_sequential_worker(
