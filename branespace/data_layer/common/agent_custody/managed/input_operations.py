@@ -1,7 +1,10 @@
 """Managed queue readers and history-aware input operations for native stores."""
 
+from dataclasses import replace
+
 from branespace.data_layer.common.agent_custody.managed.input_facts import (
     head_matches,
+    input_matches,
     review_required,
 )
 from branespace.kernel.domain.agents.sessions.managed_input_content import (
@@ -12,12 +15,15 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     input_relation_id,
     require_initial_input,
     require_input_change,
+    require_managed_input_record,
     require_uuid,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    ACTIVE_INPUT_STATES,
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
+    PendingInput,
     PendingInputConflict,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -35,6 +41,61 @@ def inspect(self, session_id, input_id, *, scope):
 
 def list_active(self, session_id, *, scope):
     return tuple(item.input for item in self.list_active_inspections(session_id, scope=scope))
+
+
+def read_input_fact(store, session_id, input_id, row, *, scope, capture, fields):
+    first, latest = store._input_history(input_id)
+    if row is None and first is None and latest is None:
+        if store.get_capture(session_id, input_id, scope=scope) is not None:
+            raise PendingInputConflict("Managed queue input projection needs repair.")
+        return None, None
+    if row is None or first is None or latest is None:
+        raise PendingInputConflict("Managed queue input projection needs repair.")
+    capture = store.get_capture(session_id, input_id, scope=scope) if capture is None else capture
+    if capture is None:
+        raise PendingInputConflict("Managed queue input origin is unavailable.")
+    record = PendingInput(**{field: row[field] for field in fields})
+    require_managed_input_record(record)
+    store._input_fact(first, capture)
+    store._input_fact(latest, capture)
+    store._history.require_fact_history(
+        capture.authority_scope.history_id,
+        first.sequence,
+        scope=scope,
+        last_sequence=max(latest.sequence, capture.source_event_sequence),
+    )
+    initial = PendingInput(**dict(first.payload))
+    canonical = PendingInput(**dict(latest.payload))
+    require_managed_input_record(canonical)
+    require_initial_input(
+        initial, replace(capture, source_event_id=None, source_event_sequence=None)
+    )
+    if (
+        record.session_id != session_id
+        or row["latest_event_id"] != latest.id
+        or not input_matches(record, initial, canonical, first, latest, capture)
+    ):
+        raise PendingInputConflict("Managed queue input contradicts canonical history.")
+    store._input_graph(record, first, latest)
+    return PendingInputFact(record, latest.id, latest.sequence), capture
+
+
+def active_inspections(store, session_id, current, rows, *, scope):
+    facts = tuple(store._read_input(session_id, row["input_id"], scope=scope) for row in rows)
+    if any(item is None or item.record.state not in ACTIVE_INPUT_STATES for item, _ in facts):
+        raise PendingInputConflict("Managed queue active projections need repair.")
+    # Validate every retained active fact before separating histories. A
+    # missing or repointed capture must not disappear behind a history filter.
+    records = tuple(
+        PendingInputInspection(item, capture)
+        for item, capture in facts
+        if capture.authority_scope.history_id == current.history_id
+    )
+    if len(records) > MAX_PENDING_INPUTS:
+        raise PendingInputConflict("Managed queue exceeds its active input bound.")
+    return tuple(
+        sorted(records, key=lambda item: (item.input.record.position, item.input.record.input_id))
+    )
 
 
 def require_head(
