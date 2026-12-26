@@ -11,7 +11,6 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     prepare_unopposed,
 )
 from branespace.data_layer.common.sequential import challenge_records as _preparation_records
-from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_records import (
     _challenge_from_row_or_none,
     payload_values,
@@ -22,7 +21,11 @@ from branespace.data_layer.common.sequential.challenge_records import (
 from branespace.data_layer.common.sequential.challenge_transitions import (
     MUTABLE_COLUMNS as _MUTABLE_COLUMNS,
 )
-from branespace.data_layer.common.sequential.challenge_transitions import challenge_transition_error
+from branespace.data_layer.common.sequential.challenge_transitions import (
+    _expire_challenge,
+    challenge_transition_error,
+    prepare_after_expiry,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.computer.challenge_coordination import (
     SQLServerDirectChallengeParticipant,
@@ -37,17 +40,12 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
-    invalidate_computer_supervised_challenge,
-)
-from branespace.kernel.domain.computer.executions.supervision_primitives import (
-    ComputerSupervisedChallengeInvalidationCode,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES,
     SequentialRunChallengeCompareAndSetError,
     SequentialRunChallengePersistenceError,
     SequentialRunChallengePreparationResult,
-    SequentialRunChallengePreparationState,
     SequentialRunDurableSupervisedChallenge,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
@@ -154,73 +152,7 @@ class SQLServerSequentialRunChallengeStore:
         direct = SQLServerDirectChallengeParticipant(
             self._connection, transactions=self._transactions
         )
-        try:
-            if (
-                exact.payload["physical_resource_lock_id"]
-                in direct.list_quarantining_physical_resource_lock_ids()
-            ):
-                return SequentialRunChallengePreparationResult(
-                    state=SequentialRunChallengePreparationState.RESOURCE_QUARANTINED,
-                    challenge=None,
-                )
-        except Exception as exc:
-            raise SequentialRunChallengePersistenceError(
-                "computer resource quarantine could not be proven."
-            ) from exc
-        sequential_existing = self._active_for_tuple(
-            authority_scope=exact.payload["authority_scope"],
-            physical_resource_lock_id=exact.payload["physical_resource_lock_id"],
-        )
-        direct_existing = self._active_direct_for_tuple(
-            authority_scope=exact.payload["authority_scope"],
-            physical_resource_lock_id=exact.payload["physical_resource_lock_id"],
-            direct=direct,
-        )
-        existing_states = tuple(
-            candidate.state
-            for candidate in (sequential_existing, direct_existing)
-            if candidate is not None
-        )
-        if len(existing_states) > 1:
-            raise SequentialRunChallengePersistenceError(
-                "active challenge tuple is ambiguous across profiles."
-            )
-        if existing_states and existing_states[0].value == "approved":
-            return SequentialRunChallengePreparationResult(
-                state=SequentialRunChallengePreparationState.APPROVED_EXISTS, challenge=None
-            )
-        if sequential_existing is not None:
-            try:
-                replacement = challenge_transitions._invalidate_replaced_challenge(
-                    sequential_existing, transitioned_at=now
-                )
-                self._replace(expected=sequential_existing, replacement=replacement)
-            except SequentialRunChallengeValidationError as exc:
-                raise SequentialRunChallengePersistenceError(
-                    "prepared initial Run challenge cannot be replaced safely."
-                ) from exc
-        if direct_existing is not None:
-            try:
-                direct_replacement = invalidate_computer_supervised_challenge(
-                    direct_existing,
-                    transitioned_at=now,
-                    invalidation_code=ComputerSupervisedChallengeInvalidationCode.REPLACED,
-                )
-                direct.compare_and_set_challenge(
-                    scope=scope, expected=direct_existing, replacement=direct_replacement
-                )
-            except Exception as exc:
-                raise SequentialRunChallengePersistenceError(
-                    "prepared direct challenge cannot be replaced safely."
-                ) from exc
-        if self._active_count() >= SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
-            return SequentialRunChallengePreparationResult(
-                state=SequentialRunChallengePreparationState.ACTIVE_LIMIT_REACHED, challenge=None
-            )
-        persisted = self._insert(exact)
-        return SequentialRunChallengePreparationResult(
-            state=SequentialRunChallengePreparationState.PREPARED, challenge=persisted
-        )
+        return prepare_after_expiry(self, direct, scope, exact, now)
 
     def get(self, challenge_id: str) -> SequentialRunDurableSupervisedChallenge | None:
         exact_id = require_uuid("challenge_id", challenge_id)
@@ -268,7 +200,7 @@ class SQLServerSequentialRunChallengeStore:
         if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
             return current
         try:
-            expired = challenge_transitions._expire_challenge(current, transitioned_at=now)
+            expired = _expire_challenge(current, transitioned_at=now)
         except SequentialRunChallengeValidationError as exc:
             raise SequentialRunChallengePersistenceError(
                 "active initial Run challenge cannot expire safely."
@@ -320,7 +252,7 @@ class SQLServerSequentialRunChallengeStore:
                 )
             self._replace(
                 expected=current,
-                replacement=challenge_transitions._expire_challenge(current, transitioned_at=now),
+                replacement=_expire_challenge(current, transitioned_at=now),
             )
         direct = SQLServerDirectChallengeParticipant(
             self._connection, transactions=self._transactions
