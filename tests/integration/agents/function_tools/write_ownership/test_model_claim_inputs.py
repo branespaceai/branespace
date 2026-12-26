@@ -56,13 +56,21 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
         finally:
             sys.setprofile(previous)
 
-    def test_real_context_turns_adopt_complete_claim_inputs(self):
+    def _execute_claim(self, custody, substitution):
+        with substitution, self.claim_calls() as calls:
+            result = execute_function_tool_cli_turn(custody)
+        return result, calls
+
+    def _assert_two_claims(self, turns):
         with self.claim_calls() as calls:
-            test_agent_runtime.AgentContextRuntimeTests.test_two_agent_turns_compact_history_and_keep_canonical_messages(
-                self
-            )
+            turns(self)
         self.owner_probe = {"claim_calls": calls}
         self.assertEqual(calls, ["__init__", "retire", "__init__", "retire"])
+
+    def test_real_context_turns_adopt_complete_claim_inputs(self):
+        self._assert_two_claims(
+            test_agent_runtime.AgentContextRuntimeTests.test_two_agent_turns_compact_history_and_keep_canonical_messages
+        )
 
     def test_real_claim_reads_prefix_and_both_policies_in_one_data_statement(self):
         custody = self.consume()
@@ -160,12 +168,9 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
         )
 
     def test_two_model_rounds_keep_complete_tool_prefix_and_steering(self):
-        with self.claim_calls() as calls:
-            test_agent_runtime.AgentContextRuntimeTests.test_settled_tool_exchange_is_compacted_without_replaying_the_tool(
-                self
-            )
-        self.owner_probe = {"claim_calls": calls}
-        self.assertEqual(calls, ["__init__", "retire", "__init__", "retire"])
+        self._assert_two_claims(
+            test_agent_runtime.AgentContextRuntimeTests.test_settled_tool_exchange_is_compacted_without_replaying_the_tool
+        )
 
     def assert_no_moves(self):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -192,12 +197,10 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
                 )
             return result
 
-        custody = self.consume()
-        with (
+        result, calls = self._execute_claim(
+            self.consume(),
             patch.object(model_claim_inputs, "capture_claim_inputs", before_acquisition),
-            self.claim_calls() as calls,
-        ):
-            result = execute_function_tool_cli_turn(custody)
+        )
         self.assertEqual(len(changed), 1)
         self.assertNotEqual(result.state.value, "completed")
         self.assertEqual(calls, ["__init__"])
@@ -217,12 +220,10 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
             self.enterContext(patch.object(_BoundFunctionToolModel, "__getattribute__", custom))
             return capture(bound)
 
-        custody = self.consume()
-        with (
+        result, calls = self._execute_claim(
+            self.consume(),
             patch.object(model_claim_inputs, "capture_claim_inputs", before_acquisition),
-            self.claim_calls() as calls,
-        ):
-            result = execute_function_tool_cli_turn(custody)
+        )
         self.assertEqual(result.state.value, "completed")
         self.assertEqual(reached, [True])
         self.assertEqual(calls, [])
@@ -254,12 +255,9 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
                 raise
             return result
 
-        custody = self.consume()
-        with (
-            patch.object(model_claim_inputs._ClaimInputs, "parents", changed),
-            self.claim_calls() as calls,
-        ):
-            result = execute_function_tool_cli_turn(custody)
+        result, calls = self._execute_claim(
+            self.consume(), patch.object(model_claim_inputs._ClaimInputs, "parents", changed)
+        )
         self.assertEqual(len(mutations), 1)
         self.assertEqual(refused, [True])
         self.assertNotEqual(result.state.value, "completed")
@@ -286,9 +284,7 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
                 connection.execute("RELEASE SAVEPOINT claim_callback").close()
             return original(owner, *args, **kwargs)
 
-        custody = self.consume()
-        with patch.object(kind, name, callback), self.claim_calls() as calls:
-            result = execute_function_tool_cli_turn(custody)
+        result, calls = self._execute_claim(self.consume(), patch.object(kind, name, callback))
         self.assertEqual(changed, [True])
         self.assertEqual(calls, ["__init__"])  # Refused by the getter, before retirement.
         self.assertNotEqual(result.state.value, "completed")
@@ -311,11 +307,9 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
             raise error("synthetic model claim acknowledgement failure")
 
         custody = self.consume()
-        with (
-            patch.object(RunStorage, "model_start_writer", unacknowledged),
-            self.claim_calls() as calls,
-        ):
-            result = execute_function_tool_cli_turn(custody)
+        result, calls = self._execute_claim(
+            custody, patch.object(RunStorage, "model_start_writer", unacknowledged)
+        )
         self.assertEqual(failed, [True])
         self.assertEqual(calls, ["__init__", "retire"])
         self.assertEqual(result.state.value, "outcome_unknown")
