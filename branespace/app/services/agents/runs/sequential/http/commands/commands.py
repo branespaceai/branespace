@@ -302,12 +302,7 @@ class SequentialHttpAgentRunCommandCoordinator:
             ):
                 raise ValueError("live owner start preflight drifted.")
         except Exception:
-            evidence = self._classify(
-                command_input=durable_input,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-            )
-            return _classified_or_unknown(durable_input, evidence)
-        value = durable_input
+            return self._fresh_classification(durable_input)
         try:
             if activity_sink is None:
                 raw = self._custody.start_run(preflight=preflight, reservation=reservation)
@@ -318,38 +313,15 @@ class SequentialHttpAgentRunCommandCoordinator:
                     activity_sink=activity_sink,
                 )
         except SequentialHttpChallengeStartError as exc:
-            purpose = (
-                SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION
-                if exc.disposition is SequentialHttpChallengeStartDisposition.CLASSIFY_DURABLE_STATE
-                else SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN
-            )
-            evidence = self._classify(command_input=value, purpose=purpose)
-            if purpose is SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION:
-                return _classified_or_unknown(value, evidence)
-            return project_sequential_http_outcome_unknown(
-                command_input=value,
-                evidence=evidence,
-            )
+            if exc.disposition is SequentialHttpChallengeStartDisposition.CLASSIFY_DURABLE_STATE:
+                return self._fresh_classification(durable_input)
+            return self._fresh_outcome_unknown(durable_input)
         except Exception:
-            evidence = self._classify(
-                command_input=value,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN,
-            )
-            return project_sequential_http_outcome_unknown(
-                command_input=value,
-                evidence=evidence,
-            )
+            return self._fresh_outcome_unknown(durable_input)
         try:
-            return revalidate_sequential_http_fresh_result(raw, command_input=value)
+            return revalidate_sequential_http_fresh_result(raw, command_input=durable_input)
         except TypeError, ValueError:
-            evidence = self._classify(
-                command_input=value,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN,
-            )
-            return project_sequential_http_outcome_unknown(
-                command_input=value,
-                evidence=evidence,
-            )
+            return self._fresh_outcome_unknown(durable_input)
 
     def _perform_fresh_cancellation(
         self,
@@ -372,48 +344,38 @@ class SequentialHttpAgentRunCommandCoordinator:
             ):
                 raise ValueError("live cancellation preflight drifted.")
         except Exception:
-            evidence = self._classify(
-                command_input=durable_input,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-            )
-            return _classified_or_unknown(durable_input, evidence)
-        value = durable_input
+            return self._fresh_classification(durable_input)
         try:
             raw = self._custody.cancel_run(preflight=preflight, reservation=reservation)
         except SequentialHttpChallengeCancellationError as exc:
-            purpose = (
-                SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION
-                if exc.disposition
+            if (
+                exc.disposition
                 is SequentialHttpChallengeCancellationDisposition.CLASSIFY_DURABLE_STATE
-                else SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN
-            )
-            evidence = self._classify(command_input=value, purpose=purpose)
-            if purpose is SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION:
-                return _classified_or_unknown(value, evidence)
-            return project_sequential_http_outcome_unknown(
-                command_input=value,
-                evidence=evidence,
-            )
+            ):
+                return self._fresh_classification(durable_input)
+            return self._fresh_outcome_unknown(durable_input)
         except Exception:
-            evidence = self._classify(
-                command_input=value,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN,
-            )
-            return project_sequential_http_outcome_unknown(
-                command_input=value,
-                evidence=evidence,
-            )
+            return self._fresh_outcome_unknown(durable_input)
         try:
-            return revalidate_sequential_http_fresh_result(raw, command_input=value)
+            return revalidate_sequential_http_fresh_result(raw, command_input=durable_input)
         except TypeError, ValueError:
-            evidence = self._classify(
-                command_input=value,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN,
-            )
-            return project_sequential_http_outcome_unknown(
-                command_input=value,
-                evidence=evidence,
-            )
+            return self._fresh_outcome_unknown(durable_input)
+
+    def _fresh_classification(
+        self, value: SequentialHttpStartIdempotencyInput | SequentialHttpCancelIdempotencyInput
+    ) -> AgentRunSequentialCommandResult:
+        evidence = self._classify(
+            command_input=value, purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION
+        )
+        return _classified_or_unknown(value, evidence)
+
+    def _fresh_outcome_unknown(
+        self, value: SequentialHttpStartIdempotencyInput | SequentialHttpCancelIdempotencyInput
+    ) -> AgentRunSequentialCommandResult:
+        evidence = self._classify(
+            command_input=value, purpose=SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN
+        )
+        return project_sequential_http_outcome_unknown(command_input=value, evidence=evidence)
 
     def _finalize_start(
         self,
