@@ -78,11 +78,7 @@ def create_sequential_agent_run_composition_preset(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_create(command_origin, actor_id)
     document = _document(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -139,11 +135,7 @@ def create_sequential_agent_run_composition_preset_v3(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_create(command_origin, actor_id)
     document = _document_v3(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -206,11 +198,7 @@ def create_sequential_agent_run_composition_preset_v4(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_create(command_origin, actor_id)
     document = _document_v4(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -273,11 +261,7 @@ def create_sequential_agent_run_composition_preset_v5(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_create(command_origin, actor_id)
     document = _document_v5(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -335,11 +319,7 @@ def replace_sequential_agent_run_composition_preset(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     document = _document(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -398,11 +378,7 @@ def replace_sequential_agent_run_composition_preset_v3(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     document = _document_v3(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -467,11 +443,7 @@ def replace_sequential_agent_run_composition_preset_v4(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     document = _document_v4(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -536,11 +508,7 @@ def replace_sequential_agent_run_composition_preset_v5(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     document = _document_v5(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -606,11 +574,7 @@ def replace_sequential_agent_run_composition_preset_family_v3(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     if preset_id != standard_sequential_preset_id(inference_preset_id):
         raise SequentialAgentRunCompositionPresetCommandConflict(
             "only the deterministic managed standard preset may change family."
@@ -680,11 +644,7 @@ def replace_sequential_agent_run_composition_preset_family_v4(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     if preset_id != standard_sequential_preset_id(inference_preset_id):
         raise SequentialAgentRunCompositionPresetCommandConflict(
             "only the deterministic managed standard preset may change family."
@@ -753,11 +713,7 @@ def replace_sequential_agent_run_composition_preset_family_v5(
     clock: Callable[[], datetime] = _utc_now,
     storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    _require_command(
-        REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        command_origin,
-        actor_id,
-    )
+    _require_replace(command_origin, actor_id)
     document = _document_v5(
         display_name=display_name,
         agent_provider_id=agent_provider_id,
@@ -868,6 +824,14 @@ def clear_default_sequential_agent_run_composition_preset(
             actor_id=actor_id,
         )
     return _default_mutation_result(result)
+
+
+def _require_create(origin: str | None, actor_id: str | None) -> None:
+    _require_command(CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND, origin, actor_id)
+
+
+def _require_replace(origin: str | None, actor_id: str | None) -> None:
+    _require_command(REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND, origin, actor_id)
 
 
 def _create_document(
