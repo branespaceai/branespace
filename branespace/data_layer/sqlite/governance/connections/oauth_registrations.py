@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 
+from branespace.data_layer.common.authorization_journal.source import registration_operations
 from branespace.data_layer.common.authorization_journal.source.current_slot import (
     read_current_slot,
     slot_pointer,
@@ -19,7 +20,6 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     read_provenance,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
-    historical_registration_records,
     publication_relation_mismatch,
     publications,
     registration_relation,
@@ -47,7 +47,6 @@ from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPublicationConflict as RegistrationPublicationConflict,
 )
 from branespace.kernel.ports.substrate.transactions import (
-    TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
 from branespace.kernel.services.connections.oauth import (
@@ -78,19 +77,9 @@ class SQLiteAuthorizationRegistrationStore:
         self._events, self._branes = SQLiteEventStore(connection), SQLiteBraneStore(connection)
         self._relations = SQLiteRelationStore(connection)
 
-    def get_slot(self, slot_digest):
-        with self._snapshot():
-            return self._checked_slot(slot_digest)[0]
-
-    def get_current(self, slot_digest):
-        """Current in the canonical slot; eligibility still requires live origin/profile checks."""
-        with self._snapshot():
-            slot, records, _ = self._checked_slot(slot_digest)
-            return None if slot.current is None else records[slot.current.registration_id][0]
-
-    def get_registration(self, registration_id):
-        verified = self._validated_record(registration_id)
-        return None if verified is None else verified[0]
+    get_slot = registration_operations.get_slot
+    get_current = registration_operations.get_current
+    get_registration = registration_operations.get_registration
 
     def _validated_record(self, registration_id):
         identity(registration_id)
@@ -218,10 +207,7 @@ class SQLiteAuthorizationRegistrationStore:
             )
         return self._read_checked_slot(slot_digest)
 
-    def audit(self, slot_digest):
-        """Explicit full historical integrity check, separate from current-state reads."""
-        with self._snapshot():
-            return self._audit_slot(slot_digest)[0]
+    audit = registration_operations.audit
 
     def _head(self, slot_digest):
         rows = self._connection.execute(
@@ -350,10 +336,7 @@ class SQLiteAuthorizationRegistrationStore:
             self, identities, kind="registration", dialect="sqlite", event=event_from_row
         )
 
-    def _historical_records(self, identities):
-        """Audit each distinct parent slot once; publication identity is a set read."""
-        published = self._publications(identities)
-        return historical_registration_records(self, published)
+    _historical_records = registration_operations.historical_records
 
     def _publication(self, registration_id):
         rows = self._connection.execute(
@@ -488,20 +471,7 @@ class SQLiteAuthorizationRegistrationStore:
             self._pointer(slot, event_id),
         )
 
-    @contextmanager
-    def _boundary(self):
-        try:
-            yield
-        except (
-            TransactionOutcomeUnknownError,
-            RegistrationPersistenceUnavailable,
-            RegistrationPublicationConflict,
-        ):
-            raise
-        except ExternalRegistrationConflict:
-            raise RegistrationPublicationConflict from None
-        except Exception:
-            raise RegistrationPersistenceUnavailable from None
+    _boundary = registration_operations.boundary
 
     @contextmanager
     def _snapshot(self):
@@ -555,4 +525,6 @@ _GRAPH_READERS = graph_reader_implementations(
     SQLiteRelationStore,
 )
 
-_PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)
+_PROVENANCE_READERS = provenance_dependencies(
+    _GRAPH_READERS, read_registration_graph, registration_operations
+)

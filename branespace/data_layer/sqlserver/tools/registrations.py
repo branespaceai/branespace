@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import closing, contextmanager
 
+from branespace.data_layer.common.authorization_journal.source import registration_operations
 from branespace.data_layer.common.authorization_journal.source.client_setup import (
     read_setup_revision,
     require_setup_successor,
@@ -23,7 +24,6 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     read_provenance,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
-    historical_registration_records,
     publication_relation_mismatch,
     publications,
     registration_relation,
@@ -54,9 +54,6 @@ from branespace.kernel.ports.external_authorizations.registrations import (
 )
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPublicationConflict as RegistrationPublicationConflict,
-)
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionOutcomeUnknownError,
 )
 from branespace.kernel.services.connections.oauth import (
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
@@ -100,19 +97,9 @@ class SQLServerAuthorizationRegistrationStore:
         )
         self._relations = SQLServerRelationStore(connection, transactions)
 
-    def get_slot(self, slot_digest):
-        with self._snapshot():
-            return self._checked_slot(slot_digest)[0]
-
-    def get_current(self, slot_digest):
-        """Current in the canonical slot; eligibility still requires live origin/profile checks."""
-        with self._snapshot():
-            slot, records, _ = self._checked_slot(slot_digest)
-            return None if slot.current is None else records[slot.current.registration_id][0]
-
-    def get_registration(self, registration_id):
-        verified = self._validated_record(registration_id)
-        return None if verified is None else verified[0]
+    get_slot = registration_operations.get_slot
+    get_current = registration_operations.get_current
+    get_registration = registration_operations.get_registration
 
     def _validated_record(self, registration_id):
         identity(registration_id)
@@ -137,10 +124,7 @@ class SQLServerAuthorizationRegistrationStore:
             self._require_graph(registration, event, graph=graph)
             return registration, event
 
-    def audit(self, slot_digest):
-        """Explicit complete historical and projection audit, never a current-read prerequisite."""
-        with self._snapshot():
-            return self._audit_slot(slot_digest)[0]
+    audit = registration_operations.audit
 
     def publish(self, *, scope, expected, registration, actor_id):
         """Idempotency returns historical metadata; it never makes a retired record current."""
@@ -393,10 +377,7 @@ class SQLServerAuthorizationRegistrationStore:
             self, identities, kind="registration", dialect="sqlserver", event=_event
         )
 
-    def _historical_records(self, identities):
-        """Audit each distinct parent slot once; publication identity is a set read."""
-        published = self._publications(identities)
-        return historical_registration_records(self, published)
+    _historical_records = registration_operations.historical_records
 
     def _publication(self, registration_id):
         rows = native_rows(
@@ -523,20 +504,7 @@ class SQLServerAuthorizationRegistrationStore:
             keys=("slot_digest",),
         )
 
-    @contextmanager
-    def _boundary(self):
-        try:
-            yield
-        except (
-            TransactionOutcomeUnknownError,
-            RegistrationPersistenceUnavailable,
-            RegistrationPublicationConflict,
-        ):
-            raise
-        except ExternalRegistrationConflict:
-            raise RegistrationPublicationConflict from None
-        except Exception:
-            raise RegistrationPersistenceUnavailable from None
+    _boundary = registration_operations.boundary
 
     @contextmanager
     def _snapshot(self):
@@ -661,4 +629,6 @@ _GRAPH_READERS = graph_reader_implementations(
     SQLServerRelationStore,
 )
 
-_PROVENANCE_READERS = provenance_dependencies(_GRAPH_READERS, read_registration_graph)
+_PROVENANCE_READERS = provenance_dependencies(
+    _GRAPH_READERS, read_registration_graph, registration_operations
+)

@@ -6,7 +6,10 @@ from contextlib import contextmanager, nullcontext
 
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.common.authorization_journal.source import selection_operations
+from branespace.data_layer.common.authorization_journal.source import (
+    registration_operations,
+    selection_operations,
+)
 from branespace.data_layer.common.authorization_journal.source.current_slot import (
     read_current_slot,
     read_current_slot_pair,
@@ -422,5 +425,5 @@ _GRAPH_READERS = graph_reader_implementations(
 )
 
 _PROVENANCE_READERS = provenance_dependencies(
-    _GRAPH_READERS, read_registration_graph, selection_operations
+    _GRAPH_READERS, read_registration_graph, registration_operations, selection_operations
 )
