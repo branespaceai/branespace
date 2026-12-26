@@ -14,6 +14,10 @@ from branespace.kernel.domain.models.embedding_presets import (
 from branespace.surfaces.http.application.dependencies import get_http_services, require_authority
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.transport.no_store import no_store_model, raise_http_error
+from branespace.surfaces.http.transport.query_validation import (
+    require_integer_query,
+    require_optional_unique_query_value,
+)
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     sanitized_validation_errors,
@@ -271,30 +275,11 @@ def require_list_query(request: Request) -> tuple[int, str | None]:
     allowed = {"limit", "after_preset_id"}
     if any(key not in allowed for key in request.query_params):
         raise_http_error(422, "Unsupported embedding preset query parameter.")
-    raw_limits = request.query_params.getlist("limit")
-    if len(raw_limits) > 1:
-        raise_http_error(422, "limit must be supplied at most once.")
-    limit = DEFAULT_PRESET_LIST_LIMIT
-    if raw_limits:
-        raw_limit = raw_limits[0]
-        if (
-            not raw_limit
-            or len(raw_limit) > 3
-            or not raw_limit.isascii()
-            or not raw_limit.isdecimal()
-        ):
-            raise_http_error(422, "limit must be an integer.")
-        limit = int(raw_limit)
-        if not 1 <= limit <= MAX_PRESET_LIST_LIMIT:
-            raise_http_error(
-                422,
-                f"limit must be between 1 and {MAX_PRESET_LIST_LIMIT}.",
-            )
-    raw_after = request.query_params.getlist("after_preset_id")
-    if len(raw_after) > 1:
-        raise_http_error(422, "after_preset_id must be supplied at most once.")
-    after = None if not raw_after else require_preset_id(raw_after[0])
-    return limit, after
+    limit = require_integer_query(
+        request, "limit", default=DEFAULT_PRESET_LIST_LIMIT, maximum=MAX_PRESET_LIST_LIMIT
+    )
+    after = require_optional_unique_query_value(request, "after_preset_id")
+    return limit, None if after is None else require_preset_id(after)
 
 
 def require_preset_id(value: str) -> str:

@@ -56,6 +56,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.settings_sch
     PluginSettingsSchemaCatalogResponse,
 )
 from branespace.surfaces.http.transport.no_store import no_store_model, raise_http_error
+from branespace.surfaces.http.transport.query_validation import require_integer_query
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     parse_json_body,
@@ -203,21 +204,12 @@ def require_plugin_id(value: str) -> str:
 
 
 def require_list_limit(request: Request) -> int:
-    raw_values = request.query_params.getlist("limit")
-    if not raw_values:
-        return DEFAULT_PLUGIN_SETTINGS_LIST_LIMIT
-    if len(raw_values) != 1:
-        raise_http_error(422, "limit must be supplied at most once.")
-    raw_value = raw_values[0]
-    if not raw_value or len(raw_value) > 3 or not raw_value.isascii() or not raw_value.isdecimal():
-        raise_http_error(422, "limit must be an integer.")
-    limit = int(raw_value)
-    if not 1 <= limit <= MAX_PLUGIN_SETTINGS_LIST_LIMIT:
-        raise_http_error(
-            422,
-            f"limit must be between 1 and {MAX_PLUGIN_SETTINGS_LIST_LIMIT}.",
-        )
-    return limit
+    return require_integer_query(
+        request,
+        "limit",
+        default=DEFAULT_PLUGIN_SETTINGS_LIST_LIMIT,
+        maximum=MAX_PLUGIN_SETTINGS_LIST_LIMIT,
+    )
 
 
 def validate_replace_request(body: object) -> PluginSettingsReplaceRequest:
