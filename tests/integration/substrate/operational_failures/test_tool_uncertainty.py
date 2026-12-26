@@ -33,10 +33,10 @@ from tests.support.substrate.home import sqlite_storage_provider
 class ToolOperationalFailureTests(unittest.TestCase):
     def setUp(self):
         base = remote_fixtures.remote_fixture.RemoteFunctionToolPreparationTests()
-        self.addCleanup(base.doCleanups)
+        base.addCleanup = self.addCleanup
         base.setUp(model_policy=AgentRunPolicySnapshot(None, AgentRunPolicy()))
         self.fixture = remote_fixtures.RemoteFunctionToolExecutionTests()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.addCleanup = self.addCleanup
         self.fixture.setUp(base=base, selected_storage=True)
         self.h = self.fixture.harness
         self.storage = self.fixture.persistence["storage"]
@@ -52,6 +52,19 @@ class ToolOperationalFailureTests(unittest.TestCase):
             return inspect_tool_outcome(
                 journal=phase.session.tool_invocations, failure=failure, action=action
             )
+
+    def recovery(self):
+        return OperationalRecovery(
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            mounted_runtime=self.h.mounted,
+            plugin_source_roots=(self.h.root,),
+        )
+
+    def assert_same_recovery(self, result, again):
+        self.assertEqual(again.failure, result.failure)
+        self.assertEqual(again.resolved, result.resolved)
+        self.assertEqual(again.resolution_event_id, result.resolution_event_id)
 
     def unknown(self):
         command = self.fixture.proposal()
@@ -109,12 +122,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         ):
             fresh, _, _ = service_for_session(reopened, expected_history=self.history)
             self.assertEqual(fresh.list_active_failures(), (failure,))
-        recovery = OperationalRecovery(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            mounted_runtime=self.h.mounted,
-            plugin_source_roots=(self.h.root,),
-        )
+        recovery = self.recovery()
         with patch("socket.getaddrinfo", side_effect=AssertionError("recovery attempted network")):
             result = recovery.recover(
                 failure_id=failure.failure_id,
@@ -162,12 +170,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertTrue(resolved)
         self.assertEqual(self.h.events.list_events(), before)
         self.assertNotIn("private-result", repr(before))
-        recovery = OperationalRecovery(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            mounted_runtime=self.h.mounted,
-            plugin_source_roots=(self.h.root,),
-        )
+        recovery = self.recovery()
         values = dict(
             failure_id=failure.failure_id,
             expected_revision=failure.revision,
@@ -183,9 +186,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertTrue(result.resolved)
         self.assertFalse(result.failure.active)
         self.assertEqual(result.failure.last_request.evidence, evidence)
-        self.assertEqual(again.failure, result.failure)
-        self.assertEqual(again.resolved, result.resolved)
-        self.assertEqual(again.resolution_event_id, result.resolution_event_id)
+        self.assert_same_recovery(result, again)
         self.assertEqual(execute.call_count, 1)
         self.assertEqual(self.failures(), ())
         self.assertEqual(self.fixture.invocation(), invocation)
@@ -243,12 +244,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         return values
 
     def _check_retained(self, failure, values):
-        recovery = OperationalRecovery(
-            storage_provider=sqlite_storage_provider(self.h.home),
-            home=self.h.home,
-            mounted_runtime=self.h.mounted,
-            plugin_source_roots=(self.h.root,),
-        )
+        recovery = self.recovery()
         invocation = self.fixture.invocation()
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("recovery attempted network")),
@@ -256,9 +252,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         ):
             result = recovery.recover(**values)
             again = recovery.recover(**values)
-        self.assertEqual(again.failure, result.failure)
-        self.assertEqual(again.resolved, result.resolved)
-        self.assertEqual(again.resolution_event_id, result.resolution_event_id)
+        self.assert_same_recovery(result, again)
         self.assertEqual(self.fixture.invocation(), invocation)
         self.assertEqual(result.failure.last_request.request_id, values["request_id"])
         return result
@@ -302,7 +296,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
 class CredentialClosureOperationalFailureTests(unittest.TestCase):
     def test_proved_credential_cleanup_does_not_resolve_unknown_remote_effect(self):
         fixture = remote_fixtures.OAuthRemoteCustodyClosureTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.addCleanup
         command = fixture.prepare(selected_storage=True)
         with (
             fault_server(
