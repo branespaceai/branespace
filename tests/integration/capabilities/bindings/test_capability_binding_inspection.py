@@ -8,12 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage import selection
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
-    disable_plugin,
-    enable_plugin,
-    install_plugin,
-)
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.capabilities.bindings import inspect_capability_bindings
 from branespace.app.services.governance.capabilities.bindings import queries as binding_queries
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
@@ -28,7 +23,7 @@ from tests.support.conversations.selected import (
     PostgreSQLProvenanceFixture,
     SQLiteProvenanceFixture,
 )
-from tests.support.plugins.lifecycle import write_manifest
+from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
 
 CONTEXT_COMPOSER_CAPABILITY = "context.composer"
 CONTEXT_COMPOSER_PLUGIN_ID = "ai.branespace.fixture.context_composer"
@@ -46,7 +41,7 @@ def _composer_home(root: Path, *, second_provider: bool = False) -> tuple[Path, 
     for plugin_id, provider_id in providers:
         write_provider_fixture(source_root, plugin_id, provider_id)
     for plugin_id, _ in providers:
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+        install_enable_activate_once(app_home, plugin_id, source_root)
     return app_home, source_root
 
 
@@ -181,7 +176,7 @@ class SelectedCapabilityBindingContract:
         write_provider_fixture(
             self.source_root, CONTEXT_COMPOSER_PLUGIN_ID, CONTEXT_COMPOSER_PROVIDER_ID
         )
-        install_enable_activate_plugin(self.home, CONTEXT_COMPOSER_PLUGIN_ID, self.source_root)
+        install_enable_activate_once(self.home, CONTEXT_COMPOSER_PLUGIN_ID, self.source_root)
         self.provider = self.enterContext(
             selection.select_core_storage(self.home)
         ).conversation_storage()
@@ -294,30 +289,6 @@ def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
     selection.initialize_selected_core(app_home)
     return app_home
-
-
-def install_enable_activate_plugin(
-    app_home: Path,
-    plugin_id: str,
-    plugin_source_root: Path,
-) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
 
 
 def write_provider_fixture(

@@ -118,10 +118,8 @@ class SelectedRuntimeRecordingContract:
                 self.assertEqual(len(after), len(before) + int(uncertain))
 
     def observer_source(self):
-        from tests.integration.capabilities.bindings.test_capability_binding_inspection import (
-            install_enable_activate_plugin,
-        )
         from tests.support.extensions.runtime_artifacts import PLUGIN_ID, write_plugin_release
+        from tests.support.plugins.lifecycle import install_enable_activate_once
 
         root = self.root / "observer-plugins"
         write_plugin_release(
@@ -140,7 +138,7 @@ def register(context):
 """
             },
         )
-        install_enable_activate_plugin(self.home, PLUGIN_ID, root)
+        install_enable_activate_once(self.home, PLUGIN_ID, root)
         return root
 
     def test_assembled_server_hook_records_in_selected_history_and_reopens(self):

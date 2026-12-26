@@ -6,11 +6,6 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
 from branespace.app.services.extensions.runtime import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
 )
@@ -27,8 +22,8 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from tests.support.plugins.lifecycle import install_enable_activate_once
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
@@ -122,8 +117,8 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 DOWNSTREAM_PLUGIN_ID,
                 DOWNSTREAM_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -181,9 +176,9 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 SECOND_DOWNSTREAM_PLUGIN_ID,
                 SECOND_DOWNSTREAM_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
+            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(
                 app_home,
                 SECOND_DOWNSTREAM_PLUGIN_ID,
                 plugin_source_root,
@@ -235,8 +230,8 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 DOWNSTREAM_PLUGIN_ID,
                 DOWNSTREAM_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -286,8 +281,8 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 DOWNSTREAM_PLUGIN_ID,
                 DOWNSTREAM_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -326,8 +321,8 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 DOWNSTREAM_PLUGIN_ID,
                 DOWNSTREAM_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
@@ -341,30 +336,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-
-
-def install_enable_activate_plugin(
-    app_home: Path,
-    plugin_id: str,
-    plugin_source_root: Path,
-) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
 
 
 def write_model_provider_fixture(

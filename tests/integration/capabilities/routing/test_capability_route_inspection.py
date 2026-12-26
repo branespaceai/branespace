@@ -4,18 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
 from branespace.app.services.governance.capabilities.routes import inspect_capability_route
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     BROKEN_RUNTIME_PLUGIN_ID,
     BROWSER_CAPABILITY_NAME,
@@ -40,7 +34,7 @@ from tests.support.capabilities.admission import (
     write_many_provider_fixtures,
     write_provider_fixture,
 )
-from tests.support.plugins.lifecycle import write_manifest
+from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
 from tests.support.substrate.home import initialized_home
 
 
@@ -132,7 +126,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
     def test_provider_probe_active_returns_selected_route(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_once(app_home, PROVIDER_PLUGIN_ID)
 
             result = inspect_capability_route(
                 home=app_home,
@@ -163,8 +157,8 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
                 SECOND_HIGH_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
+            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(
                 app_home,
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
                 plugin_source_root,
@@ -196,7 +190,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
                 total_provider_count,
             )
             for index in range(total_provider_count):
-                install_enable_activate_plugin(
+                install_enable_activate_once(
                     app_home,
                     many_provider_plugin_id(index),
                     plugin_source_root,
@@ -290,8 +284,8 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
                 SECOND_HIGH_PROVIDER_ID,
             )
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
+            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(
                 app_home,
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
                 plugin_source_root,
@@ -316,7 +310,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
 
             result = inspect_capability_route(
                 home=app_home,
@@ -343,8 +337,8 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
                 BROWSER_PROVIDER_ID,
                 capability_name=BROWSER_CAPABILITY_NAME,
             )
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, BROWSER_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(app_home, BROWSER_PROVIDER_PLUGIN_ID, plugin_source_root)
 
             result = inspect_capability_route(
                 home=app_home,
@@ -368,7 +362,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             write_broken_runtime_fixture(plugin_source_root)
-            install_enable_activate_plugin(
+            install_enable_activate_once(
                 app_home,
                 BROKEN_RUNTIME_PLUGIN_ID,
                 plugin_source_root,
@@ -408,8 +402,8 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
                 duplicate_provider_id,
             )
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
+            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_once(
                 app_home,
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
                 plugin_source_root,
@@ -432,7 +426,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
     def test_route_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_once(app_home, PROVIDER_PLUGIN_ID)
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
@@ -448,7 +442,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
     def test_route_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+            install_enable_activate_once(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
             inspect_capability_route(
                 home=app_home,
@@ -457,30 +451,6 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             )
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
-
-
-def install_enable_activate_plugin(
-    app_home: Path,
-    plugin_id: str,
-    plugin_source_root: Path = PLUGIN_SOURCE_ROOT,
-) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(plugin_source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
 
 
 def write_malformed_manifest(path: Path) -> None:
