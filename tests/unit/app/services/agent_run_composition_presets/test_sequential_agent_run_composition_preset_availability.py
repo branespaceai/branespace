@@ -167,7 +167,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         runtime = _runtime(preset)
         computer = _computer(preset)
         options = SimpleNamespace(
-            model_options=(_model(preset),),
+            model_options=(_model(preset, supports_image_input=None),),
             memory_bound_options=(),
             computer_options=(computer, computer),
         )
