@@ -22,6 +22,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from tests.support.models.embedding_invocations import (
+    grant_embedding_authority,
+    revoke_embedding_authority,
+)
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_MODEL_ID,
@@ -36,7 +40,7 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))
 
-            result = grant_authority(fixture)
+            result = grant_embedding_authority(fixture)
             records = read_scoped_permission_grants(
                 database_path(fixture.app_home),
                 caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
@@ -100,11 +104,11 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))
 
-            first = grant_authority(fixture)
-            second = grant_authority(fixture)
-            revoked = revoke_authority(fixture)
-            revoked_again = revoke_authority(fixture)
-            reactivated = grant_authority(fixture)
+            first = grant_embedding_authority(fixture)
+            second = grant_embedding_authority(fixture)
+            revoked = revoke_embedding_authority(fixture)
+            revoked_again = revoke_embedding_authority(fixture)
+            reactivated = grant_embedding_authority(fixture)
 
             self.assertFalse(first.already_granted)
             self.assertTrue(second.already_granted)
@@ -127,12 +131,11 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
             for command in (grant_model_embedding_authority, revoke_model_embedding_authority):
                 with (
                     self.subTest(command=command.__name__),
+                    select_core_storage(fixture.app_home) as selected,
                     self.assertRaises(ModelEmbeddingAuthorityCommandError),
                 ):
                     command(
-                        storage_provider=select_core_storage(
-                            fixture.app_home
-                        ).conversation_storage(),
+                        storage_provider=selected.conversation_storage(),
                         home=fixture.app_home,
                         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
                         provider_id=FIXTURE_PROVIDER_ID,
@@ -152,7 +155,7 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))
 
-            result = revoke_authority(fixture)
+            result = revoke_embedding_authority(fixture)
             records = read_scoped_permission_grants(
                 database_path(fixture.app_home),
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -215,32 +218,6 @@ class ModelEmbeddingAuthorityCommandTests(unittest.TestCase):
                 parameters = set(inspect.signature(command).parameters)
                 self.assertEqual(parameters, expected)
                 self.assertTrue(parameters.isdisjoint(forbidden))
-
-
-def grant_authority(fixture):
-    return grant_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=FIXTURE_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        actor_id="test-user",
-    )
-
-
-def revoke_authority(fixture):
-    return revoke_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=FIXTURE_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        actor_id="test-user",
-    )
 
 
 if __name__ == "__main__":
