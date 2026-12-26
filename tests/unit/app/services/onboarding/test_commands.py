@@ -27,6 +27,55 @@ COMMANDS = "branespace.app.services.onboarding.commands"
 STANDARD_MEMORY_SETTINGS = "branespace.app.services.onboarding.standard_memory_settings"
 
 
+def _command_inputs():
+    return dict(
+        storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
+        home=None,
+        plugin_source_roots=(),
+    )
+
+
+def _apply_inputs():
+    return dict(
+        **_command_inputs(),
+        inference_provider_key="openai",
+        inference_model_id="gpt-5.5",
+        inference_settings={},
+        inference_secret_values={"api_key": "test-only-secret"},
+        embedding_provider_key="ollama",
+        embedding_model_id="pplx-embed-context-v1-4B",
+        embedding_settings={},
+        embedding_secret_values={},
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def _enable_openai_plugin(before, after_install, *, release_replaced, already_installed):
+    with (
+        patch(f"{COMMANDS}._require_plugin_sources"),
+        patch(
+            f"{COMMANDS}._current_plugin",
+            side_effect=(before, after_install),
+        ),
+        patch(
+            f"{COMMANDS}.install_plugin",
+            return_value=SimpleNamespace(
+                release_replaced=release_replaced,
+                already_installed=already_installed,
+            ),
+        ) as install,
+        patch(f"{COMMANDS}.enable_plugin") as enable,
+    ):
+        changed = onboarding_commands._ensure_plugin_enabled(
+            home=None,
+            roots=(),
+            plugin_id="ai.branespace.provider.openai",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id="local.node.operator",
+        )
+    return changed, install, enable
+
+
 class OnboardingCommandTests(unittest.TestCase):
     def test_plan_routes_requested_models_and_connection_inputs_by_role(self):
         expected_foundations = (
@@ -161,28 +210,9 @@ class OnboardingCommandTests(unittest.TestCase):
     def test_enable_reconciles_a_changed_source_release_before_activation(self) -> None:
         before = plugin_entry(enabled=True, lifecycle_version="0.1.6")
         after_install = plugin_entry(enabled=False, lifecycle_version="0.1.7")
-        with (
-            patch(f"{COMMANDS}._require_plugin_sources"),
-            patch(
-                f"{COMMANDS}._current_plugin",
-                side_effect=(before, after_install),
-            ),
-            patch(
-                f"{COMMANDS}.install_plugin",
-                return_value=SimpleNamespace(
-                    release_replaced=True,
-                    already_installed=False,
-                ),
-            ) as install,
-            patch(f"{COMMANDS}.enable_plugin") as enable,
-        ):
-            changed = onboarding_commands._ensure_plugin_enabled(
-                home=None,
-                roots=(),
-                plugin_id="ai.branespace.provider.openai",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="local.node.operator",
-            )
+        changed, install, enable = _enable_openai_plugin(
+            before, after_install, release_replaced=True, already_installed=False
+        )
 
         self.assertTrue(changed)
         install.assert_called_once()
@@ -190,28 +220,9 @@ class OnboardingCommandTests(unittest.TestCase):
 
     def test_enable_rechecks_an_exact_installed_release_without_mutation(self) -> None:
         current = plugin_entry(enabled=True, lifecycle_version="0.1.7")
-        with (
-            patch(f"{COMMANDS}._require_plugin_sources"),
-            patch(
-                f"{COMMANDS}._current_plugin",
-                side_effect=(current, current),
-            ),
-            patch(
-                f"{COMMANDS}.install_plugin",
-                return_value=SimpleNamespace(
-                    release_replaced=False,
-                    already_installed=True,
-                ),
-            ) as install,
-            patch(f"{COMMANDS}.enable_plugin") as enable,
-        ):
-            changed = onboarding_commands._ensure_plugin_enabled(
-                home=None,
-                roots=(),
-                plugin_id="ai.branespace.provider.openai",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="local.node.operator",
-            )
+        changed, install, enable = _enable_openai_plugin(
+            current, current, release_replaced=False, already_installed=True
+        )
 
         self.assertFalse(changed)
         install.assert_called_once()
@@ -261,20 +272,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 return_value="embed_preset_test",
             ),
         ):
-            result = apply_onboarding(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
-                inference_provider_key="openai",
-                inference_model_id="gpt-5.5",
-                inference_settings={},
-                inference_secret_values={"api_key": "test-only-secret"},
-                embedding_provider_key="ollama",
-                embedding_model_id="pplx-embed-context-v1-4B",
-                embedding_settings={},
-                embedding_secret_values={},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            result = apply_onboarding(**_apply_inputs())
 
         preflight.assert_called_once()
         self.assertEqual(reconcile_source.call_count, 10)
@@ -357,9 +355,7 @@ class OnboardingCommandTests(unittest.TestCase):
             ) as onboard,
         ):
             result = prepare_onboarding_provider(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
+                **_command_inputs(),
                 provider_key="ollama",
                 settings={"base_url": "http://127.0.0.1:11434"},
                 secret_values={},
@@ -393,9 +389,7 @@ class OnboardingCommandTests(unittest.TestCase):
             patch(f"{COMMANDS}.onboard_connection") as onboard,
         ):
             result = prepare_onboarding_provider(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
+                **_command_inputs(),
                 provider_key="ollama",
                 settings={},
                 secret_values={},
@@ -424,9 +418,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             prepare_onboarding_provider(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
+                **_command_inputs(),
                 provider_key="openai",
                 settings={},
                 secret_values={"api_key": "test-only-secret"},
@@ -455,21 +447,7 @@ class OnboardingCommandTests(unittest.TestCase):
             patch(f"{COMMANDS}._ensure_embedding_preset") as embedding_preset,
             self.assertRaises(OnboardingCommandError) as raised,
         ):
-            apply_onboarding(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
-                inference_provider_key="openai",
-                inference_model_id="gpt-5.5",
-                inference_settings={},
-                inference_secret_values={"api_key": "test-only-secret"},
-                embedding_provider_key="ollama",
-                embedding_model_id="pplx-embed-context-v1-4B",
-                embedding_settings={},
-                embedding_secret_values={},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                mounted_runtime=SimpleNamespace(),
-            )
+            apply_onboarding(**_apply_inputs(), mounted_runtime=SimpleNamespace())
 
         onboard.assert_not_called()
         inference_preset.assert_not_called()
@@ -489,9 +467,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             prepare_onboarding_provider(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
+                **_command_inputs(),
                 provider_key="openai",
                 settings={},
                 secret_values={},
@@ -525,20 +501,7 @@ class OnboardingCommandTests(unittest.TestCase):
             embedding as ensure_embedding,
             self.assertRaises(OnboardingCommandOutcomeUnknown) as raised,
         ):
-            apply_onboarding(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
-                inference_provider_key="openai",
-                inference_model_id="gpt-5.5",
-                inference_settings={},
-                inference_secret_values={"api_key": "test-only-secret"},
-                embedding_provider_key="ollama",
-                embedding_model_id="pplx-embed-context-v1-4B",
-                embedding_settings={},
-                embedding_secret_values={},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            apply_onboarding(**_apply_inputs())
 
         self.assertEqual(ensure_embedding.call_count, 1)
         self.assertIn("inference_preset:preset_test", raised.exception.completed_steps)
@@ -561,20 +524,7 @@ class OnboardingCommandTests(unittest.TestCase):
             ),
             self.assertRaises(OnboardingCommandError) as raised,
         ):
-            apply_onboarding(
-                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
-                home=None,
-                plugin_source_roots=(),
-                inference_provider_key="openai",
-                inference_model_id="gpt-5.5",
-                inference_settings={},
-                inference_secret_values={"api_key": "test-only-secret"},
-                embedding_provider_key="ollama",
-                embedding_model_id="pplx-embed-context-v1-4B",
-                embedding_settings={},
-                embedding_secret_values={},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            apply_onboarding(**_apply_inputs())
 
         self.assertEqual(
             raised.exception.completed_steps,
