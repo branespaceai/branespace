@@ -4,7 +4,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -118,13 +118,17 @@ class PluginCatalogMetadataTests(unittest.TestCase):
         self.assertFalse(entry.activated)
         self.assertIsNone(entry.runtime_reconciliation_required)
 
-    def test_http_inspection_changes_prose_without_release_or_lifecycle_changes(self):
-        reader = AppPluginListReader(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.root / "home")),
-            app_home=self.root / "home",
+    def _local_reader(self):
+        home = self.root / "home"
+        return AppPluginListReader(
+            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+            app_home=home,
             plugin_source_roots=(self.root / "plugins",),
         )
-        with TestClient(route_app(command=object(), reader=reader)) as client:
+
+    def test_http_inspection_changes_prose_without_release_or_lifecycle_changes(self):
+        reader = self._local_reader()
+        with closing(TestClient(route_app(command=object(), reader=reader))) as client, client:
             before = client.get("/api/v1/plugins").json()["entries"][0]
             self.write()
             after = client.get("/api/v1/plugins").json()["entries"][0]
@@ -137,24 +141,18 @@ class PluginCatalogMetadataTests(unittest.TestCase):
 
     def test_missing_native_flags_omit_optional_prose_without_reading_files(self):
         self.write()
-        for field in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"):
-            native = SimpleNamespace(
-                **{name: 1 for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")},
-                O_RDONLY=os.O_RDONLY,
-                open=Mock(),
-            )
+        flags = ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")
+        for field in flags:
+            native = SimpleNamespace(**dict.fromkeys(flags, 1), O_RDONLY=os.O_RDONLY, open=Mock())
             delattr(native, field)
             with self.subTest(field=field), patch.object(catalog_metadata, "os", native):
                 self.assertEqual(self.read(), {})
                 native.open.assert_not_called()
-        reader = AppPluginListReader(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.root / "home")),
-            app_home=self.root / "home",
-            plugin_source_roots=(self.root / "plugins",),
-        )
+        reader = self._local_reader()
         with (
             patch.object(catalog_metadata, "os", native),
-            TestClient(route_app(command=object(), reader=reader)) as client,
+            closing(TestClient(route_app(command=object(), reader=reader))) as client,
+            client,
         ):
             response = client.get("/api/v1/plugins")
             self.assertEqual(response.status_code, 200, response.text)
