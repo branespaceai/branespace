@@ -8,7 +8,11 @@ from typing import Any
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.common.agent_custody.tool_invocations import checks, receipts
+from branespace.data_layer.common.agent_custody.tool_invocations import (
+    checks,
+    receipts,
+    transitions,
+)
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
     expected_tool_moves,
@@ -28,7 +32,6 @@ from branespace.data_layer.common.agent_custody.tool_invocations.readback_set im
     read_invocation_history,
     read_invocations,
     require_unused_reservation,
-    transition_prefix,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.receipts import (
     invocation_record,
@@ -38,6 +41,10 @@ from branespace.data_layer.common.agent_custody.tool_invocations.receipts import
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
     invocation_participants as _participants,
+)
+from branespace.data_layer.common.agent_custody.tool_invocations.transitions import (
+    record_dispatch,
+    record_settlement,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
@@ -66,8 +73,6 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_PROPOSAL_REJECTED_EVENT,
     RunToolLimits,
     ToolInvocationReservation,
-    tool_invocation_dispatch_fact,
-    tool_invocation_settlement_fact,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.domain.tools.agent.values.primitives import (
@@ -352,30 +357,14 @@ class MySQLToolInvocationStore:
         protected_resource_dispatch: Mapping[str, Any] | None = None,
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
-            current = transition_prefix(
-                self, expected, settling=False, dialect="mysql", implementations=_READBACK_READERS
-            )
-            self.require_oauth_fence(current.reservation)
-            fact = tool_invocation_dispatch_fact(
-                current.reservation,
+            return record_dispatch(
+                self,
+                expected,
                 dispatched_at=dispatched_at,
                 protected_resource_dispatch=protected_resource_dispatch,
-            )
-            self._events.append(
-                event_type=TOOL_INVOCATION_DISPATCH_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=current.reservation.approval.actor_id,
-                payload=fact,
-            )
-            result = final_invocation_record(
-                self,
-                current.reservation.payload["invocation_id"],
                 dialect="mysql",
                 implementations=_READBACK_READERS,
             )
-            if result is None or result.dispatch != fact:
-                raise ToolInvocationPersistenceError("tool_dispatch_readback_uncertain")
-            return result
 
     def require_oauth_fence(self, reservation):
         if reservation.approval.payload["authentication_class"] == "oauth_bearer":
@@ -451,32 +440,16 @@ class MySQLToolInvocationStore:
         settled_at: str,
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
-            current = transition_prefix(
-                self, expected, settling=True, dialect="mysql", implementations=_READBACK_READERS
-            )
-            fact = tool_invocation_settlement_fact(
-                current.reservation,
+            return record_settlement(
+                self,
+                expected,
                 observation=observation,
-                dispatched=current.dispatch is not None,
                 response_admission_digest=response_admission_digest,
                 result_bytes=result_bytes,
                 settled_at=settled_at,
-            )
-            self._events.append(
-                event_type=TOOL_INVOCATION_SETTLED_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=current.reservation.approval.actor_id,
-                payload=fact,
-            )
-            result = final_invocation_record(
-                self,
-                current.reservation.payload["invocation_id"],
                 dialect="mysql",
                 implementations=_READBACK_READERS,
             )
-            if result is None or result.settlement != fact:
-                raise ToolInvocationPersistenceError("tool_settlement_readback_uncertain")
-            return result
 
     _require_current = checks._require_current
 
@@ -744,5 +717,5 @@ _PENDING_HISTORY_READERS = capture_history_readers(
 
 
 _INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(
-    globals(), vars(checks), vars(receipts)
+    globals(), vars(checks), vars(receipts), vars(transitions)
 )
