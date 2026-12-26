@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import sqlite3
 
+from branespace.data_layer.common.agent_custody.computer.columns import (
+    _RUN_OPERATION_COLUMNS,
+)
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     encode_canonical_json,
@@ -18,33 +21,6 @@ from branespace.kernel.ports.computer.computer_executions import (
 )
 
 _EVENT_COLUMNS_SQL = "sequence, id, event_type, actor_id, source, payload_json, created_at"
-
-
-_RUN_OPERATION_COLUMNS = (
-    "schema_id",
-    "schema_version",
-    "operation_id",
-    "invocation_id",
-    "job_id",
-    "run_id",
-    "move_id",
-    "move_sequence",
-    "delegation_id",
-    "delegation_scope_digest",
-    "allowance_ordinal",
-    "physical_resource_lock_id",
-    "binding_digest",
-    "policy_digest",
-    "limits_digest",
-    "plan_commitment",
-    "operation_request_commitment",
-    "state",
-    "intent_event_id",
-    "terminal_event_id",
-    "provider_outcome",
-    "created_at",
-    "updated_at",
-)
 
 
 _RUN_OPERATION_COLUMNS_SQL = ", ".join(_RUN_OPERATION_COLUMNS)

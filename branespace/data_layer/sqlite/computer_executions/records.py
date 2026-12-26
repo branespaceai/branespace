@@ -5,6 +5,11 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
+from branespace.data_layer.common.agent_custody.computer.columns import (
+    _AUTHORITY_COLUMNS,
+    _CHALLENGE_COLUMNS,
+    _OPERATION_COLUMNS,
+)
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
     parse_computer_execution_operation_record,
@@ -28,83 +33,6 @@ from branespace.kernel.ports.computer.computer_executions import (
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$", re.ASCII)
 
-_CHALLENGE_COLUMNS = (
-    "schema_id",
-    "challenge_id",
-    "profile_id",
-    "state",
-    "actor_id",
-    "command_name",
-    "command_origin",
-    "authority_scope",
-    "presenter_id",
-    "approval_method",
-    "host_generation_id",
-    "resource_reference",
-    "physical_resource_lock_id",
-    "binding_digest",
-    "policy_digest",
-    "limits_digest",
-    "plan_commitment",
-    "fingerprint",
-    "request_schema_id",
-    "warning_id",
-    "issued_at",
-    "expires_at",
-    "state_changed_at",
-    "approved_at",
-    "consumed_at",
-    "authority_id",
-    "operation_id",
-    "invalidation_code",
-)
-_AUTHORITY_COLUMNS = (
-    "schema_id",
-    "authority_id",
-    "authority_form",
-    "actor_id",
-    "command_origin",
-    "authority_scope",
-    "presenter_id",
-    "approval_method",
-    "challenge_id",
-    "operation_id",
-    "host_generation_id",
-    "binding_digest",
-    "policy_digest",
-    "limits_digest",
-    "plan_commitment",
-    "approved_at",
-    "consumed_at",
-    "expires_at",
-    "authority_digest",
-)
-_OPERATION_COLUMNS = (
-    "schema_id",
-    "operation_id",
-    "profile_id",
-    "state",
-    "actor_id",
-    "command_name",
-    "command_origin",
-    "authority_scope",
-    "challenge_id",
-    "authority_id",
-    "authority_digest",
-    "binding_digest",
-    "policy_digest",
-    "limits_digest",
-    "plan_commitment",
-    "physical_resource_lock_id",
-    "request_schema_id",
-    "warning_id",
-    "http_idempotency_request_digest",
-    "intent_event_id",
-    "terminal_event_id",
-    "provider_outcome",
-    "created_at",
-    "updated_at",
-)
 
 _CHALLENGE_COLUMNS_SQL = ",\n                ".join(_CHALLENGE_COLUMNS)
 _AUTHORITY_COLUMNS_SQL = ",\n                ".join(_AUTHORITY_COLUMNS)

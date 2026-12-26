@@ -6,6 +6,9 @@ import re
 import sqlite3
 from uuid import RFC_4122, UUID
 
+from branespace.data_layer.common.agent_custody.computer.columns import (
+    _RUN_OPERATION_COLUMNS as _COLUMNS,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
@@ -37,31 +40,6 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _TABLE = "agent_run_sequential_computer_operations"
 _RESERVATION_TABLE = "computer_execution_physical_resource_reservations"
-_COLUMNS = (
-    "schema_id",
-    "schema_version",
-    "operation_id",
-    "invocation_id",
-    "job_id",
-    "run_id",
-    "move_id",
-    "move_sequence",
-    "delegation_id",
-    "delegation_scope_digest",
-    "allowance_ordinal",
-    "physical_resource_lock_id",
-    "binding_digest",
-    "policy_digest",
-    "limits_digest",
-    "plan_commitment",
-    "operation_request_commitment",
-    "state",
-    "intent_event_id",
-    "terminal_event_id",
-    "provider_outcome",
-    "created_at",
-    "updated_at",
-)
 _COLUMNS_SQL = ",\n                ".join(_COLUMNS)
 
 
