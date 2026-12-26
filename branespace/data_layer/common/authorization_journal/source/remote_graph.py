@@ -1,4 +1,4 @@
-"""Custom remote source graph acquisition and evidence checks.
+"""Custom remote source graph acquisition, publication and evidence checks.
 
 Only inert rows are packed. The ordinary source, connection and relation
 validators still decide whether those rows describe an admissible source.
@@ -22,9 +22,13 @@ from branespace.kernel.domain.tools.agent.values.json_values import parse_bounde
 from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_CONNECTION_RELATION,
+    REMOTE_SOURCE_EVENT_SOURCE,
     replay_remote_source_event,
 )
-from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
+from branespace.kernel.ports.tools.remote_sources import (
+    RemoteSourceCompareAndSetError,
+    RemoteSourcePersistenceError,
+)
 
 from .current import source_head, validate_source_current
 from .input_query import INPUT_COLUMNS, _bounded
@@ -311,6 +315,45 @@ def decode_source_graph(store, identity, groups, *, event, with_head):
     store._require_brane(current, first.id, _facts=facts)
     store._require_relation(current, relation_event.id, _facts=facts)
     return _result(current, groups, with_head)
+
+
+def _publish_new_source(store, source, event_type, payload):
+    """Apply the validated creation event within the native source mutation."""
+    if store.get(source.source_brane_id) is not None:
+        raise RemoteSourceCompareAndSetError("remote_source_identity_reused")
+    store._require_active_connection(source)
+    event = store._events.append(
+        event_type=event_type,
+        source=REMOTE_SOURCE_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload=payload,
+    )
+    store._branes.create_brane(
+        brane_id=source.source_brane_id,
+        brane_type=CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
+        source_event_id=event.id,
+    )
+    store._write_relation(source, event.id)
+    store._write_projection(source, event.id)
+    return store._readback(source)
+
+
+def _publish_source_replacement(store, expected, replacement, event_type, payload):
+    """Apply the validated transition within the native source mutation."""
+    if store.get(expected.source_brane_id) != expected:
+        raise RemoteSourceCompareAndSetError("remote_source_compare_and_set_lost")
+    if replacement.state == "active":
+        store._require_active_connection(replacement)
+    event = store._events.append(
+        event_type=event_type,
+        source=REMOTE_SOURCE_EVENT_SOURCE,
+        actor_id="local.node.operator",
+        payload=payload,
+    )
+    if replacement.relation_digest != expected.relation_digest:
+        store._write_relation(replacement, event.id)
+    store._write_projection(replacement, event.id)
+    return store._readback(replacement)
 
 
 SOURCE_GRAPH_PROGRAM = capture_command_implementations(globals())

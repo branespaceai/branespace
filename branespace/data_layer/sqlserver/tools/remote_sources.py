@@ -19,6 +19,8 @@ from branespace.data_layer.common.authorization_journal.source.remote_current im
     source_dependencies,
 )
 from branespace.data_layer.common.authorization_journal.source.remote_graph import (
+    _publish_new_source,
+    _publish_source_replacement,
     read_source_graph,
     replay_source_row,
     require_source_brane,
@@ -195,23 +197,7 @@ class SQLServerRemoteSourceStore:
     def create(self, *, scope: TransactionScope, source: CustomRemoteSource) -> CustomRemoteSource:
         with self._mutation(scope):
             event_type, payload = remote_source_event_payload(None, source)
-            if self.get(source.source_brane_id) is not None:
-                raise RemoteSourceCompareAndSetError("remote_source_identity_reused")
-            self._require_active_connection(source)
-            event = self._events.append(
-                event_type=event_type,
-                source=REMOTE_SOURCE_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            self._branes.create_brane(
-                brane_id=source.source_brane_id,
-                brane_type=CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
-                source_event_id=event.id,
-            )
-            self._write_relation(source, event.id)
-            self._write_projection(source, event.id)
-            return self._readback(source)
+            return _publish_new_source(self, source, event_type, payload)
 
     def compare_and_set(
         self,
@@ -222,20 +208,7 @@ class SQLServerRemoteSourceStore:
     ) -> CustomRemoteSource:
         with self._mutation(scope):
             event_type, payload = remote_source_event_payload(expected, replacement)
-            if self.get(expected.source_brane_id) != expected:
-                raise RemoteSourceCompareAndSetError("remote_source_compare_and_set_lost")
-            if replacement.state == "active":
-                self._require_active_connection(replacement)
-            event = self._events.append(
-                event_type=event_type,
-                source=REMOTE_SOURCE_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            if replacement.relation_digest != expected.relation_digest:
-                self._write_relation(replacement, event.id)
-            self._write_projection(replacement, event.id)
-            return self._readback(replacement)
+            return _publish_source_replacement(self, expected, replacement, event_type, payload)
 
     def rebuild(self, *, scope: TransactionScope, source_brane_id: str) -> CustomRemoteSource:
         require_correlation_id(source_brane_id)
