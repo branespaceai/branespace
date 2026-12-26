@@ -164,8 +164,8 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         from tests.support.connections.fixtures import last_event_sequence
 
         fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
         remote = fixture.f.f.f
         bindings = tuple(
             item
@@ -242,9 +242,9 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             "layout=base,", "layout=(*context.conversation_history_handles, *base),"
         )
         fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         with patch.object(test_launch.worker_fixture, "WORKER_SOURCE", worker):
             fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
         target = fixture.f.roles.profile.record
         candidate = RoutingProfileCandidate(
             "agent",
