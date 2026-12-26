@@ -66,15 +66,7 @@ def relevance_handler(request: object, context: object) -> None:
 
 class RelevanceProviderRouteSupportTests(unittest.TestCase):
     def test_route_support_is_one_closed_non_cartesian_tuple(self) -> None:
-        support = RelevanceProviderRouteSupport(
-            authority_kind="external_provider",
-            provider_class="cloud_api",
-            route_kind="authority_local_provider",
-            query_mode="authority_query",
-            connection_type_id="fixture.relevance",
-            destination_id=PROVIDER_ID,
-            data_egress_class="external_provider",
-        )
+        support = RelevanceProviderRouteSupport(**external_query_route())
 
         self.assertEqual(support.route_kind.value, "authority_local_provider")
         self.assertEqual(support.query_mode.value, "authority_query")
@@ -89,16 +81,7 @@ class RelevanceProviderRouteSupportTests(unittest.TestCase):
             {"host_vector_space_digests": ()},
             {"authority_kind": "external_provider"},
         )
-        base = {
-            "authority_kind": "core_local",
-            "provider_class": "local_runtime",
-            "route_kind": "host_local_projection",
-            "query_mode": "host_vector",
-            "connection_type_id": None,
-            "destination_id": PROVIDER_ID,
-            "data_egress_class": "local_process",
-            "host_vector_space_digests": (VECTOR_SPACE_DIGEST,),
-        }
+        base = _host_vector_route()
         for updates in invalid_values:
             with (
                 self.subTest(updates=updates),
@@ -118,15 +101,7 @@ class RelevanceProviderRouteSupportTests(unittest.TestCase):
         self.assertEqual(authority_query.query_mode.value, "authority_query")
 
     def test_authority_local_support_requires_connection_and_non_none_egress(self) -> None:
-        base = {
-            "authority_kind": "external_provider",
-            "provider_class": "cloud_api",
-            "route_kind": "authority_local_provider",
-            "query_mode": "authority_query",
-            "connection_type_id": "fixture.relevance",
-            "destination_id": PROVIDER_ID,
-            "data_egress_class": "external_provider",
-        }
+        base = external_query_route()
         for updates in (
             {"connection_type_id": None},
             {"data_egress_class": "none"},
@@ -184,14 +159,9 @@ class RelevanceProviderRouteSupportTests(unittest.TestCase):
                     ),
                 ):
                     RelevanceProviderRouteSupport(
-                        authority_kind=authority_kind,
-                        provider_class=provider_class,
-                        route_kind="host_local_projection",
-                        query_mode="host_vector",
-                        connection_type_id=None,
-                        destination_id=PROVIDER_ID,
-                        data_egress_class="local_process",
-                        host_vector_space_digests=(VECTOR_SPACE_DIGEST,),
+                        **_host_vector_route(
+                            authority_kind=authority_kind, provider_class=provider_class
+                        )
                     )
 
     def test_external_support_rejects_provider_class_outside_model_vocabulary(self) -> None:
@@ -203,55 +173,19 @@ class RelevanceProviderRouteSupportTests(unittest.TestCase):
             "provider class is unsupported",
         ):
             RelevanceProviderRouteSupport(
-                authority_kind="external_provider",
-                provider_class=unsupported_provider_class,
-                route_kind="authority_local_provider",
-                query_mode="authority_query",
-                connection_type_id="fixture.relevance",
-                destination_id=PROVIDER_ID,
-                data_egress_class="external_provider",
+                **external_query_route(provider_class=unsupported_provider_class)
             )
 
 
 class RelevanceProviderRuntimeRegistrationTests(unittest.TestCase):
     def test_registration_accepts_multiple_exact_supports_and_rejects_duplicate(self) -> None:
         context = runtime_context()
-        context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
-            authority_kind="core_local",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="host_vector",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-            host_vector_space_digests=(VECTOR_SPACE_DIGEST,),
-        )
-        context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
-            authority_kind="plugin_local_provider",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="host_vector",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-            host_vector_space_digests=(VECTOR_SPACE_DIGEST,),
-        )
+        declare_host_local_support(context)
+        declare_host_local_support(context, authority_kind="plugin_local_provider")
 
         self.assertEqual(len(context.relevance_provider_runtime_declarations), 2)
         with self.assertRaisesRegex(CapabilityRegistrationError, "already registered"):
-            context.declare_relevance_provider_runtime(
-                provider_id=PROVIDER_ID,
-                authority_kind="plugin_local_provider",
-                provider_class="local_runtime",
-                route_kind="host_local_projection",
-                query_mode="host_vector",
-                connection_type_id=None,
-                destination_id=PROVIDER_ID,
-                data_egress_class="local_process",
-                host_vector_space_digests=(VECTOR_SPACE_DIGEST,),
-            )
+            declare_host_local_support(context, authority_kind="plugin_local_provider")
 
     def test_typed_extraction_rejects_post_registration_support_mutation(self) -> None:
         context = runtime_context()
@@ -271,17 +205,7 @@ class RelevanceProviderRuntimeRegistrationTests(unittest.TestCase):
         with self.assertRaisesRegex(CapabilityRegistrationError, "must not overlap"):
             context.declare_relevance_provider_runtime(
                 provider_id=PROVIDER_ID,
-                authority_kind="core_local",
-                provider_class="local_runtime",
-                route_kind="host_local_projection",
-                query_mode="host_vector",
-                connection_type_id=None,
-                destination_id=PROVIDER_ID,
-                data_egress_class="local_process",
-                host_vector_space_digests=(
-                    VECTOR_SPACE_DIGEST,
-                    OTHER_VECTOR_SPACE_DIGEST,
-                ),
+                **_host_vector_route(digests=(VECTOR_SPACE_DIGEST, OTHER_VECTOR_SPACE_DIGEST)),
             )
 
     def test_registration_accepts_exact_per_provider_bound_and_rejects_overflow(self) -> None:
@@ -331,17 +255,7 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
         overlapping = RelevanceProviderRuntimeDeclaration(
             provider_id=PROVIDER_ID,
             support=RelevanceProviderRouteSupport(
-                authority_kind="core_local",
-                provider_class="local_runtime",
-                route_kind="host_local_projection",
-                query_mode="host_vector",
-                connection_type_id=None,
-                destination_id=PROVIDER_ID,
-                data_egress_class="local_process",
-                host_vector_space_digests=(
-                    VECTOR_SPACE_DIGEST,
-                    OTHER_VECTOR_SPACE_DIGEST,
-                ),
+                **_host_vector_route(digests=(VECTOR_SPACE_DIGEST, OTHER_VECTOR_SPACE_DIGEST))
             ),
         )
 
@@ -359,10 +273,7 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
                     overlapping,
                 ),
                 runtime_artifact_snapshot=snapshot,
-                runtime_import_provenance=RuntimeArtifactImportProvenance(
-                    code_objects=(relevance_handler.__code__,),
-                    code_artifact_paths=((relevance_handler.__code__, artifact.path),),
-                ),
+                runtime_import_provenance=_provider_provenance(artifact.path),
             )
 
     def test_materializer_seals_exact_provider_artifact_contract_and_supports(self) -> None:
@@ -370,10 +281,7 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
         context = runtime_context()
         declare_host_local_support(context)
         sidecar = contract_sidecar()
-        provenance = RuntimeArtifactImportProvenance(
-            code_objects=(relevance_handler.__code__,),
-            code_artifact_paths=((relevance_handler.__code__, artifact.path),),
-        )
+        provenance = _provider_provenance(artifact.path)
 
         facets = materialize_relevance_provider_runtime_facets(
             activated,
@@ -422,23 +330,14 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
         )
         context = runtime_context()
         declare_host_local_support(context)
-        provenance = RuntimeArtifactImportProvenance(
-            code_objects=(relevance_handler.__code__,),
-            code_artifact_paths=((relevance_handler.__code__, "runtime.py"),),
-        )
+        provenance = _provider_provenance("runtime.py")
 
         with self.assertRaisesRegex(
             RelevanceProviderRuntimeFacetValidationError,
             "declared runtime artifact subset",
         ):
-            materialize_relevance_provider_runtime_facets(
-                activated,
-                providers=context.provider_descriptors,
-                handlers=context.provider_handlers,
-                sidecars=(contract_sidecar(),),
-                declarations=context.relevance_provider_runtime_declarations,
-                runtime_artifact_snapshot=snapshot,
-                runtime_import_provenance=provenance,
+            provider_runtime_facets(
+                context, activated=activated, snapshot=snapshot, provenance=provenance
             )
 
     def test_manifest_provider_subset_cannot_exist_without_runtime_provider(self) -> None:
@@ -474,10 +373,7 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
                 sidecars=(contract_sidecar(),),
                 declarations=context.relevance_provider_runtime_declarations,
                 runtime_artifact_snapshot=snapshot,
-                runtime_import_provenance=RuntimeArtifactImportProvenance(
-                    code_objects=(relevance_handler.__code__,),
-                    code_artifact_paths=((relevance_handler.__code__, artifact.path),),
-                ),
+                runtime_import_provenance=_provider_provenance(artifact.path),
             )
 
     def test_publication_requires_same_facet_in_load_result_custody(self) -> None:
@@ -492,27 +388,13 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
             sidecars=(sidecar,),
             declarations=context.relevance_provider_runtime_declarations,
             runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=RuntimeArtifactImportProvenance(
-                code_objects=(relevance_handler.__code__,),
-                code_artifact_paths=((relevance_handler.__code__, artifact.path),),
-            ),
+            runtime_import_provenance=_provider_provenance(artifact.path),
         )[0]
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
-            _relevance_provider_runtime_facets=(facet,),
-        )
-        contribution = RuntimeContribution(
-            plugin_result=result,
-            active_plugin=ActivePluginDescriptor(PLUGIN_ID),
-            provider_descriptors=context.provider_descriptors,
-            provider_handlers=context.provider_handlers,
+        result = loaded_result(_relevance_provider_runtime_facets=(facet,))
+        contribution = runtime_contribution(
+            context,
+            result=result,
             provider_contract_sidecars=(sidecar,),
-            model_inference_authorities=(),
-            model_inference_downstream_requirements=(),
-            app_lifecycle_hook_descriptors=(),
-            app_lifecycle_hook_handlers=(),
             relevance_provider_runtime_facets=(facet,),
         )
 
@@ -523,11 +405,7 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
         escaped = RuntimeContribution(
             **{
                 **contribution.__dict__,
-                "plugin_result": PluginRuntimeLoadResult(
-                    plugin_id=PLUGIN_ID,
-                    state=PluginRuntimeLoadState.LOADED,
-                    detail="runtime loaded",
-                ),
+                "plugin_result": loaded_result(),
             }
         )
         self.assertIn(
@@ -547,21 +425,42 @@ def runtime_context() -> RuntimeRegistrationContext:
     return context
 
 
+def _host_vector_route(
+    *, authority_kind="core_local", provider_class="local_runtime", digests=(VECTOR_SPACE_DIGEST,)
+):
+    return {
+        "authority_kind": authority_kind,
+        "provider_class": provider_class,
+        "route_kind": "host_local_projection",
+        "query_mode": "host_vector",
+        "connection_type_id": None,
+        "destination_id": PROVIDER_ID,
+        "data_egress_class": "local_process",
+        "host_vector_space_digests": digests,
+    }
+
+
+def external_query_route(*, provider_class="cloud_api"):
+    return {
+        "authority_kind": "external_provider",
+        "provider_class": provider_class,
+        "route_kind": "authority_local_provider",
+        "query_mode": "authority_query",
+        "connection_type_id": "fixture.relevance",
+        "destination_id": PROVIDER_ID,
+        "data_egress_class": "external_provider",
+    }
+
+
 def declare_host_local_support(
     context: RuntimeRegistrationContext,
     *,
+    authority_kind: str = "core_local",
     vector_space_digest: str = VECTOR_SPACE_DIGEST,
 ) -> None:
     context.declare_relevance_provider_runtime(
         provider_id=PROVIDER_ID,
-        authority_kind="core_local",
-        provider_class="local_runtime",
-        route_kind="host_local_projection",
-        query_mode="host_vector",
-        connection_type_id=None,
-        destination_id=PROVIDER_ID,
-        data_egress_class="local_process",
-        host_vector_space_digests=(vector_space_digest,),
+        **_host_vector_route(authority_kind=authority_kind, digests=(vector_space_digest,)),
     )
 
 
@@ -569,14 +468,7 @@ def host_local_declaration(index: int) -> RelevanceProviderRuntimeDeclaration:
     return RelevanceProviderRuntimeDeclaration(
         provider_id=PROVIDER_ID,
         support=RelevanceProviderRouteSupport(
-            authority_kind="core_local",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="host_vector",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-            host_vector_space_digests=(vector_space_digest(index),),
+            **_host_vector_route(digests=(vector_space_digest(index),))
         ),
     )
 
@@ -650,6 +542,48 @@ def activated_fixture(
     )
     artifact_by_path = {artifact.path: artifact for artifact in artifacts}
     return activated, snapshot, artifact_by_path[provider_paths[0]]
+
+
+def _provider_provenance(path: str) -> RuntimeArtifactImportProvenance:
+    return RuntimeArtifactImportProvenance(
+        code_objects=(relevance_handler.__code__,),
+        code_artifact_paths=((relevance_handler.__code__, path),),
+    )
+
+
+def provider_runtime_facets(context, *, activated, snapshot, provenance):
+    return materialize_relevance_provider_runtime_facets(
+        activated,
+        providers=context.provider_descriptors,
+        handlers=context.provider_handlers,
+        sidecars=(contract_sidecar(),),
+        declarations=context.relevance_provider_runtime_declarations,
+        runtime_artifact_snapshot=snapshot,
+        runtime_import_provenance=provenance,
+    )
+
+
+def loaded_result(**facets) -> PluginRuntimeLoadResult:
+    return PluginRuntimeLoadResult(
+        plugin_id=PLUGIN_ID,
+        state=PluginRuntimeLoadState.LOADED,
+        detail="runtime loaded",
+        **facets,
+    )
+
+
+def runtime_contribution(context, *, result, **facets) -> RuntimeContribution:
+    return RuntimeContribution(
+        plugin_result=result,
+        active_plugin=ActivePluginDescriptor(PLUGIN_ID),
+        provider_descriptors=context.provider_descriptors,
+        provider_handlers=context.provider_handlers,
+        model_inference_authorities=(),
+        model_inference_downstream_requirements=(),
+        app_lifecycle_hook_descriptors=(),
+        app_lifecycle_hook_handlers=(),
+        **facets,
+    )
 
 
 def runtime_artifact(path: str, content: bytes) -> RuntimeArtifactFile:

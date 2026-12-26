@@ -23,7 +23,6 @@ from branespace.app.services.extensions.runtime.loading.contribution_publication
     RuntimeContribution,
 )
 from branespace.app.services.extensions.runtime.loading.dtos import (
-    PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
 from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
@@ -44,9 +43,12 @@ from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets impor
     activated_fixture,
     contract_sidecar,
     declare_host_local_support,
-    materialize_relevance_provider_runtime_facets,
+    external_query_route,
+    loaded_result,
+    provider_runtime_facets,
     relevance_handler,
     runtime_context,
+    runtime_contribution,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -76,18 +78,7 @@ def request_only_projection_worker(request: object) -> object:
 
 class RelevanceProjectionWorkerRegistrationTests(unittest.TestCase):
     def test_two_narrow_methods_stage_dedicated_non_capability_handlers(self) -> None:
-        context = runtime_context()
-        declare_host_local_support(context)
-        declare_plugin_local_support(context)
-
-        context.declare_relevance_host_projection_worker(
-            provider_id=PROVIDER_ID,
-            handler=host_projection_worker,
-        )
-        context.declare_relevance_plugin_local_projection_worker(
-            provider_id=PROVIDER_ID,
-            handler=plugin_local_projection_worker,
-        )
+        context = _registered_workers()
 
         self.assertEqual(len(context.provider_handlers), 1)
         self.assertIs(context.provider_handlers[0].handler, relevance_handler)
@@ -163,14 +154,7 @@ class RelevanceProjectionWorkerRegistrationTests(unittest.TestCase):
     def test_external_authority_local_route_does_not_gain_a_host_worker(self) -> None:
         context = runtime_context()
         context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
-            authority_kind="external_provider",
-            provider_class="cloud_api",
-            route_kind="authority_local_provider",
-            query_mode="authority_query",
-            connection_type_id="fixture.relevance",
-            destination_id=PROVIDER_ID,
-            data_egress_class="external_provider",
+            provider_id=PROVIDER_ID, **external_query_route()
         )
 
         declarations, error = typed_relevance_projection_worker_declarations_from_context(
@@ -199,17 +183,7 @@ class RelevanceProjectionWorkerRegistrationTests(unittest.TestCase):
 
 class RelevanceProjectionWorkerMaterializationTests(unittest.TestCase):
     def test_materializer_expands_handlers_to_exact_route_bound_facets(self) -> None:
-        context, activated, snapshot, provider_facets, provenance = worker_fixture()
-
-        facets = materialize_relevance_projection_worker_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_projection_worker_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-        )
+        _context, activated, provider_facets, facets = _materialized_workers(worker_fixture())
 
         self.assertEqual(len(facets), 2)
         self.assertEqual(
@@ -247,43 +221,7 @@ class RelevanceProjectionWorkerMaterializationTests(unittest.TestCase):
         )
 
     def test_one_host_handler_materializes_for_each_exact_host_route(self) -> None:
-        context = runtime_context()
-        declare_host_local_support(context)
-        context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
-            authority_kind="plugin_local_provider",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="authority_query",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-        )
-        context.declare_relevance_host_projection_worker(
-            provider_id=PROVIDER_ID,
-            handler=host_projection_worker,
-        )
-        activated, snapshot, _artifact = activated_fixture(
-            runtime_paths=("runtime.py", "worker.py"),
-            provider_paths=("runtime.py", "worker.py"),
-        )
-        provenance = worker_provenance()
-        provider_facets = provider_runtime_facets(
-            context,
-            activated=activated,
-            snapshot=snapshot,
-            provenance=provenance,
-        )
-
-        facets = materialize_relevance_projection_worker_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_projection_worker_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-        )
+        _context, _activated, _provider_facets, facets = _materialized_workers(_two_host_routes())
 
         self.assertEqual(len(facets), 2)
         self.assertTrue(
@@ -335,29 +273,9 @@ class RelevanceProjectionWorkerMaterializationTests(unittest.TestCase):
 
     def test_contribution_materializer_keeps_workers_private_without_tuple_growth(self) -> None:
         context, activated, snapshot, _provider_facets, provenance = worker_fixture()
-        context.declare_provider_contract(
-            provider_id=PROVIDER_ID,
-            steward_plugin_id=RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
-            contract_id=RELEVANCE_QUERY_CONTRACT_ID,
-            contract_digest=RELEVANCE_QUERY_CONTRACT_DIGEST,
-        )
+        declare_query_contract(context)
 
-        loaded = materialize_runtime_contribution(
-            activated,
-            context=context,
-            entrypoint="runtime:register",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            source_records=(
-                SourcePluginRecord(
-                    source_root="/fixture",
-                    manifest_path=activated.manifest_path,
-                    manifest=activated.manifest,
-                ),
-                core_relevance_source_record(),
-            ),
-        )
+        loaded = load_relevance_runtime(context, activated, snapshot, provenance)
 
         self.assertEqual(len(loaded), 16)
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
@@ -371,32 +289,16 @@ class RelevanceProjectionWorkerMaterializationTests(unittest.TestCase):
 
 class RelevanceProjectionWorkerPublicationTests(unittest.TestCase):
     def test_publication_requires_load_and_provider_facet_object_custody(self) -> None:
-        context, activated, snapshot, provider_facets, provenance = worker_fixture()
-        worker_facets = materialize_relevance_projection_worker_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_projection_worker_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
+        context, _activated, provider_facets, worker_facets = _materialized_workers(
+            worker_fixture()
         )
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
+        result = loaded_result(
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_projection_worker_runtime_facets=worker_facets,
         )
-        contribution = RuntimeContribution(
-            plugin_result=result,
-            active_plugin=ActivePluginDescriptor(PLUGIN_ID),
-            provider_descriptors=context.provider_descriptors,
-            provider_handlers=context.provider_handlers,
-            model_inference_authorities=(),
-            model_inference_downstream_requirements=(),
-            app_lifecycle_hook_descriptors=(),
-            app_lifecycle_hook_handlers=(),
+        contribution = runtime_contribution(
+            context,
+            result=result,
             provider_contract_sidecars=(contract_sidecar(),),
             relevance_provider_runtime_facets=provider_facets,
             relevance_projection_worker_runtime_facets=worker_facets,
@@ -409,12 +311,7 @@ class RelevanceProjectionWorkerPublicationTests(unittest.TestCase):
         escaped = RuntimeContribution(
             **{
                 **contribution.__dict__,
-                "plugin_result": PluginRuntimeLoadResult(
-                    plugin_id=PLUGIN_ID,
-                    state=PluginRuntimeLoadState.LOADED,
-                    detail="runtime loaded",
-                    _relevance_provider_runtime_facets=provider_facets,
-                ),
+                "plugin_result": loaded_result(_relevance_provider_runtime_facets=provider_facets),
             }
         )
         self.assertIn(
@@ -441,59 +338,15 @@ class RelevanceProjectionWorkerPublicationTests(unittest.TestCase):
         )
 
     def test_publication_rejects_duplicate_facet_in_place_of_an_exact_route(self) -> None:
-        context = runtime_context()
-        declare_host_local_support(context)
-        context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
-            authority_kind="plugin_local_provider",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="authority_query",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-        )
-        context.declare_relevance_host_projection_worker(
-            provider_id=PROVIDER_ID,
-            handler=host_projection_worker,
-        )
-        activated, snapshot, _artifact = activated_fixture(
-            runtime_paths=("runtime.py", "worker.py"),
-            provider_paths=("runtime.py", "worker.py"),
-        )
-        provenance = worker_provenance()
-        provider_facets = provider_runtime_facets(
-            context,
-            activated=activated,
-            snapshot=snapshot,
-            provenance=provenance,
-        )
-        workers = materialize_relevance_projection_worker_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_projection_worker_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-        )
+        context, _activated, provider_facets, workers = _materialized_workers(_two_host_routes())
         duplicated = (workers[0], workers[0])
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
+        result = loaded_result(
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_projection_worker_runtime_facets=duplicated,
         )
-        contribution = RuntimeContribution(
-            plugin_result=result,
-            active_plugin=ActivePluginDescriptor(PLUGIN_ID),
-            provider_descriptors=context.provider_descriptors,
-            provider_handlers=context.provider_handlers,
-            model_inference_authorities=(),
-            model_inference_downstream_requirements=(),
-            app_lifecycle_hook_descriptors=(),
-            app_lifecycle_hook_handlers=(),
+        contribution = runtime_contribution(
+            context,
+            result=result,
             relevance_provider_runtime_facets=provider_facets,
             relevance_projection_worker_runtime_facets=duplicated,
         )
@@ -505,7 +358,7 @@ class RelevanceProjectionWorkerPublicationTests(unittest.TestCase):
         self.assertIn("exactly cover", failures[PLUGIN_ID])
 
 
-def worker_fixture():
+def _registered_workers():
     context = runtime_context()
     declare_host_local_support(context)
     declare_plugin_local_support(context)
@@ -517,6 +370,11 @@ def worker_fixture():
         provider_id=PROVIDER_ID,
         handler=plugin_local_projection_worker,
     )
+    return context
+
+
+def worker_fixture():
+    context = _registered_workers()
     context.declare_relevance_host_projection_planner(
         provider_id=PROVIDER_ID,
         handler=host_projection_planner,
@@ -526,6 +384,30 @@ def worker_fixture():
         corpus_id="fixture.relevance.records",
         handler=authority_local_readiness,
     )
+    return _worker_artifacts(context)
+
+
+def _two_host_routes():
+    context = runtime_context()
+    declare_host_local_support(context)
+    context.declare_relevance_provider_runtime(
+        provider_id=PROVIDER_ID,
+        authority_kind="plugin_local_provider",
+        provider_class="local_runtime",
+        route_kind="host_local_projection",
+        query_mode="authority_query",
+        connection_type_id=None,
+        destination_id=PROVIDER_ID,
+        data_egress_class="local_process",
+    )
+    context.declare_relevance_host_projection_worker(
+        provider_id=PROVIDER_ID,
+        handler=host_projection_worker,
+    )
+    return _worker_artifacts(context)
+
+
+def _worker_artifacts(context):
     activated, snapshot, _artifact = activated_fixture(
         runtime_paths=("runtime.py", "worker.py"),
         provider_paths=("runtime.py", "worker.py"),
@@ -538,6 +420,20 @@ def worker_fixture():
         provenance=provenance,
     )
     return context, activated, snapshot, facets, provenance
+
+
+def _materialized_workers(fixture):
+    context, activated, snapshot, provider_facets, provenance = fixture
+    workers = materialize_relevance_projection_worker_runtime_facets(
+        activated,
+        provider_facets=provider_facets,
+        declarations=context.relevance_projection_worker_declarations,
+        runtime_artifact_snapshot=snapshot,
+        runtime_import_provenance=provenance,
+        entrypoint_module_name="runtime",
+        runtime_manifest_path="/fixture/runtime/plugin.json",
+    )
+    return context, activated, provider_facets, workers
 
 
 def declare_plugin_local_support(context) -> None:
@@ -572,21 +468,31 @@ def worker_provenance() -> RuntimeArtifactImportProvenance:
     )
 
 
-def provider_runtime_facets(
-    context,
-    *,
-    activated,
-    snapshot,
-    provenance: RuntimeArtifactImportProvenance,
-):
-    return materialize_relevance_provider_runtime_facets(
+def declare_query_contract(context):
+    context.declare_provider_contract(
+        provider_id=PROVIDER_ID,
+        steward_plugin_id=RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=RELEVANCE_QUERY_CONTRACT_ID,
+        contract_digest=RELEVANCE_QUERY_CONTRACT_DIGEST,
+    )
+
+
+def load_relevance_runtime(context, activated, snapshot, provenance):
+    return materialize_runtime_contribution(
         activated,
-        providers=context.provider_descriptors,
-        handlers=context.provider_handlers,
-        sidecars=(contract_sidecar(),),
-        declarations=context.relevance_provider_runtime_declarations,
+        context=context,
+        entrypoint="runtime:register",
+        runtime_manifest_path="/fixture/runtime/plugin.json",
         runtime_artifact_snapshot=snapshot,
         runtime_import_provenance=provenance,
+        source_records=(
+            SourcePluginRecord(
+                source_root="/fixture",
+                manifest_path=activated.manifest_path,
+                manifest=activated.manifest,
+            ),
+            core_relevance_source_record(),
+        ),
     )
 
 

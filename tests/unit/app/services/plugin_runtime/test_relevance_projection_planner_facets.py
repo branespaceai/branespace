@@ -21,14 +21,7 @@ from branespace.app.services.extensions.runtime.facets.relevance_projection_plan
 from branespace.app.services.extensions.runtime.facets.relevance_projection_worker_facets import (
     typed_relevance_projection_worker_declarations_from_context,
 )
-from branespace.app.services.extensions.runtime.loading.contribution_materialization import (
-    materialize_runtime_contribution,
-)
-from branespace.app.services.extensions.runtime.loading.contribution_publication import (
-    RuntimeContribution,
-)
 from branespace.app.services.extensions.runtime.loading.dtos import (
-    PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
 from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
@@ -44,19 +37,14 @@ from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVector
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
 )
-from branespace.kernel.domain.relevance.query_v1 import (
-    RELEVANCE_QUERY_CONTRACT_DIGEST,
-    RELEVANCE_QUERY_CONTRACT_ID,
-    RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
-)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
-from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 from tests.unit.app.services.plugin_runtime.test_relevance_projection_worker_facets import (
-    core_relevance_source_record,
+    declare_query_contract,
+    load_relevance_runtime,
 )
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import (
     OTHER_VECTOR_SPACE_DIGEST,
@@ -65,9 +53,11 @@ from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets impor
     activated_fixture,
     contract_sidecar,
     declare_host_local_support,
-    materialize_relevance_provider_runtime_facets,
+    loaded_result,
+    provider_runtime_facets,
     relevance_handler,
     runtime_context,
+    runtime_contribution,
 )
 
 _CAPTURED_CONTEXTS: list[object] = []
@@ -244,44 +234,7 @@ class RelevanceHostProjectionPlannerMaterializationTests(unittest.TestCase):
         _CAPTURED_CONTEXTS.clear()
 
     def test_one_declaration_expands_to_each_exact_host_local_route_support(self) -> None:
-        context = runtime_context()
-        declare_host_local_support(context)
-        context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
-            authority_kind="plugin_local_provider",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="host_vector",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-            host_vector_space_digests=(OTHER_VECTOR_SPACE_DIGEST,),
-        )
-        context.declare_relevance_host_projection_planner(
-            provider_id=PROVIDER_ID,
-            handler=selecting_planner,
-        )
-        activated, snapshot, _artifact = activated_fixture(
-            runtime_paths=("runtime.py", "planner.py"),
-            provider_paths=("runtime.py", "planner.py"),
-        )
-        provenance = planner_provenance()
-        provider_facets = provider_runtime_facets(
-            context,
-            activated=activated,
-            snapshot=snapshot,
-            provenance=provenance,
-        )
-
-        facets = materialize_relevance_host_projection_planner_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_host_projection_planner_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-        )
+        _context, _activated, _snapshot, provider_facets, facets = planner_fixture(two_routes=True)
 
         self.assertEqual(len(facets), 2)
         self.assertTrue(
@@ -481,34 +434,14 @@ class RelevanceHostProjectionPlannerMaterializationTests(unittest.TestCase):
             provider_id=PROVIDER_ID,
             handler=host_projection_worker,
         )
-        context.declare_provider_contract(
-            provider_id=PROVIDER_ID,
-            steward_plugin_id=RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
-            contract_id=RELEVANCE_QUERY_CONTRACT_ID,
-            contract_digest=RELEVANCE_QUERY_CONTRACT_DIGEST,
-        )
+        declare_query_contract(context)
         activated, snapshot, _artifact = activated_fixture(
             runtime_paths=("runtime.py", "planner.py", "worker.py"),
             provider_paths=("runtime.py", "planner.py", "worker.py"),
         )
         provenance = planner_provenance(include_worker=True)
 
-        loaded = materialize_runtime_contribution(
-            activated,
-            context=context,
-            entrypoint="runtime:register",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            source_records=(
-                SourcePluginRecord(
-                    source_root="/fixture",
-                    manifest_path=activated.manifest_path,
-                    manifest=activated.manifest,
-                ),
-                core_relevance_source_record(),
-            ),
-        )
+        loaded = load_relevance_runtime(context, activated, snapshot, provenance)
 
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(len(loaded[0].relevance_host_projection_planner_runtime_facets), 1)
@@ -524,80 +457,32 @@ class RelevanceHostProjectionPlannerPublicationTests(unittest.TestCase):
             two_routes=True
         )
         self.assertEqual(len(planner_facets), 2)
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
+        result = loaded_result(
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_host_projection_planner_runtime_facets=planner_facets,
         )
         substituted = (planner_facets[0], planner_facets[0])
-        contribution = runtime_contribution(
-            context,
-            result=result,
-            provider_facets=provider_facets,
-            planner_facets=substituted,
-        )
-
-        failures = relevance_host_projection_planner_runtime_facet_validation_failures_for(
-            (contribution,)
-        )
-
+        failures = _publication_failures(context, result, provider_facets, substituted)
         self.assertIn("load-result custody", failures[PLUGIN_ID])
 
         duplicated_result = replace(
             result,
             _relevance_host_projection_planner_runtime_facets=substituted,
         )
-        duplicated = runtime_contribution(
-            context,
-            result=duplicated_result,
-            provider_facets=provider_facets,
-            planner_facets=substituted,
-        )
-        failures = relevance_host_projection_planner_runtime_facet_validation_failures_for(
-            (duplicated,)
-        )
+        failures = _publication_failures(context, duplicated_result, provider_facets, substituted)
         self.assertIn("exactly cover", failures[PLUGIN_ID])
 
     def test_publication_detects_load_identity_and_route_coverage_tampering(self) -> None:
         context, _activated, _snapshot, provider_facets, planner_facets = planner_fixture()
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
+        result = loaded_result(
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_host_projection_planner_runtime_facets=planner_facets,
         )
-        contribution = runtime_contribution(
-            context,
-            result=result,
-            provider_facets=provider_facets,
-            planner_facets=planner_facets,
-        )
+        failures = _publication_failures(context, result, provider_facets, planner_facets)
+        self.assertEqual(failures, {})
 
-        self.assertEqual(
-            relevance_host_projection_planner_runtime_facet_validation_failures_for(
-                (contribution,)
-            ),
-            {},
-        )
-
-        escaped_load = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
-            _relevance_provider_runtime_facets=provider_facets,
-        )
-        escaped = runtime_contribution(
-            context,
-            result=escaped_load,
-            provider_facets=provider_facets,
-            planner_facets=planner_facets,
-        )
-        failures = relevance_host_projection_planner_runtime_facet_validation_failures_for(
-            (escaped,)
-        )
+        escaped_load = loaded_result(_relevance_provider_runtime_facets=provider_facets)
+        failures = _publication_failures(context, escaped_load, provider_facets, planner_facets)
         self.assertIn("load-result custody", failures[PLUGIN_ID])
 
         duplicated_facets = (planner_facets[0], planner_facets[0])
@@ -605,23 +490,14 @@ class RelevanceHostProjectionPlannerPublicationTests(unittest.TestCase):
             result,
             _relevance_host_projection_planner_runtime_facets=duplicated_facets,
         )
-        duplicated = runtime_contribution(
-            context,
-            result=duplicated_result,
-            provider_facets=provider_facets,
-            planner_facets=duplicated_facets,
-        )
-        failures = relevance_host_projection_planner_runtime_facet_validation_failures_for(
-            (duplicated,)
+        failures = _publication_failures(
+            context, duplicated_result, provider_facets, duplicated_facets
         )
         self.assertIn("exactly cover", failures[PLUGIN_ID])
 
     def test_runtime_loading_result_preserves_exact_private_facet_identity(self) -> None:
         context, _activated, _snapshot, provider_facets, planner_facets = planner_fixture()
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
+        result = loaded_result(
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_host_projection_planner_runtime_facets=planner_facets,
         )
@@ -645,20 +521,25 @@ class RelevanceHostProjectionPlannerPublicationTests(unittest.TestCase):
         )
 
 
+def _publication_failures(context, result, provider_facets, planner_facets):
+    contribution = runtime_contribution(
+        context,
+        result=result,
+        provider_contract_sidecars=(contract_sidecar(),),
+        relevance_provider_runtime_facets=provider_facets,
+        relevance_host_projection_planner_runtime_facets=planner_facets,
+    )
+    return relevance_host_projection_planner_runtime_facet_validation_failures_for((contribution,))
+
+
 def planner_fixture(*, handler=selecting_planner, two_routes: bool = False):
     context = runtime_context()
     declare_host_local_support(context)
     if two_routes:
-        context.declare_relevance_provider_runtime(
-            provider_id=PROVIDER_ID,
+        declare_host_local_support(
+            context,
             authority_kind="plugin_local_provider",
-            provider_class="local_runtime",
-            route_kind="host_local_projection",
-            query_mode="host_vector",
-            connection_type_id=None,
-            destination_id=PROVIDER_ID,
-            data_egress_class="local_process",
-            host_vector_space_digests=(OTHER_VECTOR_SPACE_DIGEST,),
+            vector_space_digest=OTHER_VECTOR_SPACE_DIGEST,
         )
     context.declare_relevance_host_projection_planner(
         provider_id=PROVIDER_ID,
@@ -685,18 +566,6 @@ def planner_fixture(*, handler=selecting_planner, two_routes: bool = False):
         runtime_manifest_path="/fixture/runtime/plugin.json",
     )
     return context, activated, snapshot, provider_facets, planner_facets
-
-
-def provider_runtime_facets(context, *, activated, snapshot, provenance):
-    return materialize_relevance_provider_runtime_facets(
-        activated,
-        providers=context.provider_descriptors,
-        handlers=context.provider_handlers,
-        sidecars=(contract_sidecar(),),
-        declarations=context.relevance_provider_runtime_declarations,
-        runtime_artifact_snapshot=snapshot,
-        runtime_import_provenance=provenance,
-    )
 
 
 def planner_provenance(*, handler=selecting_planner, include_worker: bool = False):
@@ -750,28 +619,6 @@ def selection_request(facet) -> RelevanceHostProjectionPlannerRequest:
         settings_digest="sha256:" + hashlib.sha256(canonical_json_bytes(settings)).hexdigest(),
         validated_settings=settings,
         eligible_embedding_targets=(target,),
-    )
-
-
-def runtime_contribution(
-    context,
-    *,
-    result,
-    provider_facets,
-    planner_facets,
-) -> RuntimeContribution:
-    return RuntimeContribution(
-        plugin_result=result,
-        active_plugin=ActivePluginDescriptor(PLUGIN_ID),
-        provider_descriptors=context.provider_descriptors,
-        provider_handlers=context.provider_handlers,
-        model_inference_authorities=(),
-        model_inference_downstream_requirements=(),
-        app_lifecycle_hook_descriptors=(),
-        app_lifecycle_hook_handlers=(),
-        provider_contract_sidecars=(contract_sidecar(),),
-        relevance_provider_runtime_facets=provider_facets,
-        relevance_host_projection_planner_runtime_facets=planner_facets,
     )
 
 

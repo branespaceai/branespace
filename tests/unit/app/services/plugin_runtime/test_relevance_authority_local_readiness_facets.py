@@ -14,27 +14,22 @@ from branespace.app.services.extensions.runtime.facets.relevance_authority_local
     relevance_authority_local_readiness_runtime_facet_validation_failures_for,
     typed_relevance_authority_local_readiness_declarations_from_context,
 )
-from branespace.app.services.extensions.runtime.facets.relevance_provider_facets import (
-    materialize_relevance_provider_runtime_facets,
-)
 from branespace.app.services.extensions.runtime.loading.contribution_publication import (
     RuntimeContribution,
 )
-from branespace.app.services.extensions.runtime.loading.dtos import (
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-)
 from branespace.kernel.services.capabilities.registry import (
-    ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import (
     PLUGIN_ID,
     PROVIDER_ID,
     activated_fixture,
-    contract_sidecar,
+    external_query_route,
+    loaded_result,
+    provider_runtime_facets,
     relevance_handler,
     runtime_context,
+    runtime_contribution,
 )
 
 CORPUS_ID = "fixture.relevance.records"
@@ -52,18 +47,10 @@ class RelevanceAuthorityLocalReadinessRegistrationTests(unittest.TestCase):
     def test_registration_is_narrow_private_and_requires_exact_route(self) -> None:
         context = runtime_context()
         with self.assertRaisesRegex(CapabilityRegistrationError, "authority-local route"):
-            context.declare_relevance_authority_local_readiness(
-                provider_id=PROVIDER_ID,
-                corpus_id=CORPUS_ID,
-                handler=readiness_handler,
-            )
+            _declare_readiness(context)
 
         declare_external_authority_local_support(context)
-        context.declare_relevance_authority_local_readiness(
-            provider_id=PROVIDER_ID,
-            corpus_id=CORPUS_ID,
-            handler=readiness_handler,
-        )
+        _declare_readiness(context)
 
         self.assertEqual(len(context.provider_handlers), 1)
         self.assertIs(context.provider_handlers[0].handler, relevance_handler)
@@ -94,17 +81,9 @@ class RelevanceAuthorityLocalReadinessRegistrationTests(unittest.TestCase):
 
         context = runtime_context()
         declare_external_authority_local_support(context)
-        context.declare_relevance_authority_local_readiness(
-            provider_id=PROVIDER_ID,
-            corpus_id=CORPUS_ID,
-            handler=readiness_handler,
-        )
+        _declare_readiness(context)
         with self.assertRaisesRegex(CapabilityRegistrationError, "already declared"):
-            context.declare_relevance_authority_local_readiness(
-                provider_id=PROVIDER_ID,
-                corpus_id=CORPUS_ID,
-                handler=readiness_handler,
-            )
+            _declare_readiness(context)
 
     def test_typed_extraction_requires_exact_authority_local_provider_coverage(self) -> None:
         context = runtime_context()
@@ -121,15 +100,7 @@ class RelevanceAuthorityLocalReadinessMaterializationTests(unittest.TestCase):
     def test_materialization_seals_exact_release_artifact_route_and_callable(self) -> None:
         context, activated, snapshot, provider_facets, provenance = readiness_fixture()
 
-        facets = materialize_relevance_authority_local_readiness_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_authority_local_readiness_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-        )
+        facets = _readiness(context, activated, snapshot, provider_facets, provenance)
 
         self.assertEqual(len(facets), 1)
         facet = facets[0]
@@ -153,7 +124,7 @@ class RelevanceAuthorityLocalReadinessMaterializationTests(unittest.TestCase):
             runtime_paths=("runtime.py", "readiness.py"),
             provider_paths=("runtime.py",),
         )
-        restricted_provider_facets = provider_facets_for(
+        restricted_provider_facets = provider_runtime_facets(
             context,
             activated=restricted_activated,
             snapshot=restricted_snapshot,
@@ -163,41 +134,22 @@ class RelevanceAuthorityLocalReadinessMaterializationTests(unittest.TestCase):
             RelevanceAuthorityLocalReadinessFacetValidationError,
             "provider artifact subset",
         ):
-            materialize_relevance_authority_local_readiness_runtime_facets(
+            _readiness(
+                context,
                 restricted_activated,
-                provider_facets=restricted_provider_facets,
-                declarations=context.relevance_authority_local_readiness_declarations,
-                runtime_artifact_snapshot=restricted_snapshot,
-                runtime_import_provenance=provenance,
-                entrypoint_module_name="runtime",
-                runtime_manifest_path="/fixture/runtime/plugin.json",
+                restricted_snapshot,
+                restricted_provider_facets,
+                provenance,
             )
 
-        facets = materialize_relevance_authority_local_readiness_runtime_facets(
-            activated,
-            provider_facets=provider_facets,
-            declarations=context.relevance_authority_local_readiness_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=provenance,
-            entrypoint_module_name="runtime",
-            runtime_manifest_path="/fixture/runtime/plugin.json",
-        )
-        result = PluginRuntimeLoadResult(
-            plugin_id=PLUGIN_ID,
-            state=PluginRuntimeLoadState.LOADED,
-            detail="runtime loaded",
+        facets = _readiness(context, activated, snapshot, provider_facets, provenance)
+        result = loaded_result(
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_authority_local_readiness_runtime_facets=facets,
         )
-        contribution = RuntimeContribution(
-            plugin_result=result,
-            active_plugin=ActivePluginDescriptor(PLUGIN_ID),
-            provider_descriptors=context.provider_descriptors,
-            provider_handlers=context.provider_handlers,
-            model_inference_authorities=(),
-            model_inference_downstream_requirements=(),
-            app_lifecycle_hook_descriptors=(),
-            app_lifecycle_hook_handlers=(),
+        contribution = runtime_contribution(
+            context,
+            result=result,
             relevance_provider_runtime_facets=provider_facets,
             relevance_authority_local_readiness_runtime_facets=facets,
         )
@@ -211,12 +163,7 @@ class RelevanceAuthorityLocalReadinessMaterializationTests(unittest.TestCase):
         escaped = RuntimeContribution(
             **{
                 **contribution.__dict__,
-                "plugin_result": PluginRuntimeLoadResult(
-                    plugin_id=PLUGIN_ID,
-                    state=PluginRuntimeLoadState.LOADED,
-                    detail="runtime loaded",
-                    _relevance_provider_runtime_facets=provider_facets,
-                ),
+                "plugin_result": loaded_result(_relevance_provider_runtime_facets=provider_facets),
             }
         )
         self.assertIn(
@@ -225,14 +172,30 @@ class RelevanceAuthorityLocalReadinessMaterializationTests(unittest.TestCase):
         )
 
 
-def readiness_fixture():
-    context = runtime_context()
-    declare_external_authority_local_support(context)
+def _readiness(context, activated, snapshot, provider_facets, provenance):
+    return materialize_relevance_authority_local_readiness_runtime_facets(
+        activated,
+        provider_facets=provider_facets,
+        declarations=context.relevance_authority_local_readiness_declarations,
+        runtime_artifact_snapshot=snapshot,
+        runtime_import_provenance=provenance,
+        entrypoint_module_name="runtime",
+        runtime_manifest_path="/fixture/runtime/plugin.json",
+    )
+
+
+def _declare_readiness(context):
     context.declare_relevance_authority_local_readiness(
         provider_id=PROVIDER_ID,
         corpus_id=CORPUS_ID,
         handler=readiness_handler,
     )
+
+
+def readiness_fixture():
+    context = runtime_context()
+    declare_external_authority_local_support(context)
+    _declare_readiness(context)
     activated, snapshot, _artifact = activated_fixture(
         runtime_paths=("runtime.py", "readiness.py"),
         provider_paths=("runtime.py", "readiness.py"),
@@ -244,7 +207,7 @@ def readiness_fixture():
             (readiness_handler.__code__, "readiness.py"),
         ),
     )
-    facets = provider_facets_for(
+    facets = provider_runtime_facets(
         context,
         activated=activated,
         snapshot=snapshot,
@@ -254,28 +217,7 @@ def readiness_fixture():
 
 
 def declare_external_authority_local_support(context) -> None:
-    context.declare_relevance_provider_runtime(
-        provider_id=PROVIDER_ID,
-        authority_kind="external_provider",
-        provider_class="cloud_api",
-        route_kind="authority_local_provider",
-        query_mode="authority_query",
-        connection_type_id="fixture.relevance",
-        destination_id=PROVIDER_ID,
-        data_egress_class="external_provider",
-    )
-
-
-def provider_facets_for(context, *, activated, snapshot, provenance):
-    return materialize_relevance_provider_runtime_facets(
-        activated,
-        providers=context.provider_descriptors,
-        handlers=context.provider_handlers,
-        sidecars=(contract_sidecar(),),
-        declarations=context.relevance_provider_runtime_declarations,
-        runtime_artifact_snapshot=snapshot,
-        runtime_import_provenance=provenance,
-    )
+    context.declare_relevance_provider_runtime(provider_id=PROVIDER_ID, **external_query_route())
 
 
 if __name__ == "__main__":
