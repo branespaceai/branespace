@@ -82,7 +82,8 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
                     load_plugin_runtime_providers(home=fixture.app_home, plugin_source_roots=roots)
                 ),
             )
-            client = stack.enter_context(TestClient(route_app(endpoint=endpoint)))
+            client = stack.enter_context(closing(TestClient(route_app(endpoint=endpoint))))
+            stack.enter_context(client)
             document = document_body(model_id="gemma4:latest") | {
                 "model_provider_id": PROVIDER_ID,
                 "model_provider_plugin_id": PROVIDER_PLUGIN_ID,
@@ -121,7 +122,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_reasoning_preferences_are_independent_revision_checked_and_durable(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             _, app = _local_app(tmpdir)
-            with TestClient(app) as client:
+            with closing(TestClient(app)) as client, client:
 
                 def create(name):
                     result = client.post(
@@ -129,9 +130,8 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
                     )
                     self.assertEqual(result.status_code, 200, result.text)
                     preset = result.json()["preset"]
-                    return f"{PATH}/{preset['preset_id']}/reasoning-effort/model-only", preset[
-                        "revision"
-                    ]
+                    path = f"{PATH}/{preset['preset_id']}/reasoning-effort/model-only"
+                    return path, preset["revision"]
 
                 first, revision = create("Fast")
                 second, other_revision = create("Thorough")
@@ -145,35 +145,18 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
                     return response.json()["effort"]
 
                 self.assertIsNone(read(first, revision))
-                changed = client.put(first, headers=AUTHORIZATION, json=current)
+
+                def update(**changes):
+                    return client.put(first, headers=AUTHORIZATION, json=current | changes)
+
+                changed = update()
                 self.assertEqual(changed.status_code, 200, changed.text)
                 self.assertEqual(read(first, revision), "high")
                 self.assertIsNone(read(second, other_revision))
-                self.assertEqual(
-                    client.put(first, headers=AUTHORIZATION, json=current).status_code, 409
-                )
-                self.assertEqual(
-                    client.put(
-                        first, headers=AUTHORIZATION, json=current | {"effort": "bogus"}
-                    ).status_code,
-                    422,
-                )
-                self.assertEqual(
-                    client.put(
-                        first,
-                        headers=AUTHORIZATION,
-                        json=current | {"expected_revision": other_revision},
-                    ).status_code,
-                    409,
-                )
-                self.assertEqual(
-                    client.put(
-                        first,
-                        headers=AUTHORIZATION,
-                        json=current | {"expected_effort": "high", "effort": None},
-                    ).status_code,
-                    200,
-                )
+                self.assertEqual(update().status_code, 409)
+                self.assertEqual(update(effort="bogus").status_code, 422)
+                self.assertEqual(update(expected_revision=other_revision).status_code, 409)
+                self.assertEqual(update(expected_effort="high", effort=None).status_code, 200)
                 self.assertIsNone(read(first, revision))
 
     def test_real_endpoint_supports_cas_default_tombstone_and_no_store(self) -> None:
@@ -200,10 +183,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertTrue(created_body["changed"])
             self.assertEqual(preset["availability"], "unavailable")
             self.assertEqual(preset["status"], "active")
-            self.assertEqual(
-                preset["model_provider_id"],
-                "ai.branespace.provider.ollama.local",
-            )
+            self.assertEqual(preset["model_provider_id"], "ai.branespace.provider.ollama.local")
             self.assertEqual(preset["model_id"], "qwen3.8:27b-mxfp8")
 
             defaulted = client.put(
@@ -217,24 +197,21 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertEqual(defaulted.status_code, 200, defaulted.text)
             default_identity = defaulted.json()["default"]
 
-            stale = client.put(
-                f"{PATH}/{preset['preset_id']}",
-                headers=AUTHORIZATION,
-                json={
-                    **document_body(display_name="Updated"),
-                    "expected_revision": "rev_00000000000000000000000000000000",
-                },
-            )
-            self.assertEqual(stale.status_code, 409, stale.text)
+            preset_path = f"{PATH}/{preset['preset_id']}"
 
-            replaced = client.put(
-                f"{PATH}/{preset['preset_id']}",
-                headers=AUTHORIZATION,
-                json={
-                    **document_body(display_name="Updated", model_id="qwen3:8b"),
-                    "expected_revision": preset["revision"],
-                },
-            )
+            def replace(revision, **changes):
+                return client.put(
+                    preset_path,
+                    headers=AUTHORIZATION,
+                    json={
+                        **document_body(display_name="Updated", **changes),
+                        "expected_revision": revision,
+                    },
+                )
+
+            stale = replace("rev_00000000000000000000000000000000")
+            self.assertEqual(stale.status_code, 409, stale.text)
+            replaced = replace(preset["revision"], model_id="qwen3:8b")
             self.assertEqual(replaced.status_code, 200, replaced.text)
             replaced_preset = replaced.json()["preset"]
             self.assertNotEqual(replaced_preset["revision"], preset["revision"])
@@ -258,17 +235,14 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
             deleted = client.request(
                 "DELETE",
-                f"{PATH}/{preset['preset_id']}",
+                preset_path,
                 headers=AUTHORIZATION,
                 json={"expected_revision": replaced_preset["revision"]},
             )
             self.assertEqual(deleted.status_code, 200, deleted.text)
             self.assertEqual(deleted.json()["preset"]["status"], "deleted")
 
-            tombstone = client.get(
-                f"{PATH}/{preset['preset_id']}",
-                headers=AUTHORIZATION,
-            )
+            tombstone = client.get(preset_path, headers=AUTHORIZATION)
             empty = client.get(PATH, headers=AUTHORIZATION)
             with closing(connect_database(database_path(app_home))) as connection:
                 events = tuple(
