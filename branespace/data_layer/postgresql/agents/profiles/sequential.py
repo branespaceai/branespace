@@ -6,7 +6,11 @@ from dataclasses import fields
 from branespace.data_layer.common.sequential.preset_fields import (
     DOCUMENT_COLUMNS as _DOCUMENT_COLUMNS,
 )
-from branespace.data_layer.common.sequential.preset_fields import binding_mismatch
+from branespace.data_layer.common.sequential.preset_fields import (
+    binding_mismatch,
+    document_arguments,
+    preset_record,
+)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetStatus,
@@ -82,12 +86,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "Stored sequential preset family is invalid."
             )
-        values = {
-            field.name: row[field.name]
-            for field in fields(constructor)
-            if field.name
-            not in {"computer_selection_id", "function_tool_bindings", "execution_profile"}
-        }
+        values = document_arguments(row, fields(constructor))
         if constructor in {
             SequentialAgentRunCompositionPresetDocumentV5,
             SequentialAgentRunFunctionToolPresetDocument,
@@ -96,15 +95,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
         if constructor is SequentialAgentRunFunctionToolPresetDocument:
             values["function_tool_bindings"] = self._bindings(row, binding_rows=binding_rows)
             values["execution_profile"] = row["function_tool_execution_profile"]
-        return SequentialAgentRunCompositionPresetRecord(
-            preset_id=row["preset_id"],
-            document=constructor(**values),
-            revision=row["revision"],
-            status=row["status"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            deleted_at=row["deleted_at"],
-        )
+        return preset_record(row, constructor, values, SequentialAgentRunCompositionPresetRecord)
 
     def _required(self, preset_id):
         record = self._get_projection(preset_id)

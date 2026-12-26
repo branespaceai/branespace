@@ -34,6 +34,27 @@ DOCUMENT_COLUMNS = (
 )
 
 
+def document_arguments(row, document_fields):
+    return {
+        field.name: row[field.name]
+        for field in document_fields
+        if field.name
+        not in {"computer_selection_id", "function_tool_bindings", "execution_profile"}
+    }
+
+
+def preset_record(row, constructor, values, record_type):
+    return record_type(
+        preset_id=row["preset_id"],
+        document=constructor(**values),
+        revision=row["revision"],
+        status=row["status"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        deleted_at=row["deleted_at"],
+    )
+
+
 def binding_mismatch(row, child, binding):
     return (
         child["preset_revision"] != row["revision"]

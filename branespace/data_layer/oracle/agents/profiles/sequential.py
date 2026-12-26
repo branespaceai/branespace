@@ -6,7 +6,11 @@ from dataclasses import fields
 from branespace.data_layer.common.sequential.preset_fields import (
     DOCUMENT_COLUMNS as _DOCUMENT_COLUMNS,
 )
-from branespace.data_layer.common.sequential.preset_fields import binding_mismatch
+from branespace.data_layer.common.sequential.preset_fields import (
+    binding_mismatch,
+    document_arguments,
+    preset_record,
+)
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
@@ -87,12 +91,7 @@ class OracleSequentialAgentRunCompositionPresetStore:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "Stored sequential preset family is invalid."
             )
-        values = {
-            field.name: value[field.name]
-            for field in fields(constructor)
-            if field.name
-            not in {"computer_selection_id", "function_tool_bindings", "execution_profile"}
-        }
+        values = document_arguments(value, fields(constructor))
         if constructor in {
             SequentialAgentRunCompositionPresetDocumentV5,
             SequentialAgentRunFunctionToolPresetDocument,
@@ -101,15 +100,7 @@ class OracleSequentialAgentRunCompositionPresetStore:
         if constructor is SequentialAgentRunFunctionToolPresetDocument:
             values["function_tool_bindings"] = self._bindings(value, binding_rows=binding_rows)
             values["execution_profile"] = value["function_tool_execution_profile"]
-        return SequentialAgentRunCompositionPresetRecord(
-            preset_id=value["preset_id"],
-            document=constructor(**values),
-            revision=value["revision"],
-            status=value["status"],
-            created_at=value["created_at"],
-            updated_at=value["updated_at"],
-            deleted_at=value["deleted_at"],
-        )
+        return preset_record(value, constructor, values, SequentialAgentRunCompositionPresetRecord)
 
     def _required(self, preset_id):
         record = self._get_projection(preset_id)
