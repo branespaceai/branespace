@@ -95,15 +95,15 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
     def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)
-            runtime_snapshot = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-
-            with patch(
-                "branespace.app.services.governance.capabilities.admissions.queries."
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("runtime loader must not be called"),
+            with (
+                load_plugin_runtime_providers(
+                    home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
+                ) as runtime_snapshot,
+                patch(
+                    "branespace.app.services.governance.capabilities.admissions.queries."
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("runtime loader must not be called"),
+                ),
             ):
                 result = inspect_gate(app_home, runtime_loading_result=runtime_snapshot)
 
