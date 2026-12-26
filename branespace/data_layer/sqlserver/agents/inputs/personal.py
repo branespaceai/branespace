@@ -7,10 +7,10 @@ from functools import partial
 from itertools import groupby
 from threading import get_ident
 
+from branespace.data_layer.common.agent_custody.inputs import personal_facts
 from branespace.data_layer.common.agent_custody.inputs.intake_candidates import (
     candidate_inputs as worker_candidates,
 )
-from branespace.data_layer.common.agent_custody.inputs.personal_facts import relation_fields
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
@@ -77,15 +77,9 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 from branespace.kernel.domain.agents.sessions.personal_turns import require_local_scope
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
-from branespace.kernel.domain.governance.identity import (
-    RESOURCE_OWNERSHIP_RELATION_TYPE,
-    PrincipalScope,
-)
-from branespace.kernel.domain.substrate.branes import (
-    RELATION_CREATED_EVENT_TYPE,
-    RELATION_EVENT_SOURCE,
-)
-from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
+from branespace.kernel.domain.governance.identity import RESOURCE_OWNERSHIP_RELATION_TYPE
+from branespace.kernel.domain.substrate.branes import RELATION_CREATED_EVENT_TYPE
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_digest
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.runtime.direct_intake import (
@@ -285,7 +279,9 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
         if capture is not None or first is not None:
             raise PendingInputConflict("Managed intent is outside personal queue authority.")
 
-    _relation_fields = staticmethod(relation_fields)
+    _relation_fields = staticmethod(personal_facts.relation_fields)
+    _input_relation_role = staticmethod(personal_facts.input_relation_role)
+    _owner_from_event = staticmethod(personal_facts.recovery_owner)
 
     def _require_relation(self, *args, **kwargs):
         expected = self._relation_fields(*args, **kwargs)
@@ -356,20 +352,7 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
                 {"kind": INPUT_EVENT, "input_id": input_id, "value": value},
             )
             source = None if source_row is None else event_from_row(source_row)
-            if (
-                source is None
-                or source.source != INPUT_SOURCE
-                or source.actor_id != "local.node.operator"
-                or (
-                    source.sequence > latest.sequence
-                    or source.payload.get("session_id") != record.session_id
-                )
-            ):
-                raise PendingInputConflict("Personal input content provenance is unavailable.")
-            source_record = PendingInput(**dict(source.payload))
-            if role == "turn" and source_record.state not in {"running", "applied"}:
-                raise PendingInputConflict("Personal input turn provenance is unavailable.")
-            relation_role = "content:" + str(source_record.revision) if role == "content" else role
+            relation_role = self._input_relation_role(source, latest, record, role)
             self._require_relation(input_id, relation_role, value, source.id)
             if role == "turn":
                 turn = self.get_turn(value)
@@ -499,31 +482,7 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
         if len(rows) != 1:
             raise PendingInputConflict("Recovery owner provenance is unavailable.")
         event = event_from_row(rows[0])
-        try:
-            participants = event.payload["participants"]
-            owner = PrincipalScope(participants[1]["target_id"], participants[2]["target_id"])
-            expected = dict(
-                relation_id=validate_uuid("relation_id", event.payload["relation_id"]),
-                relation_type=RESOURCE_OWNERSHIP_RELATION_TYPE,
-                weight=1.0,
-                schema_version=1,
-                participants=[
-                    dict(role=role, target_type="brane", target_id=target, position=index)
-                    for index, (role, target) in enumerate(
-                        (
-                            ("resource", session_id),
-                            ("owner", owner.principal_id),
-                            ("space", owner.private_space_id),
-                        ),
-                        1,
-                    )
-                ],
-            )
-            if event.source != RELATION_EVENT_SOURCE or event.payload != freeze_json_like(expected):
-                raise ValueError
-        except KeyError, IndexError, TypeError, ValueError:
-            raise PendingInputConflict("Recovery owner facts are invalid.") from None
-        return owner
+        return self._owner_from_event(event, session_id)
 
     def _control(self, session_id):
         self._owner(session_id)

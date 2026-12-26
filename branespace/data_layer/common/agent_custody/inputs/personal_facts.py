@@ -9,11 +9,18 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
     require_personal_input_facts,
 )
+from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+from branespace.kernel.domain.governance.identity import (
+    RESOURCE_OWNERSHIP_RELATION_TYPE,
+    PrincipalScope,
+)
 from branespace.kernel.domain.substrate.branes import (
+    RELATION_EVENT_SOURCE,
     Relation,
     RelationParticipant,
     RelationTargetType,
 )
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
@@ -81,6 +88,49 @@ def relation_fields(identity, role, target, event_id, *, routing=False):
     )
 
 
+def input_relation_role(source, latest, record, role):
+    if (
+        source is None
+        or source.source != INPUT_SOURCE
+        or source.actor_id != "local.node.operator"
+        or source.sequence > latest.sequence
+        or source.payload.get("session_id") != record.session_id
+    ):
+        raise PendingInputConflict("Personal input content provenance is unavailable.")
+    source_record = PendingInput(**dict(source.payload))
+    if role == "turn" and source_record.state not in {"running", "applied"}:
+        raise PendingInputConflict("Personal input turn provenance is unavailable.")
+    return "content:" + str(source_record.revision) if role == "content" else role
+
+
+def recovery_owner(event, session_id):
+    try:
+        participants = event.payload["participants"]
+        owner = PrincipalScope(participants[1]["target_id"], participants[2]["target_id"])
+        expected = dict(
+            relation_id=validate_uuid("relation_id", event.payload["relation_id"]),
+            relation_type=RESOURCE_OWNERSHIP_RELATION_TYPE,
+            weight=1.0,
+            schema_version=1,
+            participants=[
+                dict(role=role, target_type="brane", target_id=target, position=index)
+                for index, (role, target) in enumerate(
+                    (
+                        ("resource", session_id),
+                        ("owner", owner.principal_id),
+                        ("space", owner.private_space_id),
+                    ),
+                    1,
+                )
+            ],
+        )
+        if event.source != RELATION_EVENT_SOURCE or event.payload != freeze_json_like(expected):
+            raise ValueError
+    except KeyError, IndexError, TypeError, ValueError:
+        raise PendingInputConflict("Recovery owner facts are invalid.") from None
+    return owner
+
+
 def decode_input(row, first, rest, decode):
     """Fold a streamed lifecycle once. No store or connection enters the decoder."""
     record = PendingInput(**{field: row["input_" + field] for field in _FIELDS})
@@ -117,18 +167,7 @@ def decode_input(row, first, rest, decode):
         if value is None:
             continue
         source = provenance.get(key)
-        if (
-            source is None
-            or source.source != INPUT_SOURCE
-            or source.actor_id != "local.node.operator"
-            or source.sequence > latest.sequence
-            or source.payload.get("session_id") != record.session_id
-        ):
-            raise PendingInputConflict("Personal input content provenance is unavailable.")
-        source_record = PendingInput(**dict(source.payload))
-        if role == "turn" and source_record.state not in {"running", "applied"}:
-            raise PendingInputConflict("Personal input turn provenance is unavailable.")
-        relation_role = "content:" + str(source_record.revision) if role == "content" else role
+        relation_role = input_relation_role(source, latest, record, role)
         expected.append(relation_fields(record.input_id, relation_role, value, source.id))
         if role == "turn":
             turn_sequence = source.sequence
