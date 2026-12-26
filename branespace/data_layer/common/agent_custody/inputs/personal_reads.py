@@ -28,6 +28,7 @@ from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConfl
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
+    INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
@@ -784,6 +785,27 @@ class PersonalInputReadAdapter:
             # selector still checks held inputs and canonical-only members.
             store._recovery_list_cut = phase.read_checkpoint(phase.scope), frozenset(sessions)
         return tuple(sorted(sessions))
+
+
+def read_scalar_input(store, input_id, row):
+    first, latest = store._history_pair(INPUT_EVENT, "input_id", input_id)
+    brane = store._branes.get_brane(input_id)
+    if row is None and first is None and (latest is None) and (brane is None):
+        return None
+    if first is not None and store._deleted(first.payload.get("session_id")):
+        return None
+    if row is None or first is None or latest is None:
+        raise PendingInputConflict("Personal input projection is unavailable.")
+    store._owner(first.payload.get("session_id"))
+    record = PendingInput(**{field: row[field] for field in _FIELDS})
+    first, latest = store._require_input_facts(record)
+    if (
+        row["latest_event_id"] != latest.id
+        or brane is None
+        or (brane.brane_type != INPUT_BRANE or brane.source_event_id != first.id)
+    ):
+        raise PendingInputConflict("Personal input graph differs from canonical facts.")
+    return record, first, latest
 
 
 def validated_control(store, session_id, row, first, latest):

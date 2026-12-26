@@ -14,6 +14,7 @@ from branespace.data_layer.common.agent_custody.inputs.intake_candidates import 
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
+    read_scalar_input,
 )
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
@@ -50,7 +51,6 @@ from branespace.kernel.domain.agents.routing.attempts import (
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
-    INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
@@ -252,23 +252,10 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
         row = self._connection.execute(
             "SELECT * FROM conversation_pending_inputs WHERE input_id = ?", (input_id,)
         ).fetchone()
-        first, latest = self._history_pair(INPUT_EVENT, "input_id", input_id)
-        brane = self._branes.get_brane(input_id)
-        if row is None and first is None and latest is None and brane is None:
+        checked = read_scalar_input(self, input_id, row)
+        if checked is None:
             return None
-        if first is not None and self._deleted(first.payload.get("session_id")):
-            return None
-        if row is None or first is None or latest is None:
-            raise PendingInputConflict("Personal input projection is unavailable.")
-        self._owner(first.payload.get("session_id"))
-        record = PendingInput(**{field: row[field] for field in _FIELDS})
-        first, latest = self._require_input_facts(record)
-        if (
-            row["latest_event_id"] != latest.id
-            or brane is None
-            or (brane.brane_type != INPUT_BRANE or brane.source_event_id != first.id)
-        ):
-            raise PendingInputConflict("Personal input graph differs from canonical facts.")
+        record, first, latest = checked
         historical = self._history.fact_history(
             first.sequence, last_sequence=latest.sequence, scope=self._scope
         )
