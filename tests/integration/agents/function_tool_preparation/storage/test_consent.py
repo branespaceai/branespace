@@ -72,6 +72,24 @@ from tests.integration.agents.runs.sequential.storage.turn_binding_fixture impor
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as values
 
 
+def cancel_selected_turn(case, *, authority_scope):
+    with case.provider.session() as session, session.transaction() as scope:
+        cancel_turn_in_current_transaction(
+            events=session.events,
+            turns=PersonalTurnAccess(
+                session.personal_turns, case.principal, (case.turn.execution_profile,), scope
+            ),
+            idempotency=session.idempotency,
+            clock=lambda: datetime.now(UTC),
+            session_id=case.turn.conversation_id,
+            turn_id=case.turn.turn_id,
+            authority_scope=authority_scope,
+            idempotency_key=str(uuid4()),
+            actor_id="local.node.operator",
+            origin="local.cli",
+        )
+
+
 class ConsentContract(fixture.ProfileFixture):
     authority = test_authority.AuthorityContract.authority
     command = test_authority.AuthorityContract.command
@@ -271,10 +289,22 @@ class ConsentContract(fixture.ProfileFixture):
         with self.reopen().session(readonly=True) as session:
             self.assertEqual(session.runtime.list_jobs(), ())
 
-    def test_revocation_after_capture_invalidates_without_run_or_regrant(self):
+    def approved_consent(self):
         self.arrange_consent()
         captured = capture_function_tool_initial_authority(self.consent)
         self.approve()
+        return captured
+
+    def assert_approval_invalidated(self, captured):
+        before = self.events()
+        result = self.consume(captured)
+        self.assertEqual(result.state, "invalidated", result.reason)
+        self.assertIsNone(result.custody)
+        self.assertEqual(self.events(), before)
+        self.assert_no_run(state="invalidated")
+
+    def test_revocation_after_capture_invalidates_without_run_or_regrant(self):
+        captured = self.approved_consent()
         grant = next(
             item for item in self.grant_owner.inspect().requirements if item.role == "agent_use"
         )
@@ -282,55 +312,20 @@ class ConsentContract(fixture.ProfileFixture):
             ScopedPermissionGrantService(
                 grants=session.scoped_permissions, events=session.events, transactions=session
             ).revoke(**asdict(grant.grant), actor_id="fixture-operator")
-        before = self.events()
-        result = self.consume(captured)
-        self.assertEqual(result.state, "invalidated", result.reason)
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.events(), before)
-        self.assert_no_run(state="invalidated")
+        self.assert_approval_invalidated(captured)
 
     def test_settings_change_after_capture_invalidates_the_approval(self):
-        self.arrange_consent()
-        captured = capture_function_tool_initial_authority(self.consent)
-        self.approve()
+        captured = self.approved_consent()
         fixture.replace_settings(self, self.profile.agent.caller_activation)
-        before = self.events()
-        result = self.consume(captured)
-        self.assertEqual(result.state, "invalidated", result.reason)
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.events(), before)
-        self.assert_no_run(state="invalidated")
+        self.assert_approval_invalidated(captured)
 
     def test_cancelled_turn_cannot_consume_retained_approval(self):
-        self.arrange_consent()
-        captured = capture_function_tool_initial_authority(self.consent)
-        self.approve()
-        with self.provider.session() as session, session.transaction() as scope:
-            cancel_turn_in_current_transaction(
-                events=session.events,
-                turns=PersonalTurnAccess(
-                    session.personal_turns, self.principal, (self.turn.execution_profile,), scope
-                ),
-                idempotency=session.idempotency,
-                clock=lambda: datetime.now(UTC),
-                session_id=self.turn.conversation_id,
-                turn_id=self.turn.turn_id,
-                authority_scope="selected-consent-cancel",
-                idempotency_key=str(uuid4()),
-                actor_id="local.node.operator",
-                origin="local.cli",
-            )
-        before = self.events()
-        result = self.consume(captured)
-        self.assertEqual(result.state, "invalidated", result.reason)
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.events(), before)
-        self.assert_no_run(state="invalidated")
+        captured = self.approved_consent()
+        cancel_selected_turn(self, authority_scope="selected-consent-cancel")
+        self.assert_approval_invalidated(captured)
 
     def test_turn_binding_failure_rolls_back_approval_and_lifecycle(self):
-        self.arrange_consent()
-        captured = capture_function_tool_initial_authority(self.consent)
-        self.approve()
+        captured = self.approved_consent()
         before = self.events()
         with self.provider.session() as session:
             store = type(session.function_tool_turns)
@@ -347,9 +342,7 @@ class ConsentContract(fixture.ProfileFixture):
         self.assertEqual(self.consume(captured).state, "initialized")
 
     def test_lost_readback_retains_committed_run_without_custody_or_replay(self):
-        self.arrange_consent()
-        captured = capture_function_tool_initial_authority(self.consent)
-        self.approve()
+        captured = self.approved_consent()
         with (
             self.assertLogs(initialization.report_run_failure.__module__, level="WARNING") as log,
             patch.object(
@@ -380,9 +373,7 @@ class ConsentContract(fixture.ProfileFixture):
         self.assertEqual(self.source.requests(), [])
 
     def test_altered_history_seal_fails_before_private_object_read(self):
-        self.arrange_consent()
-        captured = capture_function_tool_initial_authority(self.consent)
-        self.approve()
+        captured = self.approved_consent()
         foreign_history = str(uuid4())
         object.__setattr__(
             captured,

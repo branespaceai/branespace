@@ -3,19 +3,13 @@
 import os
 import unittest
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
 from branespace.app.services.agents.sessions.context import function_tool_context as context
-from branespace.app.services.agents.sessions.personal.storage import PersonalTurnAccess
-from branespace.app.services.agents.sessions.personal.turn_state import (
-    cancel_turn_in_current_transaction,
-)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.agents.function_tool_preparation.storage import (
@@ -56,14 +50,27 @@ class ContextContract(fixture.ProfileFixture):
             ),
         )
 
+    def assert_one_context_without_jobs(self):
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(len(session.function_tool_turns.context_events(self.turn.turn_id)), 1)
+            self.assertEqual(session.runtime.list_jobs(), ())
+
+    def assert_denied_before_private_read(self, expected):
+        before = self.events()
+        with patch.object(
+            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
+        ) as read:
+            with self.assertRaises(expected):
+                self.prepare_context()
+            read.assert_not_called()
+        self.assertEqual(self.events(), before)
+
     def test_canonical_input_and_history_reach_real_consent_and_one_run(self):
         blocks = self.arrange_input()
         self.consent = self.prepare_context()
         plan = self.consent.prepare_result.plan.payload
         self.assertEqual(tuple(block["text"] for block in plan["request"]["goal"]), blocks)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(len(session.function_tool_turns.context_events(self.turn.turn_id)), 1)
-            self.assertEqual(session.runtime.list_jobs(), ())
+        self.assert_one_context_without_jobs()
         captured = capture_function_tool_initial_authority(self.consent)
         self.approve()
         result = self.consume(captured)
@@ -74,14 +81,7 @@ class ContextContract(fixture.ProfileFixture):
 
     def test_missing_grants_prevent_context_selection_and_private_object_reads(self):
         self.arrange_input(grant=False)
-        before = self.events()
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
-        ) as read:
-            with self.assertRaises(context.FunctionToolTurnContextPermissionRequired):
-                self.prepare_context()
-            read.assert_not_called()
-        self.assertEqual(self.events(), before)
+        self.assert_denied_before_private_read(context.FunctionToolTurnContextPermissionRequired)
 
     def test_earlier_plain_turn_history_is_retained_by_the_function_tool_profile(self):
         earlier = ("Earlier cancelled request.",)
@@ -115,40 +115,12 @@ class ContextContract(fixture.ProfileFixture):
                 "DELETE FROM resource_ownerships WHERE resource_id = " + marker,
                 (self.turn.conversation_id,),
             )
-        before = self.events()
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
-        ) as read:
-            with self.assertRaises(context.FunctionToolTurnContextUnavailable):
-                self.prepare_context()
-            read.assert_not_called()
-        self.assertEqual(self.events(), before)
+        self.assert_denied_before_private_read(context.FunctionToolTurnContextUnavailable)
 
     def test_cancellation_denies_before_private_object_reads(self):
         self.arrange_input()
-        with self.provider.session() as session, session.transaction() as scope:
-            cancel_turn_in_current_transaction(
-                events=session.events,
-                turns=PersonalTurnAccess(
-                    session.personal_turns, self.principal, (self.turn.execution_profile,), scope
-                ),
-                idempotency=session.idempotency,
-                clock=lambda: datetime.now(UTC),
-                session_id=self.turn.conversation_id,
-                turn_id=self.turn.turn_id,
-                authority_scope="selected-context-cancel",
-                idempotency_key=str(uuid4()),
-                actor_id="local.node.operator",
-                origin="local.cli",
-            )
-        before = self.events()
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
-        ) as read:
-            with self.assertRaises(context.FunctionToolTurnContextUnavailable):
-                self.prepare_context()
-            read.assert_not_called()
-        self.assertEqual(self.events(), before)
+        test_consent.cancel_selected_turn(self, authority_scope="selected-context-cancel")
+        self.assert_denied_before_private_read(context.FunctionToolTurnContextUnavailable)
 
     def test_unavailable_object_cannot_publish_context(self):
         self.arrange_input()
@@ -201,17 +173,8 @@ class ContextContract(fixture.ProfileFixture):
         ):
             self.prepare_context()
         self.assertFalse((self.home / "agent-session-workspaces").exists())
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(len(session.function_tool_turns.context_events(self.turn.turn_id)), 1)
-            self.assertEqual(session.runtime.list_jobs(), ())
-        before = self.events()
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
-        ) as read:
-            with self.assertRaises(context.FunctionToolTurnContextUnavailable):
-                self.prepare_context()
-            read.assert_not_called()
-        self.assertEqual(self.events(), before)
+        self.assert_one_context_without_jobs()
+        self.assert_denied_before_private_read(context.FunctionToolTurnContextUnavailable)
 
 
 class SQLiteContextTests(ContextContract, unittest.TestCase):
