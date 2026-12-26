@@ -5,9 +5,12 @@ import tempfile
 import unittest
 import uuid
 from contextlib import closing
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 from branespace.app.services.extensions.domain_records.catalog import (
+    ActivatedDomainRecordType,
     list_activated_domain_record_types,
 )
 from branespace.app.services.extensions.domain_records.commands import (
@@ -38,6 +41,31 @@ PLUGIN_ID = "ai.example.catalog_item"
 RECORD_TYPE_ID = "example.catalog_item.v1"
 
 
+def _record_arguments(
+    app_home: Path,
+    source_root: Path,
+    record_type_id: str,
+    activated: ActivatedDomainRecordType,
+    *,
+    action_id: str | None = None,
+) -> dict[str, Any]:
+    source = dict(app_home=app_home, plugin_source_roots=(source_root,))
+    target = dict(
+        declaring_plugin_id=PLUGIN_ID,
+        record_type_id=record_type_id,
+        declaration_digest=activated.declaration_digest,
+    )
+    if action_id is None:
+        return {**source, **target}
+    return dict(
+        **source,
+        authority_scope="local-test-authority",
+        idempotency_key=action_id,
+        **target,
+        action_id=action_id,
+    )
+
+
 class DomainRecordCommandTests(unittest.TestCase):
     def test_semantic_snapshot_fails_closed_when_currentness_is_unavailable(self) -> None:
         with (
@@ -61,16 +89,10 @@ class DomainRecordCommandTests(unittest.TestCase):
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
             )
+            item_args = partial(_record_arguments, app_home, source_root, RECORD_TYPE_ID, activated)
             create_action = str(uuid.uuid4())
             created = create_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=create_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=create_action,
+                **item_args(action_id=create_action),
                 document={"title": "First item", "note": "Original"},
             )
             self.assertEqual(created.result_state, "created")
@@ -79,14 +101,7 @@ class DomainRecordCommandTests(unittest.TestCase):
             self.assertIsNotNone(created.record_id)
 
             replayed = create_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=create_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=create_action,
+                **item_args(action_id=create_action),
                 document={"title": "First item", "note": "Original"},
             )
             self.assertEqual(replayed.result_state, "duplicate_completed")
@@ -94,26 +109,11 @@ class DomainRecordCommandTests(unittest.TestCase):
             self.assertEqual(replayed.record_id, created.record_id)
             self.assertEqual(replayed.revision, 1)
 
-            page = query_domain_records(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                limit=50,
-                cursor=None,
-            )
+            page = query_domain_records(**item_args(), limit=50, cursor=None)
             self.assertEqual(len(page.records), 1)
             self.assertEqual(page.records[0].label, "First item")
 
-            exact = read_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                record_id=created.record_id or "",
-            )
+            exact = read_domain_record(**item_args(), record_id=created.record_id or "")
             self.assertIsNotNone(exact)
             assert exact is not None
             self.assertEqual(
@@ -122,14 +122,7 @@ class DomainRecordCommandTests(unittest.TestCase):
 
             replace_action = str(uuid.uuid4())
             replaced = replace_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=replace_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=replace_action,
+                **item_args(action_id=replace_action),
                 record_id=created.record_id or "",
                 expected_revision=1,
                 document={"title": "Revised item", "note": "Updated"},
@@ -139,28 +132,14 @@ class DomainRecordCommandTests(unittest.TestCase):
 
             stale_action = str(uuid.uuid4())
             stale = replace_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=stale_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=stale_action,
+                **item_args(action_id=stale_action),
                 record_id=created.record_id or "",
                 expected_revision=1,
                 document={"title": "Stale item", "note": "Must not win"},
             )
             self.assertEqual(stale.result_state, "revision_conflict")
             stale_replay = replace_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=stale_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=stale_action,
+                **item_args(action_id=stale_action),
                 record_id=created.record_id or "",
                 expected_revision=1,
                 document={"title": "Stale item", "note": "Must not win"},
@@ -169,17 +148,9 @@ class DomainRecordCommandTests(unittest.TestCase):
             self.assertTrue(stale_replay.replayed)
 
             semantic = read_domain_record_semantic_snapshot(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
+                app_home=app_home, plugin_source_roots=(source_root,)
             )
-            revised_exact = read_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                record_id=created.record_id or "",
-            )
+            revised_exact = read_domain_record(**item_args(), record_id=created.record_id or "")
             self.assertIsNotNone(revised_exact)
             assert revised_exact is not None
             self.assertEqual(len(semantic.rows), 1)
@@ -210,15 +181,7 @@ class DomainRecordCommandTests(unittest.TestCase):
                     ("example.catalog_item.has_version", content_relation_id),
                 )
             with self.assertRaises(DomainRecordQueryUnavailable):
-                query_domain_records(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                    declaring_plugin_id=PLUGIN_ID,
-                    record_type_id=RECORD_TYPE_ID,
-                    declaration_digest=activated.declaration_digest,
-                    limit=50,
-                    cursor=None,
-                )
+                query_domain_records(**item_args(), limit=50, cursor=None)
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 connection.execute(
                     "UPDATE relations SET relation_type = ? WHERE id = ?",
@@ -240,8 +203,7 @@ class DomainRecordCommandTests(unittest.TestCase):
                 )
             with self.assertRaises(DomainRecordQueryUnavailable):
                 read_domain_record_semantic_snapshot(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
+                    app_home=app_home, plugin_source_roots=(source_root,)
                 )
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -262,52 +224,23 @@ class DomainRecordCommandTests(unittest.TestCase):
 
             tombstone_action = str(uuid.uuid4())
             tombstoned = tombstone_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=tombstone_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=tombstone_action,
+                **item_args(action_id=tombstone_action),
                 record_id=created.record_id or "",
                 expected_revision=2,
             )
             self.assertEqual(tombstoned.result_state, "tombstoned")
             self.assertEqual(tombstoned.revision, 2)
 
-            empty_page = query_domain_records(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                limit=50,
-                cursor=None,
-            )
+            empty_page = query_domain_records(**item_args(), limit=50, cursor=None)
             self.assertEqual(empty_page.records, ())
-            tombstoned_read = read_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                record_id=created.record_id or "",
-            )
+            tombstoned_read = read_domain_record(**item_args(), record_id=created.record_id or "")
             self.assertIsNotNone(tombstoned_read)
             assert tombstoned_read is not None
             self.assertEqual(tombstoned_read.record.lifecycle_state, "tombstoned")
             self.assertIsNone(tombstoned_read.document)
 
             original_create_replay = create_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=create_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=RECORD_TYPE_ID,
-                declaration_digest=activated.declaration_digest,
-                action_id=create_action,
+                **item_args(action_id=create_action),
                 document={"title": "First item", "note": "Original"},
             )
             self.assertEqual(original_create_replay.result_state, "duplicate_completed")
@@ -344,18 +277,23 @@ class DomainRecordCommandTests(unittest.TestCase):
                     plugin_source_roots=(source_root,),
                 )
             }
-            account = activated["example.account.v1"]
-            contact = activated["example.contact.v1"]
+            account_args = partial(
+                _record_arguments,
+                app_home,
+                source_root,
+                "example.account.v1",
+                activated["example.account.v1"],
+            )
+            contact_args = partial(
+                _record_arguments,
+                app_home,
+                source_root,
+                "example.contact.v1",
+                activated["example.contact.v1"],
+            )
             account_action = str(uuid.uuid4())
             account_result = create_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=account_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id="example.account.v1",
-                declaration_digest=account.declaration_digest,
-                action_id=account_action,
+                **account_args(action_id=account_action),
                 document={"name": "Analytical Engines Ltd"},
             )
             account_id = account_result.record_id or ""
@@ -363,42 +301,20 @@ class DomainRecordCommandTests(unittest.TestCase):
             invalid_action = str(uuid.uuid4())
             with self.assertRaisesRegex(DomainRecordCommandRejected, "active record"):
                 create_domain_record(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                    authority_scope="local-test-authority",
-                    idempotency_key=invalid_action,
-                    declaring_plugin_id=PLUGIN_ID,
-                    record_type_id="example.contact.v1",
-                    declaration_digest=contact.declaration_digest,
-                    action_id=invalid_action,
+                    **contact_args(action_id=invalid_action),
                     document={
                         "name": "Ada Lovelace",
                         "account_id": str(uuid.uuid4()),
                     },
                 )
             self.assertEqual(
-                query_domain_records(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                    declaring_plugin_id=PLUGIN_ID,
-                    record_type_id="example.contact.v1",
-                    declaration_digest=contact.declaration_digest,
-                    limit=50,
-                    cursor=None,
-                ).records,
+                query_domain_records(**contact_args(), limit=50, cursor=None).records,
                 (),
             )
 
             contact_action = str(uuid.uuid4())
             contact_result = create_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=contact_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id="example.contact.v1",
-                declaration_digest=contact.declaration_digest,
-                action_id=contact_action,
+                **contact_args(action_id=contact_action),
                 document={"name": "Ada Lovelace", "account_id": account_id},
             )
             contact_id = contact_result.record_id or ""
@@ -422,25 +338,11 @@ class DomainRecordCommandTests(unittest.TestCase):
 
             tombstone_action = str(uuid.uuid4())
             tombstone_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                authority_scope="local-test-authority",
-                idempotency_key=tombstone_action,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id="example.account.v1",
-                declaration_digest=account.declaration_digest,
-                action_id=tombstone_action,
+                **account_args(action_id=tombstone_action),
                 record_id=account_id,
                 expected_revision=1,
             )
-            historical = read_domain_record(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id="example.contact.v1",
-                declaration_digest=contact.declaration_digest,
-                record_id=contact_id,
-            )
+            historical = read_domain_record(**contact_args(), record_id=contact_id)
             self.assertEqual(
                 dict(historical.document or {}),
                 {
@@ -451,14 +353,7 @@ class DomainRecordCommandTests(unittest.TestCase):
             with self.assertRaisesRegex(DomainRecordCommandRejected, "active record"):
                 action = str(uuid.uuid4())
                 create_domain_record(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                    authority_scope="local-test-authority",
-                    idempotency_key=action,
-                    declaring_plugin_id=PLUGIN_ID,
-                    record_type_id="example.contact.v1",
-                    declaration_digest=contact.declaration_digest,
-                    action_id=action,
+                    **contact_args(action_id=action),
                     document={"name": "Charles Babbage", "account_id": account_id},
                 )
 
@@ -468,14 +363,7 @@ class DomainRecordCommandTests(unittest.TestCase):
                     ("example.contact.has_version", relation["id"]),
                 )
             with self.assertRaises(DomainRecordQueryUnavailable):
-                read_domain_record(
-                    app_home=app_home,
-                    plugin_source_roots=(source_root,),
-                    declaring_plugin_id=PLUGIN_ID,
-                    record_type_id="example.contact.v1",
-                    declaration_digest=contact.declaration_digest,
-                    record_id=contact_id,
-                )
+                read_domain_record(**contact_args(), record_id=contact_id)
 
     def test_historical_array_references_keep_exact_versions_and_duplicate_positions(self):
         with tempfile.TemporaryDirectory() as temporary:
