@@ -70,17 +70,7 @@ class AppLifecycleHookDescriptor:
     signal_name: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "hook_id", require_non_empty("hook_id", self.hook_id))
-        object.__setattr__(
-            self,
-            "hook_plugin_id",
-            require_non_empty("hook_plugin_id", self.hook_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "signal_name",
-            validate_app_lifecycle_signal(self.signal_name),
-        )
+        _normalize_hook_identity(self)
 
 
 ProviderHandler = Callable[..., Any]
@@ -551,6 +541,11 @@ def require_non_empty(field_name: str, value: str) -> str:
 def _normalize_required_text(record: object, *fields: str) -> None:
     for name in fields:
         object.__setattr__(record, name, require_non_empty(name, getattr(record, name)))
+
+
+def _normalize_hook_identity(hook: Any) -> None:
+    _normalize_required_text(hook, "hook_id", "hook_plugin_id")
+    object.__setattr__(hook, "signal_name", validate_app_lifecycle_signal(hook.signal_name))
 
 
 def _normalize_provider_capability(

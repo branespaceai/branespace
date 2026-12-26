@@ -30,6 +30,7 @@ from ..loading.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     ActivatedPluginManifestDigest,
     AppLifecycleHookDescriptor,
+    _normalize_hook_identity,
     require_non_empty,
     validate_app_lifecycle_signal,
 )
@@ -68,17 +69,7 @@ class AppLifecycleSignalContext:
     )
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "hook_id", require_non_empty("hook_id", self.hook_id))
-        object.__setattr__(
-            self,
-            "hook_plugin_id",
-            require_non_empty("hook_plugin_id", self.hook_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "signal_name",
-            validate_app_lifecycle_signal(self.signal_name),
-        )
+        _normalize_hook_identity(self)
 
     def record_observation(
         self,
@@ -125,17 +116,7 @@ class AppLifecycleHookHandlerReference:
     handler: AppLifecycleHookHandler
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "hook_id", require_non_empty("hook_id", self.hook_id))
-        object.__setattr__(
-            self,
-            "hook_plugin_id",
-            require_non_empty("hook_plugin_id", self.hook_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "signal_name",
-            validate_app_lifecycle_signal(self.signal_name),
-        )
+        _normalize_hook_identity(self)
         if not callable(self.handler):
             raise TypeError("app lifecycle hook handler must be callable.")
         if not inspect.iscoroutinefunction(self.handler):
@@ -157,17 +138,7 @@ class AppLifecycleHookDeliveryResult:
     detail: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "hook_id", require_non_empty("hook_id", self.hook_id))
-        object.__setattr__(
-            self,
-            "hook_plugin_id",
-            require_non_empty("hook_plugin_id", self.hook_plugin_id),
-        )
-        object.__setattr__(
-            self,
-            "signal_name",
-            validate_app_lifecycle_signal(self.signal_name),
-        )
+        _normalize_hook_identity(self)
         object.__setattr__(self, "detail", require_non_empty("detail", self.detail))
 
 
