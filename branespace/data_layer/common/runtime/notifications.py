@@ -11,6 +11,7 @@ from branespace.kernel.domain.substrate.notifications import (
     Notification,
     NotificationDraft,
     NotificationEvidence,
+    NotificationPage,
 )
 from branespace.kernel.services.status.notifications import notification_from_event
 
@@ -83,3 +84,30 @@ def checked_notification(row, fields) -> Notification:
     ):
         raise ValueError("notification projection differs from its canonical facts")
     return result
+
+
+def require_notification_page(*, limit, before, include_dismissed, attention_filter) -> None:
+    if type(limit) is not int or not 1 <= limit <= 100 or type(include_dismissed) is not bool:
+        raise ValueError("notification page is invalid")
+    if attention_filter not in (None, "unread", "dismissed"):
+        raise ValueError("notification attention filter is invalid")
+    if before is not None and (
+        type(before) is not str
+        or not before.isascii()
+        or not before.isdecimal()
+        or not 1 <= len(before) <= 16
+        or before.startswith("0")
+        or not 1 <= int(before) < 2**53
+    ):
+        raise ValueError("notification cursor is invalid")
+
+
+def notification_page(notices, limit, marker) -> NotificationPage:
+    items, has_more = notices[:limit], len(notices) > limit
+    return NotificationPage(
+        items=items,
+        next_cursor=str(items[-1].published_sequence) if has_more else None,
+        has_more=has_more,
+        unread_count=marker["unread_count"],
+        revision=marker["event_sequence"],
+    )

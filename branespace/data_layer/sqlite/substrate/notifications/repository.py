@@ -12,6 +12,8 @@ from branespace.data_layer.common.runtime.notifications import (
     _EVENT_COLUMNS,
     checked_notification,
     notification_fields,
+    notification_page,
+    require_notification_page,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
@@ -104,19 +106,12 @@ class SQLiteNotificationRepository:
         include_dismissed: bool = False,
         attention_filter: str | None = None,
     ) -> NotificationPage:
-        if type(limit) is not int or not 1 <= limit <= 100 or type(include_dismissed) is not bool:
-            raise ValueError("notification page is invalid")
-        if attention_filter not in (None, "unread", "dismissed"):
-            raise ValueError("notification attention filter is invalid")
-        if before is not None and (
-            type(before) is not str
-            or not before.isascii()
-            or not before.isdecimal()
-            or not 1 <= len(before) <= 16
-            or before.startswith("0")
-            or not 1 <= int(before) < 2**53
-        ):
-            raise ValueError("notification cursor is invalid")
+        require_notification_page(
+            limit=limit,
+            before=before,
+            include_dismissed=include_dismissed,
+            attention_filter=attention_filter,
+        )
         with self._read_snapshot():
             marker = self._ready()
             conditions = []
@@ -145,14 +140,7 @@ class SQLiteNotificationRepository:
             ).fetchall()
             notices = tuple(self._decode(row) for row in rows)
             self._require_evidence(notices)
-            items, has_more = notices[:limit], len(notices) > limit
-            return NotificationPage(
-                items=items,
-                next_cursor=str(items[-1].published_sequence) if has_more else None,
-                has_more=has_more,
-                unread_count=marker["unread_count"],
-                revision=marker["event_sequence"],
-            )
+            return notification_page(notices, limit, marker)
 
     def publish_new(self, draft, *, scope, events, branes, relations, transactions, commands):
         from branespace.data_layer.common.agent_custody.graph_sets.notifications import publish_new
