@@ -7,11 +7,14 @@ from branespace.data_layer.common.agent_custody.context_currentness.backup impor
 )
 from branespace.data_layer.common.runtime.objects import (
     _INPUT_CONTENT,
+    _MESSAGE_CONTENT,
+    _checked_input,
     _checked_input_revision,
-    _participant,
+    _checked_message,
+    _content_reference,
+    _conversation_owner,
+    _message_conversation,
     _require_input_content,
-    _require_input_provenance,
-    _require_input_relation,
     _require_message_content,
 )
 from branespace.data_layer.common.tool_results.content import capture_tool_result_relations
@@ -34,27 +37,17 @@ from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelatio
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
-    input_relation_id,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_BRANE,
     INPUT_EVENT,
-    INPUT_SOURCE,
     MANAGED_INPUT_CONTENT_SCHEMA_ID,
     PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-    PendingInput,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
-from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
-    require_relation_fact,
-)
 
 MAX_OBJECT_REFERENCES = 10_000
-_MESSAGE_CONTENT = "core.message.has_content_object"
 
 
 def _input_schema(connection, transactions, record, event, owner):
@@ -215,37 +208,11 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             # Their verified relation must not make the physical-file copier run.
             continue
         relation = relations.get_relation(row["relation_id"])
-        if relation is None or relation.relation_type not in {_MESSAGE_CONTENT, _INPUT_CONTENT}:
-            raise CoreStorageUnavailable(
-                "Backup contains an unsupported object-reference contract."
-            )
-        participants = relation.participants
-        if len(participants) != 2:
-            raise CoreStorageUnavailable("Backup content relation is invalid.")
-        parent, content = participants
-        if (
-            content.role != "content"
-            or content.target_type is not RelationTargetType.OBJECT
-            or content.position != 2
-        ):
-            raise CoreStorageUnavailable("Backup content reference is invalid.")
-        object_id = ObjectId(content.target_id).value
+        parent, content, object_id = _content_reference(relation)
         event = events.get_event(relation.source_event_id)
         if relation.relation_type == _MESSAGE_CONTENT:
-            if (
-                parent.role != "message"
-                or parent.target_type is not RelationTargetType.BRANE
-                or parent.position != 1
-            ):
-                raise CoreStorageUnavailable("Backup message reference is invalid.")
-            message = branes.get_brane(parent.target_id)
-            require_brane_fact(
-                message,
-                None if message is None else events.get_event(message.source_event_id),
-                brane_type="core.message",
-            )
-            require_relation_fact(
-                relation, event, relation_type=_MESSAGE_CONTENT, participants=(parent, content)
+            message = _checked_message(
+                relation, parent, content, event, branes=branes, events=events
             )
             if message.id in messages:
                 raise CoreStorageUnavailable("Backup message content ownership is ambiguous.")
@@ -256,51 +223,18 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                 "AND m.position=2 AND m.target_type='brane' AND m.target_id=? LIMIT 2",
                 (message.id,),
             ).fetchall()
-            if len(parent_rows) != 1:
-                raise CoreStorageUnavailable("Backup message private context is ambiguous.")
-            parent_relation = relations.get_relation(parent_rows[0]["id"])
-            if parent_relation is None or len(parent_relation.participants) != 2:
-                raise CoreStorageUnavailable("Backup conversation relation is invalid.")
-            conversation_id = parent_relation.participants[0].target_id
-            require_relation_fact(
-                parent_relation,
-                events.get_event(parent_relation.source_event_id),
-                relation_type="core.conversation.has_message",
-                participants=(
-                    _participant("conversation", conversation_id, RelationTargetType.BRANE, 1),
-                    _participant("message", message.id, RelationTargetType.BRANE, 2),
-                ),
+            conversation_id = _message_conversation(
+                parent_rows, message, relations=relations, events=events
             )
         else:
-            if (
-                parent.role != "input"
-                or parent.target_type is not RelationTargetType.BRANE
-                or parent.position != 1
-            ):
-                raise CoreStorageUnavailable("Backup input reference is invalid.")
-            if event is None or event.source != INPUT_SOURCE or event.event_type != INPUT_EVENT:
-                raise CoreStorageUnavailable("Backup input content has no canonical source.")
-            record = PendingInput(**dict(event.payload))
-            input_brane = branes.get_brane(record.input_id)
-            first = None if input_brane is None else events.get_event(input_brane.source_event_id)
-            _require_input_provenance(record, parent, object_id, input_brane, first, event)
-            _require_input_relation(
+            record = _checked_input(
                 relation,
-                record,
-                "content:" + str(record.revision),
-                "content",
-                RelationTargetType.OBJECT,
+                parent,
                 object_id,
                 event,
-            )
-            _require_input_relation(
-                relations.get_relation(input_relation_id(record.input_id, "conversation")),
-                record,
-                "conversation",
-                "conversation",
-                RelationTargetType.BRANE,
-                record.session_id,
-                first,
+                branes=branes,
+                events=events,
+                relations=relations,
             )
             input_receipts.add((record.input_id, event.id))
             conversation_id = record.session_id
@@ -308,19 +242,9 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             owner_row = connection.execute(
                 "SELECT * FROM resource_ownerships WHERE resource_id=?", (conversation_id,)
             ).fetchone()
-            if owner_row is None:
-                raise CoreStorageUnavailable("Backup content has no private owner.")
-            owner = ResourceOwnership(**dict(owner_row))
-            ownership.require_private_scope(
-                PrincipalScope(owner.principal_id, owner.private_space_id)
+            owners[conversation_id] = _conversation_owner(
+                owner_row, conversation_id, branes=branes, ownership=ownership
             )
-            ownership._require_ownership_fact(owner)
-            conversation = branes.get_brane(conversation_id)
-            if conversation is None or conversation.brane_type != "core.conversation":
-                raise CoreStorageUnavailable(
-                    "Backup content is outside the qualified conversation profile."
-                )
-            owners[conversation_id] = owner
         if relation.relation_type == _INPUT_CONTENT:
             schema = _input_schema(connection, transactions, record, event, owners[conversation_id])
             if input_schemas.setdefault(record.input_id, schema) != schema:
