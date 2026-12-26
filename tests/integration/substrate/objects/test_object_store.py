@@ -6,6 +6,8 @@ import os
 import stat
 import tempfile
 import unittest
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -113,45 +115,7 @@ class LocalObjectStoreTests(unittest.TestCase):
             store = LocalObjectStore(root=root)
             content = b"durable bytes"
             digest = ObjectId.from_bytes(content).value
-            events: list[str] = []
-            real_replace = os.replace
-
-            def record_file_fsync(_descriptor: int) -> None:
-                events.append("file fsync")
-
-            def record_directory_fsync(descriptor: int) -> None:
-                events.append(
-                    "directory fsync:"
-                    + directory_label(
-                        descriptor,
-                        root=root,
-                        digest_prefix=digest[:2],
-                    )
-                )
-
-            def record_replace(
-                source: str,
-                target: str,
-                *,
-                src_dir_fd: int,
-                dst_dir_fd: int,
-            ) -> None:
-                events.append("replace")
-                real_replace(
-                    source,
-                    target,
-                    src_dir_fd=src_dir_fd,
-                    dst_dir_fd=dst_dir_fd,
-                )
-
-            with (
-                patch(f"{STORE_MODULE}.os.fsync", side_effect=record_file_fsync),
-                patch(
-                    f"{STORE_MODULE}._fsync_directory_descriptor",
-                    side_effect=record_directory_fsync,
-                ),
-                patch(f"{STORE_MODULE}.os.replace", side_effect=record_replace),
-            ):
+            with _record_publication(root, digest[:2]) as events:
                 stored_object = store.put(content)
 
             self.assertEqual(
@@ -174,45 +138,7 @@ class LocalObjectStoreTests(unittest.TestCase):
             store.put(b"same-prefix-15")
             content = b"same-prefix-32"
             digest = ObjectId.from_bytes(content).value
-            events: list[str] = []
-            real_replace = os.replace
-
-            def record_file_fsync(_descriptor: int) -> None:
-                events.append("file fsync")
-
-            def record_directory_fsync(descriptor: int) -> None:
-                events.append(
-                    "directory fsync:"
-                    + directory_label(
-                        descriptor,
-                        root=root,
-                        digest_prefix=digest[:2],
-                    )
-                )
-
-            def record_replace(
-                source: str,
-                target: str,
-                *,
-                src_dir_fd: int,
-                dst_dir_fd: int,
-            ) -> None:
-                events.append("replace")
-                real_replace(
-                    source,
-                    target,
-                    src_dir_fd=src_dir_fd,
-                    dst_dir_fd=dst_dir_fd,
-                )
-
-            with (
-                patch(f"{STORE_MODULE}.os.fsync", side_effect=record_file_fsync),
-                patch(
-                    f"{STORE_MODULE}._fsync_directory_descriptor",
-                    side_effect=record_directory_fsync,
-                ),
-                patch(f"{STORE_MODULE}.os.replace", side_effect=record_replace),
-            ):
+            with _record_publication(root, digest[:2]) as events:
                 stored_object = store.put(content)
 
             self.assertEqual(
@@ -271,32 +197,8 @@ class LocalObjectStoreTests(unittest.TestCase):
             ):
                 store.put(content)
 
-            retry_events: list[str] = []
             digest = ObjectId.from_bytes(content).value
-
-            def record_retry_file_fsync(_descriptor: int) -> None:
-                retry_events.append("file fsync")
-
-            def record_retry_directory_fsync(descriptor: int) -> None:
-                retry_events.append(
-                    "directory fsync:"
-                    + directory_label(
-                        descriptor,
-                        root=root,
-                        digest_prefix=digest[:2],
-                    )
-                )
-
-            with (
-                patch(
-                    f"{STORE_MODULE}.os.fsync",
-                    side_effect=record_retry_file_fsync,
-                ),
-                patch(
-                    f"{STORE_MODULE}._fsync_directory_descriptor",
-                    side_effect=record_retry_directory_fsync,
-                ),
-            ):
+            with _record_publication(root, digest[:2]) as retry_events:
                 retried = store.put(content)
 
             self.assertEqual(retried.object_id, ObjectId.from_bytes(content))
@@ -401,18 +303,8 @@ class LocalObjectStoreTests(unittest.TestCase):
                 (external_prefix / object_id.value).write_bytes(content)
                 store = LocalObjectStore(root=root)
 
-                operations = (
-                    lambda store=store: store.put(content),
-                    lambda store=store: store.get(object_id),
-                    lambda store=store: store.get_bounded(
-                        object_id,
-                        max_bytes=len(content),
-                    ),
-                    lambda store=store: store.inspect(object_id),
-                    lambda store=store: store.inspect_metadata(object_id),
-                    lambda store=store: store.exists(object_id),
-                )
-                for operation in operations:
+                operations = _object_operations(store, object_id, content)
+                for operation in operations.values():
                     with self.assertRaises(NotADirectoryError):
                         operation()
 
@@ -429,15 +321,8 @@ class LocalObjectStoreTests(unittest.TestCase):
             linked_root.symlink_to(external, target_is_directory=True)
             store = LocalObjectStore(root=linked_root)
 
-            operations = (
-                lambda: store.put(content),
-                lambda: store.get(stored.object_id),
-                lambda: store.get_bounded(stored.object_id, max_bytes=len(content)),
-                lambda: store.inspect(stored.object_id),
-                lambda: store.inspect_metadata(stored.object_id),
-                lambda: store.exists(stored.object_id),
-            )
-            for operation in operations:
+            operations = _object_operations(store, stored.object_id, content)
+            for operation in operations.values():
                 with self.assertRaises(NotADirectoryError):
                     operation()
 
@@ -453,15 +338,8 @@ class LocalObjectStoreTests(unittest.TestCase):
             (prefix / object_id.value).symlink_to(external)
             store = LocalObjectStore(root=root)
 
-            operations = (
-                lambda: store.put(content),
-                lambda: store.get(object_id),
-                lambda: store.get_bounded(object_id, max_bytes=len(content)),
-                lambda: store.inspect(object_id),
-                lambda: store.inspect_metadata(object_id),
-                lambda: store.exists(object_id),
-            )
-            for operation in operations:
+            operations = _object_operations(store, object_id, content)
+            for operation in operations.values():
                 with self.assertRaises(ObjectStoreIntegrityError):
                     operation()
 
@@ -542,22 +420,7 @@ class LocalObjectStoreTests(unittest.TestCase):
                         swapped = True
                     validate(custody, name, descriptor)  # type: ignore[operator]
 
-                object_id = stored.object_id
-                maximum_bytes = len(content)
-                operations = {
-                    "get": lambda store=store, object_id=object_id: store.get(object_id),
-                    "get_bounded": lambda store=store, object_id=object_id, maximum_bytes=maximum_bytes: (
-                        store.get_bounded(
-                            object_id,
-                            max_bytes=maximum_bytes,
-                        )
-                    ),
-                    "inspect": lambda store=store, object_id=object_id: store.inspect(object_id),
-                    "inspect_metadata": lambda store=store, object_id=object_id: (
-                        store.inspect_metadata(object_id)
-                    ),
-                    "exists": lambda store=store, object_id=object_id: store.exists(object_id),
-                }
+                operations = _object_operations(store, stored.object_id, content)
                 with (
                     patch(
                         f"{STORE_MODULE}._validate_object_file_custody",
@@ -604,6 +467,43 @@ class LocalObjectStoreTests(unittest.TestCase):
 
             with self.assertRaises(ObjectNotFoundError):
                 store.inspect(missing_object_id)
+
+
+@contextmanager
+def _record_publication(root: Path, digest_prefix: str) -> Iterator[list[str]]:
+    events: list[str] = []
+    real_replace = os.replace
+
+    def record_file_fsync(_descriptor: int) -> None:
+        events.append("file fsync")
+
+    def record_directory_fsync(descriptor: int) -> None:
+        label = directory_label(descriptor, root=root, digest_prefix=digest_prefix)
+        events.append(f"directory fsync:{label}")
+
+    def record_replace(source: str, target: str, *, src_dir_fd: int, dst_dir_fd: int) -> None:
+        events.append("replace")
+        real_replace(source, target, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    with (
+        patch(f"{STORE_MODULE}.os.fsync", side_effect=record_file_fsync),
+        patch(f"{STORE_MODULE}._fsync_directory_descriptor", side_effect=record_directory_fsync),
+        patch(f"{STORE_MODULE}.os.replace", side_effect=record_replace),
+    ):
+        yield events
+
+
+def _object_operations(
+    store: LocalObjectStore, object_id: ObjectId, content: bytes
+) -> dict[str, Callable[[], object]]:
+    return {
+        "put": lambda: store.put(content),
+        "get": lambda: store.get(object_id),
+        "get_bounded": lambda: store.get_bounded(object_id, max_bytes=len(content)),
+        "inspect": lambda: store.inspect(object_id),
+        "inspect_metadata": lambda: store.inspect_metadata(object_id),
+        "exists": lambda: store.exists(object_id),
+    }
 
 
 def count_files(path: Path) -> int:
