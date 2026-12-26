@@ -225,6 +225,7 @@ class OwnershipObservationContract:
         )
 
     def test_private_session_substituted_record_and_ownership_validators_refuse_first_read(self):
+        from branespace.data_layer.common.transactions.query_parts import ownership
         from branespace.kernel.domain.agents.sessions import session_turns
 
         turn = self.create()
@@ -236,6 +237,7 @@ class OwnershipObservationContract:
             ("ownership", "require_private_scope"),
             ("ownership", "_require_ownership_fact"),
             ("ownership", "_require_ownership_records"),
+            ("evidence", "require_relation_fact"),
             ("record", "__post_init__"),
             ("validator", "validate_uuid"),
             ("identity", "read"),
@@ -252,6 +254,7 @@ class OwnershipObservationContract:
                 target = {
                     "metadata": store,
                     "ownership": store._ownership,
+                    "evidence": ownership,
                     "record": session_turns.AgentSessionRecord,
                     "validator": session_turns,
                     "identity": store._ownership._local_identity,

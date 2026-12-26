@@ -105,6 +105,9 @@ class InvocationGraphAdapter:
     def __init__(self, dialect, *classes):
         from branespace.data_layer.common.agent_custody.turns import personal_operations
         from branespace.data_layer.common.transactions.query_parts import identity as identity_facts
+        from branespace.data_layer.common.transactions.query_parts import (
+            ownership as ownership_facts,
+        )
 
         self.dialect = dialect
         self.readers = graph_reader_implementations(*classes)
@@ -123,7 +126,9 @@ class InvocationGraphAdapter:
             else "branespace.data_layer.common.sequential.challenge_records"
         )
         modules = {loaded_modules[cls.__module__] for cls in classes}
-        modules.update((self.identity, identity_facts, self.challenges, personal_operations))
+        modules.update(
+            (self.identity, identity_facts, self.challenges, personal_operations, ownership_facts)
+        )
         self.ownership = loaded_modules[classes[-1].__module__]
         modules.update(
             (

@@ -41,6 +41,7 @@ def require_turn_ownership(record, owner, ownership):
 
 def private_session_reader_implementations(metadata_type, ownership_type, identity_type):
     """Capture native read/validation programs once, never walk them on a hit."""
+    from branespace.data_layer.common.transactions.query_parts import ownership as ownership_facts
     from branespace.kernel.domain.agents.sessions import session_turns
     from branespace.kernel.domain.governance import identity
     from branespace.kernel.services.branes import identity_facts
@@ -65,6 +66,7 @@ def private_session_reader_implementations(metadata_type, ownership_type, identi
         modules[__name__],
         modules[metadata_type.__module__],
         modules[ownership_type.__module__],
+        ownership_facts,
         modules[identity_type.__module__],
         import_module(f"branespace.data_layer.{dialect}.runtime.exclusions"),
         *statements,

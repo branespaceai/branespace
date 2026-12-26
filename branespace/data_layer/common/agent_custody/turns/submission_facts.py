@@ -48,6 +48,9 @@ class SubmissionAdapter:
             submission as submission_fragments,
         )
         from branespace.data_layer.common.transactions import canonical_commands
+        from branespace.data_layer.common.transactions.query_parts import (
+            ownership as ownership_facts,
+        )
         from branespace.kernel.services.branes import service as brane_service
 
         from . import personal_operations
@@ -91,7 +94,7 @@ class SubmissionAdapter:
             if type(value) is ModuleType
             and value.__name__.startswith(f"branespace.data_layer.{dialect}.")
         )
-        dependencies.update((graph_writes, brane_service, personal_operations))
+        dependencies.update((graph_writes, brane_service, personal_operations, ownership_facts))
         if dialect in ("mysql", "oracle", "sqlserver"):
             # Relation projection resolves this fixed native module dynamically.
             dependencies.add(import_module(f"branespace.data_layer.{dialect}.database.statements"))
