@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,7 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import 
 from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from tests.support.extensions.runtime_loading import mount_handoff
+from tests.support.extensions.runtime_loading import mount_handoff, mounted_fixture
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_plan_admission import _profile_recall_selections
 
@@ -60,6 +61,10 @@ class _JoinFixture:
     authority_scope: AgentRunMemoryAwareAuthorityScope
     recall_caller_seal: _FinalizedMemoryRecallCallerSeal
     observe_caller_seal: _FinalizedMemoryObserveCallerSeal
+
+    @property
+    def mounted_runtime(self):
+        return self.fixture.mounted_runtime
 
 
 def _build_join_fixture(
@@ -176,6 +181,9 @@ def _join_profile(
         recall_caller_seal=recall_caller_seal,
         observe_caller_seal=observe_caller_seal,
     )
+
+
+_joined_fixture = partial(mounted_fixture, _build_join_fixture)
 
 
 def _prepare_joined(
