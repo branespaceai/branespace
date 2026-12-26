@@ -273,6 +273,7 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                     result.invocation_reason,
                     "agent run terminalization is unavailable.",
                 )
+                self.assertEqual(open_count, 1)
                 self._assert_invoked_once(counters)
                 self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
                 events, relations = _events_and_relations(app_home, result.move_id)
@@ -736,10 +737,6 @@ def read_counter(path: Path) -> int:
     return int(path.read_text()) if path.exists() else 0
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @contextmanager
 def lose_terminal_commit_acknowledgement():
     """Lose the native acknowledgement after the real terminal writer commits."""
@@ -758,3 +755,7 @@ def lose_terminal_commit_acknowledgement():
 
     with patch.object(SQLiteUnitOfWork, "transaction", lost):
         yield
+
+
+if __name__ == "__main__":
+    unittest.main()
