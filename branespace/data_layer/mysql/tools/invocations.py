@@ -25,6 +25,9 @@ from branespace.data_layer.common.agent_custody.tool_invocations.readback_set im
     require_unused_reservation,
     transition_prefix,
 )
+from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
+    invocation_participants as _participants,
+)
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
 )
@@ -43,7 +46,6 @@ from branespace.data_layer.mysql.tools.approvals import (
 )
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
@@ -884,32 +886,6 @@ class MySQLToolInvocationStore:
             return
         with self._read_boundary(), self._transactions.savepoint():
             yield
-
-
-def _participants(
-    reservation: ToolInvocationReservation, event_id: str
-) -> tuple[RelationParticipant, ...]:
-    approval = reservation.approval.payload
-    return tuple(
-        (
-            RelationParticipant(role=role, target_type=kind, target_id=identity, position=index)
-            for index, (role, kind, identity) in enumerate(
-                (
-                    ("invocation", RelationTargetType.BRANE, reservation.payload["invocation_id"]),
-                    ("tool_move", RelationTargetType.MOVE, reservation.payload["move_id"]),
-                    (
-                        "source_model_move",
-                        RelationTargetType.MOVE,
-                        approval["source_model_move_id"],
-                    ),
-                    ("run", RelationTargetType.RUN, approval["run_id"]),
-                    ("operation_approval", RelationTargetType.BRANE, approval["approval_id"]),
-                    ("reservation_event", RelationTargetType.EVENT, event_id),
-                ),
-                1,
-            )
-        )
-    )
 
 
 _READBACK_READERS = graph_reader_implementations(

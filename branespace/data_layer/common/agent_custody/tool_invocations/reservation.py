@@ -1,5 +1,7 @@
 """Publish a tool reservation and consume its exact approval in the same writer."""
 
+from __future__ import annotations
+
 from uuid import uuid4
 
 from branespace.data_layer.common.agent_custody.graph_sets import command
@@ -12,7 +14,11 @@ from branespace.data_layer.common.transactions.canonical_commands import (
     command_implementations_current,
 )
 from branespace.data_layer.common.transactions.phase import _ClosedCommandPhase
-from branespace.kernel.domain.substrate.branes import RelationDraft
+from branespace.kernel.domain.substrate.branes import (
+    RelationDraft,
+    RelationParticipant,
+    RelationTargetType,
+)
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
@@ -23,7 +29,28 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_RELATION_TYPE,
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     TOOL_INVOCATION_RESERVED_EVENT,
+    ToolInvocationReservation,
 )
+
+
+def invocation_participants(
+    reservation: ToolInvocationReservation, event_id: str
+) -> tuple[RelationParticipant, ...]:
+    approval = reservation.approval.payload
+    return tuple(
+        RelationParticipant(role=role, target_type=kind, target_id=identity, position=index)
+        for index, (role, kind, identity) in enumerate(
+            (
+                ("invocation", RelationTargetType.BRANE, reservation.payload["invocation_id"]),
+                ("tool_move", RelationTargetType.MOVE, reservation.payload["move_id"]),
+                ("source_model_move", RelationTargetType.MOVE, approval["source_model_move_id"]),
+                ("run", RelationTargetType.RUN, approval["run_id"]),
+                ("operation_approval", RelationTargetType.BRANE, approval["approval_id"]),
+                ("reservation_event", RelationTargetType.EVENT, event_id),
+            ),
+            1,
+        )
+    )
 
 
 def original_reservation_command():
