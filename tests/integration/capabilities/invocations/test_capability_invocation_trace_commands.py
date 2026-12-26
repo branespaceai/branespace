@@ -25,12 +25,14 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
     connect_existing_database,
     database_path,
 )
 from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
     SQLiteDirectResourceInvocationStore,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
@@ -38,11 +40,15 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
+    CALLER_PLUGIN_ID,
+    CAPABILITY_NAME,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_ID,
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
+    PROVIDER_ID,
+    PROVIDER_PLUGIN_ID,
     event_types,
 )
 from tests.support.capabilities.invocation import (
@@ -56,19 +62,17 @@ from tests.support.capabilities.invocation import (
     hostile_return_invocation_home,
     write_caller_fixture_for_capability,
 )
-from tests.support.capabilities.invocation_traces import (
-    CALLER_PLUGIN_ID,
-    CAPABILITY_NAME,
-    PROVIDER_ID,
-    PROVIDER_PLUGIN_ID,
-    read_events,
-)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
     sqlite_storage_provider,
 )
+
+
+def read_events(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).list_events()
 
 
 class CapabilityInvocationTraceCommandTests(unittest.TestCase):
@@ -193,11 +197,6 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
     ) -> None:
         from branespace.app.services.governance.capabilities.invocations import (
             invoke_capability_provider,
-        )
-        from tests.support.capabilities.admission import (
-            CALLER_PLUGIN_ID,
-            CAPABILITY_NAME,
-            PROVIDER_PLUGIN_ID,
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:

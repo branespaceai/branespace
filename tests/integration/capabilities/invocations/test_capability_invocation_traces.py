@@ -15,7 +15,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     parse_capability_invocation_trace_payload_union,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.capabilities.invocation_traces import (
+from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     HIGH_CALLER_PLUGIN_ID,

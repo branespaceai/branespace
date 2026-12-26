@@ -28,7 +28,11 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.support.capabilities.admission import (
+    CALLER_PLUGIN_ID,
+    CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
+    PROVIDER_ID,
+    PROVIDER_PLUGIN_ID,
     event_types,
 )
 from tests.support.capabilities.invocation import (
@@ -38,12 +42,6 @@ from tests.support.capabilities.invocation import (
     HOSTILE_RETURN_CAPABILITY_NAME,
     failing_invocation_home,
     hostile_return_invocation_home,
-)
-from tests.support.capabilities.invocation_traces import (
-    CALLER_PLUGIN_ID,
-    CAPABILITY_NAME,
-    PROVIDER_ID,
-    PROVIDER_PLUGIN_ID,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import (

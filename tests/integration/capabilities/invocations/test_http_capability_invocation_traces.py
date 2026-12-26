@@ -22,12 +22,12 @@ from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from tests.support.capabilities.admission import event_ids
-from tests.support.capabilities.invocation_traces import (
+from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
+    event_ids,
 )
 from tests.support.http.fakes import StaticStatusService
 from tests.support.http.local_server import LocalHttpTestCase
