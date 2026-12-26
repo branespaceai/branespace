@@ -35,6 +35,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MemoryRevectorizationValidationError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.memory.revectorization.acquisition import _job_transaction
 from tests.support.memory.revectorization.authorization import NOW, _digest, _parts
 
 
@@ -181,12 +182,7 @@ class MemoryRevectorizationLiveScanTests(unittest.TestCase):
             with self.assertRaises(MemoryRevectorizationValidationError):
                 authorization_store.list_live(limit=1)
 
-            authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                job_id=orphan.id,
-                job_metadata=parts.metadata,
-                binding=parts.binding,
-                authority_scope=parts.scope,
-            )
+            authorization = parts.authorization(job_id=orphan.id)
             authorization_store.create(authorization=authorization, now=NOW)
             authorization_store.transition(
                 job_id=orphan.id,
@@ -284,72 +280,53 @@ class MemoryRevectorizationLiveScanTests(unittest.TestCase):
             memory_scope_id=f"agent.memory.scope.scan_{index}.v1",
             memory_scope_digest=_scope_digest(index),
         )
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
+        with _job_transaction(self.home) as (connection, runtime_service, scope):
+            job = runtime_service.create_job_in_current_transaction(
+                scope=scope,
+                job_type=MEMORY_REVECTORIZE_JOB_TYPE,
+                payload=parts.metadata.payload,
+                actor_id=None,
             )
-            with transactions.transaction() as scope:
-                job = runtime_service.create_job_in_current_transaction(
+            authorization = parts.authorization(job_id=job.id)
+            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
+                authorization=authorization,
+                now=NOW,
+            )
+            if job_state is JobState.RUNNING:
+                job = runtime_service.transition_job_in_current_transaction(
                     scope=scope,
-                    job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                    payload=parts.metadata.payload,
+                    job_id=job.id,
+                    state=JobState.RUNNING,
                     actor_id=None,
                 )
-                authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                    job_id=job.id,
-                    job_metadata=parts.metadata,
-                    binding=parts.binding,
-                    authority_scope=parts.scope,
-                )
-                SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
-                    authorization=authorization,
-                    now=NOW,
-                )
-                if job_state is JobState.RUNNING:
-                    job = runtime_service.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id=None,
-                    )
-                elif job_state is not JobState.QUEUED:
-                    raise ValueError("live Job state must be queued or running")
+            elif job_state is not JobState.QUEUED:
+                raise ValueError("live Job state must be queued or running")
         return job, authorization
 
     def _create_terminal_job(self, *, index: int, state: JobState) -> Job:
         job, authorization = self._create_live_job(index=index)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
+        with _job_transaction(self.home) as (connection, runtime_service, scope):
+            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
+                job_id=job.id,
+                authorization_digest=authorization.digest,
+                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
+                expected_acquisition_generation=0,
+                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
+                now=NOW,
             )
-            with transactions.transaction() as scope:
-                SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                    job_id=job.id,
-                    authorization_digest=authorization.digest,
-                    expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                    expected_acquisition_generation=0,
-                    state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                    now=NOW,
-                )
-                if state is not JobState.CANCELLED:
-                    runtime_service.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id=None,
-                    )
-                job = runtime_service.transition_job_in_current_transaction(
+            if state is not JobState.CANCELLED:
+                runtime_service.transition_job_in_current_transaction(
                     scope=scope,
                     job_id=job.id,
-                    state=state,
+                    state=JobState.RUNNING,
                     actor_id=None,
                 )
+            job = runtime_service.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                state=state,
+                actor_id=None,
+            )
         return job
 
 
