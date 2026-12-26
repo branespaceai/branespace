@@ -63,6 +63,37 @@ from tests.support.agents.runs.session_service import (
 )
 
 
+def _begin_run(service, claimed, *, key: str, text: str):
+    return begin_canonical_agent_run(
+        app_home=service.app_home,
+        authority_scope=AUTHORITY_SCOPE,
+        idempotency_key=key,
+        agent_provider_id=claimed.selection.agent_provider_id,
+        model_provider_id=claimed.selection.model_provider_id,
+        model_id=claimed.selection.model_id,
+        execution_profile=claimed.execution_profile,
+        request_payload={"schema_version": 1, "goal": [{"type": "text", "text": text}]},
+    )
+
+
+def _read_history(service, claimed, generation_id):
+    return service.read_bounded_conversation_history(
+        claimed=claimed,
+        generation_id=generation_id,
+        authority_revalidator=lambda _connection, _scope: None,
+    )
+
+
+def _response_payload(lifecycle, text: str):
+    return {
+        "schema_version": 1,
+        "job_id": lifecycle.job_id,
+        "run_id": lifecycle.run_id,
+        "move_id": lifecycle.move_id,
+        "output": [{"type": "text", "text": text}],
+    }
+
+
 class DurableAgentSessionWorkerTests(unittest.TestCase):
     def test_history_window_reuse_rejects_changed_participant_without_competing_row(self):
         from branespace.app.services.agents.conversations.contracts.identities import (
@@ -85,11 +116,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 )
                 connection.commit()
             with self.assertRaisesRegex(AgentSessionUnavailable, "history graph is incomplete"):
-                service.read_bounded_conversation_history(
-                    claimed=claimed,
-                    generation_id=generation_id,
-                    authority_revalidator=lambda _connection, _scope: None,
-                )
+                _read_history(service, claimed, generation_id)
 
     def test_worker_selects_prior_completed_pairs_and_records_exact_input_lineage(
         self,
@@ -243,11 +270,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     AgentSessionUnavailable,
                     "conversation history graph has competing relations",
                 ):
-                    service.read_bounded_conversation_history(
-                        claimed=claimed,
-                        generation_id=generation_id,
-                        authority_revalidator=lambda _connection, _scope: None,
-                    )
+                    _read_history(service, claimed, generation_id)
 
                 with closing(connect_database(database_path(service.app_home))) as connection:
                     context_events = SQLiteEventStore(connection).list_events_by_type(
@@ -409,24 +432,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             first_claimed = service.claim_next_turn(generation_id=first_generation_id)
             self.assertIsNotNone(first_claimed)
             assert first_claimed is not None
-            first_fixture = begin_canonical_agent_run(
-                app_home=service.app_home,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key=f"agent-session-turn-{first_claimed.turn_id}",
-                agent_provider_id=first_claimed.selection.agent_provider_id,
-                model_provider_id=first_claimed.selection.model_provider_id,
-                model_id=first_claimed.selection.model_id,
-                execution_profile=first_claimed.execution_profile,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "u" * 6_000}],
-                },
+            first_fixture = _begin_run(
+                service,
+                first_claimed,
+                key=f"agent-session-turn-{first_claimed.turn_id}",
+                text="u" * 6_000,
             )
-            first_history = service.read_bounded_conversation_history(
-                claimed=first_claimed,
-                generation_id=first_generation_id,
-                authority_revalidator=lambda _connection, _scope: None,
-            )
+            first_history = _read_history(service, first_claimed, first_generation_id)
             first_result = finish_canonical_agent_run(
                 first_fixture,
                 outcome="completed",
@@ -435,13 +447,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             service.complete_turn(
                 claimed=first_claimed,
                 generation_id=first_generation_id,
-                response_payload={
-                    "schema_version": 1,
-                    "job_id": first_lifecycle.job_id,
-                    "run_id": first_lifecycle.run_id,
-                    "move_id": first_lifecycle.move_id,
-                    "output": [{"type": "text", "text": "a" * 6_001}],
-                },
+                response_payload=_response_payload(first_lifecycle, "a" * 6_001),
                 agent_run_invocation_id=first_result.invocation_id,
                 model_invocation_terminal_event_id=(first_result.model_terminal_event_id),
                 model_input_message_ids=tuple(
@@ -548,36 +554,15 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             claimed = service.claim_next_turn(generation_id=generation_id)
             self.assertIsNotNone(claimed)
             assert claimed is not None
-            exact_fixture = begin_canonical_agent_run(
-                app_home=service.app_home,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key=f"agent-session-turn-{claimed.turn_id}",
-                agent_provider_id=claimed.selection.agent_provider_id,
-                model_provider_id=claimed.selection.model_provider_id,
-                model_id=claimed.selection.model_id,
-                execution_profile=claimed.execution_profile,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "goal-unrelated-agent-run"}],
-                },
+            exact_fixture = _begin_run(
+                service,
+                claimed,
+                key=f"agent-session-turn-{claimed.turn_id}",
+                text="goal-unrelated-agent-run",
             )
-            history = service.read_bounded_conversation_history(
-                claimed=claimed,
-                generation_id=generation_id,
-                authority_revalidator=lambda _connection, _scope: None,
-            )
-            unrelated_fixture = begin_canonical_agent_run(
-                app_home=service.app_home,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key=f"agent-session-turn-{uuid.uuid4()}",
-                agent_provider_id=claimed.selection.agent_provider_id,
-                model_provider_id=claimed.selection.model_provider_id,
-                model_id=claimed.selection.model_id,
-                execution_profile=claimed.execution_profile,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "unrelated run"}],
-                },
+            history = _read_history(service, claimed, generation_id)
+            unrelated_fixture = _begin_run(
+                service, claimed, key=f"agent-session-turn-{uuid.uuid4()}", text="unrelated run"
             )
             unrelated = finish_canonical_agent_run(
                 unrelated_fixture,
@@ -593,13 +578,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 service.complete_turn(
                     claimed=claimed,
                     generation_id=generation_id,
-                    response_payload={
-                        "schema_version": 1,
-                        "job_id": unrelated_lifecycle.job_id,
-                        "run_id": unrelated_lifecycle.run_id,
-                        "move_id": unrelated_lifecycle.move_id,
-                        "output": [{"type": "text", "text": "unrelated output"}],
-                    },
+                    response_payload=_response_payload(unrelated_lifecycle, "unrelated output"),
                     agent_run_invocation_id=unrelated.invocation_id,
                     model_invocation_terminal_event_id=(unrelated.model_terminal_event_id),
                     model_input_message_ids=tuple(
@@ -641,24 +620,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 claimed = service.claim_next_turn(generation_id=generation_id)
                 self.assertIsNotNone(claimed)
                 assert claimed is not None
-                fixture = begin_canonical_agent_run(
-                    app_home=service.app_home,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=f"agent-session-turn-{claimed.turn_id}",
-                    agent_provider_id=claimed.selection.agent_provider_id,
-                    model_provider_id=claimed.selection.model_provider_id,
-                    model_id=claimed.selection.model_id,
-                    execution_profile=claimed.execution_profile,
-                    request_payload={
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": f"goal-{corruption}"}],
-                    },
+                fixture = _begin_run(
+                    service,
+                    claimed,
+                    key=f"agent-session-turn-{claimed.turn_id}",
+                    text=f"goal-{corruption}",
                 )
-                history = service.read_bounded_conversation_history(
-                    claimed=claimed,
-                    generation_id=generation_id,
-                    authority_revalidator=lambda _connection, _scope: None,
-                )
+                history = _read_history(service, claimed, generation_id)
                 result = finish_canonical_agent_run(fixture, outcome="completed")
                 terminal_event_id = result.model_terminal_event_id
                 model_input_message_ids = tuple(message.message_id for message in history.messages)
@@ -690,13 +658,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     service.complete_turn(
                         claimed=claimed,
                         generation_id=generation_id,
-                        response_payload={
-                            "schema_version": 1,
-                            "job_id": lifecycle.job_id,
-                            "run_id": lifecycle.run_id,
-                            "move_id": lifecycle.move_id,
-                            "output": [{"type": "text", "text": "must not commit"}],
-                        },
+                        response_payload=_response_payload(lifecycle, "must not commit"),
                         agent_run_invocation_id=result.invocation_id,
                         model_invocation_terminal_event_id=terminal_event_id,
                         model_input_message_ids=model_input_message_ids,
