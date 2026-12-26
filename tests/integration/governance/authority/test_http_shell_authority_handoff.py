@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import tempfile
 import unittest
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from branespace.app.server.application.main import (
     create_server_app,
     load_and_mount_plugin_runtime,
     run_server,
+    shell_authority_handoff_launch_url,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -31,6 +33,8 @@ from branespace.surfaces.http.features.governance.local_access.routes import (
 )
 from tests.support.http.fakes import StaticStatusService
 
+_HANDOFF = "/api/v1/shell/authority-handoff"
+
 
 class StubShellAuthorityHandoffCommand:
     def __init__(self, projection: ShellAuthorityHandoffProjection) -> None:
@@ -42,22 +46,52 @@ class StubShellAuthorityHandoffCommand:
         return self.projection
 
 
-class HttpShellAuthorityHandoffTests(unittest.TestCase):
-    def test_route_returns_bounded_success_projection(self) -> None:
-        command = StubShellAuthorityHandoffCommand(
-            ShellAuthorityHandoffProjection(
-                result_state="redeemed",
-                result_reason="shell authority handoff redeemed.",
-                authorization_scheme="Bearer",
-                authority_token="local-secret",
-            )
+def _redeemed_command() -> StubShellAuthorityHandoffCommand:
+    return StubShellAuthorityHandoffCommand(
+        ShellAuthorityHandoffProjection(
+            result_state="redeemed",
+            result_reason="shell authority handoff redeemed.",
+            authorization_scheme="Bearer",
+            authority_token="local-secret",
         )
-        client = TestClient(app_for_command(command))
+    )
 
-        response = client.post(
-            "/api/v1/shell/authority-handoff",
-            json={"handoff_code": "handoff-secret"},
+
+def _post_handoff(client: TestClient, code: str = "handoff-secret"):
+    return client.post(_HANDOFF, json={"handoff_code": code})
+
+
+@contextmanager
+def _running_client(app):
+    # TestClient's context stops the ASGI lifespan. The HTTP client also needs closing.
+    with closing(TestClient(app)) as client, client:
+        yield client
+
+
+class HttpShellAuthorityHandoffTests(unittest.TestCase):
+    def _stub_client(self, **services) -> TestClient:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
         )
+        app = create_asgi_app(
+            services=HttpServices(status_service=StaticStatusService(status), **services)
+        )
+        return self.enterContext(closing(TestClient(app)))
+
+    def _rejected_handoff(self, state: str, reason: str, code: str = "handoff-secret"):
+        projection = ShellAuthorityHandoffProjection(
+            result_state=state,
+            result_reason=(
+                f"{reason} handoff_code={code} "
+                "authority_token=local-secret authority_scope=app_home:/secret"
+            ),
+        )
+        command = StubShellAuthorityHandoffCommand(projection)
+        return _post_handoff(self._stub_client(shell_authority_handoff_command=command), code)
+
+    def test_route_returns_bounded_success_projection(self) -> None:
+        command = _redeemed_command()
+        response = _post_handoff(self._stub_client(shell_authority_handoff_command=command))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -72,24 +106,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("handoff-secret", response.text)
 
     def test_invalid_handoff_projection_maps_to_401_without_secret_echo(self) -> None:
-        client = TestClient(
-            app_for_command(
-                StubShellAuthorityHandoffCommand(
-                    ShellAuthorityHandoffProjection(
-                        result_state="invalid",
-                        result_reason=(
-                            "rejected handoff_code=wrong-secret "
-                            "authority_token=local-secret authority_scope=app_home:/secret"
-                        ),
-                    )
-                )
-            )
-        )
-
-        response = client.post(
-            "/api/v1/shell/authority-handoff",
-            json={"handoff_code": "wrong-secret"},
-        )
+        response = self._rejected_handoff("invalid", "rejected", "wrong-secret")
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -99,24 +116,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("app_home:/secret", response.text)
 
     def test_expired_handoff_projection_maps_to_410_without_secret_echo(self) -> None:
-        client = TestClient(
-            app_for_command(
-                StubShellAuthorityHandoffCommand(
-                    ShellAuthorityHandoffProjection(
-                        result_state="expired",
-                        result_reason=(
-                            "expired handoff_code=handoff-secret "
-                            "authority_token=local-secret authority_scope=app_home:/secret"
-                        ),
-                    )
-                )
-            )
-        )
-
-        response = client.post(
-            "/api/v1/shell/authority-handoff",
-            json={"handoff_code": "handoff-secret"},
-        )
+        response = self._rejected_handoff("expired", "expired")
 
         self.assertEqual(response.status_code, 410)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -126,24 +126,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("app_home:/secret", response.text)
 
     def test_consumed_handoff_projection_maps_to_410_without_token_echo(self) -> None:
-        client = TestClient(
-            app_for_command(
-                StubShellAuthorityHandoffCommand(
-                    ShellAuthorityHandoffProjection(
-                        result_state="consumed",
-                        result_reason=(
-                            "consumed handoff_code=handoff-secret "
-                            "authority_token=local-secret authority_scope=app_home:/secret"
-                        ),
-                    )
-                )
-            )
-        )
-
-        response = client.post(
-            "/api/v1/shell/authority-handoff",
-            json={"handoff_code": "handoff-secret"},
-        )
+        response = self._rejected_handoff("consumed", "consumed")
 
         self.assertEqual(response.status_code, 410)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -156,18 +139,11 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("app_home:/secret", response.text)
 
     def test_authority_token_in_request_body_is_not_accepted(self) -> None:
-        command = StubShellAuthorityHandoffCommand(
-            ShellAuthorityHandoffProjection(
-                result_state="redeemed",
-                result_reason="shell authority handoff redeemed.",
-                authorization_scheme="Bearer",
-                authority_token="local-secret",
-            )
-        )
-        client = TestClient(app_for_command(command))
+        command = _redeemed_command()
+        client = self._stub_client(shell_authority_handoff_command=command)
 
         response = client.post(
-            "/api/v1/shell/authority-handoff",
+            _HANDOFF,
             json={
                 "handoff_code": "handoff-secret",
                 "authority_token": "local-secret",
@@ -181,39 +157,29 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("handoff-secret", response.text)
 
     def test_malformed_or_invalid_request_shape_returns_bounded_400(self) -> None:
-        command = StubShellAuthorityHandoffCommand(
-            ShellAuthorityHandoffProjection(
-                result_state="redeemed",
-                result_reason="shell authority handoff redeemed.",
-                authorization_scheme="Bearer",
-                authority_token="local-secret",
-            )
-        )
-        client = TestClient(app_for_command(command))
+        command = _redeemed_command()
+        client = self._stub_client(shell_authority_handoff_command=command)
 
-        malformed = client.post("/api/v1/shell/authority-handoff", content="not-json")
+        malformed = client.post(_HANDOFF, content="not-json")
         invalid_shape = client.post(
-            "/api/v1/shell/authority-handoff",
+            _HANDOFF,
             json={"handoff_code": " handoff-secret "},
         )
         oversized = client.post(
-            "/api/v1/shell/authority-handoff",
+            _HANDOFF,
             content=(b"[" * (SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES * 25))
             + b"0"
             + (b"]" * (SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES * 25)),
         )
         deeply_nested = client.post(
-            "/api/v1/shell/authority-handoff",
+            _HANDOFF,
             content=(b"[" * 1_500) + b"0" + (b"]" * 1_500),
         )
         with patch(
             "branespace.surfaces.http.features.governance.local_access.routes.json.loads",
             side_effect=RecursionError,
         ):
-            recursive_parser_failure = client.post(
-                "/api/v1/shell/authority-handoff",
-                json={"handoff_code": "handoff-secret"},
-            )
+            recursive_parser_failure = _post_handoff(client)
 
         self.assertEqual(malformed.status_code, 400)
         self.assertEqual(malformed.headers["cache-control"], "no-store")
@@ -242,15 +208,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("handoff-secret", invalid_shape.text)
 
     def test_missing_handoff_service_returns_503(self) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
-        app = create_asgi_app(services=HttpServices(status_service=StaticStatusService(status)))
-
-        response = TestClient(app).post(
-            "/api/v1/shell/authority-handoff",
-            json={"handoff_code": "handoff-secret"},
-        )
+        response = _post_handoff(self._stub_client())
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -259,18 +217,12 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_create_server_app_without_handoff_code_leaves_service_unconfigured(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            app = create_server_app_with_patched_generators(app_home=app_home)
+        with _server_app() as (app_home, app):
             with (
-                TestClient(app) as client,
+                _running_client(app) as client,
                 patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")),
             ):
-                response = client.post(
-                    "/api/v1/shell/authority-handoff",
-                    json={"handoff_code": "handoff-secret"},
-                )
+                response = _post_handoff(client)
 
             self.assertEqual(response.status_code, 503)
             self.assertEqual(response.headers["cache-control"], "no-store")
@@ -279,22 +231,10 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("local-secret", response.text)
 
     def test_create_server_app_redeems_valid_handoff_code_once(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            app = create_server_app_with_patched_generators(
-                app_home=app_home,
-                enable_local_shell_authority_handoff=True,
-            )
-
-            with TestClient(app) as client:
-                first = client.post(
-                    "/api/v1/shell/authority-handoff",
-                    json={"handoff_code": "handoff-secret"},
-                )
-                second = client.post(
-                    "/api/v1/shell/authority-handoff",
-                    json={"handoff_code": "handoff-secret"},
-                )
+        with _server_app(enable_local_shell_authority_handoff=True) as (_, app):
+            with _running_client(app) as client:
+                first = _post_handoff(client)
+                second = _post_handoff(client)
 
             self.assertEqual(first.status_code, 200)
             self.assertEqual(first.headers["cache-control"], "no-store")
@@ -313,21 +253,12 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_create_server_app_invalid_handoff_rejects_before_request_database_access(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            app = create_server_app_with_patched_generators(
-                app_home=app_home,
-                enable_local_shell_authority_handoff=True,
-            )
+        with _server_app(enable_local_shell_authority_handoff=True) as (app_home, app):
             with (
-                TestClient(app) as client,
+                _running_client(app) as client,
                 patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")),
             ):
-                response = client.post(
-                    "/api/v1/shell/authority-handoff",
-                    json={"handoff_code": "wrong-secret"},
-                )
+                response = _post_handoff(client, "wrong-secret")
 
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.headers["cache-control"], "no-store")
@@ -337,14 +268,8 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("local-secret", response.text)
 
     def test_status_does_not_expose_handoff_code_or_authority_token(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            app = create_server_app_with_patched_generators(
-                app_home=app_home,
-                enable_local_shell_authority_handoff=True,
-            )
-
-            with TestClient(app) as client:
+        with _server_app(enable_local_shell_authority_handoff=True) as (_, app):
+            with _running_client(app) as client:
                 response = client.get("/api/v1/status")
 
             self.assertEqual(response.status_code, 200)
@@ -401,11 +326,8 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     enable_local_shell_authority_handoff=True,
                 )
 
-            with TestClient(app) as client:
-                response = client.post(
-                    "/api/v1/shell/authority-handoff",
-                    json={"handoff_code": "handoff-secret"},
-                )
+            with _running_client(app) as client:
+                response = _post_handoff(client)
 
         self.assertEqual(
             events,
@@ -446,11 +368,23 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 storage_setup=False,
             )
 
+    def _launch_error(self, shell_url: str, handoff_code: str = "handoff-secret") -> str:
+        with self.assertRaises(ValueError) as context:
+            shell_authority_handoff_launch_url(shell_url=shell_url, handoff_code=handoff_code)
+        return str(context.exception)
+
+    def assert_rejected_shell_url(self, shell_url: str, *hidden: str) -> None:
+        message = self._launch_error(shell_url)
+        self.assertIn("shell_url", message)
+        self.assertNotIn(shell_url, message)
+        for value in hidden:
+            self.assertNotIn(value, message)
+        self.assertNotIn("handoff-secret", message)
+        self.assertNotIn("local-secret", message)
+
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
         self,
     ) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         cases = (
             (
                 "http://127.0.0.1:5173/#old",
@@ -484,8 +418,6 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("local-secret", launch_url)
 
     def test_shell_launch_url_accepts_loopback_shell_hosts(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         cases = (
             (
                 "http://localhost:5173/",
@@ -507,8 +439,6 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertEqual(launch_url, expected)
 
     def test_shell_launch_url_rejects_remote_shell_hosts_without_leaks(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         cases = (
             ("remote", "https://example.com/", "example.com"),
             ("lan", "http://192.168.1.10:5173/", "192.168.1.10"),
@@ -517,21 +447,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         for label, shell_url, hostname in cases:
             with self.subTest(label=label):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
-                self.assertIn("shell_url", message)
-                self.assertNotIn(shell_url, message)
-                self.assertNotIn(hostname, message)
-                self.assertNotIn("handoff-secret", message)
-                self.assertNotIn("local-secret", message)
+                self.assert_rejected_shell_url(shell_url, hostname)
 
     def test_shell_launch_url_rejects_userinfo_without_leaks(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         cases = (
             ("http://user@127.0.0.1:5173/", ("user", "127.0.0.1")),
             ("http://user:pass@localhost:5173/", ("user", "pass", "localhost")),
@@ -540,22 +458,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         for shell_url, leaked_values in cases:
             with self.subTest(shell_url=shell_url):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
-                self.assertIn("shell_url", message)
-                self.assertNotIn(shell_url, message)
-                for leaked_value in leaked_values:
-                    self.assertNotIn(leaked_value, message)
-                self.assertNotIn("handoff-secret", message)
-                self.assertNotIn("local-secret", message)
+                self.assert_rejected_shell_url(shell_url, *leaked_values)
 
     def test_shell_launch_url_rejects_empty_shell_url_or_handoff_code(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         for kwargs in (
             {"shell_url": "", "handoff_code": "handoff-secret"},
             {"shell_url": " ", "handoff_code": "handoff-secret"},
@@ -569,8 +474,6 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("local-secret", message)
 
     def test_shell_launch_url_rejects_padded_shell_url(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         for shell_url in (
             " http://127.0.0.1:5173/",
             "http://127.0.0.1:5173/ ",
@@ -578,21 +481,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             "http://127.0.0.1:5173/\n",
         ):
             with self.subTest(shell_url=shell_url):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
-                self.assertIn("shell_url", message)
-                self.assertNotIn(shell_url, message)
-                self.assertNotIn("127.0.0.1", message)
-                self.assertNotIn("handoff-secret", message)
-                self.assertNotIn("local-secret", message)
+                self.assert_rejected_shell_url(shell_url, "127.0.0.1")
 
     def test_shell_launch_url_rejects_handoff_code_whitespace(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         for handoff_code in (
             " handoff-secret",
             "handoff-secret ",
@@ -602,12 +493,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             "handoff\tsecret",
         ):
             with self.subTest(handoff_code=handoff_code):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url="http://127.0.0.1:5173/",
-                        handoff_code=handoff_code,
-                    )
-                message = str(context.exception)
+                message = self._launch_error("http://127.0.0.1:5173/", handoff_code)
                 self.assertIn("handoff_code", message)
                 self.assertNotIn(handoff_code, message)
                 self.assertNotIn("handoff-secret", message)
@@ -615,8 +501,6 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("local-secret", message)
 
     def test_shell_launch_url_rejects_unsafe_handoff_code_characters(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         cases = (
             ("nul", "handoff\x00secret"),
             ("escape", "handoff\x1bsecret"),
@@ -632,12 +516,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         for label, handoff_code in cases:
             with self.subTest(label=label):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url="http://127.0.0.1:5173/",
-                        handoff_code=handoff_code,
-                    )
-                message = str(context.exception)
+                message = self._launch_error("http://127.0.0.1:5173/", handoff_code)
                 self.assertEqual(
                     message,
                     "handoff_code must be a non-empty URL-safe unpadded string.",
@@ -648,8 +527,6 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("local-secret", message)
 
     def test_shell_launch_url_rejects_malformed_or_unsupported_shell_url(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         for shell_url in (
             "not-a-url",
             "://missing",
@@ -660,45 +537,18 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             "http://example.com:bad/path",
         ):
             with self.subTest(shell_url=shell_url):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
-                self.assertIn("shell_url", message)
-                self.assertNotIn(shell_url, message)
-                self.assertNotIn("example.com", message)
-                self.assertNotIn("bad", message)
-                self.assertNotIn("handoff-secret", message)
-                self.assertNotIn("local-secret", message)
+                self.assert_rejected_shell_url(shell_url, "example.com", "bad")
 
     def test_shell_launch_url_rejects_explicitly_empty_loopback_ports(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         for shell_url in (
             "http://localhost:/",
             "http://127.0.0.1:/path",
             "http://[::1]:/",
         ):
             with self.subTest(shell_url=shell_url):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
-                self.assertIn("shell_url", message)
-                self.assertNotIn(shell_url, message)
-                self.assertNotIn("localhost", message)
-                self.assertNotIn("127.0.0.1", message)
-                self.assertNotIn("::1", message)
-                self.assertNotIn("handoff-secret", message)
-                self.assertNotIn("local-secret", message)
+                self.assert_rejected_shell_url(shell_url, "localhost", "127.0.0.1", "::1")
 
     def test_shell_launch_url_rejects_missing_or_zero_loopback_ports(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         for shell_url in (
             "http://127.0.0.1/",
             "https://localhost/",
@@ -706,23 +556,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             "http://127.0.0.1:0/",
         ):
             with self.subTest(shell_url=shell_url):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
-                self.assertIn("shell_url", message)
-                self.assertNotIn(shell_url, message)
-                self.assertNotIn("127.0.0.1", message)
-                self.assertNotIn("localhost", message)
-                self.assertNotIn("::1", message)
-                self.assertNotIn("handoff-secret", message)
-                self.assertNotIn("local-secret", message)
+                self.assert_rejected_shell_url(shell_url, "127.0.0.1", "localhost", "::1")
 
     def test_shell_launch_url_rejects_control_characters_and_backslashes(self) -> None:
-        from branespace.app.server.application.main import shell_authority_handoff_launch_url
-
         cases = (
             ("nul", "http://127.0.0.1:5173/\x00"),
             ("escape", "http://127.0.0.1:5173/\x1b[31m"),
@@ -732,12 +568,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         for label, shell_url in cases:
             with self.subTest(label=label):
-                with self.assertRaises(ValueError) as context:
-                    shell_authority_handoff_launch_url(
-                        shell_url=shell_url,
-                        handoff_code="handoff-secret",
-                    )
-                message = str(context.exception)
+                message = self._launch_error(shell_url)
                 self.assertIn("shell_url", message)
                 self.assertNotIn("127.0.0.1", message)
                 self.assertNotIn("example.com", message)
@@ -746,31 +577,23 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("local-secret", message)
 
 
-def create_server_app_with_patched_generators(**kwargs: object):
-    initialize_selected_core(kwargs["app_home"])
-    with (
-        patch(
-            "branespace.app.server.application.main._generate_http_command_authority_secret",
-            return_value="local-secret",
-        ),
-        patch(
-            "branespace.app.server.application.main._generate_shell_handoff_secret",
-            return_value="handoff-secret",
-        ),
-    ):
-        return create_server_app(**kwargs)
-
-
-def app_for_command(command: object):
-    status = KernelStatus(
-        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-    )
-    return create_asgi_app(
-        services=HttpServices(
-            status_service=StaticStatusService(status),
-            shell_authority_handoff_command=command,
-        )
-    )
+@contextmanager
+def _server_app(**options: object):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        app_home = Path(tmpdir) / ".branespace"
+        initialize_selected_core(app_home)
+        with (
+            patch(
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
+                return_value="local-secret",
+            ),
+            patch(
+                "branespace.app.server.application.main._generate_shell_handoff_secret",
+                return_value="handoff-secret",
+            ),
+        ):
+            app = create_server_app(app_home=app_home, **options)
+        yield app_home, app
 
 
 if __name__ == "__main__":
