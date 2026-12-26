@@ -471,18 +471,23 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
     def test_preflight_endpoint_rejects_invalid_identifier_parameters(self) -> None:
         app_home = initialized_home(self.new_root())
         with _mounted_client(app_home) as client:
-            for params in (
-                {"caller_plugin_id": "", "capability_name": CAPABILITY_NAME},
-                {"caller_plugin_id": " padded ", "capability_name": CAPABILITY_NAME},
-                {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": ""},
-                {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": " padded "},
-                {**PROBE, "provider_id": ""},
-                {**PROBE, "provider_id": " padded "},
-            ):
-                with self.subTest(params=params):
-                    response = client.get(PREFLIGHT, params=params)
+            before = event_ids(app_home)
+            for field in ("caller_plugin_id", "capability_name", "provider_id"):
+                for value in ("", " padded "):
+                    params = PROBE | {field: value}
+                    with self.subTest(params=params):
+                        self.assertEqual(client.get(PREFLIGHT, params=params).status_code, 422)
 
-                    self.assertEqual(response.status_code, 422)
+            for headers in ({}, {"Authorization": "Bearer invalid"}):
+                with self.subTest(headers=headers):
+                    response = client.get(
+                        "/api/v1/capability-invocations/local-http-preflight",
+                        headers=headers,
+                        params={"caller_plugin_id": "", "capability_name": " padded.capability "},
+                    )
+                    self.assertEqual(response.status_code, 401)
+                    self.assertNotIn("padded.capability", response.text)
+            self.assertEqual(event_ids(app_home), before)
 
 
 def write_counted_snapshot_runtime_fixtures(
