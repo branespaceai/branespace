@@ -34,8 +34,8 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 class RoutingHttpTests(unittest.TestCase):
     def setUp(self):
         self.f = routing_fixture.RoutingSubmissionTests()
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
-        self.addCleanup(self.f.doCleanups)
         self.client = TestClient(
             create_asgi_app(
                 services=replace(
