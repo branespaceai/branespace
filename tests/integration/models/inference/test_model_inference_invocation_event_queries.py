@@ -56,19 +56,12 @@ from tests.support.models.inference_provider import (
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
 )
-from tests.support.models.scoped_authority import (
-    grant_scoped_model_infer,
-    scoped_fixture,
-)
 from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
     def test_completed_terminal_event_after_captured_sequence_returns_terminal_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
             db_path = database_path(app_home)
@@ -113,10 +106,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
     def test_failed_terminal_query_projects_current_and_legacy_provider_failure_code(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
             db_path = database_path(app_home)
@@ -161,10 +151,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
         self.assertEqual(legacy_result.provider_failure_code, "provider_failed")
 
     def test_after_sequence_and_different_invocation_id_return_none(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
             completed = record_model_invocation_terminal_event(
@@ -193,10 +180,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
         self.assertIsNone(different_invocation_result)
 
     def test_malformed_terminal_event_payloads_are_ignored(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
             db_path = database_path(app_home)

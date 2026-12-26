@@ -69,11 +69,7 @@ from tests.support.models.scoped_authority import (
 
 class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
     def test_context_derives_metadata_from_prepared_scoped_invocation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
-
+        with prepared_scoped_invocation() as (_, prepared):
             context = model_invocation_context_from_prepared(prepared)
 
             self.assertIsNotNone(context)
@@ -85,10 +81,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertTrue(context.authority_scope_digest.startswith("sha256:"))
 
     def test_started_and_terminal_events_are_appended_as_metadata_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
 
@@ -126,10 +119,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertNotIn("scoped:", str(events[1].payload))
 
     def test_terminal_event_rejects_unknown_code_shaped_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
 
@@ -152,10 +142,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertEqual(events, ())
 
     def test_best_effort_provider_failure_terminal_event_sanitizes_raw_result_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
             result = result_for_context(
@@ -190,10 +177,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertNotIn("secret_token_123", str(payload))
 
     def test_best_effort_response_invalid_terminal_event_sanitizes_raw_result_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+        with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
             result = result_for_context(
@@ -235,10 +219,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             "data must be JSON-compatible: unsupported value",
         )
         for reason in cases:
-            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmpdir:
-                app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-                grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-                prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+            with self.subTest(reason=reason), prepared_scoped_invocation() as (app_home, prepared):
                 context = model_invocation_context_from_prepared(prepared)
                 assert context is not None
                 result = result_for_context(

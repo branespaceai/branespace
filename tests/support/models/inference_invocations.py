@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
@@ -56,6 +58,8 @@ from tests.support.models.inference_provider import (
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_PROVIDER_ID,
+    grant_scoped_model_infer,
+    scoped_fixture,
 )
 from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
@@ -89,16 +93,21 @@ def create_model_provenance_relation(
     )
 
 
-def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):
-
-    return prepare_model_inference_provider_invocation(
-        home=app_home,
-        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=model_request("hello"),
-        provider_id=SCOPED_MODEL_PROVIDER_ID,
-        plugin_source_roots=(plugin_source_root,),
-    )
+@contextmanager
+def prepared_scoped_invocation():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+        grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+        prepared = prepare_model_inference_provider_invocation(
+            home=app_home,
+            caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            payload=model_request("hello"),
+            provider_id=SCOPED_MODEL_PROVIDER_ID,
+            plugin_source_roots=(plugin_source_root,),
+        )
+        with prepared.runtime_loading_result:
+            yield app_home, prepared
 
 
 def delegated_model_relation_fixture(
