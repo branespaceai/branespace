@@ -3,11 +3,9 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -29,7 +27,6 @@ from tests.support.memory.revectorization.start import (
     MEMORY_PROVIDER_ID,
     MEMORY_SCOPE_ID,
     _authorization_row,
-    _build_fixture,
     _cli_start,
     _Fixture,
     _insert_active_generation,
@@ -37,6 +34,7 @@ from tests.support.memory.revectorization.start import (
     _pin_read_count,
     _revoke_target_grant,
     _settings_document,
+    _temporary_fixture,
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -47,10 +45,7 @@ HTTP_IDEMPOTENCY_KEY = "fixture-memory-revectorization-start"
 
 class MemoryRevectorizationStartCommandTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        self.fixture = _build_fixture(Path(temporary_directory.name))
-        self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+        self.fixture = self.enterContext(_temporary_fixture())
 
     def test_cloud_preview_is_read_only_and_approval_is_collection_specific(self) -> None:
         fixture = self.fixture

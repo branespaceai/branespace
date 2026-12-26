@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import struct
-from contextlib import closing
+import tempfile
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -11,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import branespace.app.services.memory.revectorizations.operator.start as start_commands
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -106,10 +108,23 @@ class _Fixture:
     pin_read_log: Path
 
 
-def _build_fixture(root: Path, *, app_home: Path | None = None, storage_provider=None) -> _Fixture:
-    app_home = initialized_home(root) if app_home is None else ensure_home(app_home)
-    if storage_provider is None:
-        storage_provider = select_core_storage(app_home).conversation_storage()
+@contextmanager
+def _temporary_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        home = initialized_home(root)
+        with conversation_storage_scope(home) as provider:
+            fixture = _build_fixture(root, app_home=home, storage_provider=provider)
+            try:
+                yield fixture
+            finally:
+                asyncio.run(fixture.mounted_runtime.stop())
+
+
+def _build_fixture(
+    root: Path, *, app_home: Path, storage_provider: ConversationStorageProvider
+) -> _Fixture:
+    app_home = ensure_home(app_home)
     source_root = root / "plugins"
     source_root.mkdir(parents=True, exist_ok=True)
     memory_steward_dir = source_root / "core.memory"
@@ -231,7 +246,12 @@ def _build_fixture(root: Path, *, app_home: Path | None = None, storage_provider
         model_handler_log=model_handler_log,
         pin_read_log=pin_read_log,
     )
-    _grant_target(fixture)
+    try:
+        _grant_target(fixture)
+    except BaseException:
+        with suppress(BaseException):
+            asyncio.run(mounted_runtime.stop())
+        raise
     return fixture
 
 

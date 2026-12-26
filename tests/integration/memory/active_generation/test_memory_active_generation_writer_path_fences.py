@@ -73,7 +73,7 @@ from tests.support.memory.revectorization.start import (
     _patched_target,
 )
 from tests.support.memory.revectorization.start import (
-    _build_fixture as _build_revectorization_fixture,
+    _temporary_fixture as _temporary_revectorization_fixture,
 )
 
 
@@ -376,8 +376,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 )
 
     def test_revectorization_reacquires_currentness_after_shared_fence_wait(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_revectorization_fixture(Path(tmpdir))
+        with _temporary_revectorization_fixture() as fixture:
             shared_fence = None
             try:
                 _insert_active_generation(fixture)
@@ -507,7 +506,6 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                 if shared_fence is not None:
                     with suppress(BaseException):
                         shared_fence.release()
-                asyncio.run(fixture.mounted_runtime.stop())
 
 
 if __name__ == "__main__":

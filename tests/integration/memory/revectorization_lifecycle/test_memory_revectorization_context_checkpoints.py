@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import asyncio
-import tempfile
 import unittest
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -47,12 +44,12 @@ from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,
-    _build_fixture,
     _cli_start,
     _insert_active_generation,
     _patched_target,
     _revoke_target_grant,
     _settings_document,
+    _temporary_fixture,
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -64,10 +61,7 @@ _FOREIGN_MODEL_ID = "fixture.foreign.embedding.model.v1"
 
 class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        self.fixture = _build_fixture(Path(temporary_directory.name))
-        self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+        self.fixture = self.enterContext(_temporary_fixture())
         _insert_active_generation(self.fixture)
         with _patched_target(self.fixture):
             started = _cli_start(self.fixture)

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 import unittest
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
-from pathlib import Path
 from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
@@ -48,7 +46,6 @@ from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
     SOURCE_PROVIDER_ID,
     _authorization_row,
-    _build_fixture,
     _cli_start,
     _insert_active_generation,
     _install_handler,
@@ -56,6 +53,7 @@ from tests.support.memory.revectorization.start import (
     _patched_target,
     _runtime_child_counts,
     _stage_ready_rebuild,
+    _temporary_fixture,
 )
 
 _TRANSITION_TIME = "2026-07-18T14:00:00Z"
@@ -63,10 +61,7 @@ _TRANSITION_TIME = "2026-07-18T14:00:00Z"
 
 class MemoryRevectorizationRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        self.fixture = _build_fixture(Path(temporary_directory.name))
-        self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+        self.fixture = self.enterContext(_temporary_fixture())
         _insert_active_generation(self.fixture)
         with _patched_target(self.fixture):
             started = _cli_start(self.fixture)
