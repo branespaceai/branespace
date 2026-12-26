@@ -5,7 +5,9 @@ from branespace.data_layer.common.transactions.query_parts.identity import (
     _MAX_ROWS,
     _group_records,
     _scope_facts,
+    append_identity_graph,
     groups_requiring_binding,
+    identity_statement,
 )
 from branespace.data_layer.common.transactions.query_parts.identity import (
     _ROLES as _ROLES,
@@ -104,56 +106,12 @@ def _query_parts(local, *, known_revision=None):
         )
         + ")"
     )
-    # Candidate cardinality remains independent: _scope_facts rejects two owners
-    # before interpreting these participants of the first (bounded) candidate.
-    ctes.append(
-        "identity_participants AS ("
-        + _limit(
-            "SELECT p.* FROM relation_participants p WHERE p.relation_id=("
-            + _limit("SELECT id FROM identity_owners", 1)
-            + ") ORDER BY p.position",
-            3,
-        )
-        + ")"
-    )
-    for role, coordinate in (("principal", "principal_id"), ("space", "private_space_id")):
-        branches.append(
-            _branch(role, "n", f"branes n WHERE n.id=(SELECT {coordinate} FROM identity_scope)")
-        )
-        branches.append(
-            _branch(
-                role + "_event",
-                "e",
-                "events e WHERE e.id=(SELECT source_event_id FROM branes "
-                f"WHERE id=(SELECT {coordinate} FROM identity_scope))",
-            )
-        )
-    branches.extend(
-        (
-            _branch("owner", "r", "identity_owners r"),
-            _branch(
-                "owner_event",
-                "e",
-                "events e WHERE e.id=("
-                + _limit("SELECT source_event_id FROM identity_owners", 1)
-                + ")",
-            ),
-            _branch("participant", "p", "identity_participants p"),
-        )
-    )
+    append_identity_graph(ctes, branches, branch=_branch, limit=_limit)
     return tuple(ctes), tuple(branches)
 
 
 def _statement(local):
-    ctes, branches = _query_parts(local)
-    return (
-        "WITH "
-        + ",".join(ctes)
-        + " "
-        + _limit(
-            "SELECT * FROM (" + " UNION ALL ".join(branches) + ") identity_facts", _MAX_ROWS + 1
-        )
-    )
+    return identity_statement(*_query_parts(local), limit=_limit)
 
 
 _LOCAL = _statement(True)

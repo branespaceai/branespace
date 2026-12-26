@@ -1,4 +1,4 @@
-"""Canonical private ownership from bounded identity rows, independent of SQL."""
+"""Bounded identity query parts and canonical private ownership checks."""
 
 from types import MappingProxyType
 
@@ -54,6 +54,57 @@ _ROLES = (
     "participant",
 )
 _MAX_ROWS = 15
+
+
+def append_identity_graph(ctes, branches, *, branch, limit):
+    # Candidate cardinality remains independent: _scope_facts rejects two owners
+    # before interpreting these participants of the first (bounded) candidate.
+    ctes.append(
+        "identity_participants AS ("
+        + limit(
+            "SELECT p.* FROM relation_participants p WHERE p.relation_id=("
+            + limit("SELECT id FROM identity_owners", 1)
+            + ") ORDER BY p.position",
+            3,
+        )
+        + ")"
+    )
+    for role, coordinate in (("principal", "principal_id"), ("space", "private_space_id")):
+        branches.append(
+            branch(role, "n", f"branes n WHERE n.id=(SELECT {coordinate} FROM identity_scope)")
+        )
+        branches.append(
+            branch(
+                role + "_event",
+                "e",
+                "events e WHERE e.id=(SELECT source_event_id FROM branes "
+                f"WHERE id=(SELECT {coordinate} FROM identity_scope))",
+            )
+        )
+    branches.extend(
+        (
+            branch("owner", "r", "identity_owners r"),
+            branch(
+                "owner_event",
+                "e",
+                "events e WHERE e.id=("
+                + limit("SELECT source_event_id FROM identity_owners", 1)
+                + ")",
+            ),
+            branch("participant", "p", "identity_participants p"),
+        )
+    )
+
+
+def identity_statement(ctes, branches, *, limit):
+    return (
+        "WITH "
+        + ",".join(ctes)
+        + " "
+        + limit(
+            "SELECT * FROM (" + " UNION ALL ".join(branches) + ") identity_facts", _MAX_ROWS + 1
+        )
+    )
 
 
 def _group_records(records):
