@@ -8,6 +8,16 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.data_layer.common.runtime.browser_bindings import (
+    COLUMNS as _COLUMNS,
+)
+from branespace.data_layer.common.runtime.browser_bindings import (
+    rebuilt_values,
+    registration_values,
+)
+from branespace.data_layer.common.runtime.browser_bindings import (
+    same_registration as _same_registration,
+)
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
 from branespace.data_layer.sqlite.runtime.provider_selection import (
@@ -44,14 +54,6 @@ from .records import (
     registration_payload,
     revocation_payload,
 )
-
-_COLUMNS = """
-    binding_id, binding_brane_id, installation_id, actor_id, shell_origin,
-    credential_schema, public_spki_base64url, registration_request_id,
-    registration_grant_id, registered_event_id, registered_at,
-    lifecycle_state, latest_lifecycle_event_id, revocation_request_id,
-    revoked_event_id, revocation_reason_code, revoked_at, last_used_at
-"""
 
 
 class SQLiteLocalShellBrowserBindingStore:
@@ -482,23 +484,6 @@ def _inventory(connection, installation_id, limit, *, cutoff=0):
     return bindings
 
 
-def _same_registration(
-    binding: LocalShellBrowserBinding,
-    value: LocalShellBrowserBindingRegistration,
-) -> bool:
-    return (
-        binding.binding_id == value.binding_id
-        and binding.binding_brane_id == value.binding_brane_id
-        and binding.installation_id == value.installation_id
-        and binding.actor_id == value.actor_id
-        and binding.shell_origin == value.shell_origin
-        and binding.credential_schema == value.credential_schema
-        and binding.public_spki_base64url == value.public_spki_base64url
-        and binding.registration_request_id == value.registration_request_id
-        and binding.registration_grant_id == value.registration_grant_id
-    )
-
-
 def _insert_registration(
     connection: sqlite3.Connection,
     value: LocalShellBrowserBindingRegistration,
@@ -514,20 +499,7 @@ def _insert_registration(
             lifecycle_state, latest_lifecycle_event_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
         """,
-        (
-            value.binding_id,
-            value.binding_brane_id,
-            value.installation_id,
-            value.actor_id,
-            value.shell_origin,
-            value.credential_schema,
-            value.public_spki_base64url,
-            value.registration_request_id,
-            value.registration_grant_id,
-            event_id,
-            registered_at,
-            event_id,
-        ),
+        registration_values(value, event_id, registered_at),
     )
 
 
@@ -588,25 +560,7 @@ def _insert_rebuilt(connection: sqlite3.Connection, binding: LocalShellBrowserBi
     connection.execute(
         f"INSERT INTO local_shell_browser_bindings ({_COLUMNS}) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-        (
-            binding.binding_id,
-            binding.binding_brane_id,
-            binding.installation_id,
-            binding.actor_id,
-            binding.shell_origin,
-            binding.credential_schema,
-            binding.public_spki_base64url,
-            binding.registration_request_id,
-            binding.registration_grant_id,
-            binding.registered_event_id,
-            binding.registered_at,
-            binding.lifecycle_state,
-            binding.latest_lifecycle_event_id,
-            binding.revocation_request_id,
-            binding.revoked_event_id,
-            binding.revocation_reason_code,
-            binding.revoked_at,
-        ),
+        rebuilt_values(binding),
     )
 
 

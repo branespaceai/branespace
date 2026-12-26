@@ -9,6 +9,16 @@ from uuid import RFC_4122, UUID
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.common.runtime.browser_bindings import (
+    COLUMNS as _COLUMNS,
+)
+from branespace.data_layer.common.runtime.browser_bindings import (
+    rebuilt_values,
+    registration_values,
+)
+from branespace.data_layer.common.runtime.browser_bindings import (
+    same_registration as _same_registration,
+)
 from branespace.data_layer.mysql.database.connection import MySQLCleanupReceipt, MySQLDestination
 from branespace.data_layer.mysql.database.event_queries import identity_key, identity_match
 from branespace.data_layer.mysql.database.statements import (
@@ -54,15 +64,6 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingStoreError,
     LocalShellBrowserBindingMutation,
     canonical_binding_is_active,
-)
-
-_COLUMNS = (
-    "\n    binding_id, binding_brane_id, installation_id, actor_id, "
-    "shell_origin,\n    credential_schema, public_spki_base64url, "
-    "registration_request_id,\n    registration_grant_id, registered_event_id, "
-    "registered_at,\n    lifecycle_state, latest_lifecycle_event_id, "
-    "revocation_request_id,\n    revoked_event_id, revocation_reason_code, "
-    "revoked_at, last_used_at\n"
 )
 
 
@@ -508,22 +509,6 @@ def _inventory(connection, transactions, installation_id, limit):
     return bindings
 
 
-def _same_registration(
-    binding: LocalShellBrowserBinding, value: LocalShellBrowserBindingRegistration
-) -> bool:
-    return (
-        binding.binding_id == value.binding_id
-        and binding.binding_brane_id == value.binding_brane_id
-        and (binding.installation_id == value.installation_id)
-        and (binding.actor_id == value.actor_id)
-        and (binding.shell_origin == value.shell_origin)
-        and (binding.credential_schema == value.credential_schema)
-        and (binding.public_spki_base64url == value.public_spki_base64url)
-        and (binding.registration_request_id == value.registration_request_id)
-        and (binding.registration_grant_id == value.registration_grant_id)
-    )
-
-
 def _insert_registration(
     connection: Connection,
     value: LocalShellBrowserBindingRegistration,
@@ -541,22 +526,7 @@ def _insert_registration(
             "%(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, %(11)s, 'active', "
             "%(12)s)\n        "
         ),
-        native_bindings(
-            (
-                value.binding_id,
-                value.binding_brane_id,
-                value.installation_id,
-                value.actor_id,
-                value.shell_origin,
-                value.credential_schema,
-                value.public_spki_base64url,
-                value.registration_request_id,
-                value.registration_grant_id,
-                event_id,
-                registered_at,
-                event_id,
-            )
-        ),
+        native_bindings(registration_values(value, event_id, registered_at)),
     )
 
 
@@ -625,27 +595,7 @@ def _insert_rebuilt(connection: Connection, binding: LocalShellBrowserBinding) -
             f") VALUES (%(1)s, %(2)s, %(3)s, %(4)s, %(5)s, %(6)s, %(7)s, %(8)s, %(9)s, %(10)s, "
             f"%(11)s, %(12)s, %(13)s, %(14)s, %(15)s, %(16)s, %(17)s, NULL)"
         ),
-        native_bindings(
-            (
-                binding.binding_id,
-                binding.binding_brane_id,
-                binding.installation_id,
-                binding.actor_id,
-                binding.shell_origin,
-                binding.credential_schema,
-                binding.public_spki_base64url,
-                binding.registration_request_id,
-                binding.registration_grant_id,
-                binding.registered_event_id,
-                binding.registered_at,
-                binding.lifecycle_state,
-                binding.latest_lifecycle_event_id,
-                binding.revocation_request_id,
-                binding.revoked_event_id,
-                binding.revocation_reason_code,
-                binding.revoked_at,
-            )
-        ),
+        native_bindings(rebuilt_values(binding)),
     )
 
 

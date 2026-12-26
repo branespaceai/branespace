@@ -9,6 +9,16 @@ from uuid import RFC_4122, UUID
 
 from oracledb import Connection, Error
 
+from branespace.data_layer.common.runtime.browser_bindings import (
+    COLUMNS as _COLUMNS,
+)
+from branespace.data_layer.common.runtime.browser_bindings import (
+    rebuilt_values,
+    registration_values,
+)
+from branespace.data_layer.common.runtime.browser_bindings import (
+    same_registration as _same_registration,
+)
 from branespace.data_layer.oracle.database.connection import (
     OracleCleanupReceipt,
     OracleDestination,
@@ -58,15 +68,6 @@ from branespace.kernel.ports.governance.browser_bindings import (
     BindingStoreError,
     LocalShellBrowserBindingMutation,
     canonical_binding_is_active,
-)
-
-_COLUMNS = (
-    "\n    binding_id, binding_brane_id, installation_id, actor_id, "
-    "shell_origin,\n    credential_schema, public_spki_base64url, "
-    "registration_request_id,\n    registration_grant_id, registered_event_id, "
-    "registered_at,\n    lifecycle_state, latest_lifecycle_event_id, "
-    "revocation_request_id,\n    revoked_event_id, revocation_reason_code, "
-    "revoked_at, last_used_at\n"
 )
 
 
@@ -507,22 +508,6 @@ def _inventory(connection, transactions, installation_id, limit):
     return bindings
 
 
-def _same_registration(
-    binding: LocalShellBrowserBinding, value: LocalShellBrowserBindingRegistration
-) -> bool:
-    return (
-        binding.binding_id == value.binding_id
-        and binding.binding_brane_id == value.binding_brane_id
-        and (binding.installation_id == value.installation_id)
-        and (binding.actor_id == value.actor_id)
-        and (binding.shell_origin == value.shell_origin)
-        and (binding.credential_schema == value.credential_schema)
-        and (binding.public_spki_base64url == value.public_spki_base64url)
-        and (binding.registration_request_id == value.registration_request_id)
-        and (binding.registration_grant_id == value.registration_grant_id)
-    )
-
-
 def _insert_registration(
     connection: Connection,
     value: LocalShellBrowserBindingRegistration,
@@ -539,22 +524,7 @@ def _insert_registration(
             "lifecycle_state, latest_lifecycle_event_id\n        ) VALUES (:1, :2, :3, "
             ":4, :5, :6, :7, :8, :9, :10, :11, 'active', :12)\n        "
         ),
-        native_bindings(
-            (
-                value.binding_id,
-                value.binding_brane_id,
-                value.installation_id,
-                value.actor_id,
-                value.shell_origin,
-                value.credential_schema,
-                value.public_spki_base64url,
-                value.registration_request_id,
-                value.registration_grant_id,
-                event_id,
-                registered_at,
-                event_id,
-            )
-        ),
+        native_bindings(registration_values(value, event_id, registered_at)),
     )
 
 
@@ -619,27 +589,7 @@ def _insert_rebuilt(connection: Connection, binding: LocalShellBrowserBinding) -
         connection,
         f"INSERT INTO local_shell_browser_bindings ({_COLUMNS}) "
         "VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, NULL)",
-        native_bindings(
-            (
-                binding.binding_id,
-                binding.binding_brane_id,
-                binding.installation_id,
-                binding.actor_id,
-                binding.shell_origin,
-                binding.credential_schema,
-                binding.public_spki_base64url,
-                binding.registration_request_id,
-                binding.registration_grant_id,
-                binding.registered_event_id,
-                binding.registered_at,
-                binding.lifecycle_state,
-                binding.latest_lifecycle_event_id,
-                binding.revocation_request_id,
-                binding.revoked_event_id,
-                binding.revocation_reason_code,
-                binding.revoked_at,
-            )
-        ),
+        native_bindings(rebuilt_values(binding)),
     )
 
 
