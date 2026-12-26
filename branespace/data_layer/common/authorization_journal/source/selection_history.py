@@ -162,6 +162,22 @@ def publications(store, identities, *, kind, dialect, event):
     return result
 
 
+def historical_registration_records(store, published):
+    """Match publications against each distinct parent slot's complete audit."""
+    slots, result = {}, {}
+    for registration_id, publication in published.items():
+        if publication is None:
+            raise RegistrationPersistenceUnavailable
+        slot = publication.payload["slot_digest"]
+        if slot not in slots:
+            slots[slot] = store._audit_slot(slot)[1]
+        saved = slots[slot].get(registration_id)
+        if saved is not None and saved[1] != publication:
+            raise RegistrationPersistenceUnavailable
+        result[registration_id] = None if saved is None else saved[0]
+    return result
+
+
 def _query(requests, dialect, *, audit):
     parameters, rows = {}, []
     fields = (

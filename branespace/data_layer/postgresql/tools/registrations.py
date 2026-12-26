@@ -21,6 +21,7 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     read_provenance,
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
+    historical_registration_records,
     publication_relation_mismatch,
     publications,
     registration_relation,
@@ -373,18 +374,7 @@ class PostgreSQLAuthorizationRegistrationStore:
     def _historical_records(self, identities):
         """Audit each distinct parent slot once; publication identity is a set read."""
         published = self._publications(identities)
-        slots, result = {}, {}
-        for registration_id, publication in published.items():
-            if publication is None:
-                raise RegistrationPersistenceUnavailable
-            slot = publication.payload["slot_digest"]
-            if slot not in slots:
-                slots[slot] = self._audit_slot(slot)[1]
-            saved = slots[slot].get(registration_id)
-            if saved is not None and saved[1] != publication:
-                raise RegistrationPersistenceUnavailable
-            result[registration_id] = None if saved is None else saved[0]
-        return result
+        return historical_registration_records(self, published)
 
     def _publication(self, registration_id):
         rows = self._connection.execute(
