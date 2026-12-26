@@ -158,6 +158,7 @@ class PublishingEventAppenderTests(unittest.TestCase):
                 source="kernel.runtime",
                 payload={"job_id": "job-1"},
             )
+            self.assertEqual(bus.published, [])
 
         self.assertEqual(call_order, ["begin", "append", "commit", "publish"])
         self.assertEqual(persisted_event.id, "event-1")
@@ -183,27 +184,6 @@ class PublishingEventAppenderTests(unittest.TestCase):
 
         self.assertEqual(call_order, ["begin", "append", "rollback"])
         self.assertEqual(bus.published, [])
-
-    def test_publishes_after_surrounding_transaction_commits(self) -> None:
-        call_order: list[str] = []
-        durable_appender = FakeEventAppender(call_order=call_order)
-        bus = FakeEventPublisher(call_order=call_order)
-        appender = PublishingEventAppender(events=durable_appender, publisher=bus)
-        transactions = PublishingTransactionManager(
-            transactions=FakeTransactionManager(call_order=call_order),
-            publisher=bus,
-        )
-
-        with transactions.transaction():
-            persisted_event = appender.append(
-                event_type="kernel.job.created",
-                actor_id="system",
-                source="kernel.runtime",
-                payload={"job_id": "job-1"},
-            )
-
-        self.assertEqual(call_order, ["begin", "append", "commit", "publish"])
-        self.assertEqual(bus.published, [persisted_event])
 
     def test_does_not_publish_event_rolled_back_by_surrounding_transaction(self) -> None:
         published: list[Event] = []
