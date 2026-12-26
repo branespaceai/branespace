@@ -528,6 +528,33 @@ def prepare_model_inference_provider_invocation(
             )
 
 
+def _missing_handler(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> PreparedCapabilityProviderInvocation:
+    return prepared_with_model_preparation_state(
+        prepared=prepared,
+        state="handler_missing",
+        reason="selected provider handler was not available at invocation time.",
+        request_envelope=None,
+    )
+
+
+def _admission_denied(
+    prepared: PreparedCapabilityProviderInvocation, reason: str
+) -> PreparedCapabilityProviderInvocation:
+    return prepared_with_model_preparation_state(
+        prepared=prepared, state="admission_denied", reason=reason, request_envelope=None
+    )
+
+
+def _not_routed(
+    prepared: PreparedCapabilityProviderInvocation, reason: str
+) -> PreparedCapabilityProviderInvocation:
+    return prepared_with_model_preparation_state(
+        prepared=prepared, state="not_routed", reason=reason, request_envelope=None
+    )
+
+
 def revalidate_prepared_model_inference_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
@@ -536,20 +563,10 @@ def revalidate_prepared_model_inference_provider(
 ) -> PreparedCapabilityProviderInvocation | None:
     request_envelope = prepared.request_envelope
     if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="handler_missing",
-            reason="selected provider handler was not available at invocation time.",
-            request_envelope=None,
-        )
+        return _missing_handler(prepared)
 
     if selected_model_inference_authority(prepared) is None:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="admission_denied",
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-            request_envelope=None,
-        )
+        return _admission_denied(prepared, MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON)
 
     binding_context = prepared.operation_binding_context
     downstream_provider_id = None
@@ -577,20 +594,10 @@ def revalidate_prepared_model_inference_provider(
     if current_prepared.preparation.preparation_state == "admission_denied":
         return current_prepared
     if current_prepared.preparation.preparation_state != "ready":
-        return prepared_with_model_preparation_state(
-            prepared=current_prepared,
-            state="not_routed",
-            reason=MODEL_REVALIDATION_DRIFT_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(current_prepared, MODEL_REVALIDATION_DRIFT_REASON)
     current_request = current_prepared.request_envelope
     if not isinstance(current_request, CapabilityInvocationRequestEnvelope):
-        return prepared_with_model_preparation_state(
-            prepared=current_prepared,
-            state="handler_missing",
-            reason="selected provider handler was not available at invocation time.",
-            request_envelope=None,
-        )
+        return _missing_handler(current_prepared)
     if (
         current_request.selected_provider_id != request_envelope.selected_provider_id
         or current_request.selected_provider_plugin_id
@@ -598,30 +605,15 @@ def revalidate_prepared_model_inference_provider(
         or current_request.selected_capability_name != request_envelope.selected_capability_name
         or current_request.selected_risk_class != request_envelope.selected_risk_class
     ):
-        return prepared_with_model_preparation_state(
-            prepared=current_prepared,
-            state="not_routed",
-            reason=MODEL_REVALIDATION_DRIFT_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(current_prepared, MODEL_REVALIDATION_DRIFT_REASON)
     if not model_inference_operation_binding_context_matches_preflight(
         operation_binding_context=prepared.operation_binding_context,
         preflight=current_prepared.preparation.preflight,
         runtime=runtime_loading_result_for_prepared(current_prepared),
     ):
-        return prepared_with_model_preparation_state(
-            prepared=current_prepared,
-            state="not_routed",
-            reason=MODEL_REVALIDATION_DRIFT_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(current_prepared, MODEL_REVALIDATION_DRIFT_REASON)
     if current_prepared.operation_binding_context != prepared.operation_binding_context:
-        return prepared_with_model_preparation_state(
-            prepared=current_prepared,
-            state="not_routed",
-            reason=MODEL_REVALIDATION_DRIFT_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(current_prepared, MODEL_REVALIDATION_DRIFT_REASON)
     return None
 
 
@@ -641,12 +633,7 @@ def prepare_model_inference_provider_invocation_result(
         return prepared
     caller_declarations = tuple(downstream_requirement_declarations)
     if caller_declarations:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="not_routed",
-            reason=CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(prepared, CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON)
     if (
         prepared.preparation.preparation_state != "ready"
         and prepared.preparation.preparation_reason != GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON
@@ -655,12 +642,7 @@ def prepare_model_inference_provider_invocation_result(
 
     authority = selected_model_inference_authority(prepared)
     if authority is None:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="admission_denied",
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-            request_envelope=None,
-        )
+        return _admission_denied(prepared, MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON)
     if not scoped_model_authority_route_eligible(prepared):
         return prepared
     request_payload = model_request_payload(prepared, original_payload)
@@ -679,20 +661,10 @@ def prepare_model_inference_provider_invocation_result(
         runtime_loading_result=runtime_loading_result_for_prepared(prepared),
     )
     if not decision.allowed:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="admission_denied",
-            reason=decision.reason,
-            request_envelope=None,
-        )
+        return _admission_denied(prepared, decision.reason)
     contextual = _is_contextual_model_request_payload(request_payload)
     if contextual and not _contextual_provider_contract_is_exact(prepared):
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="not_routed",
-            reason=MODEL_CONTEXTUAL_CONTRACT_REQUIRED_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(prepared, MODEL_CONTEXTUAL_CONTRACT_REQUIRED_REASON)
     try:
         request = (
             ContextualModelInferenceRequest.from_payload(request_payload)
@@ -747,29 +719,14 @@ def prepared_with_model_inference_operation_binding_context(
         downstream_requirements=runtime.model_inference_downstream_requirements,
     )
     if plan.state != "ready":
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="not_routed",
-            reason=plan.reason,
-            request_envelope=None,
-        )
+        return _not_routed(prepared, plan.reason)
     binding_context = model_inference_provider_binding_context_from_plan(plan)
     if binding_context is None:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="not_routed",
-            reason=plan.reason,
-            request_envelope=None,
-        )
+        return _not_routed(prepared, plan.reason)
     if binding_context.downstream_required and (
         preflight.selected_provider_handler_accepts_context is not True
     ):
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="not_routed",
-            reason=MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON,
-            request_envelope=None,
-        )
+        return _not_routed(prepared, MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON)
     return prepared_with_original_caller_downstream_authority(
         replace(prepared, operation_binding_context=binding_context),
         runtime_authorities=runtime.model_inference_authorities,
@@ -793,12 +750,7 @@ def prepared_with_original_caller_downstream_authority(
         return prepared
     preparation = prepared.preparation
     if preparation.app_home is None:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="admission_denied",
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-            request_envelope=None,
-        )
+        return _admission_denied(prepared, MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON)
     authority = next(
         (
             candidate
@@ -809,12 +761,7 @@ def prepared_with_original_caller_downstream_authority(
         None,
     )
     if authority is None:
-        return prepared_with_model_preparation_state(
-            prepared=prepared,
-            state="admission_denied",
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-            request_envelope=None,
-        )
+        return _admission_denied(prepared, MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON)
     decision = decide_model_inference_authority(
         storage_session=storage_session,
         transaction_scope=transaction_scope,
@@ -830,12 +777,7 @@ def prepared_with_original_caller_downstream_authority(
     )
     if decision.allowed:
         return prepared
-    return prepared_with_model_preparation_state(
-        prepared=prepared,
-        state="admission_denied",
-        reason=decision.reason,
-        request_envelope=None,
-    )
+    return _admission_denied(prepared, decision.reason)
 
 
 def model_inference_operation_binding_context_matches_preflight(
