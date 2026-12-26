@@ -10,6 +10,7 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _pin_unavailable,
+    _should_sanitize_pin_failure,
 )
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
@@ -28,13 +29,6 @@ from .admission import (
     _PreparedMemoryProfileProviderDatabaseAdmission,
 )
 from .binding_resolution import _validate_memory_profile_provider_database_snapshot
-
-
-def _should_sanitize_database_failure(error: BaseException) -> bool:
-    # Match the raised type before cleanup, without consulting an overridden __class__.
-    return issubclass(type(error), Exception) and not issubclass(
-        type(error), _MemoryActiveGenerationPinUnavailable
-    )
 
 
 class _MemoryProfileLaneDatabaseMixin:
@@ -62,14 +56,12 @@ class _MemoryProfileLaneDatabaseMixin:
                 prepared_owner=prepared_owner,
             )
             return capsule, bound_owner, participant_seal, ordinal
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _prepare_profile_provider_database_for_claimed_effect(
@@ -122,7 +114,7 @@ class _MemoryProfileLaneDatabaseMixin:
                 raise _pin_unavailable()
             return admission
         except BaseException as error:
-            sanitize = _should_sanitize_database_failure(error)
+            sanitize = _should_sanitize_pin_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -172,7 +164,7 @@ class _MemoryProfileLaneDatabaseMixin:
             ):
                 raise _pin_unavailable()
         except BaseException as error:
-            sanitize = _should_sanitize_database_failure(error)
+            sanitize = _should_sanitize_pin_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -237,7 +229,7 @@ class _MemoryProfileLaneDatabaseMixin:
             )
             return activation_attempt
         except BaseException as error:
-            sanitize = _should_sanitize_database_failure(error)
+            sanitize = _should_sanitize_pin_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -288,7 +280,7 @@ class _MemoryProfileLaneDatabaseMixin:
             ):
                 raise _pin_unavailable()
         except BaseException as error:
-            sanitize = _should_sanitize_database_failure(error)
+            sanitize = _should_sanitize_pin_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -415,14 +407,12 @@ class _MemoryProfileLaneDatabaseMixin:
                 prepared_owner=prepared_owner,
                 transaction_attempt=transaction_attempt,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
         # Task 7 records known commit/read/rollback/unknown before this call
@@ -441,7 +431,7 @@ class _MemoryProfileLaneDatabaseMixin:
                 work=work,
             )
         except BaseException as error:
-            sanitize = _should_sanitize_database_failure(error)
+            sanitize = _should_sanitize_pin_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -491,14 +481,12 @@ class _MemoryProfileLaneDatabaseMixin:
                 admitted_lane=admitted_lane,
                 admission=admission,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
     def _close_profile_provider_database_for_claimed_effect(
@@ -529,14 +517,12 @@ class _MemoryProfileLaneDatabaseMixin:
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
         try:
@@ -555,7 +541,7 @@ class _MemoryProfileLaneDatabaseMixin:
                 return None
             return _validate_memory_profile_provider_database_snapshot(snapshot)
         except BaseException as error:
-            sanitize = _should_sanitize_database_failure(error)
+            sanitize = _should_sanitize_pin_failure(error)
             self._preserve_lane_local_database_failure_or_revoke(
                 capsule=capsule,
                 prepared_owner=bound_owner,
@@ -599,14 +585,12 @@ class _MemoryProfileLaneDatabaseMixin:
                 _guard=_guard,
                 prepared_owner=prepared_owner,
             )
-        except _MemoryActiveGenerationPinUnavailable:
+        except BaseException as error:
+            sanitize = _should_sanitize_pin_failure(error)
+            del error
             self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke()
+            if sanitize:
+                raise _pin_unavailable() from None
             raise
 
 

@@ -721,6 +721,13 @@ def _revoke_resolved_pin_no_raise(
         return
 
 
+def _should_sanitize_pin_failure(error: BaseException) -> bool:
+    # Match the raised type before cleanup, without consulting an overridden __class__.
+    return issubclass(type(error), Exception) and not issubclass(
+        type(error), _MemoryActiveGenerationPinUnavailable
+    )
+
+
 def _pin_unavailable() -> _MemoryActiveGenerationPinUnavailable:
     return _MemoryActiveGenerationPinUnavailable(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
 
