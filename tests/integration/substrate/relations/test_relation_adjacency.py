@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ from branespace.data_layer.sqlite.substrate.relations.store import (
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
+    Brane,
     BraneValidationError,
     RelationParticipant,
     RelationTargetType,
@@ -36,26 +38,11 @@ CONVERSATION_MESSAGE_RELATION = "core.conversation.has_message"
 
 class RelationAdjacencyProjectionTests(unittest.TestCase):
     def test_relation_creation_projects_bidirectional_adjacency_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, message, relation = create_conversation_message_relation(app_home)
 
-            conversation_entries = read_relation_adjacency_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
-                after_sequence=0,
-                limit=10,
-            )
-            message_entries = read_relation_adjacency_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=message.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
-                after_sequence=0,
-                limit=10,
-            )
+            conversation_entries = read_message_adjacency(app_home, conversation.id)
+            message_entries = read_message_adjacency(app_home, message.id)
 
         self.assertEqual(len(conversation_entries), 1)
         self.assertEqual(len(message_entries), 1)
@@ -73,38 +60,21 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         )
 
     def test_read_relation_adjacency_window_applies_strict_after_cursor_and_limit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = brane_service(connection)
-                conversation = service.create_brane(
-                    brane_type="core.conversation",
-                    actor_id="user",
-                )
+        with initialized_home() as app_home:
+            with conversation_writer(app_home) as (service, conversation):
                 first_message, first_relation = append_message(service, conversation.id)
                 second_message, second_relation = append_message(service, conversation.id)
 
-            first_window = read_relation_adjacency_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
-                after_sequence=0,
-                limit=1,
-            )
-            second_window = read_relation_adjacency_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
+            first_window = read_message_adjacency(app_home, conversation.id, limit=1)
+            second_window = read_message_adjacency(
+                app_home,
+                conversation.id,
                 after_sequence=first_window[0].source_event_sequence,
                 limit=1,
             )
-            empty_window = read_relation_adjacency_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
+            empty_window = read_message_adjacency(
+                app_home,
+                conversation.id,
                 after_sequence=second_window[0].source_event_sequence,
                 limit=1,
             )
@@ -122,8 +92,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         self.assertEqual(empty_window, ())
 
     def test_adjacency_read_rejects_non_integer_projected_source_event_sequence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, _message, relation = create_conversation_message_relation(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -141,18 +110,10 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                 RelationReadError,
                 "relation adjacency contains invalid data",
             ):
-                read_relation_adjacency_window(
-                    database_path(app_home),
-                    anchor_target_type=RelationTargetType.BRANE.value,
-                    anchor_target_id=conversation.id,
-                    relation_type=CONVERSATION_MESSAGE_RELATION,
-                    after_sequence=0,
-                    limit=10,
-                )
+                read_message_adjacency(app_home, conversation.id)
 
     def test_adjacency_read_rejects_source_event_id_mismatched_with_relation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, _message, relation = create_conversation_message_relation(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 other_event = SQLiteEventStore(connection).append(
@@ -176,18 +137,10 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                 RelationReadError,
                 "relation adjacency contains invalid data",
             ):
-                read_relation_adjacency_window(
-                    database_path(app_home),
-                    anchor_target_type=RelationTargetType.BRANE.value,
-                    anchor_target_id=conversation.id,
-                    relation_type=CONVERSATION_MESSAGE_RELATION,
-                    after_sequence=0,
-                    limit=10,
-                )
+                read_message_adjacency(app_home, conversation.id)
 
     def test_adjacency_read_rejects_peer_not_backed_by_relation_participant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, _message, relation = create_conversation_message_relation(app_home)
             _other_conversation, other_message, _other_relation = (
                 create_conversation_message_relation(app_home)
@@ -208,72 +161,32 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                 RelationReadError,
                 "relation adjacency contains invalid data",
             ):
-                read_relation_adjacency_window(
-                    database_path(app_home),
-                    anchor_target_type=RelationTargetType.BRANE.value,
-                    anchor_target_id=conversation.id,
-                    relation_type=CONVERSATION_MESSAGE_RELATION,
-                    after_sequence=0,
-                    limit=10,
-                )
+                read_message_adjacency(app_home, conversation.id)
 
     def test_adjacency_read_rejects_values_outside_sqlite_integer_range(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, _message, _relation = create_conversation_message_relation(app_home)
 
             with self.assertRaisesRegex(BraneValidationError, "SQLite integer range"):
-                read_relation_adjacency_window(
-                    database_path(app_home),
-                    anchor_target_type=RelationTargetType.BRANE.value,
-                    anchor_target_id=conversation.id,
-                    relation_type=CONVERSATION_MESSAGE_RELATION,
-                    after_sequence=2**100,
-                    limit=10,
-                )
+                read_message_adjacency(app_home, conversation.id, after_sequence=2**100)
             with self.assertRaisesRegex(BraneValidationError, "SQLite integer range"):
                 read_relation_adjacency_latest_window(
-                    database_path(app_home),
-                    anchor_target_type=RelationTargetType.BRANE.value,
-                    anchor_target_id=conversation.id,
-                    relation_type=CONVERSATION_MESSAGE_RELATION,
-                    limit=2**100,
+                    database_path(app_home), **message_anchor(conversation.id), limit=2**100
                 )
 
     def test_read_relation_adjacency_window_does_not_split_rows_sharing_cursor_sequence(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = brane_service(connection)
-                conversation = service.create_brane(
-                    brane_type="core.conversation",
-                    actor_id="user",
-                )
+        with initialized_home() as app_home:
+            with conversation_writer(app_home) as (service, conversation):
                 first_message = service.create_brane(brane_type="core.message", actor_id="user")
                 second_message = service.create_brane(brane_type="core.message", actor_id="user")
                 relation = service.create_relation(
                     relation_type="core.conversation.related_messages",
                     participants=(
-                        RelationParticipant(
-                            role="conversation",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=conversation.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=first_message.id,
-                            position=2,
-                        ),
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=second_message.id,
-                            position=3,
-                        ),
+                        brane_participant("conversation", conversation.id, position=1),
+                        brane_participant("message", first_message.id, position=2),
+                        brane_participant("message", second_message.id, position=3),
                     ),
                     actor_id="user",
                 )
@@ -303,24 +216,12 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         self.assertEqual(next_window, ())
 
     def test_relation_adjacency_window_query_uses_anchor_cursor_index(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, _message, _relation = create_conversation_message_relation(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
-                captured_connection = CapturingConnection(connection)
-                with patch(
-                    "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
-                    return_value=captured_connection,
-                ):
-                    read_relation_adjacency_window(
-                        database_path(app_home),
-                        anchor_target_type=RelationTargetType.BRANE.value,
-                        anchor_target_id=conversation.id,
-                        relation_type=CONVERSATION_MESSAGE_RELATION,
-                        after_sequence=0,
-                        limit=10,
-                    )
+                with capture_query(connection) as captured_connection:
+                    read_message_adjacency(app_home, conversation.id)
                 assert captured_connection.sql is not None
                 plan_rows = connection.execute(
                     f"EXPLAIN QUERY PLAN {captured_connection.sql}",
@@ -332,24 +233,14 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         self.assertIn("relation_adjacency_anchor_cursor_idx", plan_detail)
 
     def test_read_relation_adjacency_latest_window_returns_descending_bounded_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = brane_service(connection)
-                conversation = service.create_brane(
-                    brane_type="core.conversation",
-                    actor_id="user",
-                )
+        with initialized_home() as app_home:
+            with conversation_writer(app_home) as (service, conversation):
                 first_message, _first_relation = append_message(service, conversation.id)
                 second_message, _second_relation = append_message(service, conversation.id)
                 third_message, _third_relation = append_message(service, conversation.id)
 
             latest = read_relation_adjacency_latest_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
-                limit=2,
+                database_path(app_home), **message_anchor(conversation.id), limit=2
             )
 
         self.assertEqual(len(latest), 2)
@@ -361,38 +252,24 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         self.assertNotIn(first_message.id, [entry.peer_target_id for entry in latest])
 
     def test_read_relation_adjacency_before_window_returns_rows_older_than_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = brane_service(connection)
-                conversation = service.create_brane(
-                    brane_type="core.conversation",
-                    actor_id="user",
-                )
+        with initialized_home() as app_home:
+            with conversation_writer(app_home) as (service, conversation):
                 first_message, _first_relation = append_message(service, conversation.id)
                 second_message, _second_relation = append_message(service, conversation.id)
                 third_message, _third_relation = append_message(service, conversation.id)
 
             latest = read_relation_adjacency_latest_window(
-                database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
-                limit=1,
+                database_path(app_home), **message_anchor(conversation.id), limit=1
             )
             older = read_relation_adjacency_before_window(
                 database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
+                **message_anchor(conversation.id),
                 before_sequence=latest[0].source_event_sequence,
                 limit=10,
             )
             bounded_older = read_relation_adjacency_before_window(
                 database_path(app_home),
-                anchor_target_type=RelationTargetType.BRANE.value,
-                anchor_target_id=conversation.id,
-                relation_type=CONVERSATION_MESSAGE_RELATION,
+                **message_anchor(conversation.id),
                 before_sequence=latest[0].source_event_sequence,
                 limit=1,
             )
@@ -407,22 +284,13 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         self.assertLess(older[0].source_event_sequence, latest[0].source_event_sequence)
 
     def test_relation_adjacency_latest_and_before_queries_use_anchor_cursor_index(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             conversation, _message, _relation = create_conversation_message_relation(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
-                latest_capture = CapturingConnection(connection)
-                with patch(
-                    "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
-                    return_value=latest_capture,
-                ):
+                with capture_query(connection) as latest_capture:
                     read_relation_adjacency_latest_window(
-                        database_path(app_home),
-                        anchor_target_type=RelationTargetType.BRANE.value,
-                        anchor_target_id=conversation.id,
-                        relation_type=CONVERSATION_MESSAGE_RELATION,
-                        limit=10,
+                        database_path(app_home), **message_anchor(conversation.id), limit=10
                     )
                 assert latest_capture.sql is not None
                 latest_plan = " ".join(
@@ -432,16 +300,10 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                         latest_capture.parameters,
                     ).fetchall()
                 )
-                before_capture = CapturingConnection(connection)
-                with patch(
-                    "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
-                    return_value=before_capture,
-                ):
+                with capture_query(connection) as before_capture:
                     read_relation_adjacency_before_window(
                         database_path(app_home),
-                        anchor_target_type=RelationTargetType.BRANE.value,
-                        anchor_target_id=conversation.id,
-                        relation_type=CONVERSATION_MESSAGE_RELATION,
+                        **message_anchor(conversation.id),
                         before_sequence=999999,
                         limit=10,
                     )
@@ -458,14 +320,8 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         self.assertIn("relation_adjacency_anchor_cursor_idx", before_plan)
 
     def test_read_relation_results_by_types_returns_bounded_type_matches(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                service = brane_service(connection)
-                conversation = service.create_brane(
-                    brane_type="core.conversation",
-                    actor_id="user",
-                )
+        with initialized_home() as app_home:
+            with conversation_writer(app_home) as (service, conversation):
                 _first_message, first_relation = append_message(service, conversation.id)
                 _second_message, second_relation = append_message(service, conversation.id)
 
@@ -491,8 +347,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         )
 
     def test_relation_results_by_types_query_uses_type_created_index(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+        with initialized_home() as app_home:
             create_conversation_message_relation(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
@@ -538,25 +393,64 @@ class CapturingConnection:
         pass
 
 
-def initialized_home(tmpdir: str) -> Path:
-    app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_database(app_home)
-    return app_home
+@contextmanager
+def capture_query(connection: sqlite3.Connection) -> Iterator[CapturingConnection]:
+    captured = CapturingConnection(connection)
+    with patch(
+        "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
+        return_value=captured,
+    ):
+        yield captured
 
 
-def brane_service(connection) -> BraneRegistryService:
-    return BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
-        events=SQLiteEventStore(connection),
-        transactions=SQLiteUnitOfWork(connection),
+@contextmanager
+def initialized_home() -> Iterator[Path]:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        app_home = ensure_home(Path(tmpdir) / ".branespace")
+        initialize_database(app_home)
+        yield app_home
+
+
+@contextmanager
+def conversation_writer(app_home: Path) -> Iterator[tuple[BraneRegistryService, Brane]]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        service = BraneRegistryService(
+            branes=SQLiteBraneStore(connection),
+            relations=SQLiteRelationStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        conversation = service.create_brane(brane_type="core.conversation", actor_id="user")
+        yield service, conversation
+
+
+def message_anchor(anchor_id: str) -> dict[str, str]:
+    return {
+        "anchor_target_type": RelationTargetType.BRANE.value,
+        "anchor_target_id": anchor_id,
+        "relation_type": CONVERSATION_MESSAGE_RELATION,
+    }
+
+
+def read_message_adjacency(
+    app_home: Path, anchor_id: str, *, after_sequence: int = 0, limit: int = 10
+):
+    return read_relation_adjacency_window(
+        database_path(app_home),
+        **message_anchor(anchor_id),
+        after_sequence=after_sequence,
+        limit=limit,
+    )
+
+
+def brane_participant(role: str, target_id: str, *, position: int) -> RelationParticipant:
+    return RelationParticipant(
+        role=role, target_type=RelationTargetType.BRANE, target_id=target_id, position=position
     )
 
 
 def create_conversation_message_relation(app_home: Path):
-    with closing(connect_database(database_path(app_home))) as connection:
-        service = brane_service(connection)
-        conversation = service.create_brane(brane_type="core.conversation", actor_id="user")
+    with conversation_writer(app_home) as (service, conversation):
         message, relation = append_message(service, conversation.id)
         return conversation, message, relation
 
@@ -566,18 +460,8 @@ def append_message(service: BraneRegistryService, conversation_id: str):
     relation = service.create_relation(
         relation_type=CONVERSATION_MESSAGE_RELATION,
         participants=(
-            RelationParticipant(
-                role="conversation",
-                target_type=RelationTargetType.BRANE,
-                target_id=conversation_id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="message",
-                target_type=RelationTargetType.BRANE,
-                target_id=message.id,
-                position=2,
-            ),
+            brane_participant("conversation", conversation_id, position=1),
+            brane_participant("message", message.id, position=2),
         ),
         actor_id="user",
     )
