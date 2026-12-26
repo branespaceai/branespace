@@ -1,5 +1,9 @@
 """Bounded canonical acquisition consent on a selected MySQL session."""
 
+from branespace.data_layer.common.sequential.artifact_approvals import (
+    replay_approval_rows,
+)
+
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
@@ -10,9 +14,7 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_EVENT_TYPE,
     ComputerArtifactApproval,
     artifact_approval_fact,
-    replay_artifact_approval,
 )
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.computer.artifact_approvals import (
     ComputerArtifactApprovalPersistenceError,
@@ -62,28 +64,8 @@ class MySQLComputerArtifactApprovalStore:
                 ),
                 (ARTIFACT_APPROVAL_EVENT_TYPE, approval_id),
             )
-            if len(rows) > 3:
-                self._invalid()
-            current = None
-            for row in rows:
-                if row["source"] != ARTIFACT_APPROVAL_EVENT_SOURCE:
-                    self._invalid()
-                current = replay_artifact_approval(
-                    current, parse_bounded_json(row["payload_json"], maximum_bytes=32768)
-                )
-                if current.payload["approval_id"] != approval_id:
-                    self._invalid()
-            brane = self._branes.get_brane(approval_id)
-            if current is None:
-                if brane is not None:
-                    self._invalid()
-            else:
-                if (
-                    brane is None
-                    or brane.brane_type != ARTIFACT_APPROVAL_BRANE_TYPE
-                    or brane.source_event_id != rows[0]["id"]
-                ):
-                    self._invalid()
+            current = replay_approval_rows(self, approval_id, rows)
+            if current is not None:
                 self._history.require_fact_history(
                     history.history_id, rows[0]["sequence"], last_sequence=rows[-1]["sequence"]
                 )

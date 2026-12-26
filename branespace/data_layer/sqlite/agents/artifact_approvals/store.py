@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 
+from branespace.data_layer.common.sequential.artifact_approvals import (
+    replay_approval_rows,
+)
+
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -14,9 +18,7 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_EVENT_TYPE,
     ComputerArtifactApproval,
     artifact_approval_fact,
-    replay_artifact_approval,
 )
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.computer.artifact_approvals import (
     ComputerArtifactApprovalPersistenceError,
@@ -40,28 +42,7 @@ class SQLiteComputerArtifactApprovalStore:
                    AND json_extract(payload_json, '$.approval_id') = ? ORDER BY sequence LIMIT 4""",
                 (ARTIFACT_APPROVAL_EVENT_TYPE, approval_id),
             ).fetchall()
-            if len(rows) > 3:
-                self._invalid()
-            current = None
-            for row in rows:
-                if row["source"] != ARTIFACT_APPROVAL_EVENT_SOURCE:
-                    self._invalid()
-                current = replay_artifact_approval(
-                    current, parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
-                )
-                if current.payload["approval_id"] != approval_id:
-                    self._invalid()
-            brane = self._branes.get_brane(approval_id)
-            if current is None:
-                if brane is not None:
-                    self._invalid()
-            elif (
-                brane is None
-                or brane.brane_type != ARTIFACT_APPROVAL_BRANE_TYPE
-                or brane.source_event_id != rows[0]["id"]
-            ):
-                self._invalid()
-            return current
+            return replay_approval_rows(self, approval_id, rows)
 
     def create_prepared(self, *, scope, approval, actor_id):
         with self._mutation(scope):
