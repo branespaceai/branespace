@@ -56,6 +56,48 @@ _ROLES = (
 _MAX_ROWS = 15
 
 
+def plain_identity_branch(role, prefix, source):
+    fields = [f"'{role}' AS record_role"]
+    for family, names in _COLUMNS.items():
+        for name in names:
+            value = f"{prefix}.{name}" if family == prefix else "NULL"
+            fields.append(f"{value} AS {family}_{name}")
+    return "SELECT " + ",".join(fields) + " FROM " + source
+
+
+def local_identity_parts(
+    *,
+    branch,
+    limit,
+    event_kind,
+    condition=None,
+    scope="SELECT principal_id,private_space_id FROM identity_bindings",
+):
+    ctes = [
+        "identity_bindings AS ("
+        + limit(
+            "SELECT * FROM local_identity_bindings" + (" WHERE " + condition if condition else ""),
+            2,
+        )
+        + ")",
+        "identity_events AS ("
+        + limit(
+            "SELECT * FROM events WHERE event_type="
+            + event_kind
+            + (" AND " + condition if condition else "")
+            + " ORDER BY sequence",
+            2,
+        )
+        + ")",
+        "identity_scope AS (" + limit(scope, 1) + ")",
+    ]
+    branches = [
+        branch("binding", "b", "identity_bindings b"),
+        branch("local_event", "e", "identity_events e"),
+    ]
+    return ctes, branches
+
+
 def append_identity_graph(ctes, branches, *, branch, limit):
     # Candidate cardinality remains independent: _scope_facts rejects two owners
     # before interpreting these participants of the first (bounded) candidate.

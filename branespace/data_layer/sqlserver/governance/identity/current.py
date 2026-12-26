@@ -9,6 +9,7 @@ from branespace.data_layer.common.transactions.query_parts.identity import (
     groups_allowing_absent_binding,
     identity_statement,
     local_identity,
+    local_identity_parts,
 )
 from branespace.data_layer.common.transactions.query_parts.identity import (
     _ROLES as _ROLES,
@@ -61,37 +62,15 @@ def _query_parts(local, *, retained=False):
         if retained
         else None
     )
-    ctes = []
-    branches = []
     if local:
-        ctes.extend(
-            (
-                "identity_bindings AS ("
-                + _limit(
-                    "SELECT * FROM local_identity_bindings" + (" WHERE " + cold if cold else ""), 2
-                )
-                + ")",
-                "identity_events AS ("
-                + _limit(
-                    "SELECT * FROM events WHERE event_type="
-                    + bind("identity_kind")
-                    + (" AND " + cold if cold else "")
-                    + " ORDER BY sequence",
-                    2,
-                )
-                + ")",
-                "identity_scope AS ("
-                + _limit("SELECT principal_id,private_space_id FROM identity_bindings", 1)
-                + ")",
-            )
-        )
-        branches.extend(
-            (
-                _branch("binding", "b", "identity_bindings b"),
-                _branch("local_event", "e", "identity_events e"),
-            )
+        ctes, branches = local_identity_parts(
+            branch=_branch,
+            limit=_limit,
+            event_kind=bind("identity_kind"),
+            condition=cold,
         )
     else:
+        ctes, branches = [], []
         ctes.append(
             "identity_scope AS (SELECT "
             + bind("principal_id")

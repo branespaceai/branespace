@@ -8,6 +8,7 @@ from branespace.data_layer.common.transactions.query_parts.identity import (
     append_identity_graph,
     groups_requiring_binding,
     identity_statement,
+    local_identity_parts,
 )
 from branespace.data_layer.common.transactions.query_parts.identity import (
     _ROLES as _ROLES,
@@ -53,39 +54,20 @@ def _query_parts(local):
     def bind(name):
         return "%(" + name + ")s"
 
-    ctes = []
-    branches = []
     if local:
-        ctes.extend(
-            (
-                "identity_bindings AS (" + _limit("SELECT * FROM local_identity_bindings", 2) + ")",
-                "identity_events AS ("
-                + _limit(
-                    "SELECT * FROM events WHERE event_type="
-                    + bind("identity_kind")
-                    + " ORDER BY sequence",
-                    2,
-                )
-                + ")",
-                "identity_scope AS ("
-                # Binding columns use C collation; physical graph keys use the
-                # database default. Match that index collation for acquisition;
-                # untouched binding facts and exact Python IDs still validate it.
-                + _limit(
-                    'SELECT principal_id COLLATE "default" AS principal_id,'
-                    'private_space_id COLLATE "default" AS private_space_id FROM identity_bindings',
-                    1,
-                )
-                + ")",
-            )
-        )
-        branches.extend(
-            (
-                _branch("binding", "b", "identity_bindings b"),
-                _branch("local_event", "e", "identity_events e"),
-            )
+        ctes, branches = local_identity_parts(
+            branch=_branch,
+            limit=_limit,
+            event_kind=bind("identity_kind"),
+            # Binding columns use C collation. Match the physical key's index
+            # collation for acquisition, retaining exact IDs for validation.
+            scope=(
+                'SELECT principal_id COLLATE "default" AS principal_id,'
+                'private_space_id COLLATE "default" AS private_space_id FROM identity_bindings'
+            ),
         )
     else:
+        ctes, branches = [], []
         ctes.append(
             "identity_scope AS (SELECT "
             + bind("principal_id")

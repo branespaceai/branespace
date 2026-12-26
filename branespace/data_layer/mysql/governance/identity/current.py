@@ -8,6 +8,7 @@ from branespace.data_layer.common.transactions.query_parts.identity import (
     append_identity_graph,
     groups_requiring_binding,
     identity_statement,
+    local_identity_parts,
 )
 from branespace.data_layer.common.transactions.query_parts.identity import (
     _ROLES as _ROLES,
@@ -17,6 +18,9 @@ from branespace.data_layer.common.transactions.query_parts.identity import (
 )
 from branespace.data_layer.common.transactions.query_parts.identity import (
     local_identity as _decode_local_groups,
+)
+from branespace.data_layer.common.transactions.query_parts.identity import (
+    plain_identity_branch as _branch,
 )
 from branespace.data_layer.mysql.database.statements import rows
 from branespace.kernel.domain.governance.identity import (
@@ -31,15 +35,6 @@ def _limit(statement, count):
     return statement + f" LIMIT {count}"
 
 
-def _branch(role, prefix, source):
-    fields = [f"'{role}' AS record_role"]
-    for family, names in _COLUMNS.items():
-        for name in names:
-            value = f"{prefix}.{name}" if family == prefix else "NULL"
-            fields.append(f"{value} AS {family}_{name}")
-    return "SELECT " + ",".join(fields) + " FROM " + source
-
-
 def _query_parts(local, *, known_revision=None):
     def bind(name):
         return "%(" + name + ")s"
@@ -50,39 +45,15 @@ def _query_parts(local, *, known_revision=None):
         if known_revision is not None
         else None
     )
-    ctes = []
-    branches = []
     if local:
-        ctes.extend(
-            (
-                "identity_bindings AS ("
-                + _limit(
-                    "SELECT * FROM local_identity_bindings"
-                    + (" WHERE " + condition if condition is not None else ""),
-                    2,
-                )
-                + ")",
-                "identity_events AS ("
-                + _limit(
-                    "SELECT * FROM events WHERE event_type="
-                    + bind("identity_kind")
-                    + (" AND " + condition if condition is not None else "")
-                    + " ORDER BY sequence",
-                    2,
-                )
-                + ")",
-                "identity_scope AS ("
-                + _limit("SELECT principal_id,private_space_id FROM identity_bindings", 1)
-                + ")",
-            )
-        )
-        branches.extend(
-            (
-                _branch("binding", "b", "identity_bindings b"),
-                _branch("local_event", "e", "identity_events e"),
-            )
+        ctes, branches = local_identity_parts(
+            branch=_branch,
+            limit=_limit,
+            event_kind=bind("identity_kind"),
+            condition=condition,
         )
     else:
+        ctes, branches = [], []
         ctes.append(
             "identity_scope AS (SELECT "
             + bind("principal_id")
