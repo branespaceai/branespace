@@ -276,13 +276,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         session_calls = self.enterContext(
             patch.object(type(provider), "phase_session", wraps=provider.phase_session)
         )
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
 
         invoker._require_operation_current(
             record=record,
@@ -302,13 +296,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         prepared = _ordinary_prepared(response={})
         planner = MagicMock(_storage=self.storage)
         planner.revalidate_prepared.return_value = prepared
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
         with self.assertRaisesRegex(RelevanceHostProjectionMaintenanceUnavailable, "not checked"):
             invoker._require_operation_current(
                 record=record,
@@ -327,28 +315,9 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             return dict(_receipt(record=record, operation=operation).payload)
 
         prepared = _ordinary_prepared(response=complete_after_source_growth)
-        request = build_relevance_host_projection_worker_request(
-            storage=self.storage,
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            phase="execute",
-            batch=RelevanceHostProjectionBatch(
-                from_revision=operation.from_revision,
-                through_revision=operation.through_revision,
-                items=(),
-                tombstones=(),
-                batch_digest=operation.batch_digest,
-            ),
-        )
+        request = self._execute_request(record, prepared, operation)
         planner = _ordinary_planner(self.storage, prepared)
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
         prefix = "branespace.app.services.relevance.maintenance.authorization."
         with (
             patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
@@ -407,28 +376,9 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             return dict(_receipt(record=record, operation=operation).payload)
 
         prepared = _ordinary_prepared(response=response)
-        request = build_relevance_host_projection_worker_request(
-            storage=self.storage,
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            phase="execute",
-            batch=RelevanceHostProjectionBatch(
-                from_revision=operation.from_revision,
-                through_revision=operation.through_revision,
-                items=(),
-                tombstones=(),
-                batch_digest=operation.batch_digest,
-            ),
-        )
+        request = self._execute_request(record, prepared, operation)
         planner = _ordinary_planner(self.storage, prepared)
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
         databases = []
 
         def open_storage(**values):
@@ -484,28 +434,9 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             raise AssertionError("revoked database effect unexpectedly returned")
 
         prepared = _ordinary_prepared(response=response)
-        request = build_relevance_host_projection_worker_request(
-            storage=self.storage,
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            phase="execute",
-            batch=RelevanceHostProjectionBatch(
-                from_revision=operation.from_revision,
-                through_revision=operation.through_revision,
-                items=(),
-                tombstones=(),
-                batch_digest=operation.batch_digest,
-            ),
-        )
+        request = self._execute_request(record, prepared, operation)
         planner = _ordinary_planner(self.storage, prepared)
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
 
         def require_authorization(*, authority_scope, storage) -> None:
             del authority_scope, storage
@@ -543,28 +474,9 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             return dict(_receipt(record=record, operation=operation).payload)
 
         prepared = _ordinary_prepared(response=response)
-        request = build_relevance_host_projection_worker_request(
-            storage=self.storage,
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            phase="execute",
-            batch=RelevanceHostProjectionBatch(
-                from_revision=operation.from_revision,
-                through_revision=operation.through_revision,
-                items=(),
-                tombstones=(),
-                batch_digest=operation.batch_digest,
-            ),
-        )
+        request = self._execute_request(record, prepared, operation)
         planner = _ordinary_planner(self.storage, prepared)
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
 
         def invoke_embedding(**values):
             self.assertEqual(planner.revalidate_prepared.call_count, 2)  # Worker and model entry.
@@ -632,13 +544,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         )
         planner = MagicMock(_storage=self.storage)
         planner.revalidate_recovery.return_value = prepared
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=_MountedRuntime(),
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
 
         with (
             patch(
@@ -744,43 +650,13 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
     def test_successful_lifecycle_read_proves_provider_deactivation_is_route_drift(
         self,
     ) -> None:
-        runtime = mounted_runtime(app_home=self.home, source_roots=())
-        planner = object.__new__(RelevanceHostProjectionPlanner)
-        planner._storage = self.storage
-        planner._app_home = self.home
-        planner._plugin_source_roots = ()
-        planner._mounted_runtime = runtime
-        facet = runtime.loading_result.relevance_provider_runtime_facets[0]
-        sealed_route = SimpleNamespace(
-            provider=SimpleNamespace(
-                provider_plugin_id=facet.provider_plugin_id,
-                provider_plugin_version=facet.provider_plugin_version,
-                provider_manifest_digest=facet.activated_manifest_digest,
-                provider_runtime_artifact_revision=facet.runtime_artifact_revision,
-                provider_runtime_artifact_digest=facet.provider_artifact_digest,
-            )
-        )
+        planner, sealed_route = self._planner_and_sealed_route()
 
         with self.assertRaises(RelevanceHostProjectionRouteDrifted):
             planner._activated_provider_for_route(sealed_route)
 
     def test_unreadable_lifecycle_registry_remains_transient(self) -> None:
-        runtime = mounted_runtime(app_home=self.home, source_roots=())
-        planner = object.__new__(RelevanceHostProjectionPlanner)
-        planner._storage = self.storage
-        planner._app_home = self.home
-        planner._plugin_source_roots = ()
-        planner._mounted_runtime = runtime
-        facet = runtime.loading_result.relevance_provider_runtime_facets[0]
-        sealed_route = SimpleNamespace(
-            provider=SimpleNamespace(
-                provider_plugin_id=facet.provider_plugin_id,
-                provider_plugin_version=facet.provider_plugin_version,
-                provider_manifest_digest=facet.activated_manifest_digest,
-                provider_runtime_artifact_revision=facet.runtime_artifact_revision,
-                provider_runtime_artifact_digest=facet.provider_artifact_digest,
-            )
-        )
+        planner, sealed_route = self._planner_and_sealed_route()
 
         with (
             patch(
@@ -792,6 +668,50 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             planner._activated_provider_for_route(sealed_route)
 
         self.assertNotIsInstance(raised.exception, RelevanceHostProjectionRouteDrifted)
+
+    def _planner_and_sealed_route(self):
+        runtime = mounted_runtime(app_home=self.home, source_roots=())
+        planner = object.__new__(RelevanceHostProjectionPlanner)
+        planner._storage = self.storage
+        planner._app_home = self.home
+        planner._plugin_source_roots = ()
+        planner._mounted_runtime = runtime
+        facet = runtime.loading_result.relevance_provider_runtime_facets[0]
+        sealed_route = SimpleNamespace(
+            provider=SimpleNamespace(
+                provider_plugin_id=facet.provider_plugin_id,
+                provider_plugin_version=facet.provider_plugin_version,
+                provider_manifest_digest=facet.activated_manifest_digest,
+                provider_runtime_artifact_revision=facet.runtime_artifact_revision,
+                provider_runtime_artifact_digest=facet.provider_artifact_digest,
+            )
+        )
+        return planner, sealed_route
+
+    def _execute_request(self, record, prepared, operation):
+        return build_relevance_host_projection_worker_request(
+            storage=self.storage,
+            record=record,
+            prepared=prepared,
+            operation=operation,
+            phase="execute",
+            batch=RelevanceHostProjectionBatch(
+                from_revision=operation.from_revision,
+                through_revision=operation.through_revision,
+                items=(),
+                tombstones=(),
+                batch_digest=operation.batch_digest,
+            ),
+        )
+
+    def _worker_invoker(self, planner):
+        return RelevanceHostProjectionWorkerInvoker(
+            app_home=self.home,
+            plugin_source_roots=(),
+            mounted_runtime=_MountedRuntime(),
+            planner=planner,
+            vault=None,
+        )
 
     def _open_unresolved_operation(self):
         created = _create_coordination(self.home, target=1)
@@ -813,14 +733,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             return current if current_values is None else next(current_values)
 
         planner.prepare_recovery_for_record = prepare_recovery_for_record
-        mounted_runtime = _MountedRuntime()
-        invoker = RelevanceHostProjectionWorkerInvoker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=mounted_runtime,
-            planner=planner,
-            vault=None,
-        )
+        invoker = self._worker_invoker(planner)
         service = object.__new__(RelevanceHostProjectionMaintenanceService)
         service._app_home = self.home
         service._database_sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
