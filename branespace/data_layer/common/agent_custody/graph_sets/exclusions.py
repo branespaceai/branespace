@@ -94,3 +94,28 @@ def verify_exclusions(current, receipts, indexed, *, branes, relations, events):
     if permanent_exclusions_digest(result) != transition.payload["exclusions_digest"]:
         raise CoreStorageUnavailable("Permanent exclusion inventory is incomplete.")
     return tuple(sorted(result, key=lambda value: value.deletion.conversation_id))
+
+
+def require_exclusion_custody(session, scope, *, transition, retention):
+    """Match the retained review to the transition in the caller's admitted writer."""
+    from branespace.kernel.domain.substrate.storage import CoreRestoreRetention
+
+    session.require_participants(scope)
+    current = session.history.current(scope=scope)
+    if (
+        type(retention) is not CoreRestoreRetention
+        or transition.identity != retention.history.identity
+        or transition.departed_history_id != retention.history.history_id
+        or current.history_id != transition.history_id
+        or current.transition_digest != transition.digest
+        or (
+            transition.backup_history_id,
+            transition.backup_event_id,
+            transition.backup_event_sequence,
+        )
+        != (retention.backup_history_id, retention.backup_event_id, retention.backup_event_sequence)
+        or (transition.tail_digest, transition.review_digest, transition.exclusions_digest)
+        != (retention.tail_digest, retention.review_digest, retention.exclusions_digest)
+    ):
+        raise CoreStorageUnavailable("Permanent exclusions differ from retained restore custody.")
+    return current

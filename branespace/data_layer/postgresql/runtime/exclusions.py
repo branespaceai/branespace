@@ -3,6 +3,7 @@
 from branespace.data_layer.common.agent_custody.graph_sets.exclusions import (
     _identities,
     _participants,
+    require_exclusion_custody,
     verify_exclusions,
 )
 from branespace.data_layer.common.transactions.phase import read_observed_record
@@ -110,26 +111,7 @@ def publish_exclusions(session, scope, *, transition, retention):
     The owning application authenticates the protected retained artifact and
     exact restore intent. This adapter grants no replacement or restore authority.
     """
-    from branespace.kernel.domain.substrate.storage import CoreRestoreRetention
-
-    session.require_participants(scope)
-    current = session.history.current(scope=scope)
-    if (
-        type(retention) is not CoreRestoreRetention
-        or transition.identity != retention.history.identity
-        or transition.departed_history_id != retention.history.history_id
-        or current.history_id != transition.history_id
-        or current.transition_digest != transition.digest
-        or (
-            transition.backup_history_id,
-            transition.backup_event_id,
-            transition.backup_event_sequence,
-        )
-        != (retention.backup_history_id, retention.backup_event_id, retention.backup_event_sequence)
-        or (transition.tail_digest, transition.review_digest, transition.exclusions_digest)
-        != (retention.tail_digest, retention.review_digest, retention.exclusions_digest)
-    ):
-        raise CoreStorageUnavailable("Permanent exclusions differ from retained restore custody.")
+    current = require_exclusion_custody(session, scope, transition=transition, retention=retention)
     connection = session._connection
     prior = connection.execute(
         "SELECT 1 FROM events WHERE event_type = %s AND "
