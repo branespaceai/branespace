@@ -27,6 +27,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.connections.lifecycle.commands import (
     create_connection,
     set_global_default_connection,
@@ -39,6 +40,7 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_grant_review_resources as review_fixture,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.operations import operation_plan_dependencies as memory_fixture
 from tests.support.memory.operations.operation_plans import _provider_id
 from tests.support.models import provider_options
@@ -388,12 +390,11 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
 
 class MemoryChildConnectionCurrentnessTests(unittest.TestCase):
     def test_selected_child_connection_change_back_invalidates_retained_metadata(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         fixture, call_log = memory_fixture._build_dependency_fixture(
             root, with_retention_settings=True
         )
+        self.enterContext(fixture.runtime)
         plugin_dir = fixture.source_root / "provider.options"
         plugin_dir.mkdir()
         (plugin_dir / "plugin.json").write_text(
@@ -442,27 +443,29 @@ def resolve_options(query, context):
         runtime = load_plugin_runtime_providers(
             home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
         )
-        current = get_plugin_settings(
-            storage_provider=sqlite_storage_provider(fixture.app_home),
-            home=fixture.app_home,
-            plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
-        )
-        settings = to_json_compatible(current.snapshot.settings)
-        settings["retention_target"] = {
-            "provider_id": provider_options.PROVIDER_ID,
-            "model_id": "exact-retention-model",
-        }
-        replace_plugin_settings(
-            **arguments,
-            plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
-            settings=settings,
-            expected_revision=current.snapshot.revision,
-            runtime_snapshot=runtime,
-        )
-        mounted = mount_plugin_runtime(
-            home=fixture.app_home, source_roots=(fixture.source_root,), loading_result=runtime
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        with runtime_result_handoff(runtime, owned=True):
+            current = get_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
+                home=fixture.app_home,
+                plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
+            )
+            settings = to_json_compatible(current.snapshot.settings)
+            settings["retention_target"] = {
+                "provider_id": provider_options.PROVIDER_ID,
+                "model_id": "exact-retention-model",
+            }
+            replace_plugin_settings(
+                **arguments,
+                plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
+                settings=settings,
+                expected_revision=current.snapshot.revision,
+                runtime_snapshot=runtime,
+            )
+            mounted = mount_plugin_runtime(
+                home=fixture.app_home, source_roots=(fixture.source_root,), loading_result=runtime
+            )
+        with mount_handoff(mounted):
+            self.addCleanup(lambda: asyncio.run(mounted.stop()))
         with patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected network")):
             prepared = child_authority._prepare_sequential_memory_child_authority_currentness(
                 preset_id="fixture.profile.child.connection",
