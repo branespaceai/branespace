@@ -11,6 +11,7 @@ from branespace.data_layer.common.domain_record_fields.rows import (
     content_identity,
     decompose_record,
     reconstruct_record,
+    with_version_columns,
 )
 from branespace.kernel.domain.domain_records.storage import (
     RecordFieldsIntegrityError,
@@ -68,13 +69,7 @@ class SQLiteRecordFields:
             columns = (*table.keys, *table.value_columns)
             values = (version.version_id, *row.positions, *row.values)
             if table is self.layout.root:
-                columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
-                values += (
-                    version.record_id,
-                    version.revision,
-                    version.content_object_id,
-                    version.lifecycle_event_id,
-                )
+                columns, values = with_version_columns(columns, values, version)
             self.connection.execute(
                 f"INSERT INTO {identifier(table.name)}({','.join(map(identifier, columns))}) "
                 f"VALUES ({','.join('?' for _ in values)})",

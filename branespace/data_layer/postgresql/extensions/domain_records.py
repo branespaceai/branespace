@@ -19,6 +19,7 @@ from branespace.data_layer.common.domain_record_fields.rows import (
     decompose_record,
     reconstruct_record,
     require_version_root,
+    with_version_columns,
 )
 from branespace.data_layer.postgresql.extensions.record_schema import (
     decode_text,
@@ -632,13 +633,7 @@ class PostgreSQLRecordFields:
             )
             values = (version.version_id, *row.positions, *encoded)
             if table is self.layout.root:
-                columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
-                values += (
-                    version.record_id,
-                    version.revision,
-                    version.content_object_id,
-                    version.lifecycle_event_id,
-                )
+                columns, values = with_version_columns(columns, values, version)
             self.connection.execute(
                 f"INSERT INTO {identifier(table.name)}({','.join(map(identifier, columns))}) "
                 f"VALUES ({','.join('%s' for _ in values)})",

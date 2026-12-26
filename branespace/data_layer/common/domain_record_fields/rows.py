@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.domain_records.storage import RecordVersionKey
+from branespace.kernel.domain.domain_records.storage import RecordVersion, RecordVersionKey
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordValidationError,
     validate_domain_record_document,
@@ -37,6 +37,20 @@ class FieldRow:
 class RecordFieldRows:
     layout_digest: str
     rows: tuple[FieldRow, ...]
+
+
+def with_version_columns(
+    columns: tuple[str, ...], values: tuple[Any, ...], version: RecordVersion
+) -> tuple[tuple[str, ...], tuple[Any, ...]]:
+    """Append root metadata after the native version key and field values."""
+    columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
+    values += (
+        version.record_id,
+        version.revision,
+        version.content_object_id,
+        version.lifecycle_event_id,
+    )
+    return columns, values
 
 
 def require_version_root(root: Mapping[str, Any] | None, version: RecordVersionKey) -> None:

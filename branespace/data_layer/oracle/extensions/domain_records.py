@@ -19,6 +19,7 @@ from branespace.data_layer.common.domain_record_fields.rows import (
     decompose_record,
     reconstruct_record,
     require_version_root,
+    with_version_columns,
 )
 from branespace.data_layer.oracle.database.snapshots import encode
 from branespace.data_layer.oracle.database.statements import execute as native_execute
@@ -608,13 +609,7 @@ class OracleRecordFields:
             columns = (*table.keys, *table.value_columns)
             values = (version.version_id, *field_row.positions, *field_row.values)
             if table is self.layout.root:
-                columns += ("record_id", "revision", "content_object_id", "lifecycle_event_id")
-                values += (
-                    version.record_id,
-                    version.revision,
-                    version.content_object_id,
-                    version.lifecycle_event_id,
-                )
+                columns, values = with_version_columns(columns, values, version)
             native_execute(
                 self.connection,
                 f"INSERT INTO {identifier(table.name)}({','.join(map(identifier, columns))}) "
