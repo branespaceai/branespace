@@ -3,7 +3,12 @@
 import hashlib
 from uuid import uuid4
 
-from branespace.data_layer.common.runtime.retained import _event_payload, _retain_work, _uuid
+from branespace.data_layer.common.runtime.retained import (
+    _retain_deletion,
+    _retain_work,
+    _uuid,
+    _validated_deletion,
+)
 from branespace.data_layer.postgresql.database.snapshot import PostgreSQLSnapshot, _part, _value
 from branespace.data_layer.postgresql.relevance.queries import (
     PostgreSQLRelevanceQueryOperationStore,
@@ -15,11 +20,6 @@ from branespace.data_layer.postgresql.runtime.history import (
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.kernel.domain.agents.sessions.deletion import (
-    ConversationDeletion,
-    PermanentDeletionExclusion,
-    require_deletion_provenance,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import AGENT_SESSION_DELETED_EVENT_TYPE
 from branespace.kernel.domain.relevance.query_history import (
     QUERY_OPERATION_BRANE,
@@ -33,7 +33,6 @@ from branespace.kernel.domain.substrate.storage import (
     MAX_RETAINED_RECORDS,
     CoreRestoreRetention,
     CoreStorageUnavailable,
-    storage_payload_digest,
 )
 
 
@@ -124,30 +123,7 @@ def capture_retained_tail(snapshot, *, backup_history_id, backup_event_id, backu
             _retain_work(review, event, event_digest, history, history_store, boundary)
             if event.event_type == AGENT_SESSION_DELETED_EVENT_TYPE:
                 record = _deletion(connection, events, event)
-                resource = record.conversation_id
-                if resource in deleted:
-                    raise CoreStorageUnavailable("Permanent deletion provenance is ambiguous.")
-                deleted.add(resource)
-                creation, ownership = (
-                    events.get_event(record.conversation_event_id),
-                    events.get_event(record.ownership_event_id),
-                )
-                fact_history = history_store._inspect(
-                    history.identity.store_id, at_sequence=event.sequence
-                )
-                value = PermanentDeletionExclusion(
-                    fact_history.history_id,
-                    record,
-                    event.sequence,
-                    storage_payload_digest(
-                        [_event_payload(item) for item in (creation, ownership, event)]
-                    ),
-                )
-                if resource in exclusions and exclusions[resource] != value:
-                    raise CoreStorageUnavailable(
-                        "Permanent deletion exclusion conflicts with its source."
-                    )
-                exclusions[resource] = value
+                _retain_deletion(deleted, exclusions, record, event, events, history, history_store)
             if len(review) + len(exclusions) > MAX_RETAINED_RECORDS:
                 raise CoreStorageUnavailable("Restore review exceeds its supported record bound.")
     projected = {
@@ -175,13 +151,4 @@ def _deletion(connection, events, event):
     row = connection.execute(
         "SELECT * FROM private_conversation_deletions WHERE deletion_event_id=%s", (event.id,)
     ).fetchone()
-    if row is None:
-        raise CoreStorageUnavailable("Permanent deletion projection is missing.")
-    record = ConversationDeletion(**row)
-    require_deletion_provenance(
-        record,
-        creation=events.get_event(record.conversation_event_id),
-        ownership=events.get_event(record.ownership_event_id),
-        deletion=event,
-    )
-    return record
+    return _validated_deletion(row, events, event)

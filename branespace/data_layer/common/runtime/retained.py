@@ -3,7 +3,12 @@
 from dataclasses import asdict
 from uuid import UUID
 
-from branespace.kernel.domain.agents.sessions.deletion import TURN_DELETION_EVENT_TYPES
+from branespace.kernel.domain.agents.sessions.deletion import (
+    TURN_DELETION_EVENT_TYPES,
+    ConversationDeletion,
+    PermanentDeletionExclusion,
+    require_deletion_provenance,
+)
 from branespace.kernel.domain.relevance.query_history import (
     QUERY_OPERATION_EVENT,
     QUERY_OPERATION_SOURCE,
@@ -17,6 +22,7 @@ from branespace.kernel.domain.substrate.storage import RETAINED_WORK_REFERENCES 
 from branespace.kernel.domain.substrate.storage import (
     CoreStorageUnavailable,
     RetainedWorkFact,
+    storage_payload_digest,
 )
 
 
@@ -114,3 +120,37 @@ def _retain_work(review, event, event_digest, history, history_store, boundary):
             )
             value = RetainedWorkFact(**{**asdict(value), "history_id": fact_history.history_id})
             review[key] = value
+
+
+def _validated_deletion(row, events, event):
+    if row is None:
+        raise CoreStorageUnavailable("Permanent deletion projection is missing.")
+    record = ConversationDeletion(**row)
+    require_deletion_provenance(
+        record,
+        creation=events.get_event(record.conversation_event_id),
+        ownership=events.get_event(record.ownership_event_id),
+        deletion=event,
+    )
+    return record
+
+
+def _retain_deletion(deleted, exclusions, record, event, events, history, history_store):
+    resource = record.conversation_id
+    if resource in deleted:
+        raise CoreStorageUnavailable("Permanent deletion provenance is ambiguous.")
+    deleted.add(resource)
+    creation, ownership = (
+        events.get_event(record.conversation_event_id),
+        events.get_event(record.ownership_event_id),
+    )
+    fact_history = history_store._inspect(history.identity.store_id, at_sequence=event.sequence)
+    value = PermanentDeletionExclusion(
+        fact_history.history_id,
+        record,
+        event.sequence,
+        storage_payload_digest([_event_payload(item) for item in (creation, ownership, event)]),
+    )
+    if resource in exclusions and exclusions[resource] != value:
+        raise CoreStorageUnavailable("Permanent deletion exclusion conflicts with its source.")
+    exclusions[resource] = value
