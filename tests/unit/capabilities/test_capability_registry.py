@@ -27,61 +27,22 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
         self.assertEqual(descriptor.capability_name, "filesystem.read")
         self.assertIs(descriptor.risk_class, RiskClass.LOW)
 
+        valid_fields = {
+            "provider_id": "core.filesystem.local",
+            "provider_plugin_id": "core.filesystem",
+            "capability_name": "filesystem.read",
+            "risk_class": RiskClass.LOW,
+        }
         invalid_descriptors = (
-            {
-                "provider_id": "",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": "filesystem.read",
-                "risk_class": RiskClass.LOW,
-            },
-            {
-                "provider_id": " core.filesystem.local ",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": "filesystem.read",
-                "risk_class": RiskClass.LOW,
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": "",
-                "capability_name": "filesystem.read",
-                "risk_class": RiskClass.LOW,
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": " core.filesystem ",
-                "capability_name": "filesystem.read",
-                "risk_class": RiskClass.LOW,
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": "",
-                "risk_class": RiskClass.LOW,
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": " filesystem.read ",
-                "risk_class": RiskClass.LOW,
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": "filesystem.read",
-                "risk_class": "",
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": "filesystem.read",
-                "risk_class": "low ",  # type: ignore[dict-item]
-            },
-            {
-                "provider_id": "core.filesystem.local",
-                "provider_plugin_id": "core.filesystem",
-                "capability_name": "filesystem.read",
-                "risk_class": "unknown",
-            },
+            {**valid_fields, "provider_id": ""},
+            {**valid_fields, "provider_id": " core.filesystem.local "},
+            {**valid_fields, "provider_plugin_id": ""},
+            {**valid_fields, "provider_plugin_id": " core.filesystem "},
+            {**valid_fields, "capability_name": ""},
+            {**valid_fields, "capability_name": " filesystem.read "},
+            {**valid_fields, "risk_class": ""},
+            {**valid_fields, "risk_class": "low "},
+            {**valid_fields, "risk_class": "unknown"},
         )
 
         for kwargs in invalid_descriptors:
@@ -133,10 +94,11 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                 )
             ],
             providers=[
-                active_provider(
-                    "core.chat.default",
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="core.chat.default",
                     provider_plugin_id="core.chat",
                     capability_name="conversation.create",
+                    risk_class=RiskClass.LOW,
                 )
             ],
         )
@@ -168,17 +130,12 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                 active_plugin("core.models.local"),
             ],
             providers=[
-                active_provider(
+                model_provider(
                     "provider.z",
                     provider_plugin_id="core.models.openai",
-                    capability_name="model.infer",
                     risk_class=RiskClass.MEDIUM,
                 ),
-                active_provider(
-                    "provider.a",
-                    provider_plugin_id="core.models.local",
-                    capability_name="model.infer",
-                ),
+                model_provider("provider.a", provider_plugin_id="core.models.local"),
             ],
         )
 
@@ -199,22 +156,23 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                 active_plugin("core.browser"),
             ],
             providers=[
-                active_provider(
-                    "openai.chat.strong",
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="openai.chat.strong",
                     provider_plugin_id="core.models.openai",
                     capability_name="model.chat.infer",
                     risk_class=RiskClass.MEDIUM,
                 ),
-                active_provider(
-                    "browser.default",
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="browser.default",
                     provider_plugin_id="core.browser",
                     capability_name="browser.navigate",
                     risk_class=RiskClass.HIGH,
                 ),
-                active_provider(
-                    "local.embedding",
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="local.embedding",
                     provider_plugin_id="core.embeddings.local",
                     capability_name="embedding.create",
+                    risk_class=RiskClass.LOW,
                 ),
             ],
         )
@@ -261,11 +219,7 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
 
         with self.assertRaises(CapabilityRegistrationError):
             registry.register_provider(
-                active_provider(
-                    "core.models.default",
-                    provider_plugin_id="core.models",
-                    capability_name="model.infer",
-                )
+                model_provider("core.models.default", provider_plugin_id="core.models")
             )
 
     def test_register_provider_rejects_provider_id_matching_provider_plugin_id(self) -> None:
@@ -276,11 +230,7 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
 
         with self.assertRaises(CapabilityRegistrationError):
             registry.register_provider(
-                active_provider(
-                    "core.models.openai",
-                    provider_plugin_id="core.models.openai",
-                    capability_name="model.infer",
-                )
+                model_provider("core.models.openai", provider_plugin_id="core.models.openai")
             )
 
     def test_register_provider_rejects_provider_id_matching_different_active_plugin_id(
@@ -296,23 +246,13 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
 
         with self.assertRaises(CapabilityRegistrationError):
             registry.register_provider(
-                active_provider(
-                    "core.models.local",
-                    provider_plugin_id="core.models.openai",
-                    capability_name="model.infer",
-                )
+                model_provider("core.models.local", provider_plugin_id="core.models.openai")
             )
 
     def test_register_active_plugin_rejects_plugin_id_matching_existing_provider_id(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=[active_plugin("core.models.openai")],
-            providers=[
-                active_provider(
-                    "model.default",
-                    provider_plugin_id="core.models.openai",
-                    capability_name="model.infer",
-                )
-            ],
+            providers=[model_provider("model.default", provider_plugin_id="core.models.openai")],
         )
 
         with self.assertRaises(CapabilityRegistrationError):
@@ -322,10 +262,11 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=[active_plugin("core.chat", requires=("model.infer",))],
             providers=[
-                active_provider(
-                    "core.chat.default",
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="core.chat.default",
                     provider_plugin_id="core.chat",
                     capability_name="conversation.create",
+                    risk_class=RiskClass.LOW,
                 )
             ],
         )
@@ -340,16 +281,8 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                 active_plugin("core.models.ollama"),
             ],
             providers=[
-                active_provider(
-                    "openai.default",
-                    provider_plugin_id="core.models.openai",
-                    capability_name="model.infer",
-                ),
-                active_provider(
-                    "ollama.local",
-                    provider_plugin_id="core.models.ollama",
-                    capability_name="model.infer",
-                ),
+                model_provider("openai.default", provider_plugin_id="core.models.openai"),
+                model_provider("ollama.local", provider_plugin_id="core.models.ollama"),
             ],
         )
 
@@ -365,13 +298,7 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
     def test_single_provider_lookup_returns_the_only_provider(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=[active_plugin("core.models.openai")],
-            providers=[
-                active_provider(
-                    "openai.default",
-                    provider_plugin_id="core.models.openai",
-                    capability_name="model.infer",
-                )
-            ],
+            providers=[model_provider("openai.default", provider_plugin_id="core.models.openai")],
         )
 
         self.assertEqual(registry.provider_for("model.infer"), "openai.default")
@@ -395,16 +322,8 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                     active_plugin("core.models.local"),
                 ],
                 providers=[
-                    active_provider(
-                        "model.default",
-                        provider_plugin_id="core.models.openai",
-                        capability_name="model.infer",
-                    ),
-                    active_provider(
-                        "model.default",
-                        provider_plugin_id="core.models.local",
-                        capability_name="model.infer",
-                    ),
+                    model_provider("model.default", provider_plugin_id="core.models.openai"),
+                    model_provider("model.default", provider_plugin_id="core.models.local"),
                 ],
             )
 
@@ -413,10 +332,11 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
 
         registry.register_active_plugin(active_plugin("core.uninstalled"))
         registry.register_provider(
-            active_provider(
-                "core.uninstalled.default",
+            ActiveCapabilityProviderDescriptor(
+                provider_id="core.uninstalled.default",
                 provider_plugin_id="core.uninstalled",
                 capability_name="uninstalled.run",
+                risk_class=RiskClass.LOW,
             )
         )
 
@@ -425,13 +345,7 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
     def test_registry_built_for_publication_is_sealed(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=(active_plugin("core.models"),),
-            providers=(
-                active_provider(
-                    "core.models.default",
-                    provider_plugin_id="core.models",
-                    capability_name="model.infer",
-                ),
-            ),
+            providers=(model_provider("core.models.default", provider_plugin_id="core.models"),),
         )
         registry.seal()
 
@@ -440,11 +354,7 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
             registry.register_active_plugin(active_plugin("core.late"))
         with self.assertRaisesRegex(CapabilityRegistrationError, "registry is sealed"):
             registry.register_provider(
-                active_provider(
-                    "core.models.late",
-                    provider_plugin_id="core.models",
-                    capability_name="model.infer",
-                )
+                model_provider("core.models.late", provider_plugin_id="core.models")
             )
 
 
@@ -459,17 +369,16 @@ def active_plugin(
     )
 
 
-def active_provider(
+def model_provider(
     provider_id: str,
     *,
     provider_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass | str = RiskClass.LOW,
+    risk_class: RiskClass = RiskClass.LOW,
 ) -> ActiveCapabilityProviderDescriptor:
     return ActiveCapabilityProviderDescriptor(
         provider_id=provider_id,
         provider_plugin_id=provider_plugin_id,
-        capability_name=capability_name,
+        capability_name="model.infer",
         risk_class=risk_class,
     )
 
