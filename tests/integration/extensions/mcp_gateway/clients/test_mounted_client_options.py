@@ -162,7 +162,7 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
         self.assertEqual(self.catalog._capture(identity, **self.query), expected)
         self.assertEqual(last_event_sequence(self.home), before)
 
-    def test_legacy_empty_custom_catalog_keeps_full_loader_fallback_without_a_default(self):
+    def test_empty_custom_catalog_matches_full_loading_without_a_default(self):
         with (
             tempfile.TemporaryDirectory(prefix="branespace-empty-custom-options-") as temporary,
             ExitStack() as cleanup,
@@ -212,25 +212,25 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
             )
             cleanup.callback(catalog.close)
             before = last_event_sequence(home)
+            query = {"source_id": source.source_brane_id, "connection_id": connection.connection_id}
             with (
-                _legacy_loading_result(mounted.loading_result),
-                patch("socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS")),
                 patch.object(
                     options_owner,
                     "load_plugin_runtime_providers",
-                    wraps=load_plugin_runtime_providers,
-                ) as loaded,
+                    side_effect=AssertionError("empty published catalog registered again"),
+                ),
                 patch.object(
                     options_owner,
                     "_require_mounted_runtime_current",
                     side_effect=AssertionError("empty participants used executable validator"),
                 ),
             ):
-                result = catalog.issue(
-                    source_id=source.source_brane_id, connection_id=connection.connection_id
-                )
+                result = catalog.issue(**query)
+                identity = result.remote_client_options_snapshot_id
+                captured = catalog._capture(identity, **query)
             self.assertEqual(result.options, ())
-            loaded.assert_called_once_with(
-                home=home, plugin_source_roots=roots, storage_provider=catalog._provider
-            )
+            self.assertEqual(captured[0], result)
+            self.assertEqual(captured[1], ())
+            self.assertIs(captured[2], mounted.loading_result)
+            self.assertEqual(captured, self.full_capture(catalog, identity, query))
             self.assertEqual(last_event_sequence(home), before)
