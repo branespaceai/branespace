@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from threading import Barrier, Event, Thread
 from time import monotonic
 from unittest.mock import patch
@@ -50,12 +51,42 @@ from .app_fixtures import (
 from .fixtures import make_plan
 
 
+def _single_stage(runtime: RuntimeFixture, *, on_validate=None):
+    plan = make_plan(stage_count=1)
+    codec = SnapshotCodec() if on_validate is None else SnapshotCodec(on_validate=on_validate)
+    operator = coordinator_operator(
+        plan=plan,
+        stage=plan.stages[0],
+        codec=codec,
+        runtime_fence=runtime.fence,
+    )
+    return plan, codec, operator
+
+
+def _current_binding():
+    return patch.object(
+        coordinator_module,
+        "_revalidate_construction_operator_binding",
+        return_value=ConstructionAdmissionReason.CURRENT,
+    )
+
+
+def _successful_invocation():
+    return patch.object(
+        coordinator_module,
+        "_invoke_bound_construction_operator",
+        return_value=_ConstructionOperatorInvocationResult(
+            state=ConstructionStageResultState.SUCCEEDED,
+            replacement=snapshot("x1"),
+        ),
+    )
+
+
 class ConstructionFlowCoordinatorTests(unittest.TestCase):
     def test_two_stage_success_uses_one_scope_and_only_final_snapshot_reaches_sink(
         self,
     ) -> None:
-        runtime = RuntimeFixture()
-        try:
+        with closing(RuntimeFixture()) as runtime:
             plan = make_plan(stage_count=2)
             codec = SnapshotCodec()
             operators = tuple(
@@ -83,11 +114,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 )
 
             with (
-                patch.object(
-                    coordinator_module,
-                    "_revalidate_construction_operator_binding",
-                    return_value=ConstructionAdmissionReason.CURRENT,
-                ),
+                _current_binding(),
                 patch.object(
                     coordinator_module,
                     "_invoke_bound_construction_operator",
@@ -112,8 +139,6 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             self.assertEqual(harness.gate.payloads, [expected])
             self.assertEqual(harness.sink.payloads, [expected])
             self.assertEqual(runtime.active_scope_count(), 0)
-        finally:
-            runtime.close()
 
     def test_zero_stage_flow_still_gates_before_one_sink_dispatch(self) -> None:
         plan = make_plan(stage_count=0, source_supports_port=False)
@@ -153,31 +178,19 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         self.assertNotIn(CANARY, repr(outcome))
 
     def test_stage_custody_runtime_failure_is_uncertain_before_provider(self) -> None:
-        runtime = RuntimeFixture()
-        validation_calls = 0
+        with closing(RuntimeFixture()) as runtime:
+            validation_calls = 0
 
-        def fail_stage_custody(_snapshot: object) -> None:
-            nonlocal validation_calls
+            def fail_stage_custody(_snapshot: object) -> None:
+                nonlocal validation_calls
 
-            validation_calls += 1
-            if validation_calls == 2:
-                raise MemoryError(CANARY)
+                validation_calls += 1
+                if validation_calls == 2:
+                    raise MemoryError(CANARY)
 
-        try:
-            plan = make_plan(stage_count=1)
-            codec = SnapshotCodec(on_validate=fail_stage_custody)
-            operator = coordinator_operator(
-                plan=plan,
-                stage=plan.stages[0],
-                codec=codec,
-                runtime_fence=runtime.fence,
-            )
+            plan, codec, operator = _single_stage(runtime, on_validate=fail_stage_custody)
             with (
-                patch.object(
-                    coordinator_module,
-                    "_revalidate_construction_operator_binding",
-                    return_value=ConstructionAdmissionReason.CURRENT,
-                ),
+                _current_binding(),
                 patch.object(
                     coordinator_module,
                     "_invoke_bound_construction_operator",
@@ -201,8 +214,6 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             invoke.assert_not_called()
             self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
             self.assertNotIn(CANARY, repr(outcome))
-        finally:
-            runtime.close()
 
     def test_invalid_configuration_and_adapter_identity_fail_before_x0(self) -> None:
         plan = make_plan(stage_count=1)
@@ -228,16 +239,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         self.assertEqual(source.calls, 0)
 
     def test_initial_authority_denial_fails_preparation_before_x0(self) -> None:
-        runtime = RuntimeFixture()
-        try:
-            plan = make_plan(stage_count=1)
-            codec = SnapshotCodec()
-            operator = coordinator_operator(
-                plan=plan,
-                stage=plan.stages[0],
-                codec=codec,
-                runtime_fence=runtime.fence,
-            )
+        with closing(RuntimeFixture()) as runtime:
+            plan, codec, operator = _single_stage(runtime)
             source, gate, sink = make_adapters(plan=plan, value=snapshot(CANARY))
             with (
                 patch.object(
@@ -256,19 +259,13 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     sink=sink,
                 )
             self.assertEqual((source.calls, gate.calls, sink.calls), (0, 0, 0))
-        finally:
-            runtime.close()
 
     def test_delayed_stage_gate_sink_or_source_drift_blocks_source_capture(self) -> None:
-        delayed = ReasonSchedule(
-            ConstructionAdmissionReason.CURRENT,
-            ConstructionAdmissionReason.IDENTITY_DRIFT,
-        )
         for boundary in ("source", "gate", "sink"):
             with self.subTest(boundary=boundary):
                 plan = make_plan(stage_count=0)
                 kwargs = {
-                    f"{boundary}_reasons": delayed.__class__(
+                    f"{boundary}_reasons": ReasonSchedule(
                         ConstructionAdmissionReason.CURRENT,
                         ConstructionAdmissionReason.IDENTITY_DRIFT,
                     )
@@ -285,16 +282,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 self.assertEqual(harness.source.calls, 0)
                 self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
 
-        runtime = RuntimeFixture()
-        try:
-            plan = make_plan(stage_count=1)
-            codec = SnapshotCodec()
-            operator = coordinator_operator(
-                plan=plan,
-                stage=plan.stages[0],
-                codec=codec,
-                runtime_fence=runtime.fence,
-            )
+        with closing(RuntimeFixture()) as runtime:
+            plan, codec, operator = _single_stage(runtime)
             reasons = ReasonSchedule(
                 ConstructionAdmissionReason.CURRENT,
                 ConstructionAdmissionReason.AUTHORITY_DENIED,
@@ -314,8 +303,6 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             self.assertIs(outcome.withhold_reason, ConstructionWithholdReason.CUSTODY_LOST)
             self.assertEqual(harness.source.calls, 0)
             self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
-        finally:
-            runtime.close()
 
     def test_gate_mutation_and_sink_revocation_never_dispatch_unapproved_bytes(self) -> None:
         plan = make_plan(stage_count=0)
@@ -380,16 +367,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         self.assertEqual((after_claim.sink.destination_claims, after_claim.sink.calls), (1, 1))
 
     def test_runtime_stop_after_last_stage_prevents_gate_and_sink_release(self) -> None:
-        runtime = RuntimeFixture()
-        try:
-            plan = make_plan(stage_count=1)
-            codec = SnapshotCodec()
-            operator = coordinator_operator(
-                plan=plan,
-                stage=plan.stages[0],
-                codec=codec,
-                runtime_fence=runtime.fence,
-            )
+        with closing(RuntimeFixture()) as runtime:
+            plan, codec, operator = _single_stage(runtime)
             original_invoke = coordinator_module._PreparedConstructionFlow._invoke_stage
 
             def invoke_then_stop(*args: object, **kwargs: object):
@@ -398,19 +377,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 return result
 
             with (
-                patch.object(
-                    coordinator_module,
-                    "_revalidate_construction_operator_binding",
-                    return_value=ConstructionAdmissionReason.CURRENT,
-                ),
-                patch.object(
-                    coordinator_module,
-                    "_invoke_bound_construction_operator",
-                    return_value=_ConstructionOperatorInvocationResult(
-                        state=ConstructionStageResultState.SUCCEEDED,
-                        replacement=snapshot("x1"),
-                    ),
-                ),
+                _current_binding(),
+                _successful_invocation(),
                 patch.object(
                     coordinator_module._PreparedConstructionFlow,
                     "_invoke_stage",
@@ -432,45 +400,21 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             )
             self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
             self.assertEqual(harness.sink.destination_claims, 0)
-        finally:
-            runtime.close()
 
     def test_runtime_stop_after_true_sink_claim_waits_and_claim_first_may_finish(self) -> None:
-        runtime = RuntimeFixture()
-        entered = Event()
-        continue_sink = Event()
-        outcomes: list[object] = []
+        with closing(RuntimeFixture()) as runtime:
+            entered = Event()
+            continue_sink = Event()
+            outcomes: list[object] = []
 
-        def consume(_value: object):
-            entered.set()
-            if not continue_sink.wait(timeout=5.0):
-                return ConstructionSinkState.OUTCOME_UNKNOWN
-            return ConstructionSinkState.SUCCEEDED
+            def consume(_value: object):
+                entered.set()
+                if not continue_sink.wait(timeout=5.0):
+                    return ConstructionSinkState.OUTCOME_UNKNOWN
+                return ConstructionSinkState.SUCCEEDED
 
-        try:
-            plan = make_plan(stage_count=1)
-            codec = SnapshotCodec()
-            operator = coordinator_operator(
-                plan=plan,
-                stage=plan.stages[0],
-                codec=codec,
-                runtime_fence=runtime.fence,
-            )
-            with (
-                patch.object(
-                    coordinator_module,
-                    "_revalidate_construction_operator_binding",
-                    return_value=ConstructionAdmissionReason.CURRENT,
-                ),
-                patch.object(
-                    coordinator_module,
-                    "_invoke_bound_construction_operator",
-                    return_value=_ConstructionOperatorInvocationResult(
-                        state=ConstructionStageResultState.SUCCEEDED,
-                        replacement=snapshot("x1"),
-                    ),
-                ),
-            ):
+            plan, codec, operator = _single_stage(runtime)
+            with _current_binding(), _successful_invocation():
                 harness = prepare_harness(
                     plan=plan,
                     codec=codec,
@@ -482,38 +426,40 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     target=lambda: outcomes.append(harness.prepared.evaluate()),
                     daemon=True,
                 )
-                evaluator.start()
-                self.assertTrue(entered.wait(timeout=5.0), "sink claim was not reached")
-                self.assertEqual(harness.sink.destination_claims, 1)
+                stopper = None
+                try:
+                    evaluator.start()
+                    self.assertTrue(entered.wait(timeout=5.0), "sink claim was not reached")
+                    self.assertEqual(harness.sink.destination_claims, 1)
 
-                stopper = Thread(target=runtime.stop, daemon=True)
-                stopper.start()
-                registry = object.__getattribute__(
-                    runtime.mounted_runtime,
-                    "_operation_scope_registry",
-                )
-                registry_lock = object.__getattribute__(registry, "_lock")
-                deadline = monotonic() + 5.0
-                while True:
-                    with registry_lock:
-                        stopping = not object.__getattribute__(registry, "_accepting")
-                    if stopping or monotonic() >= deadline:
-                        break
-                    Event().wait(0.001)
-                self.assertTrue(stopping, "runtime stop did not linearize")
-                self.assertTrue(stopper.is_alive(), "stop did not wait for the sink claim")
-                continue_sink.set()
-                evaluator.join(timeout=5.0)
-                stopper.join(timeout=5.0)
+                    stopper = Thread(target=runtime.stop, daemon=True)
+                    stopper.start()
+                    registry = object.__getattribute__(
+                        runtime.mounted_runtime,
+                        "_operation_scope_registry",
+                    )
+                    registry_lock = object.__getattribute__(registry, "_lock")
+                    deadline = monotonic() + 5.0
+                    while True:
+                        with registry_lock:
+                            stopping = not object.__getattribute__(registry, "_accepting")
+                        if stopping or monotonic() >= deadline:
+                            break
+                        Event().wait(0.001)
+                    self.assertTrue(stopping, "runtime stop did not linearize")
+                    self.assertTrue(stopper.is_alive(), "stop did not wait for the sink claim")
+                finally:
+                    continue_sink.set()
+                    if evaluator.ident is not None:
+                        evaluator.join(timeout=5.0)
+                    if stopper is not None and stopper.ident is not None:
+                        stopper.join(timeout=5.0)
 
             self.assertFalse(evaluator.is_alive())
             self.assertFalse(stopper.is_alive())
             self.assertEqual(len(outcomes), 1)
             self.assertIs(outcomes[0].disposition, ConstructionDisposition.SUCCEEDED)  # type: ignore[attr-defined]
             self.assertEqual(harness.sink.calls, 1)
-        finally:
-            continue_sink.set()
-            runtime.close()
 
     def test_distinct_owner_fences_leave_concurrent_release_to_atomic_sink_claim(self) -> None:
         plan = make_plan(stage_count=0)
@@ -526,27 +472,21 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             plan=plan,
             value=snapshot("second"),
         )
-        pair = (
+        pair = tuple(
             prepare_from_adapters(
                 plan=plan,
                 codec=codec,
                 operators=(),
-                source=first_source,
-                gate=first_gate,
+                source=source,
+                gate=gate,
                 sink=shared_sink,
-                execution_id=ConstructionExecutionId("execution:owner-one"),
+                execution_id=ConstructionExecutionId(execution_id),
                 claims=_ConstructionFlowClaimRegistry(),
-            ),
-            prepare_from_adapters(
-                plan=plan,
-                codec=codec,
-                operators=(),
-                source=second_source,
-                gate=second_gate,
-                sink=shared_sink,
-                execution_id=ConstructionExecutionId("execution:owner-two"),
-                claims=_ConstructionFlowClaimRegistry(),
-            ),
+            )
+            for source, gate, execution_id in (
+                (first_source, first_gate, "execution:owner-one"),
+                (second_source, second_gate, "execution:owner-two"),
+            )
         )
         barrier = Barrier(2)
 
@@ -570,28 +510,16 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         self.assertEqual((shared_sink.destination_claims, shared_sink.calls), (1, 1))
 
     def test_stopped_runtime_blocks_source_provider_and_sink_and_closes_scope(self) -> None:
-        runtime = RuntimeFixture()
-        plan = make_plan(stage_count=1)
-        codec = SnapshotCodec()
-        operator = coordinator_operator(
-            plan=plan,
-            stage=plan.stages[0],
-            codec=codec,
-            runtime_fence=runtime.fence,
-        )
-        provider_calls = 0
+        with closing(RuntimeFixture()) as runtime:
+            plan, codec, operator = _single_stage(runtime)
+            provider_calls = 0
 
-        def invoke(**_kwargs: object) -> _ConstructionOperatorInvocationResult:
-            nonlocal provider_calls
-            provider_calls += 1
-            raise AssertionError("provider must not be dispatched")
+            def invoke(**_kwargs: object) -> _ConstructionOperatorInvocationResult:
+                nonlocal provider_calls
+                provider_calls += 1
+                raise AssertionError("provider must not be dispatched")
 
-        try:
-            with patch.object(
-                coordinator_module,
-                "_revalidate_construction_operator_binding",
-                return_value=ConstructionAdmissionReason.CURRENT,
-            ):
+            with _current_binding():
                 harness = prepare_harness(
                     plan=plan,
                     codec=codec,
@@ -611,8 +539,6 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             self.assertEqual(runtime.active_scope_count(), 0)
             with self.assertRaises(ValueError):
                 runtime.fence.open_scope()
-        finally:
-            runtime.close()
 
     def test_shared_claims_linearize_duplicate_coordinators_sequentially_and_concurrently(
         self,
@@ -620,19 +546,15 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         plan = make_plan(stage_count=0)
         execution_id = ConstructionExecutionId("execution:duplicate-coordinators")
         claims = _ConstructionFlowClaimRegistry()
-        first = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot("first"),
-            execution_id=execution_id,
-            claims=claims,
-        )
-        second = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot("second"),
-            execution_id=execution_id,
-            claims=claims,
+        first, second = (
+            prepare_harness(
+                plan=plan,
+                codec=SnapshotCodec(),
+                value=snapshot(label),
+                execution_id=execution_id,
+                claims=claims,
+            )
+            for label in ("first", "second")
         )
         self.assertIs(first.prepared.evaluate().disposition, ConstructionDisposition.SUCCEEDED)
         with self.assertRaises(ConstructionFlowAlreadyEvaluated):
