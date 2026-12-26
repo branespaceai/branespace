@@ -1,7 +1,7 @@
-"""Canonical host projection rows for native mapping-based adapters."""
+"""Canonical host projection rows for native adapters."""
 
-from collections.abc import Callable, Mapping
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
@@ -310,8 +310,14 @@ def invalidation_values(
     )
 
 
+class _CoordinationRow(Protocol):
+    """Native mappings and sqlite3.Row both support column lookup by name."""
+
+    def __getitem__(self, key: str, /) -> Any: ...
+
+
 def coordination_record_from_row(
-    row: Mapping[str, Any], *, decode_json: Callable[[Any], Any]
+    row: _CoordinationRow, *, decode_json: Callable[[Any], Any]
 ) -> RelevanceHostProjectionCoordinationRecord:
     try:
         authorization = RelevanceHostProjectionJobAuthorization.from_payload(
@@ -358,7 +364,7 @@ def coordination_record_from_row(
     return record
 
 
-def _operation_from_row(row: Mapping[str, Any]) -> RelevanceHostProjectionOperation | None:
+def _operation_from_row(row: _CoordinationRow) -> RelevanceHostProjectionOperation | None:
     if row["inflight_operation_id"] is None:
         return None
     return RelevanceHostProjectionOperation(
@@ -378,7 +384,7 @@ def _operation_from_row(row: Mapping[str, Any]) -> RelevanceHostProjectionOperat
 
 
 def _promotion_from_row(
-    row: Mapping[str, Any], authorization: RelevanceHostProjectionJobAuthorization
+    row: _CoordinationRow, authorization: RelevanceHostProjectionJobAuthorization
 ) -> RelevanceHostProjectionPromotionMetadata | None:
     if row["promotion_reserved_at"] is None:
         return None
@@ -393,7 +399,7 @@ def _promotion_from_row(
 
 
 def _require_row_identity(
-    record: RelevanceHostProjectionCoordinationRecord, row: Mapping[str, Any]
+    record: RelevanceHostProjectionCoordinationRecord, row: _CoordinationRow
 ) -> None:
     payload = record.authorization.payload
     expected = (
