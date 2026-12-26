@@ -23,6 +23,9 @@ from branespace.data_layer.common.agent_custody.computer.direct_store import (
     validate_new_intent_operation,
     validate_terminal_operation_transition,
 )
+from branespace.data_layer.common.sequential.challenge_transitions import (
+    _invalidate_replaced_challenge,
+)
 from branespace.data_layer.postgresql.computer.direct_evidence import (
     PostgreSQLDirectComputerEvidence,
 )
@@ -47,7 +50,6 @@ from branespace.data_layer.postgresql.computer.records import (
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.data_layer.postgresql.sequential.challenges import (
     PostgreSQLSequentialRunChallengeStore,
-    _invalidate_replaced_challenge,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (

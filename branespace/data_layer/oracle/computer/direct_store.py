@@ -23,6 +23,9 @@ from branespace.data_layer.common.agent_custody.computer.direct_store import (
     validate_new_intent_operation,
     validate_terminal_operation_transition,
 )
+from branespace.data_layer.common.sequential.challenge_transitions import (
+    _invalidate_replaced_challenge,
+)
 from branespace.data_layer.oracle.computer.direct_evidence import OracleDirectComputerEvidence
 from branespace.data_layer.oracle.computer.records import (
     _AUTHORITY_COLUMNS,
@@ -41,10 +44,7 @@ from branespace.data_layer.oracle.computer.records import (
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
-from branespace.data_layer.oracle.sequential.challenges import (
-    OracleSequentialRunChallengeStore,
-    _invalidate_replaced_challenge,
-)
+from branespace.data_layer.oracle.sequential.challenges import OracleSequentialRunChallengeStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,

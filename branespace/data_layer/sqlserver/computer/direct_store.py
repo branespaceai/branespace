@@ -23,6 +23,9 @@ from branespace.data_layer.common.agent_custody.computer.direct_store import (
     validate_new_intent_operation,
     validate_terminal_operation_transition,
 )
+from branespace.data_layer.common.sequential.challenge_transitions import (
+    _invalidate_replaced_challenge,
+)
 from branespace.data_layer.sqlserver.computer.direct_evidence import SQLServerDirectComputerEvidence
 from branespace.data_layer.sqlserver.computer.records import (
     _AUTHORITY_COLUMNS,
@@ -43,7 +46,6 @@ from branespace.data_layer.sqlserver.database.snapshots import authority_snapsho
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.sequential.challenges import (
     SQLServerSequentialRunChallengeStore,
-    _invalidate_replaced_challenge,
 )
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
