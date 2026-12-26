@@ -750,7 +750,7 @@ class SQLiteNativeBrowserBindingTests(NativeBrowserBindingContract, unittest.Tes
 
         home = ensure_home(Path(self.temporary.name) / "selected-home")
         initialize_selected_core(home)
-        selected = select_core_storage(home)
+        selected = self.enterContext(select_core_storage(home))
         store = selected.browser_binding_storage()
         binding = store.register(self.registration(), active_binding_limit=16).binding
         store._expected_identity = replace(selected.binding.identity, store_id=str(uuid4()))
@@ -762,9 +762,8 @@ class SQLiteNativeBrowserBindingTests(NativeBrowserBindingContract, unittest.Tes
                     binding.binding_id, REVOCATION_REQUEST_ID, "key_lost"
                 )
             )
-        self.assertTrue(
-            select_core_storage(home).browser_binding_storage().get(binding.binding_id).active
-        )
+        reopened = self.enterContext(select_core_storage(home))
+        self.assertTrue(reopened.browser_binding_storage().get(binding.binding_id).active)
 
     def append_event(self, **values):
         from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
