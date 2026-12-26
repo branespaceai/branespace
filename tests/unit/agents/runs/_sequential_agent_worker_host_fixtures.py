@@ -94,25 +94,13 @@ from tests.support.agents.sequential.worker_callbacks import (
     _RUN_ID as _RUN_ID,
 )
 from tests.support.agents.sequential.worker_callbacks import (
-    _FakeComputerCallback as _FakeComputerCallback,
-)
-from tests.support.agents.sequential.worker_callbacks import (
-    _FakeLifecycle as _FakeLifecycle,
-)
-from tests.support.agents.sequential.worker_callbacks import (
-    _FakeMemoryCallback as _FakeMemoryCallback,
-)
-from tests.support.agents.sequential.worker_callbacks import (
-    _FakeModelCallback as _FakeModelCallback,
-)
-from tests.support.agents.sequential.worker_callbacks import (
-    _FakeNativeToolCallback as _FakeNativeToolCallback,
-)
-from tests.support.agents.sequential.worker_callbacks import (
-    _FakeSessionPredicate as _FakeSessionPredicate,
-)
-from tests.support.agents.sequential.worker_callbacks import (
-    _FakeWorkerSession as _FakeWorkerSession,
+    _FakeComputerCallback,
+    _FakeLifecycle,
+    _FakeMemoryCallback,
+    _FakeModelCallback,
+    _FakeNativeToolCallback,
+    _FakeSessionPredicate,
+    _FakeWorkerSession,
 )
 
 _JOB_ID = "22222222-2222-4222-8222-222222222222"
@@ -177,6 +165,11 @@ def _native_tool_binding_payload(
             }
         )
     return payload
+
+
+def _set_fields(target: object, **fields: object) -> None:
+    for name, value in fields.items():
+        object.__setattr__(target, name, value)
 
 
 class _ConcreteCollaboratorHarness:
@@ -422,11 +415,7 @@ class _ConcreteCollaboratorHarness:
                     "web_search_binding": web_binding_payload,
                 }
             )
-        object.__setattr__(
-            binding,
-            "payload",
-            binding_payload,
-        )
+        object.__setattr__(binding, "payload", binding_payload)
         authority = object.__new__(SequentialAgentRunAuthorityScope)
         object.__setattr__(
             authority,
@@ -450,12 +439,7 @@ class _ConcreteCollaboratorHarness:
             },
         )
         delegation = object.__new__(SequentialRunDelegation)
-        for field_name, value in (
-            ("scope", scope),
-            ("delegation_scope_digest", _DELEGATION_DIGEST),
-            ("revision", 1),
-        ):
-            object.__setattr__(delegation, field_name, value)
+        _set_fields(delegation, scope=scope, delegation_scope_digest=_DELEGATION_DIGEST, revision=1)
         worker_identity = _AgentRunSequentialWorkerIdentity(
             provider_id="fixture.agent",
             provider_plugin_id="fixture.plugin",
@@ -478,12 +462,12 @@ class _ConcreteCollaboratorHarness:
             parent_pid=123,
         )
         worker_object = object.__new__(AgentRunSequentialWorkerBootstrapSession)
-        for field_name, value in (
-            ("_identity", worker_identity),
-            ("_lock", threading.RLock()),
-            ("_termination_evidence", None),
-        ):
-            object.__setattr__(worker_object, field_name, value)
+        _set_fields(
+            worker_object,
+            _identity=worker_identity,
+            _lock=threading.RLock(),
+            _termination_evidence=None,
+        )
         worker_evidence = _AgentRunSequentialWorkerTerminationEvidence(
             exact_pid=456,
             worker_generation_id=_WORKER_GENERATION_ID,
@@ -506,88 +490,58 @@ class _ConcreteCollaboratorHarness:
         memory_object = (
             object.__new__(SequentialMemoryRecallCallback) if memory_mode == "bound" else None
         )
+        callback_ids = dict(
+            invocation_id=_INVOCATION_ID,
+            job_id=_JOB_ID,
+            run_id=_RUN_ID,
+            binding_digest=_BINDING_DIGEST,
+            authority_scope_digest=_AUTHORITY_DIGEST,
+            delegation_id=_DELEGATION_ID,
+            delegation_scope_digest=_DELEGATION_DIGEST,
+        )
         model_identity = object.__new__(SequentialAgentModelCallbackIdentity)
-        for field_name, value in (
-            ("invocation_id", _INVOCATION_ID),
-            ("job_id", _JOB_ID),
-            ("run_id", _RUN_ID),
-            ("binding_digest", _BINDING_DIGEST),
-            ("authority_scope_digest", _AUTHORITY_DIGEST),
-            ("delegation_id", _DELEGATION_ID),
-            ("delegation_scope_digest", _DELEGATION_DIGEST),
-            ("delegation_revision_at_admission", 1),
-            ("memory_mode", memory_mode),
-            ("worker_generation_id", _WORKER_GENERATION_ID),
-        ):
-            object.__setattr__(model_identity, field_name, value)
+        _set_fields(
+            model_identity,
+            **callback_ids,
+            delegation_revision_at_admission=1,
+            memory_mode=memory_mode,
+            worker_generation_id=_WORKER_GENERATION_ID,
+        )
         computer_identity = object.__new__(SequentialComputerCallbackIdentity)
-        for field_name, value in (
-            ("invocation_id", _INVOCATION_ID),
-            ("job_id", _JOB_ID),
-            ("run_id", _RUN_ID),
-            ("binding_digest", _BINDING_DIGEST),
-            ("authority_scope_digest", _AUTHORITY_DIGEST),
-            ("delegation_id", _DELEGATION_ID),
-            ("delegation_scope_digest", _DELEGATION_DIGEST),
-            ("worker_generation_id", _WORKER_GENERATION_ID),
-        ):
-            object.__setattr__(computer_identity, field_name, value)
+        _set_fields(computer_identity, **callback_ids, worker_generation_id=_WORKER_GENERATION_ID)
+
         thread_id = threading.get_ident()
-        for target, values in (
-            (
-                currentness,
-                {
-                    "_job": job,
-                    "_run": run,
-                    "_binding": binding,
-                    "_authority_scope": authority,
-                    "_delegation": delegation,
-                    "_host_generation_id": _HOST_GENERATION_ID,
-                    "_worker_generation_id": _WORKER_GENERATION_ID,
-                },
-            ),
-            (
-                predicate_object,
-                {
-                    "_job": job,
-                    "_run": run,
-                    "_binding": binding,
-                    "_authority_scope": authority,
-                    "_delegation": delegation,
-                    "_currentness": currentness,
-                    "_thread_id": thread_id,
-                },
-            ),
-            (
-                lifecycle_object,
-                {
-                    "_job": job,
-                    "_run": run,
-                    "_session": predicate_object,
-                    "_owner_thread_id": thread_id,
-                },
-            ),
-            (
-                model_object,
-                {
-                    "_identity": model_identity,
-                    "_lifecycle": lifecycle_object,
-                    "_session": currentness,
-                    "_owner_thread_id": thread_id,
-                },
-            ),
-            (
-                computer_object,
-                {
-                    "_identity": computer_identity,
-                    "_lifecycle": lifecycle_object,
-                    "_currentness": currentness,
-                    "_owner_thread_id": thread_id,
-                },
-            ),
-        ):
-            for field_name, value in values.items():
-                object.__setattr__(target, field_name, value)
+        session = dict(
+            _job=job, _run=run, _binding=binding, _authority_scope=authority, _delegation=delegation
+        )
+        _set_fields(
+            currentness,
+            **session,
+            _host_generation_id=_HOST_GENERATION_ID,
+            _worker_generation_id=_WORKER_GENERATION_ID,
+        )
+        _set_fields(predicate_object, **session, _currentness=currentness, _thread_id=thread_id)
+        _set_fields(
+            lifecycle_object,
+            _job=job,
+            _run=run,
+            _session=predicate_object,
+            _owner_thread_id=thread_id,
+        )
+        _set_fields(
+            model_object,
+            _identity=model_identity,
+            _lifecycle=lifecycle_object,
+            _session=currentness,
+            _owner_thread_id=thread_id,
+        )
+        _set_fields(
+            computer_object,
+            _identity=computer_identity,
+            _lifecycle=lifecycle_object,
+            _currentness=currentness,
+            _owner_thread_id=thread_id,
+        )
         native_objects: dict[SequentialMoveRole, object] = {}
         for role, tool_binding_payload in (
             (SequentialMoveRole.IMAGE_GENERATION, image_binding_payload),
@@ -624,27 +578,27 @@ class _ConcreteCollaboratorHarness:
             object.__setattr__(prepared_tool, "binding", tool_binding)
             callback_custody = object.__new__(SequentialNativeToolEffectCustody)
             object.__setattr__(callback_custody, "prepared", prepared_tool)
-            for field_name, value in (
-                ("_identity", callback_identity),
-                ("_session", currentness),
-                ("_lifecycle", lifecycle_object),
-                ("_custody", callback_custody),
-                ("_owner_thread_id", thread_id),
-            ):
-                object.__setattr__(callback_object, field_name, value)
+            _set_fields(
+                callback_object,
+                _identity=callback_identity,
+                _session=currentness,
+                _lifecycle=lifecycle_object,
+                _custody=callback_custody,
+                _owner_thread_id=thread_id,
+            )
             native_objects[role] = callback_object
         if memory_object is not None:
             memory_identity = object.__new__(SequentialMemoryRecallIdentity)
-            for field_name, value in (
-                ("invocation_id", _INVOCATION_ID),
-                ("run_id", _RUN_ID),
-                ("binding_digest", _BINDING_DIGEST),
-                ("authority_scope_digest", _AUTHORITY_DIGEST),
-                ("delegation_id", _DELEGATION_ID),
-                ("delegation_scope_digest", _DELEGATION_DIGEST),
-                ("delegation_revision_at_admission", 1),
-            ):
-                object.__setattr__(memory_identity, field_name, value)
+            _set_fields(
+                memory_identity,
+                invocation_id=_INVOCATION_ID,
+                run_id=_RUN_ID,
+                binding_digest=_BINDING_DIGEST,
+                authority_scope_digest=_AUTHORITY_DIGEST,
+                delegation_id=_DELEGATION_ID,
+                delegation_scope_digest=_DELEGATION_DIGEST,
+                delegation_revision_at_admission=1,
+            )
             memory_facts = object.__new__(SequentialMemoryRecallFacts)
             object.__setattr__(memory_facts, "_identity", memory_identity)
             memory_owner = object.__new__(SequentialADR121MemoryRecallOwner)
@@ -654,17 +608,17 @@ class _ConcreteCollaboratorHarness:
             memory_owner._owner_thread_id = thread_id
             currentness._memory_currentness = pair
             memory_facts._owner = memory_owner
-            for field_name, value in (
-                ("_identity", memory_identity),
-                ("_lifecycle", lifecycle_object),
-                ("_memory_mode", memory_mode),
-                ("_original_input", original_input),
-                ("_owner_thread_id", thread_id),
-                ("_facts", memory_facts),
-                ("_owner", memory_owner),
-                ("_revalidate", revalidate),
-            ):
-                object.__setattr__(memory_object, field_name, value)
+            _set_fields(
+                memory_object,
+                _identity=memory_identity,
+                _lifecycle=lifecycle_object,
+                _memory_mode=memory_mode,
+                _original_input=original_input,
+                _owner_thread_id=thread_id,
+                _facts=memory_facts,
+                _owner=memory_owner,
+                _revalidate=revalidate,
+            )
         self._binding_digests[id(binding)] = _BINDING_DIGEST
         self._authority_digests[id(authority)] = _AUTHORITY_DIGEST
 
