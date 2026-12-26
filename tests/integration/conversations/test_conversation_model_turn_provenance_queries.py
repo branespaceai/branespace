@@ -61,16 +61,8 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 Path(tmpdir), seed_text="seed provenance", input_text="private input text"
             )
 
-            input_result = inspect_message_model_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=turn.user_message_id or "",
-            )
-            output_result = inspect_message_model_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=turn.model_output_message_id or "",
-            )
+            input_result = sqlite_message_provenance(app_home, turn.user_message_id or "")
+            output_result = sqlite_message_provenance(app_home, turn.model_output_message_id or "")
 
         self.assertIsNone(input_result.database_error)
         self.assertTrue(input_result.found)
@@ -99,11 +91,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 Path(tmpdir), seed_text="seed invocation", input_text="invocation private text"
             )
 
-            result = inspect_model_invocation_message_links(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                terminal_event_id=turn.terminal_event_id or "",
-            )
+            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
 
         self.assertIsNone(result.database_error)
         self.assertTrue(result.terminal_event.found)
@@ -130,11 +118,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 count=MAX_CONVERSATION_LIMIT + 1,
             )
 
-            result = inspect_message_model_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=turn.user_message_id or "",
-            )
+            result = sqlite_message_provenance(app_home, turn.user_message_id or "")
 
         self.assertIsNone(result.database_error)
         self.assertEqual(result.relation_count, 1)
@@ -162,11 +146,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 count=MAX_CONVERSATION_LIMIT + 1,
             )
 
-            result = inspect_model_invocation_message_links(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                terminal_event_id=turn.terminal_event_id or "",
-            )
+            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
 
         self.assertIsNone(result.database_error)
         self.assertEqual(result.relation_count, 2)
@@ -188,11 +168,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / "missing-home"
 
-            result = inspect_message_model_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id="missing-message",
-            )
+            result = sqlite_message_provenance(app_home, "missing-message")
 
             self.assertEqual(result.database_error, "Conversation storage is unavailable.")
             self.assertFalse(app_home.exists())
@@ -209,11 +185,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-            result = inspect_message_model_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=created.conversation_id,
-            )
+            result = sqlite_message_provenance(app_home, created.conversation_id)
 
         self.assertFalse(result.found)
         self.assertIsNone(result.type_error)
@@ -236,11 +208,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                     (turn.input_provenance_relation_id,),
                 )
 
-            result = inspect_model_invocation_message_links(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                terminal_event_id=turn.terminal_event_id or "",
-            )
+            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
 
         self.assertIsNone(result.database_error)
         self.assertEqual(
@@ -268,11 +236,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                     (turn.input_provenance_relation_id,),
                 )
 
-            result = inspect_model_invocation_message_links(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                terminal_event_id=turn.terminal_event_id or "",
-            )
+            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.relations, ())
@@ -299,11 +263,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                     (turn.input_provenance_relation_id,),
                 )
 
-            result = inspect_model_invocation_message_links(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                terminal_event_id=turn.terminal_event_id or "",
-            )
+            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.relations, ())
@@ -342,16 +302,28 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                     (invalid_terminal_event_id, turn.input_provenance_relation_id),
                 )
 
-            result = inspect_message_model_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=turn.user_message_id or "",
-            )
+            result = sqlite_message_provenance(app_home, turn.user_message_id or "")
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.relations, ())
         self.assertEqual(result.relation_count, 0)
         self.assertNotIn("invalid event payload text", repr(result))
+
+
+def sqlite_message_provenance(home: Path, message_id: str):
+    return inspect_message_model_provenance(
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        home=home,
+        message_id=message_id,
+    )
+
+
+def sqlite_invocation_links(home: Path, terminal_event_id: str):
+    return inspect_model_invocation_message_links(
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        home=home,
+        terminal_event_id=terminal_event_id,
+    )
 
 
 def append_unrelated_relations(

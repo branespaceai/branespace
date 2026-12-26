@@ -46,24 +46,8 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            recorded = record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            seed = seed_sqlite_text(app_home, "seed")
-            result_message = append_capability_result_message(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                conversation_id=seed.conversation_id,
-                trace_event_id=trace_event.id,
-                text_blocks=("private capability result",),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            recorded = record_causality(app_home, model_event.id, trace_event.id)
+            result_message = seed_result_message(app_home, trace_event.id)
             follow_up_event = append_model_invocation_event(
                 app_home,
                 terminal_state="completed",
@@ -111,16 +95,7 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            seed = seed_sqlite_text(app_home, "seed")
-            result_message = append_capability_result_message(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                conversation_id=seed.conversation_id,
-                trace_event_id=trace_event.id,
-                text_blocks=("private capability result",),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            result_message = seed_result_message(app_home, trace_event.id)
 
             result = inspect_turn_step_chain(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -143,24 +118,8 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            seed = seed_sqlite_text(app_home, "seed")
-            result_message = append_capability_result_message(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                conversation_id=seed.conversation_id,
-                trace_event_id=trace_event.id,
-                text_blocks=("private capability result",),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            record_causality(app_home, model_event.id, trace_event.id)
+            result_message = seed_result_message(app_home, trace_event.id)
             duplicate_relation_id = create_capability_result_relation(
                 app_home,
                 message_id=result_message.message_id,
@@ -190,24 +149,8 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            seed = seed_sqlite_text(app_home, "seed")
-            result_message = append_capability_result_message(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                conversation_id=seed.conversation_id,
-                trace_event_id=trace_event.id,
-                text_blocks=("private capability result",),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            record_causality(app_home, model_event.id, trace_event.id)
+            result_message = seed_result_message(app_home, trace_event.id)
             follow_up_event = append_model_invocation_event(
                 app_home,
                 terminal_state="completed",
@@ -248,6 +191,30 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             self.assertFalse(result.model_invocation_event.found)
             self.assertFalse(result.trace_event.found)
             self.assertEqual(result.causality_relation_count, 0)
+
+
+def record_causality(home: Path, model_event_id: str, trace_event_id: str):
+    return record_model_capability_request_causality(
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        home=home,
+        plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+        model_invocation_event_id=model_event_id,
+        capability_invocation_trace_event_id=trace_event_id,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def seed_result_message(home: Path, trace_event_id: str):
+    seed = seed_sqlite_text(home, "seed")
+    return append_capability_result_message(
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        home=home,
+        plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+        conversation_id=seed.conversation_id,
+        trace_event_id=trace_event_id,
+        text_blocks=("private capability result",),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
 
 
 def create_capability_result_relation(
