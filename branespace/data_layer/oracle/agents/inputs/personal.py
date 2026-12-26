@@ -13,8 +13,10 @@ from branespace.data_layer.common.agent_custody.inputs.intake_candidates import 
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
+    checked_route,
     next_control,
     read_scalar_input,
+    route_receipt,
     validated_control,
 )
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
@@ -56,7 +58,6 @@ from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.kernel.domain.agents.routing.attempts import (
-    ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
 )
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
@@ -631,19 +632,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
         self._owner(current.session_id)
         brane = self._branes.get_brane(attempt_id)
         self._route_projection(row, current, events[-1].id)
-        if (
-            brane is None
-            or brane.brane_type != ROUTING_ATTEMPT_BRANE
-            or brane.source_event_id != events[0].id
-            or (current.attempt_id != attempt_id)
-        ):
-            raise PendingInputConflict("Personal route contradicts canonical facts.")
-        self._require_relation(
-            attempt_id, "conversation", current.session_id, events[0].id, routing=True
-        )
-        if current.turn_id is not None:
-            self._require_relation(attempt_id, "turn", current.turn_id, events[-1].id, routing=True)
-        return (current, events[-1].sequence)
+        return checked_route(self, attempt_id, current, events, brane)
 
     _route_projection = staticmethod(personal_facts.require_route_projection)
 
@@ -695,12 +684,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
             + " FETCH FIRST 2 ROWS ONLY",
             {"kind": ROUTING_ATTEMPT_EVENT, "digest": digest},
         )
-        if len(rows) > 1:
-            raise PendingInputConflict("Personal route receipt is ambiguous.")
-        result = None if not rows else self._routing(rows[0]["attempt_id"])
-        if result is not None and result[0].request_key_digest != digest:
-            raise PendingInputConflict("Personal route receipt differs.")
-        return None if result is None else result[0]
+        return route_receipt(self, digest, rows)
 
 
 _route_facts = personal_facts.route_facts

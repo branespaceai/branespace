@@ -24,7 +24,10 @@ from branespace.data_layer.common.transactions.phase import (
     StorageObservationPhase,
     read_observed_record,
 )
-from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
+from branespace.kernel.domain.agents.routing.attempts import (
+    ROUTING_ATTEMPT_BRANE,
+    RoutingAttemptConflict,
+)
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     ACTIVE_INPUT_STATES,
@@ -806,6 +809,31 @@ def read_scalar_input(store, input_id, row):
     ):
         raise PendingInputConflict("Personal input graph differs from canonical facts.")
     return record, first, latest
+
+
+def checked_route(store, attempt_id, current, events, brane):
+    if (
+        brane is None
+        or brane.brane_type != ROUTING_ATTEMPT_BRANE
+        or brane.source_event_id != events[0].id
+        or (current.attempt_id != attempt_id)
+    ):
+        raise PendingInputConflict("Personal route contradicts canonical facts.")
+    store._require_relation(
+        attempt_id, "conversation", current.session_id, events[0].id, routing=True
+    )
+    if current.turn_id is not None:
+        store._require_relation(attempt_id, "turn", current.turn_id, events[-1].id, routing=True)
+    return (current, events[-1].sequence)
+
+
+def route_receipt(store, digest, rows):
+    if len(rows) > 1:
+        raise PendingInputConflict("Personal route receipt is ambiguous.")
+    result = None if not rows else store._routing(rows[0]["attempt_id"])
+    if result is not None and result[0].request_key_digest != digest:
+        raise PendingInputConflict("Personal route receipt differs.")
+    return None if result is None else result[0]
 
 
 def validated_control(store, session_id, row, first, latest):

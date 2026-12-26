@@ -14,7 +14,9 @@ from branespace.data_layer.common.agent_custody.inputs.intake_candidates import 
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
+    checked_route,
     read_scalar_input,
+    route_receipt,
 )
 from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
@@ -45,7 +47,6 @@ from branespace.data_layer.sqlite.agents.pending_inputs.personal_queries import 
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.routing.attempts import (
-    ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
 )
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CAPTURE_EVENT
@@ -688,19 +689,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
         self._owner(current.session_id)
         brane = self._branes.get_brane(attempt_id)
         self._route_projection(row, current, events[-1].id, history)
-        if (
-            brane is None
-            or brane.brane_type != ROUTING_ATTEMPT_BRANE
-            or brane.source_event_id != events[0].id
-            or current.attempt_id != attempt_id
-        ):
-            raise PendingInputConflict("Personal route contradicts canonical facts.")
-        self._require_relation(
-            attempt_id, "conversation", current.session_id, events[0].id, routing=True
-        )
-        if current.turn_id is not None:
-            self._require_relation(attempt_id, "turn", current.turn_id, events[-1].id, routing=True)
-        return current, events[-1].sequence
+        return checked_route(self, attempt_id, current, events, brane)
 
     def _route_projection(self, row, current, event_id, history):
         if row is None or row["attempt_id"] is None:
@@ -810,12 +799,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
             "AND json_extract(payload_json, '$.request_key_digest') = ? LIMIT 2",
             (digest, ROUTING_ATTEMPT_EVENT, digest),
         ).fetchall()
-        if len(rows) > 1:
-            raise PendingInputConflict("Personal route receipt is ambiguous.")
-        result = None if not rows else self._routing(rows[0]["attempt_id"])
-        if result is not None and result[0].request_key_digest != digest:
-            raise PendingInputConflict("Personal route receipt differs.")
-        return None if result is None else result[0]
+        return route_receipt(self, digest, rows)
 
 
 _route_facts = personal_facts.route_facts
