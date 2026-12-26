@@ -464,3 +464,75 @@ def mutate_server_turn(self, method, *, principal_scope, allowed_profiles, scope
         ):
             result = getattr(self._turns, method)(**values)
             return acknowledge_personal_write(self, result, principal_scope, current)
+
+
+def mark_running(
+    self,
+    *,
+    principal_scope,
+    allowed_profiles,
+    scope,
+    turn_id,
+    expected_revision,
+    generation_id,
+    event_id,
+    event_sequence,
+    timestamp,
+):
+    return self._mutate(
+        "mark_running",
+        principal_scope=principal_scope,
+        allowed_profiles=allowed_profiles,
+        scope=scope,
+        turn_id=turn_id,
+        expected_revision=expected_revision,
+        generation_id=generation_id,
+        event_id=event_id,
+        event_sequence=event_sequence,
+        timestamp=timestamp,
+    )
+
+
+def mark_cancellation_requested(
+    self,
+    *,
+    principal_scope,
+    allowed_profiles,
+    scope,
+    turn_id,
+    expected_revision,
+    event_id,
+    event_sequence,
+    timestamp,
+):
+    return self._mutate(
+        "mark_cancellation_requested",
+        principal_scope=principal_scope,
+        allowed_profiles=allowed_profiles,
+        scope=scope,
+        turn_id=turn_id,
+        expected_revision=expected_revision,
+        event_id=event_id,
+        event_sequence=event_sequence,
+        timestamp=timestamp,
+    )
+
+
+def mark_cancelled(self, *, principal_scope, allowed_profiles, scope, **transition):
+    return self._mutate(
+        "mark_cancelled",
+        principal_scope=principal_scope,
+        allowed_profiles=allowed_profiles,
+        scope=scope,
+        **transition,
+    )
+
+
+def mark_terminal(self, *, principal_scope, allowed_profiles, scope, **transition):
+    return self._mutate(
+        "mark_terminal",
+        principal_scope=principal_scope,
+        allowed_profiles=allowed_profiles,
+        scope=scope,
+        **transition,
+    )

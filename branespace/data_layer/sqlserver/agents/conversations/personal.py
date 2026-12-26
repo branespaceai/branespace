@@ -322,70 +322,7 @@ class SQLServerPersonalTurnStore:
 
     _mutate = personal_operations.mutate_server_turn
 
-    def mark_running(
-        self,
-        *,
-        principal_scope,
-        allowed_profiles,
-        scope,
-        turn_id,
-        expected_revision,
-        generation_id,
-        event_id,
-        event_sequence,
-        timestamp,
-    ):
-        return self._mutate(
-            "mark_running",
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-            turn_id=turn_id,
-            expected_revision=expected_revision,
-            generation_id=generation_id,
-            event_id=event_id,
-            event_sequence=event_sequence,
-            timestamp=timestamp,
-        )
-
-    def mark_cancellation_requested(
-        self,
-        *,
-        principal_scope,
-        allowed_profiles,
-        scope,
-        turn_id,
-        expected_revision,
-        event_id,
-        event_sequence,
-        timestamp,
-    ):
-        return self._mutate(
-            "mark_cancellation_requested",
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-            turn_id=turn_id,
-            expected_revision=expected_revision,
-            event_id=event_id,
-            event_sequence=event_sequence,
-            timestamp=timestamp,
-        )
-
-    def mark_cancelled(self, *, principal_scope, allowed_profiles, scope, **transition):
-        return self._mutate(
-            "mark_cancelled",
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-            **transition,
-        )
-
-    def mark_terminal(self, *, principal_scope, allowed_profiles, scope, **transition):
-        return self._mutate(
-            "mark_terminal",
-            principal_scope=principal_scope,
-            allowed_profiles=allowed_profiles,
-            scope=scope,
-            **transition,
-        )
+    mark_running = personal_operations.mark_running
+    mark_cancellation_requested = personal_operations.mark_cancellation_requested
+    mark_cancelled = personal_operations.mark_cancelled
+    mark_terminal = personal_operations.mark_terminal
