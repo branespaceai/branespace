@@ -111,7 +111,13 @@ class ToolOperationPresenterProof:
                 raise ValueError
             if remembered and (
                 value["remember_scope"]
-                not in ("request", "request_connection", "conversation", "profile")
+                not in (
+                    "request",
+                    "request_connection",
+                    "conversation",
+                    "conversation_connection",
+                    "profile",
+                )
                 or value["decision"] != "approve"
             ):
                 raise ValueError

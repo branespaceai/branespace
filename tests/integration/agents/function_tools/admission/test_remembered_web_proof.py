@@ -48,8 +48,9 @@ class RememberedTypedWebProofTests(unittest.TestCase):
 
     def test_typed_profile_scope_and_old_leaf_cannot_reach_cas(self):
         callback = Mock()
-        with self.assertRaises(WebShellPresenterProofRejectedError):
-            self.apply(self.proof("profile"), callback=callback)
+        for scope in ("profile", "request_connection", "conversation_connection"):
+            with self.subTest(scope=scope), self.assertRaises(WebShellPresenterProofRejectedError):
+                self.apply(self.proof(scope), callback=callback)
         old = ToolOperationApproval(
             self.prepared.payload | {"leaf_scope_schema_id": "document.read.authority_scope.v1"}
         )

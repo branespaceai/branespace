@@ -199,9 +199,10 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             schema_id="agent.run.web_shell_tool_operation_presenter_proof.v2",
             remember_scope="profile",
         )
-        changed = ToolOperationPresenterProof({**proof.payload, "remember_scope": "conversation"})
-        with self.assertRaises(WebShellPresenterProofRejectedError):
-            self.owner.decide(changed)
+        for scope in ("conversation", "conversation_connection"):
+            changed = ToolOperationPresenterProof({**proof.payload, "remember_scope": scope})
+            with self.subTest(scope=scope), self.assertRaises(WebShellPresenterProofRejectedError):
+                self.owner.decide(changed)
         self.assertEqual(self.owner.refresh(), review)
         self.assert_no_tool_move()
         self.assertEqual(self.owner.decide(self.proof(review)).payload["state"], "approved")

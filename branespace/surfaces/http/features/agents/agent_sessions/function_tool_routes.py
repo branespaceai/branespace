@@ -370,10 +370,12 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
     ):
         _response_unavailable()
     accept = request.headers.get("accept")
-    if accept != "application/json; profile=request-domain-approval":
-        hidden = {"request_connection"}
-        if accept != "application/json; profile=request-approval":
-            hidden.add("request")
+    if accept != "application/json; profile=conversation-domain-approval":
+        hidden = {"conversation_connection"}
+        if accept != "application/json; profile=request-domain-approval":
+            hidden.add("request_connection")
+            if accept != "application/json; profile=request-approval":
+                hidden.add("request")
         response = response.model_copy(
             update={
                 "remember_scopes": [

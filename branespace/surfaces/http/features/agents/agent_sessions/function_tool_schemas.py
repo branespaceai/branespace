@@ -231,10 +231,13 @@ class FunctionToolApprovalQuery(FunctionToolInitialQuery):
     tool_presenter_session_id: CanonicalUuid
 
 
+_RememberScope = Literal[
+    "request", "request_connection", "conversation", "conversation_connection", "profile"
+]
+
+
 class FunctionToolApprovalResponse(StrictSchema):
-    remember_scopes: list[Literal["request", "request_connection", "conversation", "profile"]] = (
-        Field(default_factory=list, max_length=4)
-    )
+    remember_scopes: list[_RememberScope] = Field(default_factory=list, max_length=5)
     job_id: CanonicalUuid
     presenter_session_id: CanonicalUuid
     state: Literal[
@@ -295,7 +298,7 @@ class FunctionToolOperationProof(StrictSchema):
 class FunctionToolRememberedOperationProof(FunctionToolOperationProof):
     schema_id: Literal["agent.run.web_shell_tool_operation_presenter_proof.v2"]
     decision: Literal["approve"]
-    remember_scope: Literal["request", "request_connection", "conversation", "profile"]
+    remember_scope: _RememberScope
 
 
 class FunctionToolOperationDecisionRequest(StrictSchema):
