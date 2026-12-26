@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import copy
 import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,21 +35,21 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.prelau
     SequentialAgentPrelaunchFailureCurrentnessCustody,
     capture_sequential_agent_prelaunch_failure_currentness_custody,
 )
+from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
+    SequentialADR121MemoryPairCurrentness,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.extensions.runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
+    InitializedSequentialAgentSessionClaim,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.extensions.runtime.loading import runtime_loading
 from branespace.app.services.models.inference.bound_invocations import (
     _CurrentInferenceChild,
     _CurrentInferenceChildState,
-)
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -58,10 +57,6 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SequentialRunDelegationState,
-    revoke_sequential_run_delegation,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
@@ -71,6 +66,8 @@ from branespace.kernel.services.capabilities.registry import ActiveCapabilityReg
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _agent_runtime_loading,
     _currentness_harness,
+    _Harness,
+    _mounted_runtime,
     _scope_seed,
 )
 from tests.support.agents.sequential.runtime import (
@@ -267,44 +264,10 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             reloaded.assert_not_called()
 
     def test_agent_runtime_helper_revalidates_exact_facet_sidecar_and_artifact(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
-            storage.read("fixture.runtime") as phase,
-        ):
-            loading = _agent_runtime_loading(
-                binding=harness.claim.binding,
-                recipe=harness.worker_recipe,
-            )
-            mounted = mount_plugin_runtime(
-                home=harness.app_home,
-                loading_result=loading,
-                source_roots=(harness.source_root,),
-            )
+        with _agent_runtime_phase() as (loading, recipe, inspect):
             stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
-            with (
-                patch.object(
-                    runtime_currentness_module,
-                    "_require_mounted_runtime_current",
-                    return_value=loading,
-                ),
-                patch.object(
-                    runtime_currentness_module,
-                    "verify_plugin_runtime_artifact_stage",
-                    return_value=stage,
-                ),
-            ):
-                result = runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                    app_home=harness.app_home,
-                    source_roots=(harness.source_root.resolve(),),
-                    mounted_runtime=mounted,
-                    mounted_loading_result=loading,
-                    binding=harness.claim.binding,
-                    recipe=harness.worker_recipe,
-                    model_child=harness.model_child,
-                    storage_session=phase.session,
-                    transaction_scope=phase.scope,
-                )
+            with _agent_snapshot(loading, stage):
+                result = inspect(recipe)
                 self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
 
                 wrong_stage = SimpleNamespace(artifacts=(SimpleNamespace(path="replacement.py"),))
@@ -313,28 +276,11 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                     "verify_plugin_runtime_artifact_stage",
                     return_value=wrong_stage,
                 ):
-                    drift = (
-                        runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                            app_home=harness.app_home,
-                            source_roots=(harness.source_root.resolve(),),
-                            mounted_runtime=mounted,
-                            mounted_loading_result=loading,
-                            binding=harness.claim.binding,
-                            recipe=harness.worker_recipe,
-                            model_child=harness.model_child,
-                            storage_session=phase.session,
-                            transaction_scope=phase.scope,
-                        )
-                    )
+                    drift = inspect(recipe)
                 self.assertIs(drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
-            asyncio.run(mounted.stop())
 
     def test_model_runtime_helper_classifies_child_and_grant_drift(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
-            storage.read("fixture.runtime") as phase,
-        ):
+        with _runtime_phase() as (harness, phase):
             ready_child = _CurrentInferenceChild(
                 _CurrentInferenceChildState.READY,
                 runtime=PluginRuntimeLoadingResult.empty(),
@@ -344,14 +290,7 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 "_inspect_current_inference_child",
                 return_value=ready_child,
             ):
-                result = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
-                    app_home=harness.app_home,
-                    source_roots=(harness.source_root.resolve(),),
-                    binding=harness.claim.binding,
-                    child=harness.model_child,
-                    storage_session=phase.session,
-                    transaction_scope=phase.scope,
-                )
+                result = _inspect_model(harness, phase)
             self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
 
             denied_child = _CurrentInferenceChild(_CurrentInferenceChildState.DENIED)
@@ -360,166 +299,67 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 "_inspect_current_inference_child",
                 return_value=denied_child,
             ):
-                denied = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
-                    app_home=harness.app_home,
-                    source_roots=(harness.source_root.resolve(),),
-                    binding=harness.claim.binding,
-                    child=harness.model_child,
-                    storage_session=phase.session,
-                    transaction_scope=phase.scope,
-                )
+                denied = _inspect_model(harness, phase)
             self.assertIs(denied, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
     def test_model_currentness_rejects_non_nominal_inspection_result(self) -> None:
         with (
-            _currentness_harness() as harness,
-            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
-            storage.read("fixture.runtime") as phase,
+            _runtime_phase() as (harness, phase),
             patch.object(
                 runtime_currentness_module,
                 "_inspect_current_inference_child",
                 return_value=SimpleNamespace(state="ready"),
             ),
         ):
-            result = runtime_currentness_module._inspect_sequential_model_runtime_currentness(
-                app_home=harness.app_home,
-                source_roots=(harness.source_root.resolve(),),
-                binding=harness.claim.binding,
-                child=harness.model_child,
-                storage_session=phase.session,
-                transaction_scope=phase.scope,
-            )
+            result = _inspect_model(harness, phase)
         self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
 
     def test_healthy_runtime_sidecar_and_provider_substitution_are_denied(self) -> None:
-        with (
-            _currentness_harness() as harness,
-            closing(RunStorage(harness.claim._storage_provider, harness.claim._history)) as storage,
-            storage.read("fixture.runtime") as phase,
-        ):
-            loading = _agent_runtime_loading(
-                binding=harness.claim.binding,
-                recipe=harness.worker_recipe,
+        with _agent_runtime_phase() as (loading, recipe, inspect):
+            empty_registry = ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=(),
+                providers=(),
             )
-            mounted = mount_plugin_runtime(
-                home=harness.app_home,
-                loading_result=loading,
-                source_roots=(harness.source_root,),
+            empty_registry.seal()
+            drift_snapshots = (
+                replace(loading, provider_contract_sidecars=()),
+                replace(loading, active_capabilities=empty_registry),
             )
-            try:
-                empty_registry = ActiveCapabilityRegistry.from_descriptors(
-                    active_plugins=(),
-                    providers=(),
-                )
-                empty_registry.seal()
-                drift_snapshots = (
-                    replace(loading, provider_contract_sidecars=()),
-                    replace(loading, active_capabilities=empty_registry),
-                )
-                stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
-                for fresh in drift_snapshots:
-                    with (
-                        self.subTest(fresh=fresh),
-                        patch.object(
-                            runtime_currentness_module,
-                            "_require_mounted_runtime_current",
-                            return_value=fresh,
-                        ),
-                        patch.object(
-                            runtime_currentness_module,
-                            "verify_plugin_runtime_artifact_stage",
-                            return_value=stage,
-                        ),
-                    ):
-                        result = runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                            app_home=harness.app_home,
-                            source_roots=(harness.source_root.resolve(),),
-                            mounted_runtime=mounted,
-                            mounted_loading_result=loading,
-                            binding=harness.claim.binding,
-                            recipe=harness.worker_recipe,
-                            model_child=harness.model_child,
-                            storage_session=phase.session,
-                            transaction_scope=phase.scope,
-                        )
-                    self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+            stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
+            for fresh in drift_snapshots:
+                with self.subTest(fresh=fresh), _agent_snapshot(fresh, stage):
+                    result = inspect(recipe)
+                self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
-                recipe = harness.worker_recipe
-                substituted_recipe = AgentRunSequentialWorkerLaunchRecipe(
-                    provider_id=recipe.provider_id,
-                    provider_plugin_id=recipe.provider_plugin_id,
-                    activated_manifest_digest=recipe.activated_manifest_digest,
-                    runtime_artifact_revision=recipe.runtime_artifact_revision,
-                    runtime_artifact_paths=recipe.runtime_artifact_paths,
-                    staged_module_name=recipe.staged_module_name,
-                    handler_name="replacement_handler",
-                )
-                with (
-                    patch.object(
-                        runtime_currentness_module,
-                        "_require_mounted_runtime_current",
-                        return_value=loading,
-                    ),
-                    patch.object(
-                        runtime_currentness_module,
-                        "verify_plugin_runtime_artifact_stage",
-                        return_value=stage,
-                    ),
-                ):
-                    recipe_drift = (
-                        runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
-                            app_home=harness.app_home,
-                            source_roots=(harness.source_root.resolve(),),
-                            mounted_runtime=mounted,
-                            mounted_loading_result=loading,
-                            binding=harness.claim.binding,
-                            recipe=substituted_recipe,
-                            model_child=harness.model_child,
-                            storage_session=phase.session,
-                            transaction_scope=phase.scope,
-                        )
-                    )
-                self.assertIs(recipe_drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
-            finally:
-                asyncio.run(mounted.stop())
+            substituted_recipe = AgentRunSequentialWorkerLaunchRecipe(
+                provider_id=recipe.provider_id,
+                provider_plugin_id=recipe.provider_plugin_id,
+                activated_manifest_digest=recipe.activated_manifest_digest,
+                runtime_artifact_revision=recipe.runtime_artifact_revision,
+                runtime_artifact_paths=recipe.runtime_artifact_paths,
+                staged_module_name=recipe.staged_module_name,
+                handler_name="replacement_handler",
+            )
+            with _agent_snapshot(loading, stage):
+                recipe_drift = inspect(substituted_recipe)
+            self.assertIs(recipe_drift, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
     def test_prelaunch_capture_rejects_cross_generation_host_identity(self) -> None:
         with (
             _currentness_harness() as harness,
             self.assertRaises(SequentialAgentExecutionCurrentnessUnavailable),
         ):
-            capture_sequential_agent_prelaunch_failure_currentness_custody(
-                app_home=harness.app_home,
-                plugin_source_roots=(harness.source_root,),
-                mounted_runtime=harness.mounted_runtime,
-                runtime_scope=harness.runtime_scope,
-                mounted_host_generation_id="10000000-0000-4000-8000-000000000099",
+            _capture_prelaunch(
+                harness,
+                host_generation_id="10000000-0000-4000-8000-000000000099",
                 session=harness.claim,
-                worker_recipe=harness.worker_recipe,
-                model_child=harness.model_child,
-                memory_currentness=None,
-                fixture_computer_currentness=harness.computer_proof,
             )
 
     def test_bound_memory_capture_rejects_arbitrary_currentness_substitution(self) -> None:
         with _currentness_harness() as harness:
             with closing(connect_existing_database(database_path(harness.app_home))) as connection:
                 transactions = SQLiteUnitOfWork(connection)
-                delegations = SQLiteSequentialRunDelegationStore(
-                    connection,
-                    transactions=transactions,
-                )
-                revoked = revoke_sequential_run_delegation(
-                    harness.claim.delegation,
-                    transitioned_at="2026-08-01T12:00:03Z",
-                )
-                with transactions.transaction() as scope:
-                    delegations.compare_and_set(
-                        scope=scope,
-                        expected_revision=1,
-                        expected_state=SequentialRunDelegationState.ACTIVE,
-                        replacement=revoked,
-                    )
+                harness.revoke_delegation(connection, transactions)
             binding = _bound_memory_binding(harness.claim.binding)
             initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
             authority = sequential_agent_run_authority_scope(
@@ -550,39 +390,22 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                     return SEQUENTIAL_EXECUTION_CURRENT
 
             with self.assertRaisesRegex(RuntimeError, "currentness is unavailable"):
-                capture_sequential_agent_prelaunch_failure_currentness_custody(
-                    app_home=harness.app_home,
-                    plugin_source_roots=(harness.source_root,),
-                    mounted_runtime=harness.mounted_runtime,
-                    runtime_scope=harness.runtime_scope,
-                    mounted_host_generation_id=harness.custody.host_generation_id,
+                _capture_prelaunch(
+                    harness,
+                    host_generation_id=harness.custody.host_generation_id,
                     session=claim,
-                    worker_recipe=harness.worker_recipe,
-                    model_child=harness.model_child,
                     memory_currentness=_AlwaysReadyMemory(),  # type: ignore[arg-type]
-                    fixture_computer_currentness=harness.computer_proof,
                 )
 
     def test_terminal_uses_metadata_but_effect_rejects_resource_substitution(self) -> None:
         with _currentness_harness() as harness:
             catalog_type = type(harness.mounted_runtime.computer_resources)
             with patch.object(catalog_type, "prepare_resource", return_value=object()) as resolve:
-                result = harness.observe(
-                    harness.custody.inspect_lifecycle_currentness,
-                    phase=(SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION),
-                    job=harness.claim.job,
-                    run=harness.claim.run,
-                    delegation=harness.claim.delegation,
-                )
+                result = harness.lifecycle_currentness()
                 self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
                 resolve.assert_not_called()
                 with self.assertRaises(RuntimeError):
-                    harness.custody.prepare_computer_operation(
-                        storage=harness.storage,
-                        delegation=harness.claim.delegation,
-                        run_id=harness.claim.run.id,
-                        operation_id="20000000-0000-4000-8000-000000000009",
-                    )
+                    harness.prepare_computer_operation("20000000-0000-4000-8000-000000000009")
                 resolve.assert_called_once()
 
     def test_exact_prelaunch_custody_has_no_worker_generation_and_is_reason_gated(
@@ -601,17 +424,10 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 return_value=SEQUENTIAL_EXECUTION_CURRENT,
             ),
         ):
-            custody = capture_sequential_agent_prelaunch_failure_currentness_custody(
-                app_home=harness.app_home,
-                plugin_source_roots=(harness.source_root,),
-                mounted_runtime=harness.mounted_runtime,
-                runtime_scope=harness.runtime_scope,
-                mounted_host_generation_id=harness.custody.host_generation_id,
+            custody = _capture_prelaunch(
+                harness,
+                host_generation_id=harness.custody.host_generation_id,
                 session=harness.claim,
-                worker_recipe=harness.worker_recipe,
-                model_child=harness.model_child,
-                memory_currentness=None,
-                fixture_computer_currentness=harness.computer_proof,
             )
             self.assertIsInstance(
                 custody,
@@ -621,35 +437,107 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "noncopyable"):
                 copy.copy(custody)
 
-            current = harness.observe(
-                custody.inspect_worker_launch_failure_currentness,
-                phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
-                reason_code=WORKER_LAUNCH_FAILED_REASON_CODE,
-                job=harness.claim.job,
-                run=harness.claim.run,
-                delegation=harness.claim.delegation,
-            )
+            def inspect(phase, reason_code):
+                return harness.observe(
+                    custody.inspect_worker_launch_failure_currentness,
+                    phase=phase,
+                    reason_code=reason_code,
+                    job=harness.claim.job,
+                    run=harness.claim.run,
+                    delegation=harness.claim.delegation,
+                )
+
+            terminal = SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
+            current = inspect(terminal, WORKER_LAUNCH_FAILED_REASON_CODE)
             self.assertIs(current, SEQUENTIAL_EXECUTION_CURRENT)
 
-            wrong_reason = harness.observe(
-                custody.inspect_worker_launch_failure_currentness,
-                phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
-                reason_code="worker_protocol_failed",
-                job=harness.claim.job,
-                run=harness.claim.run,
-                delegation=harness.claim.delegation,
-            )
+            wrong_reason = inspect(terminal, "worker_protocol_failed")
             self.assertIs(wrong_reason, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
-            wrong_phase = harness.observe(
-                custody.inspect_worker_launch_failure_currentness,
-                phase=(SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION),
-                reason_code=WORKER_LAUNCH_FAILED_REASON_CODE,
-                job=harness.claim.job,
-                run=harness.claim.run,
-                delegation=harness.claim.delegation,
+            wrong_phase = inspect(
+                SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
+                WORKER_LAUNCH_FAILED_REASON_CODE,
             )
             self.assertIs(wrong_phase, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+
+
+@contextmanager
+def _runtime_phase():
+    with (
+        _currentness_harness() as harness,
+        closing(harness.new_storage()) as storage,
+        storage.read("fixture.runtime") as phase,
+    ):
+        yield harness, phase
+
+
+@contextmanager
+def _agent_runtime_phase():
+    with _runtime_phase() as (harness, phase):
+        loading = _agent_runtime_loading(
+            binding=harness.claim.binding, recipe=harness.worker_recipe
+        )
+        with _mounted_runtime(harness, loading) as mounted:
+
+            def inspect(recipe: AgentRunSequentialWorkerLaunchRecipe):
+                return runtime_currentness_module._inspect_sequential_agent_runtime_currentness(
+                    app_home=harness.app_home,
+                    source_roots=(harness.source_root.resolve(),),
+                    mounted_runtime=mounted,
+                    mounted_loading_result=loading,
+                    binding=harness.claim.binding,
+                    recipe=recipe,
+                    model_child=harness.model_child,
+                    storage_session=phase.session,
+                    transaction_scope=phase.scope,
+                )
+
+            yield loading, harness.worker_recipe, inspect
+
+
+@contextmanager
+def _agent_snapshot(loading, stage):
+    with (
+        patch.object(
+            runtime_currentness_module, "_require_mounted_runtime_current", return_value=loading
+        ),
+        patch.object(
+            runtime_currentness_module, "verify_plugin_runtime_artifact_stage", return_value=stage
+        ),
+    ):
+        yield
+
+
+def _inspect_model(harness: _Harness, phase):
+    return runtime_currentness_module._inspect_sequential_model_runtime_currentness(
+        app_home=harness.app_home,
+        source_roots=(harness.source_root.resolve(),),
+        binding=harness.claim.binding,
+        child=harness.model_child,
+        storage_session=phase.session,
+        transaction_scope=phase.scope,
+    )
+
+
+def _capture_prelaunch(
+    harness: _Harness,
+    *,
+    host_generation_id: str,
+    session: InitializedSequentialAgentSessionClaim,
+    memory_currentness: SequentialADR121MemoryPairCurrentness | None = None,
+) -> SequentialAgentPrelaunchFailureCurrentnessCustody:
+    return capture_sequential_agent_prelaunch_failure_currentness_custody(
+        app_home=harness.app_home,
+        plugin_source_roots=(harness.source_root,),
+        mounted_runtime=harness.mounted_runtime,
+        runtime_scope=harness.runtime_scope,
+        mounted_host_generation_id=host_generation_id,
+        session=session,
+        worker_recipe=harness.worker_recipe,
+        model_child=harness.model_child,
+        memory_currentness=memory_currentness,
+        fixture_computer_currentness=harness.computer_proof,
+    )
 
 
 def _bound_memory_binding(binding: SequentialAgentRunBinding) -> SequentialAgentRunBinding:
