@@ -88,6 +88,38 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 
 
+def _recall_participant_selection(
+    selection: _MemoryRecallPrebindingSelection, dependency: MemoryDependencyProfile
+) -> MemoryRecallParticipantSelection:
+    return MemoryRecallParticipantSelection(
+        provider_id=selection.provider_id,
+        participant_ordinal=selection.participant_ordinal,
+        participant_required=selection.participant_required,
+        memory_scope=selection.memory_scope,
+        recipient=selection.recipient,
+        downstream_flow=selection.downstream_flow,
+        policy=selection.policy,
+        limits=selection.limits,
+        dependency=dependency,
+    )
+
+
+def _observe_participant_selection(
+    selection: _MemoryObservePrebindingSelection, dependency: MemoryDependencyProfile
+) -> MemoryObserveParticipantSelection:
+    return MemoryObserveParticipantSelection(
+        provider_id=selection.provider_id,
+        participant_ordinal=selection.participant_ordinal,
+        participant_required=selection.participant_required,
+        memory_scope=selection.memory_scope,
+        recipient=selection.recipient,
+        downstream_flow=selection.downstream_flow,
+        policy=selection.policy,
+        limits=selection.limits,
+        dependency=dependency,
+    )
+
+
 def _materialize_memory_recall_profile_participant(
     *,
     fence: _MemoryProfileAdmissionFence,
@@ -179,17 +211,7 @@ def _materialize_memory_recall_profile_participant(
                 caller_activation=fence.caller_activation,
                 provider_currentness=provider_currentness,
                 retention_currentness=retention_currentness,
-                selection=MemoryRecallParticipantSelection(
-                    provider_id=selection.provider_id,
-                    participant_ordinal=selection.participant_ordinal,
-                    participant_required=selection.participant_required,
-                    memory_scope=selection.memory_scope,
-                    recipient=selection.recipient,
-                    downstream_flow=selection.downstream_flow,
-                    policy=selection.policy,
-                    limits=selection.limits,
-                    dependency=dependency,
-                ),
+                selection=_recall_participant_selection(selection, dependency),
                 sealed_embedding_binding=(
                     None if not embedding_currentness else embedding_currentness[0].binding
                 ),
@@ -331,17 +353,7 @@ def _materialize_memory_observe_profile_participant(
                 caller_activation=fence.caller_activation,
                 provider_currentness=provider_currentness,
                 retention_currentness=retention_currentness,
-                selection=MemoryObserveParticipantSelection(
-                    provider_id=selection.provider_id,
-                    participant_ordinal=selection.participant_ordinal,
-                    participant_required=selection.participant_required,
-                    memory_scope=selection.memory_scope,
-                    recipient=selection.recipient,
-                    downstream_flow=selection.downstream_flow,
-                    policy=selection.policy,
-                    limits=selection.limits,
-                    dependency=dependency,
-                ),
+                selection=_observe_participant_selection(selection, dependency),
                 sealed_embedding_binding=embedding_seal.binding,
                 storage_session=session,
                 runtime_observation=observed,
@@ -397,17 +409,7 @@ def _certify_unpinned_memory_recall_profile_participant(
             caller_activation=fence.caller_activation,
             provider_currentness=provider_currentness,
             retention_currentness=retention_currentness,
-            selection=MemoryRecallParticipantSelection(
-                provider_id=selection.provider_id,
-                participant_ordinal=selection.participant_ordinal,
-                participant_required=selection.participant_required,
-                memory_scope=selection.memory_scope,
-                recipient=selection.recipient,
-                downstream_flow=selection.downstream_flow,
-                policy=selection.policy,
-                limits=selection.limits,
-                dependency=dependency,
-            ),
+            selection=_recall_participant_selection(selection, dependency),
             sealed_embedding_binding=None,
             runtime_observation=observed,
         )
@@ -463,17 +465,7 @@ def _certify_unpinned_memory_observe_profile_participant(
             caller_activation=fence.caller_activation,
             provider_currentness=provider_currentness,
             retention_currentness=retention_currentness,
-            selection=MemoryObserveParticipantSelection(
-                provider_id=selection.provider_id,
-                participant_ordinal=selection.participant_ordinal,
-                participant_required=selection.participant_required,
-                memory_scope=selection.memory_scope,
-                recipient=selection.recipient,
-                downstream_flow=selection.downstream_flow,
-                policy=selection.policy,
-                limits=selection.limits,
-                dependency=dependency,
-            ),
+            selection=_observe_participant_selection(selection, dependency),
             sealed_embedding_binding=None,
             runtime_observation=observed,
         )
@@ -662,17 +654,7 @@ def _materialize_memory_recall_participant(
             plugin_source_roots=roots,
             runtime_snapshot=runtime,
             caller_plugin_id=caller_plugin_id,
-            selection=MemoryRecallParticipantSelection(
-                provider_id=selection.provider_id,
-                participant_ordinal=selection.participant_ordinal,
-                participant_required=selection.participant_required,
-                memory_scope=selection.memory_scope,
-                recipient=selection.recipient,
-                downstream_flow=selection.downstream_flow,
-                policy=selection.policy,
-                limits=selection.limits,
-                dependency=dependency,
-            ),
+            selection=_recall_participant_selection(selection, dependency),
         )
         _require_final_participant_matches_evidence(participant, evidence)
         return _MaterializedMemoryRecallParticipant(
@@ -749,17 +731,7 @@ def _materialize_memory_observe_participant(
             plugin_source_roots=roots,
             runtime_snapshot=runtime,
             caller_plugin_id=caller_plugin_id,
-            selection=MemoryObserveParticipantSelection(
-                provider_id=selection.provider_id,
-                participant_ordinal=selection.participant_ordinal,
-                participant_required=selection.participant_required,
-                memory_scope=selection.memory_scope,
-                recipient=selection.recipient,
-                downstream_flow=selection.downstream_flow,
-                policy=selection.policy,
-                limits=selection.limits,
-                dependency=dependency,
-            ),
+            selection=_observe_participant_selection(selection, dependency),
         )
         _require_final_participant_matches_evidence(participant, evidence)
         return _MaterializedMemoryObserveParticipant(
@@ -798,17 +770,7 @@ def _certify_unpinned_memory_recall_participant(
         plugin_source_roots=roots,
         runtime_snapshot=runtime,
         caller_plugin_id=evidence.caller_activation.plugin_id,
-        selection=MemoryRecallParticipantSelection(
-            provider_id=selection.provider_id,
-            participant_ordinal=selection.participant_ordinal,
-            participant_required=selection.participant_required,
-            memory_scope=selection.memory_scope,
-            recipient=selection.recipient,
-            downstream_flow=selection.downstream_flow,
-            policy=selection.policy,
-            limits=selection.limits,
-            dependency=dependency,
-        ),
+        selection=_recall_participant_selection(selection, dependency),
     )
     _require_final_participant_matches_evidence(participant, evidence)
     current = _revalidate_memory_prebinding_runtime_evidence(
@@ -849,17 +811,7 @@ def _certify_unpinned_memory_observe_participant(
         plugin_source_roots=roots,
         runtime_snapshot=runtime,
         caller_plugin_id=evidence.caller_activation.plugin_id,
-        selection=MemoryObserveParticipantSelection(
-            provider_id=selection.provider_id,
-            participant_ordinal=selection.participant_ordinal,
-            participant_required=selection.participant_required,
-            memory_scope=selection.memory_scope,
-            recipient=selection.recipient,
-            downstream_flow=selection.downstream_flow,
-            policy=selection.policy,
-            limits=selection.limits,
-            dependency=dependency,
-        ),
+        selection=_observe_participant_selection(selection, dependency),
     )
     _require_final_participant_matches_evidence(participant, evidence)
     current = _revalidate_memory_prebinding_runtime_evidence(
