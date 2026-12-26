@@ -13,9 +13,11 @@ from branespace.kernel.domain.tools.agent.authority.remembered_approvals import 
 )
 from branespace.kernel.domain.tools.agent.execution.operations import ToolInvocationReservation
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_TOOL_CALLS
 from branespace.kernel.ports.tools.approvals import (
     RememberedToolApprovalUnavailable,
     ToolApprovalPersistenceError,
+    ToolDelegationPersistenceError,
 )
 
 
@@ -103,3 +105,45 @@ def require_remembered_source(rows, source, record):
         or fact["transitioned_at"] != record.payload["issued_at"]
     ):
         raise RememberedToolApprovalUnavailable("remembered_consent_source_changed")
+
+
+def consumed_calls(rows, publication):
+    if len(rows) > MAX_TOOL_CALLS:
+        raise ToolDelegationPersistenceError("tool_allowance_usage_invalid")
+    seen, consumed = set(), 0
+    for row in rows:
+        if row["source"] != TOOL_APPROVAL_EVENT_SOURCE:
+            raise ToolDelegationPersistenceError("tool_allowance_usage_invalid")
+        reservation = ToolInvocationReservation.from_reserved_fact(
+            parse_bounded_json(row["payload_json"], maximum_bytes=49_152)
+        )
+        if reservation.payload["invocation_id"] in seen:
+            raise ToolDelegationPersistenceError("tool_allowance_usage_invalid")
+        seen.add(reservation.payload["invocation_id"])
+        if (
+            reservation.approval.payload.get("delegation_allowance_id")
+            == publication.payload["allowance_id"]
+        ):
+            publication.require_operation(reservation.approval)
+            consumed += 1
+    if consumed > publication.allowance.payload["maximum_call_count"]:
+        raise ToolDelegationPersistenceError("tool_allowance_count_exceeded")
+    return consumed
+
+
+def require_allowance_parent(challenge, value, allowance):
+    if challenge is None:
+        raise ToolDelegationPersistenceError("tool_allowance_challenge_missing")
+    parent = challenge.payload
+    if (
+        parent["state"] != "consumed"
+        or any(parent[key] != value[key] for key in ("job_id", "run_id", "agent_binding_digest"))
+        or parent["plan_commitment"] != value["initial_plan_commitment"]
+        or parent["command_origin"] != allowance["presenter_origin"]
+        or parent["execution_profile"] != allowance["execution_profile"]
+        or parent["issued_at"] != allowance["issued_at"]
+        or parent["consumed_at"] >= allowance["deadline"]
+        or (parent["presenter_session_id"] or parent["challenge_id"])
+        != allowance["presenter_session_id"]
+    ):
+        raise ToolDelegationPersistenceError("tool_allowance_challenge_mismatch")

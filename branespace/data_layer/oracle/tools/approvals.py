@@ -596,6 +596,9 @@ class OracleRememberedToolApprovalStore:
 
 
 class OracleToolDelegationStore:
+    _consumed_calls = staticmethod(approval_evidence.consumed_calls)
+    _require_allowance_parent = staticmethod(approval_evidence.require_allowance_parent)
+
     def __init__(self, connection, *, transactions):
         self._db, self._transactions = (connection, transactions)
         self._events, self._branes = (
@@ -701,52 +704,14 @@ class OracleToolDelegationStore:
             "ONLY",
             (TOOL_INVOCATION_RESERVED_EVENT, publication.payload["run_id"], MAX_TOOL_CALLS + 1),
         )
-        if len(rows) > MAX_TOOL_CALLS:
-            raise ToolDelegationPersistenceError("tool_allowance_usage_invalid")
-        seen, consumed = (set(), 0)
-        for row in rows:
-            if row["source"] != TOOL_APPROVAL_EVENT_SOURCE:
-                raise ToolDelegationPersistenceError("tool_allowance_usage_invalid")
-            reservation = ToolInvocationReservation.from_reserved_fact(
-                parse_bounded_json(row["payload_json"], maximum_bytes=49152)
-            )
-            if reservation.payload["invocation_id"] in seen:
-                raise ToolDelegationPersistenceError("tool_allowance_usage_invalid")
-            seen.add(reservation.payload["invocation_id"])
-            if (
-                reservation.approval.payload.get("delegation_allowance_id")
-                == publication.payload["allowance_id"]
-            ):
-                publication.require_operation(reservation.approval)
-                consumed += 1
-        if consumed > publication.allowance.payload["maximum_call_count"]:
-            raise ToolDelegationPersistenceError("tool_allowance_count_exceeded")
-        return consumed
+        return self._consumed_calls(rows, publication)
 
     def _require_parent(self, publication):
         value, allowance = (publication.payload, publication.allowance.payload)
         challenge = OracleSequentialRunChallengeStore(
             self._db, transactions=self._transactions
         ).get(value["initial_challenge_id"])
-        if challenge is None:
-            raise ToolDelegationPersistenceError("tool_allowance_challenge_missing")
-        parent = challenge.payload
-        if (
-            parent["state"] != "consumed"
-            or any(
-                parent[key] != value[key] for key in ("job_id", "run_id", "agent_binding_digest")
-            )
-            or parent["plan_commitment"] != value["initial_plan_commitment"]
-            or (parent["command_origin"] != allowance["presenter_origin"])
-            or (parent["execution_profile"] != allowance["execution_profile"])
-            or (parent["issued_at"] != allowance["issued_at"])
-            or (parent["consumed_at"] >= allowance["deadline"])
-            or (
-                (parent["presenter_session_id"] or parent["challenge_id"])
-                != allowance["presenter_session_id"]
-            )
-        ):
-            raise ToolDelegationPersistenceError("tool_allowance_challenge_mismatch")
+        self._require_allowance_parent(challenge, value, allowance)
 
     @contextmanager
     def _mutation(self, scope):
