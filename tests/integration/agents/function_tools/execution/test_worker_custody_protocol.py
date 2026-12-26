@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -63,10 +64,14 @@ class CustodyHost(RecordingHostCallbacks):
     def __init__(self, outcome="failed"):
         super().__init__()
         self.custody, self.scope, self.tool_scopes = custody_fixture()
-        self.outcome = outcome
-        self.sent_model_exchanges = []
-        self.proposal = None
-        self.call = str(uuid4())
+        try:
+            self.outcome = outcome
+            self.sent_model_exchanges = []
+            self.proposal = None
+            self.call = str(uuid4())
+        except BaseException:
+            self.custody.close()
+            raise
 
     def invoke_bound_tool_model_inference(self, *, operation_ordinal, payload):
         self._record("tool_model_inference", operation_ordinal, payload)
@@ -151,25 +156,42 @@ def launch_fixture(root, source=SOURCE, *, profile=FUNCTION_TOOLS_PROFILE):
     )
     old_input = _semantic_input()
     host = CustodyHost()
-    definitions = [item.definition.payload for item in host.custody.worker_definitions()]
-    root_digest = host.scope.payload["tool_context"]["saved_profile_tool_binding_set_digest"]
-    context = to_json_compatible(old_input.provider_context) | {
-        "schema_id": "agent.run.sequential.provider_context.v2",
-        "schema_version": 2,
-        "execution_profile": profile,
-        "image_generation_available": False,
-        "web_search_available": False,
-        "tool_definitions": definitions,
-        "tool_binding_set_digest": root_digest,
-        "tool_definition_set_digest": tool_definition_set_digest(root_digest, definitions),
-    }
-    semantic = AgentRunSequentialWorkerSemanticInput(
-        request=old_input.request,
-        provider_context=to_json_compatible(context),
-        run_id=old_input.run_id,
-        session_id=old_input.session_id,
-    )
-    return launch_agent_run_sequential_worker(app_home=home, recipe=recipe), host, semantic
+    try:
+        definitions = [item.definition.payload for item in host.custody.worker_definitions()]
+        root_digest = host.scope.payload["tool_context"]["saved_profile_tool_binding_set_digest"]
+        context = to_json_compatible(old_input.provider_context) | {
+            "schema_id": "agent.run.sequential.provider_context.v2",
+            "schema_version": 2,
+            "execution_profile": profile,
+            "image_generation_available": False,
+            "web_search_available": False,
+            "tool_definitions": definitions,
+            "tool_binding_set_digest": root_digest,
+            "tool_definition_set_digest": tool_definition_set_digest(root_digest, definitions),
+        }
+        semantic = AgentRunSequentialWorkerSemanticInput(
+            request=old_input.request,
+            provider_context=to_json_compatible(context),
+            run_id=old_input.run_id,
+            session_id=old_input.session_id,
+        )
+        return launch_agent_run_sequential_worker(app_home=home, recipe=recipe), host, semantic
+    except BaseException:
+        host.custody.close()
+        raise
+
+
+@contextmanager
+def _worker(source=SOURCE, *, profile=FUNCTION_TOOLS_PROFILE):
+    with TemporaryDirectory() as temporary:
+        session, host, semantic = launch_fixture(Path(temporary), source, profile=profile)
+        try:
+            yield session, host, semantic
+        finally:
+            try:
+                session.terminate()
+            finally:
+                host.custody.close()
 
 
 class FunctionToolWorkerCustodyProtocolTests(unittest.TestCase):
@@ -194,10 +216,7 @@ def handle(request, context: AgentModelInputContextV2):
         raise RuntimeError('transcript changed')
     return {'schema_version': 1, 'output': [{'type': 'text', 'text': last.result.text}]}
 """
-        with TemporaryDirectory() as temporary:
-            worker, host, semantic = launch_fixture(
-                Path(temporary), source, profile=UNIFIED_FUNCTION_TOOLS_PROFILE
-            )
+        with _worker(source, profile=UNIFIED_FUNCTION_TOOLS_PROFILE) as (worker, host, semantic):
             semantic = AgentRunSequentialWorkerSemanticInput(
                 request=semantic.request,
                 provider_context=to_json_compatible(semantic.provider_context)
@@ -227,22 +246,18 @@ def handle(request, context: AgentModelInputContextV2):
                 host._record("web_search", operation_ordinal, payload)
                 return _web_result()
 
-            try:
-                with (
-                    patch.object(
-                        host, "invoke_bound_instruction_tool_model_inference", infer, create=True
-                    ),
-                    patch.object(host, "search_bound_web", search, create=True),
-                ):
-                    result = worker.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertEqual(result.text_outputs, ("Known Web result received.",))
-                self.assertEqual([item["transcript_ordinal"] for item in received], [None, 1])
-                calls = [item for item in host.operations if item[0] == "web_search"]
-                self.assertEqual(len(calls), 1)
-                self.assertEqual(calls[0][2], {"query": "public facts"})
-            finally:
-                worker.terminate()
-                host.custody.close()
+            with (
+                patch.object(
+                    host, "invoke_bound_instruction_tool_model_inference", infer, create=True
+                ),
+                patch.object(host, "search_bound_web", search, create=True),
+            ):
+                result = worker.execute(semantic_input=semantic, host_callbacks=host)
+            self.assertEqual(result.text_outputs, ("Known Web result received.",))
+            self.assertEqual([item["transcript_ordinal"] for item in received], [None, 1])
+            calls = [item for item in host.operations if item[0] == "web_search"]
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][2], {"query": "public facts"})
 
     def test_instruction_worker_separates_handles_through_tool_settlement(self):
         source = SOURCE.replace(
@@ -263,10 +278,11 @@ def handle(request, context: AgentModelInputContextV2):
             "context.invoke_bound_instruction_tool_model_inference("
             "instructions=instructions, layout=base, generation={}, transcript=result.transcript)",
         )
-        with TemporaryDirectory() as temporary:
-            session, host, semantic = launch_fixture(
-                Path(temporary), source, profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
-            )
+        with _worker(source, profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE) as (
+            session,
+            host,
+            semantic,
+        ):
             received = []
 
             def instruction_model(*, operation_ordinal, payload):
@@ -275,30 +291,26 @@ def handle(request, context: AgentModelInputContextV2):
                     operation_ordinal=operation_ordinal, payload=payload
                 )
 
-            try:
-                with patch.object(
-                    host,
-                    "invoke_bound_instruction_tool_model_inference",
-                    instruction_model,
-                    create=True,
-                ):
-                    result = session.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
-                self.assertEqual(len(received), 2)
-                for frame in received:
-                    self.assertEqual(
-                        set(frame), {"instructions", "layout", "generation", "transcript_ordinal"}
-                    )
-                    self.assertEqual(
-                        frame["instructions"], [{"kind": "transient", "handle_ordinal": 0}]
-                    )
-                    self.assertEqual(frame["layout"], [{"kind": "base", "handle_ordinal": 0}])
-                self.assertEqual([frame["transcript_ordinal"] for frame in received], [None, 1])
-                self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
-                session.close()
-            finally:
-                session.terminate()
-                host.custody.close()
+            with patch.object(
+                host,
+                "invoke_bound_instruction_tool_model_inference",
+                instruction_model,
+                create=True,
+            ):
+                result = session.execute(semantic_input=semantic, host_callbacks=host)
+            self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
+            self.assertEqual(len(received), 2)
+            for frame in received:
+                self.assertEqual(
+                    set(frame), {"instructions", "layout", "generation", "transcript_ordinal"}
+                )
+                self.assertEqual(
+                    frame["instructions"], [{"kind": "transient", "handle_ordinal": 0}]
+                )
+                self.assertEqual(frame["layout"], [{"kind": "base", "handle_ordinal": 0}])
+            self.assertEqual([frame["transcript_ordinal"] for frame in received], [None, 1])
+            self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
+            session.close()
 
     def test_real_worker_uses_captured_round_limit_above_thirty_three(self):
         source = """
@@ -320,10 +332,10 @@ def handle(request, context):
     return {'schema_version': 1, 'output': [{'type': 'text', 'text': result.result.text}]}
 """
         for rounds in (42, 43):
-            with self.subTest(rounds=rounds), TemporaryDirectory() as temporary:
-                session, host, initial = launch_fixture(
-                    Path(temporary), source.replace("ROUND_COUNT", str(rounds))
-                )
+            with (
+                self.subTest(rounds=rounds),
+                _worker(source.replace("ROUND_COUNT", str(rounds))) as (session, host, initial),
+            ):
                 semantic = AgentRunSequentialWorkerSemanticInput(
                     request=initial.request,
                     provider_context=to_json_compatible(initial.provider_context)
@@ -341,117 +353,83 @@ def handle(request, context):
                         stop_reason="complete",
                     )
 
-                try:
-                    with patch.object(
-                        host, "invoke_bound_tool_model_inference", side_effect=assistant_only
-                    ):
-                        if rounds == 42:
-                            result = session.execute(semantic_input=semantic, host_callbacks=host)
-                            self.assertEqual(result.text_outputs, ("Round completed.",))
-                            session.close()
-                        else:
-                            with self.assertRaises(RuntimeError):
-                                session.execute(semantic_input=semantic, host_callbacks=host)
-                    self.assertEqual(host.model_count, 42)
-                    self.assertEqual(len(host.operations), 43)  # One seal, then 42 model calls.
-                    self.assertIsNotNone(session.termination_evidence)
-                finally:
-                    session.terminate()
-                    host.custody.close()
+                with patch.object(
+                    host, "invoke_bound_tool_model_inference", side_effect=assistant_only
+                ):
+                    if rounds == 42:
+                        result = session.execute(semantic_input=semantic, host_callbacks=host)
+                        self.assertEqual(result.text_outputs, ("Round completed.",))
+                        session.close()
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            session.execute(semantic_input=semantic, host_callbacks=host)
+                self.assertEqual(host.model_count, 42)
+                self.assertEqual(len(host.operations), 43)  # One seal, then 42 model calls.
+                self.assertIsNotNone(session.termination_evidence)
 
     def test_v2_launch_rejects_v1_context_before_any_host_callback(self):
-        with TemporaryDirectory() as temporary:
-            session, host, _ = launch_fixture(Path(temporary))
-            try:
-                with self.assertRaises(RuntimeError):
-                    session.execute(semantic_input=_semantic_input(), host_callbacks=host)
-                self.assertEqual(host.operations, [])
-                self.assertIsNotNone(session.termination_evidence)
-            finally:
-                session.terminate()
-                host.custody.close()
+        with _worker() as (session, host, _):
+            with self.assertRaises(RuntimeError):
+                session.execute(semantic_input=_semantic_input(), host_callbacks=host)
+            self.assertEqual(host.operations, [])
+            self.assertIsNotNone(session.termination_evidence)
 
     def test_real_worker_survives_known_failure_and_receives_final_assistant_output(self):
-        with TemporaryDirectory() as temporary:
-            session, host, semantic = launch_fixture(Path(temporary))
-            try:
-                result = session.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
-                self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
-                self.assertEqual(
-                    [item[0] for item in host.operations],
-                    ["seal_base", "tool_model_inference", "tool_use", "tool_model_inference"],
-                )
-                session.close()
-                self.assertIsNotNone(session.termination_evidence)
-            finally:
-                session.terminate()
-                host.custody.close()
+        with _worker() as (session, host, semantic):
+            result = session.execute(semantic_input=semantic, host_callbacks=host)
+            self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
+            self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
+            self.assertEqual(
+                [item[0] for item in host.operations],
+                ["seal_base", "tool_model_inference", "tool_use", "tool_model_inference"],
+            )
+            session.close()
+            self.assertIsNotNone(session.termination_evidence)
 
     def test_private_success_crosses_only_the_host_constructed_untrusted_model_exchange(self):
-        with TemporaryDirectory() as temporary:
-            session, host, semantic = launch_fixture(Path(temporary))
+        with _worker() as (session, host, semantic):
             host.outcome = "succeeded"
-            try:
-                result = session.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertNotIn(PRIVATE, str(result.text_outputs))
-                self.assertNotIn(PRIVATE, str(host.operations))
-                exchange = host.sent_model_exchanges[1]
-                self.assertEqual([entry["kind"] for entry in exchange], ["proposal", "success"])
-                self.assertIn(PRIVATE, exchange[1]["canonical_json_content"])
-                session.close()
-            finally:
-                session.terminate()
-                host.custody.close()
+            result = session.execute(semantic_input=semantic, host_callbacks=host)
+            self.assertNotIn(PRIVATE, str(result.text_outputs))
+            self.assertNotIn(PRIVATE, str(host.operations))
+            exchange = host.sent_model_exchanges[1]
+            self.assertEqual([entry["kind"] for entry in exchange], ["proposal", "success"])
+            self.assertIn(PRIVATE, exchange[1]["canonical_json_content"])
+            session.close()
 
     def test_real_worker_finishes_after_pre_move_refusal_without_a_result_handle(self):
-        with TemporaryDirectory() as temporary:
-            session, host, semantic = launch_fixture(Path(temporary))
+        with _worker() as (session, host, semantic):
             host.outcome = "denied_before_move"
-            try:
-                result = session.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
-                self.assertFalse(host.custody._results or host.custody._pending)
-                frame = host.sent_model_exchanges[1][1]
-                self.assertEqual(frame["stage"], "admission")
-                self.assertEqual(frame["diagnostic_code"], "approval_denied")
-                self.assertEqual(frame["effect_certainty"], "no_effect")
-                session.close()
-            finally:
-                session.terminate()
-                host.custody.close()
+            result = session.execute(semantic_input=semantic, host_callbacks=host)
+            self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
+            self.assertFalse(host.custody._results or host.custody._pending)
+            frame = host.sent_model_exchanges[1][1]
+            self.assertEqual(frame["stage"], "admission")
+            self.assertEqual(frame["diagnostic_code"], "approval_denied")
+            self.assertEqual(frame["effect_certainty"], "no_effect")
+            session.close()
 
     def test_interruption_or_invalid_result_aborts_without_a_fabricated_failed_observation(self):
         for outcome in ("interrupt", "invalid_frame"):
-            with self.subTest(outcome=outcome), TemporaryDirectory() as temporary:
-                session, host, semantic = launch_fixture(Path(temporary))
+            with self.subTest(outcome=outcome), _worker() as (session, host, semantic):
                 host.outcome = outcome
-                try:
-                    with self.assertRaises(RuntimeError):
-                        session.execute(semantic_input=semantic, host_callbacks=host)
-                    self.assertEqual(host.model_count, 1)
-                    self.assertEqual(len(host.sent_model_exchanges), 1)
-                    self.assertIsNotNone(session.termination_evidence)
-                finally:
-                    session.terminate()
-                    host.custody.close()
+                with self.assertRaises(RuntimeError):
+                    session.execute(semantic_input=semantic, host_callbacks=host)
+                self.assertEqual(host.model_count, 1)
+                self.assertEqual(len(host.sent_model_exchanges), 1)
+                self.assertIsNotNone(session.termination_evidence)
 
     def test_argument_substitution_is_rejected_inside_worker_before_host_tool_callback(self):
         source = SOURCE.replace(
             "arguments=proposal.arguments", "arguments={'document_id': 'substituted'}"
         )
-        with TemporaryDirectory() as temporary:
-            session, host, semantic = launch_fixture(Path(temporary), source)
-            try:
-                with self.assertRaises(RuntimeError):
-                    session.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertEqual(
-                    [item[0] for item in host.operations], ["seal_base", "tool_model_inference"]
-                )
-                self.assertIsNotNone(session.termination_evidence)
-            finally:
-                session.terminate()
-                host.custody.close()
+        with _worker(source) as (session, host, semantic):
+            with self.assertRaises(RuntimeError):
+                session.execute(semantic_input=semantic, host_callbacks=host)
+            self.assertEqual(
+                [item[0] for item in host.operations], ["seal_base", "tool_model_inference"]
+            )
+            self.assertIsNotNone(session.termination_evidence)
 
 
 if __name__ == "__main__":
