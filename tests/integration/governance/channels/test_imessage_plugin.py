@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -95,8 +96,8 @@ for line in sys.stdin:
 )
 class IMessagePluginRehearsal(unittest.TestCase):
     def test_loaded_plugin_receives_and_sends_once_through_canonical_route(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+        with ExitStack() as stack:
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             home = initialized_home(root)
             sources = root / "plugins"
             sources.mkdir()
@@ -125,7 +126,7 @@ class IMessagePluginRehearsal(unittest.TestCase):
             }
             install_enable_activate_plugin(home, _PLUGIN, sources)
             mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=(sources,))
-            self.addCleanup(lambda: asyncio.run(mounted.stop()))
+            stack.callback(lambda: asyncio.run(mounted.stop()))
             calls = _ChannelProviderCalls(
                 home=home, roots=(sources,), mounted=mounted, plugin_id=_PLUGIN, _guard=_GUARD
             )
@@ -209,8 +210,8 @@ class IMessagePluginRehearsal(unittest.TestCase):
                     outcome.append(type(error).__name__)
 
             worker = threading.Thread(target=listen, daemon=True)
-            worker.start()
             try:
+                worker.start()
                 incoming = None
                 deadline = time.monotonic() + 5
                 while incoming is None and time.monotonic() < deadline:
@@ -218,17 +219,14 @@ class IMessagePluginRehearsal(unittest.TestCase):
                 self.assertIsNotNone(incoming, outcome)
                 self.assertEqual(incoming.text, "Fixture phone request")
                 self.assertEqual(incoming.chat_id, destination["chat_id"])
-                result = transport.send(
+                answer = dict(
                     source_event_id=source.id,
                     purpose="answer",
                     text="[Branespace] Fixture final response",
                 )
+                result = transport.send(**answer)
                 self.assertEqual(result.state, "accepted")
-                repeated = transport.send(
-                    source_event_id=source.id,
-                    purpose="answer",
-                    text="[Branespace] Fixture final response",
-                )
+                repeated = transport.send(**answer)
                 self.assertEqual(repeated, result)
                 sent = [json.loads(line) for line in sends.read_text().splitlines()]
                 self.assertEqual(len(sent), 1)
@@ -237,7 +235,8 @@ class IMessagePluginRehearsal(unittest.TestCase):
                 self.assertEqual(sent[0]["transport"], "applescript")
             finally:
                 transport.close()
-                worker.join(timeout=3)
+                if worker.ident is not None:
+                    worker.join(timeout=3)
             self.assertFalse(worker.is_alive())
             self.assertEqual(outcome, [{"schema_version": 1, "state": "stopped"}])
 
