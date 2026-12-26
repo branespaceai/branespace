@@ -15,7 +15,6 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-    capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.status import KernelStatus
@@ -29,6 +28,7 @@ from tests.support.capabilities.admission import (
     PROVIDER_PLUGIN_ID,
     event_ids,
 )
+from tests.support.capabilities.invocation import probe_trace_payload
 from tests.support.http.fakes import StaticStatusService
 from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.substrate.home import (
@@ -45,25 +45,7 @@ def append_trace_event(
     *,
     payload_overrides: dict[str, object] | None = None,
 ):
-    payload = dict(
-        capability_invocation_trace_payload(
-            invocation_id="invocation-1",
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            capability_name=CAPABILITY_NAME,
-            requested_provider_id=None,
-            selected_provider_id=PROVIDER_ID,
-            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-            selected_capability_name=CAPABILITY_NAME,
-            selected_risk_class="low",
-            invocation_state="succeeded",
-            invocation_reason="provider handler returned a JSON object.",
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
-        )
-    )
+    payload = dict(probe_trace_payload())
     if payload_overrides is not None:
         payload.update(payload_overrides)
     with closing(connect_database(database_path(app_home))) as connection:

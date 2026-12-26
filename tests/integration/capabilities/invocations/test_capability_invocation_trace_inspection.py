@@ -22,7 +22,6 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-    capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.events import Event
@@ -43,6 +42,7 @@ from tests.support.capabilities.invocation import (
     HOSTILE_RETURN_CAPABILITY_NAME,
     failing_invocation_home,
     hostile_return_invocation_home,
+    probe_trace_payload,
 )
 from tests.support.substrate.home import (
     initialized_home,
@@ -238,23 +238,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
     def test_trace_reader_rejects_event_actor_that_does_not_match_caller(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            payload = capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="kernel.capability_invocations.invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=PROVIDER_ID,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            payload = probe_trace_payload(requested_provider_id=PROVIDER_ID)
             with closing(connect_database(database_path(app_home))) as connection:
                 SQLiteEventStore(connection).append(
                     event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -351,23 +335,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                     actor_id=CALLER_PLUGIN_ID,
                     source="kernel.unexpected.source",
-                    payload=capability_invocation_trace_payload(
-                        invocation_id="invocation-1",
-                        command_name="kernel.capability_invocations.invoke",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        caller_plugin_id=CALLER_PLUGIN_ID,
-                        capability_name=CAPABILITY_NAME,
-                        requested_provider_id=None,
-                        selected_provider_id=PROVIDER_ID,
-                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        selected_capability_name=CAPABILITY_NAME,
-                        selected_risk_class="low",
-                        invocation_state="succeeded",
-                        invocation_reason="provider handler returned a JSON object.",
-                        provider_error_type=None,
-                        provider_error_reason=None,
-                        response_error=None,
-                    ),
+                    payload=probe_trace_payload(),
                 )
 
             result = _read_traces(app_home)
@@ -388,23 +356,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 event_type="kernel.unexpected.event",
                 actor_id=CALLER_PLUGIN_ID,
                 source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-                payload=capability_invocation_trace_payload(
-                    invocation_id="invocation-1",
-                    command_name="kernel.capability_invocations.invoke",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    requested_provider_id=None,
-                    selected_provider_id=PROVIDER_ID,
-                    selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    selected_capability_name=CAPABILITY_NAME,
-                    selected_risk_class="low",
-                    invocation_state="succeeded",
-                    invocation_reason="provider handler returned a JSON object.",
-                    provider_error_type=None,
-                    provider_error_reason=None,
-                    response_error=None,
-                ),
+                payload=probe_trace_payload(),
                 created_at="2026-06-23T00:00:00Z",
             )
 
@@ -438,23 +390,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                     actor_id=CALLER_PLUGIN_ID,
                     source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-                    payload=capability_invocation_trace_payload(
-                        invocation_id="invocation-1",
-                        command_name="kernel.capability_invocations.invoke",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        caller_plugin_id=CALLER_PLUGIN_ID,
-                        capability_name=CAPABILITY_NAME,
-                        requested_provider_id=None,
-                        selected_provider_id=PROVIDER_ID,
-                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        selected_capability_name=CAPABILITY_NAME,
-                        selected_risk_class="low",
-                        invocation_state="succeeded",
-                        invocation_reason="provider handler returned a JSON object.",
-                        provider_error_type=None,
-                        provider_error_reason=None,
-                        response_error=None,
-                    ),
+                    payload=probe_trace_payload(),
                 )
 
             with (

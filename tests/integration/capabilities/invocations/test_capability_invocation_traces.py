@@ -9,7 +9,6 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
-    capability_invocation_trace_payload,
     capability_invocation_trace_payload_with_agent_run_initiator,
     parse_capability_invocation_trace_payload,
     parse_capability_invocation_trace_payload_union,
@@ -24,34 +23,14 @@ from tests.support.capabilities.admission import (
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
 )
+from tests.support.capabilities.invocation import probe_trace_payload
 
 _CLI_COMMAND_NAME = "branespace capability-invocations invoke"
 
 
-def _trace_payload(**changes):
-    inputs = dict(
-        invocation_id="invocation-1",
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        caller_plugin_id=CALLER_PLUGIN_ID,
-        capability_name=CAPABILITY_NAME,
-        requested_provider_id=None,
-        selected_provider_id=PROVIDER_ID,
-        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-        selected_capability_name=CAPABILITY_NAME,
-        selected_risk_class="low",
-        invocation_state="succeeded",
-        invocation_reason="provider handler returned a JSON object.",
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
-    return capability_invocation_trace_payload(**(inputs | changes))
-
-
 class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_builds_metadata_only_trace_payload(self) -> None:
-        payload = _trace_payload(command_name=_CLI_COMMAND_NAME)
+        payload = probe_trace_payload(command_name=_CLI_COMMAND_NAME)
 
         self.assertEqual(
             CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -76,7 +55,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertNotIn("response_data", payload)
 
     def test_parse_trace_payload_accepts_exact_schema_version_one_payload(self) -> None:
-        payload = _trace_payload()
+        payload = probe_trace_payload()
 
         parsed = parse_capability_invocation_trace_payload(payload)
 
@@ -93,7 +72,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             "provider_error_type": "ProviderError",
             "provider_error_reason": "provider_failed",
         }
-        canonical = dict(_trace_payload(**failure))
+        canonical = dict(probe_trace_payload(**failure))
         legacy = dict(canonical)
         legacy["provider_error_reason"] = "provider handler raised an exception."
 
@@ -119,7 +98,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 self.subTest(invalid=invalid),
                 self.assertRaises(CapabilityInvocationTraceValidationError),
             ):
-                _trace_payload(**(failure | {"provider_error_reason": invalid}))
+                probe_trace_payload(**(failure | {"provider_error_reason": invalid}))
 
     def test_parse_trace_payload_accepts_closed_initiator_schema_without_caller_field(
         self,
@@ -172,7 +151,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 parse_capability_invocation_trace_payload(payload)
 
     def test_parse_trace_payload_rejects_schema_drift_without_exposing_payload_values(self) -> None:
-        payload = dict(_trace_payload())
+        payload = dict(probe_trace_payload())
         payload["raw_secret"] = "never-print-this"
 
         with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -185,7 +164,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_parse_trace_payload_rejects_missing_field_without_exposing_payload_values(
         self,
     ) -> None:
-        payload = dict(_trace_payload(invocation_reason="never-print-this"))
+        payload = dict(probe_trace_payload(invocation_reason="never-print-this"))
         del payload["response_error"]
 
         with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -196,7 +175,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertNotIn("response_error", str(raised.exception))
 
     def test_parse_trace_payload_rejects_unknown_schema_version_without_echoing_value(self) -> None:
-        payload = dict(_trace_payload())
+        payload = dict(probe_trace_payload())
         payload["schema_version"] = 999
 
         with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -208,7 +187,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_parse_trace_payload_rejects_non_integer_schema_version_values(self) -> None:
         for schema_version in (True, 1.0):
             with self.subTest(schema_version=schema_version):
-                payload = dict(_trace_payload())
+                payload = dict(probe_trace_payload())
                 payload["schema_version"] = schema_version
 
                 with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -218,7 +197,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 self.assertNotIn(str(schema_version), str(raised.exception))
 
     def test_allows_missing_invocation_id_before_request_envelope(self) -> None:
-        payload = _trace_payload(
+        payload = probe_trace_payload(
             invocation_id=None,
             command_name=_CLI_COMMAND_NAME,
             caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
@@ -243,7 +222,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             CapabilityInvocationTraceValidationError,
             "invocation_state is not traceable",
         ):
-            _trace_payload(
+            probe_trace_payload(
                 invocation_id=None,
                 command_name=_CLI_COMMAND_NAME,
                 selected_provider_id=None,
@@ -258,23 +237,23 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             CapabilityInvocationTraceValidationError,
             "payload_persisted must be a boolean",
         ):
-            _trace_payload(command_name=_CLI_COMMAND_NAME, payload_persisted=1)
+            probe_trace_payload(command_name=_CLI_COMMAND_NAME, payload_persisted=1)
 
     def test_rejects_padded_required_strings_and_json_invalid_values(self) -> None:
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "caller_plugin_id must not be empty or padded",
         ):
-            _trace_payload(command_name=_CLI_COMMAND_NAME, caller_plugin_id=" padded ")
+            probe_trace_payload(command_name=_CLI_COMMAND_NAME, caller_plugin_id=" padded ")
 
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "selected_provider_id must be a string or None",
         ):
-            _trace_payload(command_name=_CLI_COMMAND_NAME, selected_provider_id=object())
+            probe_trace_payload(command_name=_CLI_COMMAND_NAME, selected_provider_id=object())
 
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "selected_provider_id must not be empty or padded",
         ):
-            _trace_payload(command_name=_CLI_COMMAND_NAME, selected_provider_id=" padded ")
+            probe_trace_payload(command_name=_CLI_COMMAND_NAME, selected_provider_id=" padded ")

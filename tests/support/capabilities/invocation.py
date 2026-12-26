@@ -3,8 +3,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    capability_invocation_trace_payload,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.secrets import SecretValue
+from tests.support.capabilities.admission import (
+    CALLER_PLUGIN_ID,
+    CAPABILITY_NAME,
+    PROVIDER_ID,
+    PROVIDER_PLUGIN_ID,
+)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
 from tests.support.substrate.home import (
     initialized_home,
@@ -33,6 +42,27 @@ CONTEXT_CALLER_PLUGIN_ID = "ai.branespace.fixture.context_caller"
 CONTEXT_CAPABILITY_NAME = "fixture.context.invoke"
 CONTEXT_PROVIDER_ID = "ai.branespace.provider.openai.context_fixture"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
+
+
+def probe_trace_payload(**changes):
+    inputs = dict(
+        invocation_id="invocation-1",
+        command_name="kernel.capability_invocations.invoke",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        caller_plugin_id=CALLER_PLUGIN_ID,
+        capability_name=CAPABILITY_NAME,
+        requested_provider_id=None,
+        selected_provider_id=PROVIDER_ID,
+        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+        selected_capability_name=CAPABILITY_NAME,
+        selected_risk_class="low",
+        invocation_state="succeeded",
+        invocation_reason="provider handler returned a JSON object.",
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+    return capability_invocation_trace_payload(**(inputs | changes))
 
 
 def write_capturing_provider_fixture(source_root: Path, *, risk_class: str = "low") -> Path:
