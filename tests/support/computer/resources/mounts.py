@@ -459,6 +459,13 @@ def _prepare(catalog: MountedComputerResourceCatalog, record):
     )
 
 
+def _challenge(catalog: MountedComputerResourceCatalog, record):
+    return catalog.prepare_resource_for_challenge(
+        resource_reference=record.descriptor.resource_reference,
+        durable_quarantined_physical_resource_lock_ids=(),
+    )
+
+
 def _freeze_resource(
     catalog: MountedComputerResourceCatalog,
     *,

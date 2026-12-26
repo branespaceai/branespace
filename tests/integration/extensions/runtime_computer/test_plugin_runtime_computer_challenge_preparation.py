@@ -4,6 +4,7 @@ import copy
 import inspect
 import pickle
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
@@ -29,16 +30,17 @@ from tests.support.computer.resources.mounts import (
     PROVIDER_ID,
     RESOURCE_REFERENCE_ONE,
     RESOURCE_REFERENCE_TWO,
+    _challenge,
     _declaration,
     _facet,
     _FakeSupervisorManager,
     _freeze_resource,
     _host_facts,
-    _identity,
     _inspect,
     _mount,
     _patched_host_facts,
     _patched_supervisor,
+    _prepare,
     _provider_id,
     _synthetic_identity,
     _valid_resolver,
@@ -46,6 +48,16 @@ from tests.support.computer.resources.mounts import (
 
 
 class MountedComputerResourceCatalogTests(unittest.TestCase):
+    def _mount_provider(self, resolver):
+        catalog = _mount((_facet(resolver=resolver, with_handler=True),))
+        self.addCleanup(catalog.stop)
+        return catalog
+
+    def _assert_challenge_unavailable(self, catalog, record) -> None:
+        with self.assertRaises(MountedComputerResourcesUnavailable) as denied:
+            _challenge(catalog, record)
+        self.assertIs(type(denied.exception), MountedComputerResourcesUnavailable)
+
     def test_quarantined_prepare_denies_before_resolver_or_host_facts(self) -> None:
         calls = 0
 
@@ -54,7 +66,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             calls += 1
             return _declaration()
 
-        catalog = _mount((_facet(resolver=resolver, with_handler=True),))
+        catalog = self._mount_provider(resolver)
         with (
             patch(
                 "branespace.app.services.extensions.runtime.computer.computer_mount_state."
@@ -85,20 +97,13 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             calls += 1
             return _declaration()
 
-        catalog = _mount((_facet(resolver=resolver, with_handler=True),))
+        catalog = self._mount_provider(resolver)
         with _patched_host_facts() as host_facts:
             (record,) = _inspect(catalog)
             before_host_calls = host_facts.call_count
             before_prepare = calls
             with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.prepare_resource(
-                    resource_reference=record.descriptor.resource_reference,
-                    identity=_identity(
-                        catalog,
-                        record.descriptor.resource_reference,
-                    ),
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
+                _prepare(catalog, record)
 
         self.assertGreater(before_prepare, 0)
         self.assertEqual(calls, before_prepare + 1)
@@ -123,13 +128,10 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ),
             _patched_host_facts() as host_facts,
         ):
-            catalog = _mount((_facet(resolver=resolver, with_handler=True),))
+            catalog = self._mount_provider(resolver)
             (record,) = _inspect(catalog)
             before_host_calls = host_facts.call_count
-            preparation = catalog.prepare_resource_for_challenge(
-                resource_reference=record.descriptor.resource_reference,
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            preparation = _challenge(catalog, record)
 
         self.assertEqual(
             preparation.resource_reference,
@@ -173,12 +175,9 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     ) -> None:
         manager = _FakeSupervisorManager()
         with _patched_supervisor(manager):
-            catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            catalog = self._mount_provider(_valid_resolver)
             (record,) = _inspect(catalog)
-            preparation = catalog.prepare_resource_for_challenge(
-                resource_reference=record.descriptor.resource_reference,
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            preparation = _challenge(catalog, record)
 
         self.assertEqual(repr(preparation), "<prepared computer resource redacted>")
         self.assertNotIn(PROVIDER_ID, repr(preparation))
@@ -217,26 +216,17 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ),
             _patched_host_facts(),
         ):
-            first_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-            second_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            first_catalog = self._mount_provider(_valid_resolver)
+            second_catalog = self._mount_provider(_valid_resolver)
             (first_record,) = _inspect(first_catalog)
             (second_record,) = _inspect(second_catalog)
-            with self.assertRaises(MountedComputerResourcesUnavailable) as stale:
-                first_catalog.prepare_resource_for_challenge(
-                    resource_reference=second_record.descriptor.resource_reference,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(type(stale.exception), MountedComputerResourcesUnavailable)
-            preparation = first_catalog.prepare_resource_for_challenge(
-                resource_reference=first_record.descriptor.resource_reference,
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            self._assert_challenge_unavailable(first_catalog, second_record)
+            preparation = _challenge(first_catalog, first_record)
             with self.assertRaises(MountedComputerResourcesUnavailable):
-                second_catalog.freeze_prepared_resource(
+                _freeze_resource(
+                    second_catalog,
                     preparation=preparation,
                     operation_id="00000000-0000-4000-8000-000000000124",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
                 )
             fork_handoff = ComputerResourceOperationHandoff()
             with (
@@ -257,12 +247,12 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 preparation=preparation,
                 operation_id="00000000-0000-4000-8000-000000000126",
             )
+            self.addCleanup(handoff.close_proven_pre_t1)
             with self.assertRaises(MountedComputerResourcesUnavailable):
-                first_catalog.freeze_prepared_resource(
+                _freeze_resource(
+                    first_catalog,
                     preparation=preparation,
                     operation_id="00000000-0000-4000-8000-000000000127",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
                 )
 
         self.assertIsInstance(handoff, ComputerResourceOperationHandoff)
@@ -296,6 +286,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         )
         with _patched_supervisor(manager):
             catalog = _mount(facets)
+            self.addCleanup(catalog.stop)
             records = {record.descriptor.display_label: record for record in _inspect(catalog)}
             with self.assertRaises(MountedComputerResourcesUnavailable) as durable:
                 catalog.prepare_resource_for_challenge(
@@ -307,18 +298,10 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             self.assertIs(type(durable.exception), MountedComputerResourcesUnavailable)
             self.assertEqual(resolver_calls, {"a": 1, "b": 1})
 
-            quarantine_source = catalog.prepare_resource_for_challenge(
-                resource_reference=records["Alias A"].descriptor.resource_reference,
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            quarantine_source = _challenge(catalog, records["Alias A"])
             self.assertEqual(resolver_calls, {"a": 2, "b": 1})
             catalog.retain_process_local_quarantine(quarantine_source)
-            with self.assertRaises(MountedComputerResourcesUnavailable) as local:
-                catalog.prepare_resource_for_challenge(
-                    resource_reference=records["Alias B"].descriptor.resource_reference,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(type(local.exception), MountedComputerResourcesUnavailable)
+            self._assert_challenge_unavailable(catalog, records["Alias B"])
 
         self.assertEqual(resolver_calls, {"a": 2, "b": 1})
         self.assertEqual(manager.leases, [])
@@ -330,24 +313,17 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         resolver_only_manager = _FakeSupervisorManager()
         with _patched_supervisor(resolver_only_manager):
             resolver_only_catalog = _mount((_facet(resolver=_valid_resolver),))
+            self.addCleanup(resolver_only_catalog.stop)
             (resolver_only_record,) = _inspect(resolver_only_catalog)
-            with self.assertRaises(MountedComputerResourcesUnavailable) as missing:
-                resolver_only_catalog.prepare_resource_for_challenge(
-                    resource_reference=(resolver_only_record.descriptor.resource_reference),
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(type(missing.exception), MountedComputerResourcesUnavailable)
+            self._assert_challenge_unavailable(resolver_only_catalog, resolver_only_record)
         self.assertEqual(resolver_only_manager.launch_count, 0)
 
         ready_manager = _FakeSupervisorManager()
         with _patched_supervisor(ready_manager):
-            ready_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            ready_catalog = self._mount_provider(_valid_resolver)
             (ready_record,) = _inspect(ready_catalog)
             ready_manager.proxies[-1].alive = False
-            preparation = ready_catalog.prepare_resource_for_challenge(
-                resource_reference=ready_record.descriptor.resource_reference,
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
+            preparation = _challenge(ready_catalog, ready_record)
 
         self.assertEqual(
             preparation.resource_reference,
@@ -369,22 +345,14 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             return current_declaration
 
         with _patched_supervisor(manager, host_facts=lambda: current_host):
-            catalog = _mount((_facet(resolver=resolver, with_handler=True),))
+            catalog = self._mount_provider(resolver)
             (record,) = _inspect(catalog)
             current_declaration = _declaration(display_label="Drifted")
-            with self.assertRaises(MountedComputerResourcesUnavailable) as resolver_drift:
-                catalog.prepare_resource_for_challenge(
-                    resource_reference=record.descriptor.resource_reference,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(
-                type(resolver_drift.exception),
-                MountedComputerResourcesUnavailable,
-            )
+            self._assert_challenge_unavailable(catalog, record)
 
         policy_manager = _FakeSupervisorManager()
         with _patched_supervisor(policy_manager):
-            policy_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            policy_catalog = self._mount_provider(_valid_resolver)
             (policy_record,) = _inspect(policy_catalog)
             policy_resource = policy_catalog._resources_by_reference[
                 policy_record.descriptor.resource_reference
@@ -394,19 +362,11 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 "challenge_lifetime_seconds",
                 301,
             )
-            with self.assertRaises(MountedComputerResourcesUnavailable) as policy_drift:
-                policy_catalog.prepare_resource_for_challenge(
-                    resource_reference=policy_record.descriptor.resource_reference,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(
-                type(policy_drift.exception),
-                MountedComputerResourcesUnavailable,
-            )
+            self._assert_challenge_unavailable(policy_catalog, policy_record)
 
         limits_manager = _FakeSupervisorManager()
         with _patched_supervisor(limits_manager):
-            limits_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            limits_catalog = self._mount_provider(_valid_resolver)
             (limits_record,) = _inspect(limits_catalog)
             limits_resource = limits_catalog._resources_by_reference[
                 limits_record.descriptor.resource_reference
@@ -416,31 +376,15 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 "deadline_milliseconds",
                 119_999,
             )
-            with self.assertRaises(MountedComputerResourcesUnavailable) as limits_drift:
-                limits_catalog.prepare_resource_for_challenge(
-                    resource_reference=limits_record.descriptor.resource_reference,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(
-                type(limits_drift.exception),
-                MountedComputerResourcesUnavailable,
-            )
+            self._assert_challenge_unavailable(limits_catalog, limits_record)
 
         host_manager = _FakeSupervisorManager()
         current_host = _host_facts()
         with _patched_supervisor(host_manager, host_facts=lambda: current_host):
-            host_catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
+            host_catalog = self._mount_provider(_valid_resolver)
             (host_record,) = _inspect(host_catalog)
             current_host = _host_facts(host_principal_revision="sha256:" + "d" * 64)
-            with self.assertRaises(MountedComputerResourcesUnavailable) as host_drift:
-                host_catalog.prepare_resource_for_challenge(
-                    resource_reference=host_record.descriptor.resource_reference,
-                    durable_quarantined_physical_resource_lock_ids=(),
-                )
-            self.assertIs(
-                type(host_drift.exception),
-                MountedComputerResourcesUnavailable,
-            )
+            self._assert_challenge_unavailable(host_catalog, host_record)
 
         self.assertGreaterEqual(host_manager.close_count, 1)
 
@@ -479,22 +423,15 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ("artifact", mutate_artifact),
             ("handler", remove_handler),
         ):
-            with self.subTest(name=name):
+            with self.subTest(name=name), ExitStack() as cleanup:
                 manager = _FakeSupervisorManager()
                 facet = _facet(resolver=_valid_resolver, with_handler=True)
                 with _patched_supervisor(manager):
                     catalog = _mount((facet,))
+                    cleanup.callback(catalog.stop)
                     (record,) = _inspect(catalog)
                     mutate(facet)
-                    with self.assertRaises(MountedComputerResourcesUnavailable) as drift:
-                        catalog.prepare_resource_for_challenge(
-                            resource_reference=record.descriptor.resource_reference,
-                            durable_quarantined_physical_resource_lock_ids=(),
-                        )
-                    self.assertIs(
-                        type(drift.exception),
-                        MountedComputerResourcesUnavailable,
-                    )
+                    self._assert_challenge_unavailable(catalog, record)
                 self.assertEqual(manager.leases, [])
 
 
