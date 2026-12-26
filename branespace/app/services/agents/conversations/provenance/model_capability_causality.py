@@ -61,7 +61,12 @@ from .model_provenance_queries import (
     inspect_terminal_model_invocation_event,
     terminal_event_not_found,
 )
-from .relation_shapes import RelationParticipantShape, participant_for_shape, relation_shape_error
+from .relation_shapes import (
+    _model_shape,
+    _trace_shape,
+    participant_for_shape,
+    relation_shape_error,
+)
 
 MODEL_CAPABILITY_REQUEST_CAUSALITY_RELATION_TYPES = (
     CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
@@ -411,20 +416,8 @@ def model_invocation_anchor_capability_request_relation(
     model_invocation_event: TerminalModelInvocationEventInspectResult,
     model_invocation_event_id: str,
 ) -> ModelCapabilityRequestCausalityRelationResult:
-    model_shape = RelationParticipantShape(
-        role="model_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=model_invocation_event_id,
-        position=1,
-        missing_error="model invocation event participant missing",
-    )
-    trace_shape = RelationParticipantShape(
-        role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=None,
-        position=2,
-        missing_error="capability invocation event participant missing",
-    )
+    model_shape = _model_shape(model_invocation_event_id, position=1)
+    trace_shape = _trace_shape(None)
     relation_error = relation_shape_error(relation, (model_shape, trace_shape))
     model_participant = participant_for_shape(relation, model_shape)
     trace_participant = participant_for_shape(relation, trace_shape)
@@ -464,20 +457,8 @@ def capability_invocation_anchor_model_request_relation(
     trace_event: CapabilityInvocationTraceInspectResult,
     trace_event_id: str,
 ) -> ModelCapabilityRequestCausalityRelationResult:
-    model_shape = RelationParticipantShape(
-        role="model_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=None,
-        position=1,
-        missing_error="model invocation event participant missing",
-    )
-    trace_shape = RelationParticipantShape(
-        role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=trace_event_id,
-        position=2,
-        missing_error="capability invocation event participant missing",
-    )
+    model_shape = _model_shape(None, position=1)
+    trace_shape = _trace_shape(trace_event_id)
     relation_error = relation_shape_error(relation, (model_shape, trace_shape))
     trace_participant = participant_for_shape(relation, trace_shape)
     model_participant = participant_for_shape(relation, model_shape)

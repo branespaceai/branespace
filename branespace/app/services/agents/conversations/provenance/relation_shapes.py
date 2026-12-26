@@ -47,3 +47,33 @@ def participant_for_shape(
         ):
             return participant
     return None
+
+
+def _model_shape(target_id: str | None, *, position: int) -> RelationParticipantShape:
+    return RelationParticipantShape(
+        role="model_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=target_id,
+        position=position,
+        missing_error="model invocation event participant missing",
+    )
+
+
+def _message_shape(target_id: str | None) -> RelationParticipantShape:
+    return RelationParticipantShape(
+        role="message",
+        target_type=RelationTargetType.BRANE,
+        target_id=target_id,
+        position=1,
+        missing_error="message participant missing",
+    )
+
+
+def _trace_shape(target_id: str | None) -> RelationParticipantShape:
+    return RelationParticipantShape(
+        role="capability_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=target_id,
+        position=2,
+        missing_error="capability invocation event participant missing",
+    )

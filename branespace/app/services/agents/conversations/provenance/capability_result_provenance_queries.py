@@ -10,10 +10,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.substrate.branes import (
-    Relation,
-    RelationTargetType,
-)
+from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import EventValidationError, require_non_empty
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationEventStore,
@@ -36,7 +33,8 @@ from ..contracts.identities import (
 from ..messages.queries import MAX_CONVERSATION_LIMIT, QUERY_ERRORS
 from ..messages.storage import owned_message_parent, personal_scope
 from .relation_shapes import (
-    RelationParticipantShape,
+    _message_shape,
+    _trace_shape,
     participant_for_shape,
     relation_shape_error,
 )
@@ -174,20 +172,8 @@ def message_anchor_capability_result_relation(
     events: ConversationEventStore,
     message_id: str,
 ) -> MessageCapabilityResultProvenanceRelationResult:
-    message_shape = RelationParticipantShape(
-        role="message",
-        target_type=RelationTargetType.BRANE,
-        target_id=message_id,
-        position=1,
-        missing_error="message participant missing",
-    )
-    event_shape = RelationParticipantShape(
-        role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=None,
-        position=2,
-        missing_error="capability invocation event participant missing",
-    )
+    message_shape = _message_shape(message_id)
+    event_shape = _trace_shape(None)
     relation_error = relation_shape_error(relation, (message_shape, event_shape))
     message_participant = participant_for_shape(relation, message_shape)
     event_participant = participant_for_shape(relation, event_shape)
@@ -220,20 +206,8 @@ def capability_invocation_anchor_provenance_relation(
     trace_event: CapabilityInvocationTraceInspectResult,
     trace_event_id: str,
 ) -> MessageCapabilityResultProvenanceRelationResult:
-    message_shape = RelationParticipantShape(
-        role="message",
-        target_type=RelationTargetType.BRANE,
-        target_id=None,
-        position=1,
-        missing_error="message participant missing",
-    )
-    event_shape = RelationParticipantShape(
-        role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=trace_event_id,
-        position=2,
-        missing_error="capability invocation event participant missing",
-    )
+    message_shape = _message_shape(None)
+    event_shape = _trace_shape(trace_event_id)
     relation_error = relation_shape_error(relation, (message_shape, event_shape))
     event_participant = participant_for_shape(relation, event_shape)
     message_participant = participant_for_shape(relation, message_shape)

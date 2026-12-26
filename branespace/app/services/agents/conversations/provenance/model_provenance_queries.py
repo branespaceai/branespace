@@ -12,7 +12,7 @@ from branespace.kernel.domain.models.model_invocations import (
     ModelInvocationValidationError,
     parse_model_invocation_terminal_payload,
 )
-from branespace.kernel.domain.substrate.branes import Relation, RelationTargetType
+from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import EventValidationError, require_non_empty
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationEventStore,
@@ -35,7 +35,12 @@ from ..contracts.identities import (
 )
 from ..messages.queries import MAX_CONVERSATION_LIMIT, QUERY_ERRORS
 from ..messages.storage import owned_message_parent, personal_scope
-from .relation_shapes import RelationParticipantShape, participant_for_shape, relation_shape_error
+from .relation_shapes import (
+    _message_shape,
+    _model_shape,
+    participant_for_shape,
+    relation_shape_error,
+)
 
 PROVENANCE_RELATION_TYPES = (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
@@ -212,20 +217,8 @@ def message_anchor_provenance_relation(
     events: ConversationEventStore,
     message_id: str,
 ) -> MessageModelProvenanceRelationResult:
-    message_shape = RelationParticipantShape(
-        role="message",
-        target_type=RelationTargetType.BRANE,
-        target_id=message_id,
-        position=1,
-        missing_error="message participant missing",
-    )
-    event_shape = RelationParticipantShape(
-        role="model_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=None,
-        position=2,
-        missing_error="model invocation event participant missing",
-    )
+    message_shape = _message_shape(message_id)
+    event_shape = _model_shape(None, position=2)
     relation_error = relation_shape_error(relation, (message_shape, event_shape))
     message_participant = participant_for_shape(relation, message_shape)
     event_participant = participant_for_shape(relation, event_shape)
@@ -258,20 +251,8 @@ def invocation_anchor_provenance_relation(
     terminal_event: TerminalModelInvocationEventInspectResult,
     terminal_event_id: str,
 ) -> MessageModelProvenanceRelationResult:
-    message_shape = RelationParticipantShape(
-        role="message",
-        target_type=RelationTargetType.BRANE,
-        target_id=None,
-        position=1,
-        missing_error="message participant missing",
-    )
-    event_shape = RelationParticipantShape(
-        role="model_invocation_event",
-        target_type=RelationTargetType.EVENT,
-        target_id=terminal_event_id,
-        position=2,
-        missing_error="model invocation event participant missing",
-    )
+    message_shape = _message_shape(None)
+    event_shape = _model_shape(terminal_event_id, position=2)
     relation_error = relation_shape_error(relation, (message_shape, event_shape))
     event_participant = participant_for_shape(relation, event_shape)
     message_participant = participant_for_shape(relation, message_shape)
