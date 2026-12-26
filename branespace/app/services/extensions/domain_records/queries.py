@@ -81,7 +81,7 @@ def list_domain_record_types(
         )
 
 
-def read_domain_record(
+def _read_current_record(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
@@ -89,9 +89,9 @@ def read_domain_record(
     record_type_id: str,
     declaration_digest: str,
     record_id: str,
-    expected_authority: Mapping[str, Any] | None = None,
-    storage=None,
-) -> DomainRecordReadResult | None:
+    expected_authority: Mapping[str, Any] | None,
+    storage,
+) -> tuple[DomainRecordCurrentRow, Mapping[str, Any] | None, int] | None:
     source_roots = tuple(plugin_source_roots)
     with (
         core_local_record_storage_scope(app_home, storage) as storage,
@@ -149,6 +149,33 @@ def read_domain_record(
             "The domain-record content could not be proven current and valid."
         )
     document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
+    return row, document, corpus_revision
+
+
+def read_domain_record(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    declaring_plugin_id: str,
+    record_type_id: str,
+    declaration_digest: str,
+    record_id: str,
+    expected_authority: Mapping[str, Any] | None = None,
+    storage=None,
+) -> DomainRecordReadResult | None:
+    current = _read_current_record(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+        record_id=record_id,
+        expected_authority=expected_authority,
+        storage=storage,
+    )
+    if current is None:
+        return None
+    row, document, corpus_revision = current
     return DomainRecordReadResult(
         record=_display_result(row),
         version_brane_id=row.current_version_brane_id,
@@ -174,63 +201,19 @@ def read_domain_record_relevance_source(
     version plus its materialization and event-currentness inputs.
     """
 
-    source_roots = tuple(plugin_source_roots)
-    with (
-        core_local_record_storage_scope(app_home, storage) as storage,
-        storage.snapshot() as session,
-    ):
-        activated = resolve_activated_domain_record_type(
-            storage_session=session,
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            declaring_plugin_id=declaring_plugin_id,
-            record_type_id=record_type_id,
-            declaration_digest=declaration_digest,
-        )
-        require_expected_local_domain_record_authority(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            declaring_plugin_id=declaring_plugin_id,
-            expected_authority=None,
-            storage_session=session,
-        )
-        reference_target_types = _reference_target_brane_types(
-            storage_session=session,
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            activated=activated,
-        )
-        validate_domain_record_uuid("record_id", record_id)
-        exact_document: Mapping[str, Any] | None = None
-        store = session.domain_records
-        row = store.get(
-            declaring_plugin_id=declaring_plugin_id,
-            record_type_id=record_type_id,
-            record_id=record_id,
-        )
-        corpus_revision, _ = store.corpus_revision()
-        if row is not None:
-            _require_row_matches_declaration(row, activated)
-            exact_document = _read_exact_document(
-                session,
-                row=row,
-                activated=activated,
-            )
-            _require_graph_matches_declaration(
-                session,
-                principal=storage.principal,
-                row=row,
-                activated=activated,
-                document=exact_document,
-                reference_target_types=reference_target_types,
-            )
-    if row is None:
+    current = _read_current_record(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        declaring_plugin_id=declaring_plugin_id,
+        record_type_id=record_type_id,
+        declaration_digest=declaration_digest,
+        record_id=record_id,
+        expected_authority=None,
+        storage=storage,
+    )
+    if current is None:
         return None
-    if exact_document is None:
-        raise DomainRecordQueryUnavailable(
-            "The domain-record content could not be proven current and valid."
-        )
-    document = exact_document if row.lifecycle_state is DomainRecordLifecycleState.ACTIVE else None
+    row, document, corpus_revision = current
     return DomainRecordRelevanceSource(
         declaring_plugin_id=row.declaring_plugin_id,
         record_type_id=row.record_type_id,
