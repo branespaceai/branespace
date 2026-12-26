@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 
 from branespace.app.services.governance.capabilities.invocation_traces import (
@@ -124,24 +125,19 @@ def run_context_bound_conversation_model_turn(
         actor_id=actor_id,
         reveal_selected_text=True,
     )
+    failed_turn = partial(
+        _failed_result,
+        app_home=app_home,
+        command_origin=effective_command_origin,
+        conversation_id=conversation_id,
+        selected_model_id=model_id,
+        preview=preview,
+    )
+
     if preview.database_error is not None or not preview.found or preview.type_error is not None:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-        )
+        return failed_turn(reason=CONVERSATION_CONTEXT_MODEL_TURN_PRE_ADMISSION_FAILED_REASON)
     if preview.included_count == 0:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-        )
+        return failed_turn(reason=CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON)
 
     selected_context_message_ids = _selected_context_message_ids(preview)
     prior_text_blocks = _selected_context_text_blocks(preview)
@@ -151,25 +147,15 @@ def run_context_bound_conversation_model_turn(
             model_id=model_id,
         )
     except ValueError:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
+        return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
             selected_context_message_ids=selected_context_message_ids,
         )
 
     explicit_provider_id = _explicit_provider_id(provider_id)
     if explicit_provider_id is None:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
+        return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
             selected_context_message_ids=selected_context_message_ids,
         )
 
@@ -186,13 +172,8 @@ def run_context_bound_conversation_model_turn(
     )
     prepared_selected = _selected_metadata_from_prepared(prepared)
     if prepared.preparation.preparation_state != "ready" or prepared.request_envelope is None:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
+        return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
             selected_context_message_ids=selected_context_message_ids,
             selected_provider_id=prepared_selected["selected_provider_id"],
             selected_provider_plugin_id=prepared_selected["selected_provider_plugin_id"],
@@ -212,13 +193,8 @@ def run_context_bound_conversation_model_turn(
             "Conversation change is unconfirmed; inspect before retrying."
         ) from None
     except MessageGraphWriteError:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
+        return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_SUBMITTED_MESSAGE_COULD_NOT_BE_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
             selected_context_message_ids=selected_context_message_ids,
             selected_provider_id=prepared_selected["selected_provider_id"],
             selected_provider_plugin_id=prepared_selected["selected_provider_plugin_id"],
@@ -241,13 +217,8 @@ def run_context_bound_conversation_model_turn(
         )
 
     if terminal is None:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
+        return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
             selected_context_message_ids=selected_context_message_ids,
             submitted_record=submitted_record,
             model_invocation_id=invocation_id,
@@ -272,13 +243,8 @@ def run_context_bound_conversation_model_turn(
             "Conversation change is unconfirmed; inspect before retrying."
         ) from None
     except MessageGraphWriteError:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
+        return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_INPUT_PROVENANCE_NOT_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
             selected_context_message_ids=selected_context_message_ids,
             submitted_record=submitted_record,
             model_invocation_id=invocation_id,
@@ -288,109 +254,39 @@ def run_context_bound_conversation_model_turn(
             terminal_event_type=terminal.event_type,
             trace_state=traced.trace_state,
             trace_event_id=traced.trace_event_id,
+        )
+
+    def failed_invocation(reason: str) -> ContextBoundConversationModelTurnResult:
+        return failed_turn(
+            reason=reason,
+            selected_context_message_ids=selected_context_message_ids,
+            submitted_record=submitted_record,
+            model_invocation_id=invocation_id,
+            selected_provider_id=selected["selected_provider_id"],
+            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
+            terminal_event_id=terminal.event_id,
+            terminal_event_type=terminal.event_type,
+            trace_state=traced.trace_state,
+            trace_event_id=traced.trace_event_id,
+            input_provenance_relation_ids=input_provenance_relation_ids,
         )
 
     if invocation_result.invocation_state != "succeeded":
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_MODEL_INVOCATION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-            selected_context_message_ids=selected_context_message_ids,
-            submitted_record=submitted_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=getattr(terminal, "event_id", None),
-            terminal_event_type=getattr(terminal, "event_type", None),
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_ids=input_provenance_relation_ids,
-        )
+        return failed_invocation(CONVERSATION_CONTEXT_MODEL_TURN_MODEL_INVOCATION_FAILED_REASON)
 
     if traced.trace_state != TRACE_RECORDED_STATE:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_TRACE_NOT_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-            selected_context_message_ids=selected_context_message_ids,
-            submitted_record=submitted_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=getattr(terminal, "event_id", None),
-            terminal_event_type=getattr(terminal, "event_type", None),
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_ids=input_provenance_relation_ids,
-        )
+        return failed_invocation(CONVERSATION_CONTEXT_MODEL_TURN_TRACE_NOT_RECORDED_REASON)
 
-    if terminal is None or terminal.event_type != MODEL_INVOCATION_COMPLETED_EVENT_TYPE:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-            selected_context_message_ids=selected_context_message_ids,
-            submitted_record=submitted_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=getattr(terminal, "event_id", None),
-            terminal_event_type=getattr(terminal, "event_type", None),
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_ids=input_provenance_relation_ids,
-        )
+    if terminal.event_type != MODEL_INVOCATION_COMPLETED_EVENT_TYPE:
+        return failed_invocation(CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON)
 
     if invocation_result.response_envelope is None:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_MODEL_INVOCATION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-            selected_context_message_ids=selected_context_message_ids,
-            submitted_record=submitted_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=terminal.event_id,
-            terminal_event_type=terminal.event_type,
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_ids=input_provenance_relation_ids,
-        )
+        return failed_invocation(CONVERSATION_CONTEXT_MODEL_TURN_MODEL_INVOCATION_FAILED_REASON)
 
     try:
         response = ModelInferenceResponse.from_payload(invocation_result.response_envelope.data)
     except ModelInferenceContractValidationError:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_MODEL_INVOCATION_FAILED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-            selected_context_message_ids=selected_context_message_ids,
-            submitted_record=submitted_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=terminal.event_id,
-            terminal_event_type=terminal.event_type,
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_ids=input_provenance_relation_ids,
-        )
+        return failed_invocation(CONVERSATION_CONTEXT_MODEL_TURN_MODEL_INVOCATION_FAILED_REASON)
 
     output_text_blocks = response.text_outputs
     try:
@@ -412,23 +308,8 @@ def run_context_bound_conversation_model_turn(
             "Conversation change is unconfirmed; inspect before retrying."
         ) from None
     except MessageGraphWriteError:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_CONTEXT_MODEL_TURN_OUTPUT_MESSAGE_COULD_NOT_BE_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            preview=preview,
-            selected_context_message_ids=selected_context_message_ids,
-            submitted_record=submitted_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=terminal.event_id,
-            terminal_event_type=terminal.event_type,
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_ids=input_provenance_relation_ids,
+        return failed_invocation(
+            CONVERSATION_CONTEXT_MODEL_TURN_OUTPUT_MESSAGE_COULD_NOT_BE_RECORDED_REASON
         )
 
     return ContextBoundConversationModelTurnResult(
