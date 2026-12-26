@@ -3,7 +3,10 @@
 from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.inputs.managed_facts import (
+    control_matches,
     head_matches,
+    input_link_matches,
+    input_matches,
     review_required,
     reviewed_turn_matches,
 )
@@ -154,20 +157,7 @@ class SQLServerPendingInputStore:
         if (
             record.session_id != session_id
             or row["latest_event_id"] != latest.id
-            or record != canonical
-            or (record.payload() != latest.payload)
-            or (first.sequence >= capture.source_event_sequence)
-            or any(
-                getattr(record, key) != getattr(initial, key)
-                for key in (
-                    "input_id",
-                    "session_id",
-                    "mode",
-                    "request_digest",
-                    "target_turn_id",
-                )
-            )
-            or ((record.revision == 1) != (first.id == latest.id))
+            or not input_matches(record, initial, canonical, first, latest, capture)
         ):
             raise PendingInputConflict("Managed queue input contradicts canonical history.")
         self._input_graph(record, first, latest)
@@ -330,15 +320,7 @@ class SQLServerPendingInputStore:
             event.payload.get("history_id"),
         )
         self._history.require_fact_history(history.history_id, event.sequence, scope=scope)
-        if (
-            control.source_event_id != event.id
-            or control.payload() != event.payload
-            or type(event.payload.get("paused")) is not bool
-            or (type(event.payload.get("revision")) is not int)
-            or (event.source != INPUT_SOURCE)
-            or (event.actor_id != owner.principal_id)
-            or (control.history_id is None and history.history_id != history.identity.history_id)
-        ):
+        if not control_matches(control, event, owner, history, INPUT_SOURCE):
             raise PendingInputConflict("Managed queue controls contradict canonical authority.")
         if control.reviewed_turn_id is not None:
             self._reviewed_turn(
@@ -570,10 +552,7 @@ class SQLServerPendingInputStore:
         if (
             content.event_type != INPUT_EVENT
             or content.source != INPUT_SOURCE
-            or content.actor_id != first.actor_id
-            or (content.sequence > latest.sequence)
-            or (content.payload.get("input_id") != record.input_id)
-            or (content.payload.get("session_id") != record.session_id)
+            or not input_link_matches(content, record, first, latest)
             or (content.payload.get("command_object_id") != record.command_object_id)
         ):
             raise PendingInputConflict("Managed queue content provenance is invalid.")
@@ -594,10 +573,7 @@ class SQLServerPendingInputStore:
                 event is None
                 or event.event_type != INPUT_EVENT
                 or event.source != INPUT_SOURCE
-                or (event.actor_id != first.actor_id)
-                or (event.sequence > latest.sequence)
-                or (event.payload.get("input_id") != record.input_id)
-                or (event.payload.get("session_id") != record.session_id)
+                or not input_link_matches(event, record, first, latest)
                 or (event.payload.get("turn_id") != record.turn_id)
                 or (event.payload.get("state") != "running")
             ):
