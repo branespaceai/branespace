@@ -21,6 +21,7 @@ from branespace.kernel.domain.tools.agent.authority.remembered_approvals import 
     RememberedToolApproval,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import ToolInvocationReservation
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.ports.tools.approvals import (
@@ -205,6 +206,28 @@ def append_remembered(self, record):
             "record": record.payload,
         },
     )
+
+
+def checked_allowance(self, rows, allowance_id):
+    if not rows:
+        if self._branes.get_brane(allowance_id) is not None:
+            raise ToolDelegationPersistenceError("tool_allowance_lineage_missing")
+        return None
+    if len(rows) != 1 or rows[0]["source"] != TOOL_APPROVAL_EVENT_SOURCE:
+        raise ToolDelegationPersistenceError("tool_allowance_lineage_invalid")
+    publication = ToolDelegationPublication(
+        parse_bounded_json(rows[0]["payload_json"], maximum_bytes=24_576)
+    )
+    brane = self._branes.get_brane(allowance_id)
+    if (
+        publication.payload["allowance_id"] != allowance_id
+        or brane is None
+        or brane.brane_type != TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID
+        or brane.source_event_id != rows[0]["id"]
+    ):
+        raise ToolDelegationPersistenceError("tool_allowance_brane_invalid")
+    self._require_parent(publication)
+    return publication
 
 
 def require_delegated_operation(self, approval):
