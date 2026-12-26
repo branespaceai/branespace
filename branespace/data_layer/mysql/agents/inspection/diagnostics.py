@@ -4,6 +4,12 @@ import json
 
 from pymysql import Connection
 
+from branespace.data_layer.common.sequential.diagnostics import (
+    observation_memory_ids,
+    prior_recall_id,
+    require_lifecycle_root,
+    run_and_delegation_id,
+)
 from branespace.data_layer.mysql.computer.quarantine import MySQLComputerQuarantineReader
 from branespace.data_layer.mysql.computer.terminal_reads import (
     MySQLSequentialComputerApprovalReader,
@@ -46,26 +52,13 @@ class MySQLSequentialDiagnosticReader:
         if job is None:
             return None
         runs = runtime.read_runs_for_job(job_id=job_id, limit=2)
-        if len(runs) != 1:
-            raise ValueError("sequential Job must own exactly one Run.")
-        run = runs[0]
-        delegation_id = job.payload.get("delegation_id")
-        if type(delegation_id) is not str:
-            raise ValueError("sequential Job metadata lacks its delegation id.")
+        run, delegation_id = run_and_delegation_id(job, runs)
         delegation_store = MySQLSequentialRunDelegationStore(
             connection, transactions=self._transactions
         )
         delegation = delegation_store.get(delegation_id)
         prefix = delegation_store.get_move_prefix(run.id)
-        if delegation is None or prefix is None:
-            raise ValueError("sequential lifecycle root is incomplete.")
-        if (
-            delegation.scope.job_id != job.id
-            or delegation.scope.run_id != run.id
-            or prefix.delegation_id != delegation.delegation_id
-            or (prefix.run_id != run.id)
-        ):
-            raise ValueError("sequential lifecycle root is contradictory.")
+        require_lifecycle_root(job, run, delegation, prefix)
         aggregate = _move_aggregate(
             connection, run_id=run.id, projected_total=prefix.move_count, vocabulary=vocabulary
         )
@@ -248,30 +241,14 @@ def _events_by_ids(connection: Connection, event_ids: tuple[str, ...]) -> tuple[
 def _referenced_observation_memory_events(
     connection: Connection, *, terminals: tuple[Event, ...]
 ) -> tuple[Event, ...]:
-    ids = tuple(
-        event_id
-        for terminal in terminals
-        for event_id in (
-            terminal.payload.get("memory_intent_event_id"),
-            terminal.payload.get("memory_outcome_event_id"),
-        )
-        if type(event_id) is str
-    )
-    return _events_by_ids(connection, tuple(dict.fromkeys(ids)))
+    return _events_by_ids(connection, observation_memory_ids(terminals))
 
 
 def _prior_recall_move(
     connection: Connection, *, outer: tuple[Event, ...], sequence: int
 ) -> Move | None:
-    ids = {
-        event.payload.get("memory_recall_move_id")
-        for event in outer
-        if event.payload.get("memory_recall_move_id") is not None
-    }
-    if len(ids) != 1:
-        return None
-    recall_id = next(iter(ids))
-    if type(recall_id) is not str:
+    recall_id = prior_recall_id(outer)
+    if recall_id is None:
         return None
     row = native_row(
         connection,
