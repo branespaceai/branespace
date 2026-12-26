@@ -2,7 +2,6 @@
 
 import json
 from contextlib import nullcontext
-from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.turns import store_operations
 from branespace.data_layer.common.agent_custody.turns.records import (
@@ -12,6 +11,7 @@ from branespace.data_layer.common.agent_custody.turns.records import (
 )
 from branespace.data_layer.common.agent_custody.turns.store_operations import (
     _FUNCTION_TOOL_PROFILES,
+    changed_turn,
     latest_for_history,
     require_history_projections,
     require_initial_turn,
@@ -115,18 +115,7 @@ class PostgreSQLAgentSessionTurnStore:
             raise AgentSessionTurnValidationError(
                 "Prior-history turns cannot change execution state."
             )
-        if (
-            type(revision) is not int
-            or revision < 1
-            or previous.revision != revision
-            or previous.state != expected_state
-        ):
-            raise AgentSessionTurnValidationError("turn revision or state is no longer current.")
-        current = replace(previous, revision=revision + 1, **changes)
-        if current.latest_event_sequence <= previous.latest_event_sequence:
-            raise AgentSessionTurnValidationError(
-                "turn transition event is not newer than current state."
-            )
+        current = changed_turn(previous, revision, expected_state, changes)
         parameters = to_json_compatible(
             [
                 *[getattr(current, name) for name in MUTABLE_TURN_FIELDS],

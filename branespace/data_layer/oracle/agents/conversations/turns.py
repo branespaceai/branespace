@@ -2,7 +2,6 @@
 
 import json
 from contextlib import contextmanager, nullcontext
-from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.turns import store_operations
 from branespace.data_layer.common.agent_custody.turns.records import (
@@ -11,10 +10,12 @@ from branespace.data_layer.common.agent_custody.turns.records import (
     TURN_FIELDS,
 )
 from branespace.data_layer.common.agent_custody.turns.store_operations import (
+    changed_turn,
     latest_for_history,
     require_history_projections,
     require_initial_turn,
     require_queued_acceptance,
+    turn_update_parameters,
     validate_history_page,
     validate_turn_page,
 )
@@ -48,7 +49,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 _ACCEPTED_HISTORY = (
     "CASE WHEN JSON_EXISTS(payload_json, '$.managed') "
@@ -141,27 +141,9 @@ class OracleAgentSessionTurnStore:
             raise AgentSessionTurnValidationError(
                 "Prior-history turns cannot change execution state."
             )
-        if (
-            type(revision) is not int
-            or revision < 1
-            or previous.revision != revision
-            or previous.state != expected_state
-        ):
-            raise AgentSessionTurnValidationError("turn revision or state is no longer current.")
-        current = replace(previous, revision=revision + 1, **changes)
-        if current.latest_event_sequence <= previous.latest_event_sequence:
-            raise AgentSessionTurnValidationError(
-                "turn transition event is not newer than current state."
-            )
+        current = changed_turn(previous, revision, expected_state, changes)
         require_turn_facts(current, self._facts(turn_id))
-        values = {name: getattr(current, name) for name in MUTABLE_TURN_FIELDS}
-        values |= {
-            "turn_id": previous.turn_id,
-            "expected_revision": revision,
-            "expected_state": previous.state.value,
-            "expected_event": previous.latest_event_id,
-        }
-        values = to_json_compatible(values)
+        values = turn_update_parameters(current, previous, revision, MUTABLE_TURN_FIELDS)
         with (
             repository_write(self, scope) if scope is not None else nullcontext(),
             self._transactions.savepoint(),

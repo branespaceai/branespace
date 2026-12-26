@@ -5,6 +5,7 @@ As in personal_operations, bind methods directly for native reader checks.
 """
 
 import json
+from dataclasses import replace
 
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE,
@@ -18,6 +19,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -110,6 +112,33 @@ def require_queued_acceptance(store, record):
         raise AgentSessionTurnValidationError("Initial turn differs from its accepted event.")
     store._active_records(record.conversation_id, history, exclude_turn_id=record.turn_id)
     return history_id
+
+
+def changed_turn(previous, revision, expected_state, changes):
+    if (
+        type(revision) is not int
+        or revision < 1
+        or previous.revision != revision
+        or previous.state != expected_state
+    ):
+        raise AgentSessionTurnValidationError("turn revision or state is no longer current.")
+    current = replace(previous, revision=revision + 1, **changes)
+    if current.latest_event_sequence <= previous.latest_event_sequence:
+        raise AgentSessionTurnValidationError(
+            "turn transition event is not newer than current state."
+        )
+    return current
+
+
+def turn_update_parameters(current, previous, revision, fields):
+    values = {name: getattr(current, name) for name in fields}
+    values |= {
+        "turn_id": previous.turn_id,
+        "expected_revision": revision,
+        "expected_state": previous.state.value,
+        "expected_event": previous.latest_event_id,
+    }
+    return to_json_compatible(values)
 
 
 def mark_running(
