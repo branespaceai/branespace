@@ -13,6 +13,61 @@ from tests.support.models.context_publication import (
 )
 
 
+def _begin_message_publication(owner):
+    from branespace.app.services.models.context import journal as journals
+    from branespace.kernel.domain.model_context.budgets import (
+        ContextBudgetPolicy,
+        ModelContextFacts,
+        ModelContextTarget,
+        resolve_context_budget,
+    )
+    from branespace.kernel.domain.model_context.compaction import CompactionProgress
+
+    target = ModelContextTarget("model.provider", "connection", "model-x", "release")
+    budget = resolve_context_budget(
+        target,
+        ModelContextFacts("facts", 32000),
+        ContextBudgetPolicy(
+            "settings",
+            32000,
+            4000,
+            10,
+            70,
+            preparation_source_bytes=1_048_576,
+            output_reserve_percent=50,
+        ),
+    )
+    journal = journals.ContextJournal.begin(
+        storage_provider=owner.storage_provider,
+        principal=owner.principal,
+        conversation_id=owner.conversation_id,
+        actor_id="local.node.operator",
+        require_authority=lambda session, **_: session.require_coherent_read(),
+        model_target=target,
+        compaction_provider_id="compaction.provider",
+        profile_revision=owner.claimed.selection.preset_revision,
+        turn_id=owner.claimed.turn_id,
+        process_generation=owner.generation_id,
+    )
+    journal.record_progress(
+        CompactionProgress(
+            journal.operation_id, "measuring", input_tokens=100, count_kind="measured"
+        )
+    )
+    return journal, budget
+
+
+def _original_message_units(sources):
+    from branespace.kernel.domain.model_context.compaction import ContextUnit
+
+    return tuple(
+        ContextUnit(f"source-{index}", text, "user", (source,), True, True)
+        for index, (source, text) in enumerate(
+            zip(sources, ("first source", "second source"), strict=True)
+        )
+    )
+
+
 class MessageSourceContract:
     def local_message_sources(self):
         from branespace.app.services.agents.conversations.messages.message_graph import (
@@ -288,14 +343,7 @@ class MessageSourceContract:
 
         from branespace.app.services.models.context import journal as journals
         from branespace.app.services.models.context.readback import read_generation
-        from branespace.kernel.domain.model_context.budgets import (
-            ContextBudgetPolicy,
-            ModelContextFacts,
-            ModelContextTarget,
-            resolve_context_budget,
-        )
         from branespace.kernel.domain.model_context.compaction import (
-            CompactionProgress,
             ContextTextReference,
             ContextUnit,
             SummaryDerivation,
@@ -303,37 +351,7 @@ class MessageSourceContract:
         from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
 
         owner, _, sources = self.local_message_sources()
-        target = ModelContextTarget("model.provider", "connection", "model-x", "release")
-        budget = resolve_context_budget(
-            target,
-            ModelContextFacts("facts", 32000),
-            ContextBudgetPolicy(
-                "settings",
-                32000,
-                4000,
-                10,
-                70,
-                preparation_source_bytes=1_048_576,
-                output_reserve_percent=50,
-            ),
-        )
-        journal = journals.ContextJournal.begin(
-            storage_provider=owner.storage_provider,
-            principal=owner.principal,
-            conversation_id=owner.conversation_id,
-            actor_id="local.node.operator",
-            require_authority=lambda session, **_: session.require_coherent_read(),
-            model_target=target,
-            compaction_provider_id="compaction.provider",
-            profile_revision=owner.claimed.selection.preset_revision,
-            turn_id=owner.claimed.turn_id,
-            process_generation=owner.generation_id,
-        )
-        journal.record_progress(
-            CompactionProgress(
-                journal.operation_id, "measuring", input_tokens=100, count_kind="measured"
-            )
-        )
+        journal, budget = _begin_message_publication(owner)
         with journal.provider.session() as session:
             session_type = type(session)
         original_observe = session_type.observe_core_writer_reads
@@ -378,12 +396,7 @@ class MessageSourceContract:
             )
             return ContextUnit(f"summary-{number}", reference, "summary", sources, True, False)
 
-        originals = tuple(
-            ContextUnit(f"source-{index}", text, "user", (source,), True, True)
-            for index, (source, text) in enumerate(
-                zip(sources, ("first source", "second source"), strict=True)
-            )
-        )
+        originals = _original_message_units(sources)
         summaries = (summary(1), summary(2))
         with (
             patch.object(journals, "_validate_sources", journals._validate_sources_observed),
@@ -419,58 +432,12 @@ class MessageSourceContract:
         self.assertEqual(journal.read_status().phase, "completed")
 
     def test_plain_publication_validates_all_message_units_in_one_observation(self):
-        from branespace.app.services.models.context import journal as journals
         from branespace.app.services.models.context.readback import read_generation
-        from branespace.kernel.domain.model_context.budgets import (
-            ContextBudgetPolicy,
-            ModelContextFacts,
-            ModelContextTarget,
-            resolve_context_budget,
-        )
-        from branespace.kernel.domain.model_context.compaction import (
-            CompactionProgress,
-            ContextUnit,
-        )
         from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
 
         owner, _, sources = self.local_message_sources()
-        target = ModelContextTarget("model.provider", "connection", "model-x", "release")
-        budget = resolve_context_budget(
-            target,
-            ModelContextFacts("facts", 32000),
-            ContextBudgetPolicy(
-                "settings",
-                32000,
-                4000,
-                10,
-                70,
-                preparation_source_bytes=1_048_576,
-                output_reserve_percent=50,
-            ),
-        )
-        journal = journals.ContextJournal.begin(
-            storage_provider=owner.storage_provider,
-            principal=owner.principal,
-            conversation_id=owner.conversation_id,
-            actor_id="local.node.operator",
-            require_authority=lambda session, **_: session.require_coherent_read(),
-            model_target=target,
-            compaction_provider_id="compaction.provider",
-            profile_revision=owner.claimed.selection.preset_revision,
-            turn_id=owner.claimed.turn_id,
-            process_generation=owner.generation_id,
-        )
-        journal.record_progress(
-            CompactionProgress(
-                journal.operation_id, "measuring", input_tokens=100, count_kind="measured"
-            )
-        )
-        originals = tuple(
-            ContextUnit(f"source-{index}", text, "user", (source,), True, True)
-            for index, (source, text) in enumerate(
-                zip(sources, ("first source", "second source"), strict=True)
-            )
-        )
+        journal, budget = _begin_message_publication(owner)
+        originals = _original_message_units(sources)
         with owner.storage_provider.session() as session:
             session_type, turn_type = type(session), type(session.personal_turns)
         observe, read_turn, observations, turn_reads = (
