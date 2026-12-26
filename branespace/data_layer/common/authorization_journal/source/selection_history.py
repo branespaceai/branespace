@@ -433,3 +433,35 @@ def require_parent_facts(selection, event, registration, facts):
                 or origin["origin_class"] != "local_operator"
             ):
                 raise RegistrationSelectionUnavailable
+
+
+def selected_registration(self, selection, *, registrations=None):
+    value = selection.payload
+    if registrations is None:
+        registration = self._registrations.get_registration(value["registration_id"])
+    else:
+        registration = registrations.get(value["registration_id"])
+    require_selected_registration(value, registration)
+    return registration
+
+
+def require_selection_parents(
+    store, selection, event, registrations, parents, paired_registration, *, dialect, decode
+):
+    known = registrations
+    if (
+        paired_registration is not None
+        and paired_registration.payload["registration_id"] == selection.payload["registration_id"]
+    ):
+        known = {selection.payload["registration_id"]: paired_registration}
+    registration = store._registration(selection, registrations=known)
+    if parents is None:
+        parents = parent_facts(
+            store,
+            {selection.payload["selection_id"]: (selection, event)},
+            {selection.payload["registration_id"]: registration},
+            dialect=dialect,
+            event=decode,
+            audit=registrations is not None,
+        )
+    require_parent_facts(selection, event, registration, parents[selection.payload["selection_id"]])
