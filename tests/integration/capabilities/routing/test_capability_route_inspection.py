@@ -38,6 +38,24 @@ from tests.support.plugins.lifecycle import install_enable_activate_once, write_
 from tests.support.substrate.home import initialized_home
 
 
+def _inspect_probe(home: Path):
+    return inspect_capability_route(
+        home=home, capability_name=CAPABILITY_NAME, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
+    )
+
+
+def _provider_pair(
+    root: Path, first_id: str = HIGH_PROVIDER_ID, second_id: str = SECOND_HIGH_PROVIDER_ID
+) -> tuple[Path, Path]:
+    app_home = initialized_home(root)
+    source = root / "plugins"
+    write_provider_fixture(source, HIGH_PROVIDER_PLUGIN_ID, first_id)
+    write_provider_fixture(source, SECOND_HIGH_PROVIDER_PLUGIN_ID, second_id)
+    install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, source)
+    install_enable_activate_once(app_home, SECOND_HIGH_PROVIDER_PLUGIN_ID, source)
+    return app_home, source
+
+
 class CapabilityRouteInspectionTests(unittest.TestCase):
     def test_invalid_capability_name_rejects_before_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -76,11 +94,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_capability_route(
-                home=app_home,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect_probe(app_home)
 
             self.assertEqual(result.app_home, app_home.resolve())
             self.assertEqual(
@@ -110,11 +124,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
 
-            result = inspect_capability_route(
-                home=app_home,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect_probe(app_home)
 
             self.assertTrue(result.route_available)
             self.assertEqual(result.route_state, "none")
@@ -128,11 +138,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_once(app_home, PROVIDER_PLUGIN_ID)
 
-            result = inspect_capability_route(
-                home=app_home,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect_probe(app_home)
 
             self.assertTrue(result.route_available)
             self.assertEqual(result.route_state, "selected")
@@ -148,21 +154,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_two_distinct_providers_return_ambiguous_without_explicit_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = _provider_pair(Path(tmpdir))
 
             result = inspect_capability_route(
                 home=app_home,
@@ -242,20 +234,14 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             plugin_id = "ai.branespace.fixture.conflicted"
-            write_manifest(
-                plugin_source_root / "conflicted_one",
-                plugin_id=plugin_id,
-                entrypoint="conflicted_one:register",
-                provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
-                requires=[],
-            )
-            write_manifest(
-                plugin_source_root / "conflicted_two",
-                plugin_id=plugin_id,
-                entrypoint="conflicted_two:register",
-                provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
-                requires=[],
-            )
+            for module in ("conflicted_one", "conflicted_two"):
+                write_manifest(
+                    plugin_source_root / module,
+                    plugin_id=plugin_id,
+                    entrypoint=f"{module}:register",
+                    provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
+                    requires=[],
+                )
 
             result = inspect_capability_route(
                 home=app_home,
@@ -275,21 +261,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_explicit_provider_id_selects_matching_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = _provider_pair(Path(tmpdir))
 
             result = inspect_capability_route(
                 home=app_home,
@@ -388,25 +360,9 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_duplicate_provider_ids_make_route_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
             duplicate_provider_id = "ai.branespace.fixture.duplicate_provider.default"
-            write_provider_fixture(
-                plugin_source_root,
-                HIGH_PROVIDER_PLUGIN_ID,
-                duplicate_provider_id,
-            )
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                duplicate_provider_id,
-            )
-            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
+            app_home, plugin_source_root = _provider_pair(
+                Path(tmpdir), duplicate_provider_id, duplicate_provider_id
             )
 
             result = inspect_capability_route(
@@ -430,11 +386,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
-            inspect_capability_route(
-                home=app_home,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            _inspect_probe(app_home)
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
@@ -444,11 +396,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_once(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
-            inspect_capability_route(
-                home=app_home,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            _inspect_probe(app_home)
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 
