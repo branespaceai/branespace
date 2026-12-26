@@ -4,6 +4,7 @@ The stores supply their own snapshots, candidate queries, native reads and mutat
 Direct bindings keep shared methods visible to the native reader checks.
 """
 
+from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkWitness
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
@@ -19,7 +20,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_uuid,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageUnavailable,
+    storage_payload_digest,
+)
 
 
 def __init__(
@@ -85,6 +89,21 @@ def require_server_terminal_closure(self, events, current):
     # The canonical validator checks their interval and ordering.
 
 
+def require_server_projection(first, events, current):
+    if (
+        first["candidate_projected"]
+        and first["candidate_state"] != events[-1].event_type.rsplit(".", 1)[1]
+    ):
+        raise AgentSessionTurnValidationError(
+            "Turn projection contradicts canonical terminal closure."
+        )
+
+    if first["candidate_projected"] and first["candidate_history_id"] != current.history_id:
+        raise AgentSessionTurnValidationError(
+            "Turn history projection differs from terminal closure."
+        )
+
+
 def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
     from branespace.data_layer.common.agent_custody.turns.personal_reads import (
         inspect_local_turn,
@@ -96,6 +115,32 @@ def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=Non
         principal_scope=principal_scope,
         allowed_profiles=allowed_profiles,
         scope=scope,
+    )
+
+
+def earlier_queued(record, selected, allowed_profiles):
+    return (
+        record.command_origin in LOCAL_TURN_ORIGINS
+        and record.execution_profile in allowed_profiles
+        and record.state == "queued"
+        and (selected is None or record.accepted_event_sequence < selected.accepted_event_sequence)
+    )
+
+
+def idle_witness(principal_scope, allowed_profiles, current, head, digest, count):
+    return NoWorkWitness(
+        history_digest=storage_payload_digest(current.to_payload()),
+        scope_digest=storage_payload_digest(
+            {
+                "principal_id": principal_scope.principal_id,
+                "private_space_id": principal_scope.private_space_id,
+                "profiles": list(allowed_profiles),
+            }
+        ),
+        head_id=None if head is None else head["id"],
+        head_sequence=0 if head is None else head["sequence"],
+        candidate_digest=digest.hexdigest(),
+        candidate_count=count,
     )
 
 

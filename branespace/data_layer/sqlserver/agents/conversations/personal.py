@@ -4,10 +4,12 @@ import hashlib
 from contextlib import closing, contextmanager
 from itertools import groupby
 
-from branespace.data_layer.common.agent_custody.availability.idle_proof import NoWorkWitness
 from branespace.data_layer.common.agent_custody.turns import personal_operations
 from branespace.data_layer.common.agent_custody.turns.personal_operations import (
     active_personal_turn,
+    earlier_queued,
+    idle_witness,
+    require_server_projection,
     select_worker_turns,
 )
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
@@ -174,21 +176,7 @@ class SQLServerPersonalTurnStore:
                     )
                 events = (event_from_row(first), *(event_from_row(row) for row in group))
                 self._require_terminal_closure(events, current)
-                if (
-                    first["candidate_projected"]
-                    and first["candidate_state"] != events[-1].event_type.rsplit(".", 1)[1]
-                ):
-                    raise AgentSessionTurnValidationError(
-                        "Turn projection contradicts canonical terminal closure."
-                    )
-
-                if (
-                    first["candidate_projected"]
-                    and first["candidate_history_id"] != current.history_id
-                ):
-                    raise AgentSessionTurnValidationError(
-                        "Turn history projection differs from terminal closure."
-                    )
+                require_server_projection(first, events, current)
 
     def _idle_selection(self, principal_scope, allowed_profiles, current):
         # Fingerprint the exact closure inputs. Active custody is validated afresh.
@@ -208,30 +196,9 @@ class SQLServerPersonalTurnStore:
                 count += 1
                 if value["projected"] and value["state"] not in TERMINAL_AGENT_SESSION_TURN_STATES:
                     record = self._read(turn_id, principal_scope, current)
-                    if (
-                        record.command_origin in LOCAL_TURN_ORIGINS
-                        and record.execution_profile in allowed_profiles
-                        and record.state == "queued"
-                        and (
-                            selected is None
-                            or record.accepted_event_sequence < selected.accepted_event_sequence
-                        )
-                    ):
+                    if earlier_queued(record, selected, allowed_profiles):
                         selected = record
-        witness = NoWorkWitness(
-            history_digest=storage_payload_digest(current.to_payload()),
-            scope_digest=storage_payload_digest(
-                {
-                    "principal_id": principal_scope.principal_id,
-                    "private_space_id": principal_scope.private_space_id,
-                    "profiles": list(allowed_profiles),
-                }
-            ),
-            head_id=None if head is None else head["id"],
-            head_sequence=0 if head is None else head["sequence"],
-            candidate_digest=digest.hexdigest(),
-            candidate_count=count,
-        )
+        witness = idle_witness(principal_scope, allowed_profiles, current, head, digest, count)
         return witness, (() if selected is None else (selected,))
 
     def _select(self, principal_scope, allowed_profiles, scope, *, states, limit, reuse_idle=False):
