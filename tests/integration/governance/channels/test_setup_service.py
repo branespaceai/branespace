@@ -13,8 +13,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from fastapi.testclient import TestClient
-
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.governance.channel_setup.composition import (
     AppChannelSetupEndpoint,
@@ -52,7 +50,8 @@ from branespace.kernel.domain.governance.remote_channels import (
     RemoteChannelUnavailable,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
-from tests.integration.governance.channels.test_http_setup import _route_app
+from tests.integration.governance.channels.test_http_setup import COMMAND_PATH, _route_app
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.substrate.home import sqlite_storage_provider
 
 MODULE = "branespace.app.services.governance.channel_setup.service"
@@ -126,19 +125,16 @@ class SetupReviewTests(unittest.TestCase):
             reviews.take(token, PRESENTER)
 
 
-class SetupServiceTests(unittest.TestCase):
+class SetupServiceTests(LocalHttpTestCase):
     @classmethod
     def setUpClass(cls):
-        folder = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(folder.cleanup)
-        home = ensure_home(Path(folder.name) / "baseline")
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        home = ensure_home(root / "baseline")
         initialize_selected_core(home)
         cls.baseline = database_path(home)
 
     def prepare_storage(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.home = Path(folder.name).resolve()
+        self.home = self.new_root().resolve()
         database_path(self.home).parent.mkdir(parents=True)
         shutil.copyfile(self.baseline, database_path(self.home))
         self.storage_provider = sqlite_storage_provider(self.home)
@@ -198,13 +194,11 @@ class SetupServiceTests(unittest.TestCase):
             "shell_origin": ORIGIN,
         }
         self.service = ChannelSetupService(**self.options)
-        self.addCleanup(self.service.close)
+        # A restart closes the old owner and replaces it before teardown.
+        self.addCleanup(lambda: self.service.close())
 
     def _patch(self, name, **options):
-        handle = patch(f"{MODULE}.{name}", **options)
-        result = handle.start()
-        self.addCleanup(handle.stop)
-        return result
+        return self.enterContext(patch(f"{MODULE}.{name}", **options))
 
     def _invoke(self, name, payload, **options):
         self.assertEqual(options["command_origin"], "local.http")
@@ -239,31 +233,31 @@ class SetupServiceTests(unittest.TestCase):
     def _confirm(self, token, **overrides):
         return self._command("confirm", {"review_id": token}, **overrides)
 
+    def _reserve(self, review_id):
+        return journal.reserve(
+            self.home,
+            storage_provider=self.storage_provider,
+            action_id="action-a",
+            operation="confirm",
+            payload={"review_id": review_id},
+        )
+
     def test_journal_persists_in_progress_and_completed_replay_fences(self):
-        arguments = {"action_id": "action-a", "operation": "confirm", "payload": {"review_id": "a"}}
-        first = journal.reserve(self.home, storage_provider=self.storage_provider, **arguments)
+        first = self._reserve("a")
         self.assertIs(first.state, Reservation.RESERVED)
-        self.assertIs(
-            journal.reserve(self.home, storage_provider=self.storage_provider, **arguments).state,
-            Reservation.DUPLICATE_IN_PROGRESS,
-        )
+        self.assertIs(self._reserve("a").state, Reservation.DUPLICATE_IN_PROGRESS)
         journal.finish(self.home, reservation=first, storage_provider=self.storage_provider)
-        self.assertIs(
-            journal.reserve(self.home, storage_provider=self.storage_provider, **arguments).state,
-            Reservation.DUPLICATE_COMPLETED,
-        )
+        self.assertIs(self._reserve("a").state, Reservation.DUPLICATE_COMPLETED)
 
     def test_journal_rejects_changed_requests_before_and_after_completion(self):
-        arguments = {"action_id": "action-a", "operation": "confirm", "payload": {"review_id": "a"}}
-        first = journal.reserve(self.home, storage_provider=self.storage_provider, **arguments)
-        changed = arguments | {"payload": {"review_id": "b"}}
+        first = self._reserve("a")
         with self.assertRaises(ChannelSetupConflict):
-            journal.reserve(self.home, storage_provider=self.storage_provider, **changed)
+            self._reserve("b")
         journal.finish(self.home, reservation=first, storage_provider=self.storage_provider)
         with self.assertRaises(ChannelSetupConflict):
-            journal.reserve(self.home, storage_provider=self.storage_provider, **changed)
+            self._reserve("b")
 
-    def test_actual_http_composition_reviews_then_dispatches_one_native_effect(self):
+    def _setup_client(self):
         endpoint = AppChannelSetupEndpoint(
             storage_provider=self.storage_provider,
             app_home=self.home,
@@ -273,25 +267,36 @@ class SetupServiceTests(unittest.TestCase):
             presenter_registry=self.presenters,
             shell_origin=ORIGIN,
         )
-        client = TestClient(_route_app(endpoint, scope=self.scope))
-        headers = {"Authorization": "Bearer test", "Origin": ORIGIN}
-        command = {
-            "action_id": "review-a",
-            "presenter_session_id": PRESENTER,
-            "operation": "review_native_action",
-            "plugin_id": PLUGIN,
-            "payload": {"action_id": "install_helper", "settings_json": ""},
-        }
-        review = client.post("/api/v1/channels/setup/command", headers=headers, json=command)
-        self.assertEqual(review.status_code, 200, review.text)
-        self.assertEqual(self.native_effects, [])
-        confirmation = command | {
-            "action_id": "confirm-a",
-            "operation": "confirm",
-            "payload": {"review_id": review.json()["review"]["review_id"]},
-        }
-        result = client.post("/api/v1/channels/setup/command", headers=headers, json=confirmation)
+        self.addCleanup(endpoint._service.close)
+        return self.client(_route_app(endpoint, scope=self.scope))
+
+    def _post(self, client, action_id, operation, payload):
+        result = client.post(
+            COMMAND_PATH,
+            headers={"Authorization": "Bearer test", "Origin": ORIGIN},
+            json={
+                "action_id": action_id,
+                "presenter_session_id": PRESENTER,
+                "operation": operation,
+                "plugin_id": PLUGIN,
+                "payload": payload,
+            },
+        )
         self.assertEqual(result.status_code, 200, result.text)
+        return result
+
+    def test_actual_http_composition_reviews_then_dispatches_one_native_effect(self):
+        client = self._setup_client()
+        review = self._post(
+            client,
+            "review-a",
+            "review_native_action",
+            {"action_id": "install_helper", "settings_json": ""},
+        )
+        self.assertEqual(self.native_effects, [])
+        result = self._post(
+            client, "confirm-a", "confirm", {"review_id": review.json()["review"]["review_id"]}
+        )
         self.assertEqual(result.json()["status"], "ok")
         self.assertEqual(len(self.native_effects), 1)
         self.assertEqual(self.grant.call_args.kwargs["risk_class"], "critical")
@@ -301,9 +306,18 @@ class SetupServiceTests(unittest.TestCase):
             "host-a",
         )
 
-    def _pair_request(self):
+    def _identify_helper(self):
         self.native["helper_state"] = "identified"
         self.native["settings_json"] = '{"helper_path":"/native/helper"}'
+
+    def _review_inspect(self, direction):
+        return self._command(
+            "review_inspect",
+            {"settings_json": self.native["settings_json"], "direction": direction},
+        )
+
+    def _pair_request(self):
+        self._identify_helper()
         destination = {
             "account_id": "account-a",
             "chat_id": "chat-a",
@@ -328,17 +342,7 @@ class SetupServiceTests(unittest.TestCase):
         payload = self._pair_request()
         derive = self._patch("derive_policy")
         pair = self._patch("pair_channel")
-        endpoint = AppChannelSetupEndpoint(
-            storage_provider=self.storage_provider,
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=self.mounted,
-            supervisor=self.supervisor,
-            presenter_registry=self.presenters,
-            shell_origin=ORIGIN,
-        )
-        self.addCleanup(endpoint._service.close)
-        with TestClient(_route_app(endpoint, scope=self.scope)) as client:
+        with self._setup_client() as client:
             for error, expected in (
                 (FunctionToolProfileToolsExpired, "MCP tool check expired"),
                 (FunctionToolProfileToolsChanged, "tool definitions changed"),
@@ -346,21 +350,7 @@ class SetupServiceTests(unittest.TestCase):
             ):
                 with self.subTest(error=error):
                     derive.side_effect = error("private provider sentinel")
-                    result = client.post(
-                        "/api/v1/channels/setup/command",
-                        headers={
-                            "Authorization": "Bearer test",
-                            "Origin": ORIGIN,
-                        },
-                        json={
-                            "action_id": "pair-review",
-                            "presenter_session_id": PRESENTER,
-                            "operation": "review_pair",
-                            "plugin_id": PLUGIN,
-                            "payload": payload,
-                        },
-                    )
-                    self.assertEqual(result.status_code, 200, result.text)
+                    result = self._post(client, "pair-review", "review_pair", payload)
                     self.assertEqual(result.json()["status"], "failed")
                     self.assertIn(expected, result.json()["message"])
                     self.assertNotIn("private provider sentinel", result.text)
@@ -402,39 +392,33 @@ class SetupServiceTests(unittest.TestCase):
         self.assertEqual(self.native_effects, [])
         self.grant.assert_not_called()
 
-    def test_revoked_presenter_blocks_confirmation_before_grant(self):
-        token = self._review()
-        self.presenter_active = False
-        with self.assertRaises(ChannelSetupUnavailable):
+    def _assert_confirmation_blocked(self, token, error):
+        with self.assertRaises(error):
             self._confirm(token)
         self.assertEqual(self.native_effects, [])
         self.grant.assert_not_called()
+
+    def test_revoked_presenter_blocks_confirmation_before_grant(self):
+        token = self._review()
+        self.presenter_active = False
+        self._assert_confirmation_blocked(token, ChannelSetupUnavailable)
 
     def test_expired_review_blocks_confirmation(self):
         clock = [0]
         self.service.reviews = Reviews(clock=lambda: clock[0])
         token = self._review()
         clock[0] = 60
-        with self.assertRaises(ChannelSetupConflict):
-            self._confirm(token)
-        self.assertEqual(self.native_effects, [])
-        self.grant.assert_not_called()
+        self._assert_confirmation_blocked(token, ChannelSetupConflict)
 
     def test_changed_runtime_invalidates_review(self):
         token = self._review()
         self.release = "release-b"
-        with self.assertRaises(ChannelSetupConflict):
-            self._confirm(token)
-        self.assertEqual(self.native_effects, [])
-        self.grant.assert_not_called()
+        self._assert_confirmation_blocked(token, ChannelSetupConflict)
 
     def test_changed_native_action_invalidates_review(self):
         token = self._review()
         self.native["actions"][0]["description"] = "A different native effect."
-        with self.assertRaises(ChannelSetupConflict):
-            self._confirm(token)
-        self.assertEqual(self.native_effects, [])
-        self.grant.assert_not_called()
+        self._assert_confirmation_blocked(token, ChannelSetupConflict)
 
     def test_duplicate_confirmation_never_replays_after_owner_restart(self):
         token = self._review()
@@ -501,10 +485,7 @@ class SetupServiceTests(unittest.TestCase):
         self.native["helper_state"] = "identified"
         self.native["settings_json"] = '{"helper_digest":"digest-a","helper_path":"/native/helper"}'
         metadata = self._patch("inspect_channel_destinations")
-        review = self._command(
-            "review_inspect",
-            {"settings_json": self.native["settings_json"], "direction": "incoming"},
-        )
+        review = self._review_inspect("incoming")
         self.native["settings_json"] = '{"helper_digest":"digest-b","helper_path":"/native/helper"}'
         with self.assertRaises(ChannelSetupConflict):
             self._confirm(review["review"]["review_id"])
@@ -529,8 +510,7 @@ class SetupServiceTests(unittest.TestCase):
         self.assertEqual(self.native_effects, [])
 
     def test_frozen_native_actions_and_destinations_are_json_compatible(self):
-        self.native["helper_state"] = "identified"
-        self.native["settings_json"] = '{"helper_path":"/native/helper"}'
+        self._identify_helper()
         frozen_native = freeze_json_like(self.native)
         self.assertIsInstance(frozen_native["actions"], FrozenJsonArray)
         self.calls.invoke = Mock(return_value=frozen_native)
@@ -550,24 +530,17 @@ class SetupServiceTests(unittest.TestCase):
         frozen_destinations = freeze_json_like(destinations)
         self.assertIsInstance(frozen_destinations, FrozenJsonArray)
         self._patch("inspect_channel_destinations", return_value=frozen_destinations)
-        review = self._command(
-            "review_inspect",
-            {"settings_json": self.native["settings_json"], "direction": "incoming"},
-        )
+        review = self._review_inspect("incoming")
         result = self._confirm(review["review"]["review_id"])
         self.assertEqual(json.loads(json.dumps(result))["destinations"], destinations)
 
     def test_metadata_read_failure_is_reported_without_uncertain_send_or_retry(self):
-        self.native["helper_state"] = "identified"
-        self.native["settings_json"] = '{"helper_path":"/native/helper"}'
+        self._identify_helper()
         metadata = self._patch(
             "inspect_channel_destinations",
             side_effect=RemoteChannelUnavailable("private-diagnostic-sentinel"),
         )
-        review = self._command(
-            "review_inspect",
-            {"settings_json": self.native["settings_json"], "direction": "self"},
-        )
+        review = self._review_inspect("self")
         token = review["review"]["review_id"]
         result = self._confirm(token)
         self.assertEqual(result["status"], "failed")
