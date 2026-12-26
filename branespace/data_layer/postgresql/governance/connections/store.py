@@ -1,5 +1,6 @@
 """Connection projections retain references only; credential custody stays local."""
 
+from branespace.data_layer.common.runtime.connections import _EVENT_FIELDS, joined_connection
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -39,7 +40,6 @@ _SNAPSHOT_FIELDS = (
 )
 
 
-_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _LATEST_EVENT = """SELECT * FROM events
                 WHERE source = %s AND event_type IN (%s, %s, %s, %s)
                     AND (payload_json::jsonb->>'connection_id') COLLATE "C" = %s
@@ -95,22 +95,7 @@ class PostgreSQLConnectionStore:
                 parameters = (*parameters, connection_id)
             row = self._connection.execute(statement, parameters).fetchone()
             if native:
-                record = (
-                    None
-                    if row is None
-                    else _record(
-                        {
-                            key: value
-                            for key, value in dict(row).items()
-                            if not key.startswith("fact_")
-                        }
-                    )
-                )
-                row = (
-                    None
-                    if row is None or row["fact_sequence"] is None
-                    else {name: row["fact_" + name] for name in _EVENT_FIELDS}
-                )
+                record, row = joined_connection(row, _record, _EVENT_FIELDS)
             return _active_record(record, row)
 
     def create(self, **snapshot):

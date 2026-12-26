@@ -3,6 +3,7 @@
 import hashlib
 import json
 
+from branespace.data_layer.common.runtime.connections import _EVENT_FIELDS, joined_connection
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -42,7 +43,6 @@ _SNAPSHOT_FIELDS = (
 )
 
 
-_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _LATEST_EVENT = (
     "SELECT * FROM events WHERE source=:source AND event_type IN (:created, :updated, "
     ":disabled, :deleted) AND JSON_VALUE(payload_json, '$.connection_id.stringOnly()' "
@@ -98,22 +98,7 @@ class OracleConnectionStore:
                 )
             fact = row(self._connection, statement, parameters)
             if native:
-                record = (
-                    None
-                    if fact is None
-                    else _record(
-                        {
-                            key: value
-                            for key, value in dict(fact).items()
-                            if not key.startswith("fact_")
-                        }
-                    )
-                )
-                fact = (
-                    None
-                    if fact is None or fact["fact_sequence"] is None
-                    else {name: fact["fact_" + name] for name in _EVENT_FIELDS}
-                )
+                record, fact = joined_connection(fact, _record, _EVENT_FIELDS)
             return _active_record(record, fact)
 
     def create(

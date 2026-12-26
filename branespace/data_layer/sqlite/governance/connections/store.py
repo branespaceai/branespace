@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.common.runtime.connections import _EVENT_FIELDS, joined_connection
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
     native_readers_match,
@@ -51,7 +52,6 @@ CONNECTION_READ_FAILED_REASON = "connection registry could not be read."
 CONNECTION_INVALID_REASON = "connection registry contains invalid data."
 
 
-_EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _LATEST_EVENT = """SELECT * FROM events
                WHERE source = ? AND event_type IN (?, ?, ?, ?)
                  AND json_extract(payload_json, '$.connection_id') = ?
@@ -120,18 +120,7 @@ class SQLiteConnectionStore:
             parameters = (*parameters, connection_id)
         row = self._connection.execute(statement, parameters).fetchone()
         if native:
-            record = (
-                None
-                if row is None
-                else record_from_row(
-                    {key: value for key, value in dict(row).items() if not key.startswith("fact_")}
-                )
-            )
-            row = (
-                None
-                if row is None or row["fact_sequence"] is None
-                else {name: row["fact_" + name] for name in _EVENT_FIELDS}
-            )
+            record, row = joined_connection(row, record_from_row, _EVENT_FIELDS)
         return _active_record(record, row)
 
     def create(
