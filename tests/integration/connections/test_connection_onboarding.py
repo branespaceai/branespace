@@ -201,17 +201,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
             with self.subTest(explicit_ref=explicit_ref), active_openai_home() as app_home:
                 vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
-                onboarded = onboard_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                onboarded = _onboard_local(
+                    app_home,
                     display_name="OpenAI shared",
-                    settings={},
                     secret_values={},
                     explicit_secret_refs={"api_key": explicit_ref},
                     set_default=False,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=vault,
                 )
                 before_delete_sequence = last_event_sequence(app_home)
@@ -463,17 +458,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault(existing_refs=("env:OPENAI_API_KEY",))
 
-            result = onboard_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            result = _onboard_local(
+                app_home,
                 display_name="OpenAI env",
-                settings={},
                 secret_values={},
                 explicit_secret_refs={"api_key": "env:OPENAI_API_KEY"},
                 set_default=False,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 vault=vault,
             )
             events = read_events_after(app_home, before_sequence)
@@ -492,17 +482,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
                 with self.assertRaises(SecretCommandError) as context:
-                    onboard_connection(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    _onboard_local(
+                        app_home,
                         display_name="OpenAI read-only",
-                        settings={},
                         secret_values={"api_key": RAW_SECRET},
                         explicit_secret_refs={"api_key": explicit_ref},
                         set_default=False,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         vault=vault,
                     )
 
@@ -536,17 +521,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
                     expected_message = "unknown secret requirement"
 
                 with self.assertRaisesRegex(ConnectionCommandError, expected_message):
-                    onboard_connection(
-                        storage_provider=sqlite_storage_provider(app_home),
-                        home=app_home,
-                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    _onboard_local(
+                        app_home,
                         display_name="OpenAI invalid",
-                        settings={},
                         secret_values=secret_values,
                         explicit_secret_refs=explicit_secret_refs,
                         set_default=False,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                         vault=vault,
                     )
 
@@ -562,17 +542,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             with self.assertRaises(ConnectionCommandError) as context:
-                onboard_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                _onboard_local(
+                    app_home,
                     display_name="OpenAI invalid",
-                    settings={},
                     secret_values={},
                     explicit_secret_refs={"api_key": raw_ref},
                     set_default=False,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=vault,
                 )
 
@@ -596,17 +571,12 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 ),
                 self.assertRaises(SecretCommandError) as context,
             ):
-                onboard_connection(
-                    storage_provider=sqlite_storage_provider(app_home),
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                _onboard_local(
+                    app_home,
                     display_name="OpenAI failure",
-                    settings={},
                     secret_values={"api_key": raw_value},
                     explicit_secret_refs={},
                     set_default=True,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=vault,
                 )
 
@@ -723,20 +693,27 @@ def _delete_local(
     )
 
 
-def _onboard_personal_connection(
-    app_home: Path, vault: RecordingSecretVault
-) -> ConnectionOnboardingResult:
+def _onboard_local(app_home: Path, **options) -> ConnectionOnboardingResult:
     return onboard_connection(
         storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-        display_name="OpenAI personal",
         settings={},
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        **options,
+    )
+
+
+def _onboard_personal_connection(
+    app_home: Path, vault: RecordingSecretVault
+) -> ConnectionOnboardingResult:
+    return _onboard_local(
+        app_home,
+        display_name="OpenAI personal",
         secret_values={"api_key": RAW_SECRET},
         explicit_secret_refs={},
         set_default=False,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=vault,
     )
 
