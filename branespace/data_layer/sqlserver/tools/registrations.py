@@ -25,6 +25,7 @@ from branespace.data_layer.common.authorization_journal.source.registration_oper
     check_publication_before_pointer,
     checked_registration_graph,
     checked_registration_slot,
+    ensure_registration_graph,
     replay_registration_row,
     validated_registration,
 )
@@ -50,16 +51,11 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationSlot,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable as RegistrationPersistenceUnavailable,
 )
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPublicationConflict as RegistrationPublicationConflict,
-)
-from branespace.kernel.services.connections.oauth import (
-    OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
-    OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
 )
 from branespace.kernel.services.connections.oauth._authorization.client_setup import (
     SETUP_EVENT,
@@ -253,43 +249,14 @@ class SQLServerAuthorizationRegistrationStore:
     _require_actor = staticmethod(registration_operations.require_actor)
 
     def _ensure_graph(self, registration, event, *, rebuild):
-        identity = registration.payload["registration_id"]
-        brane = self._branes.get_brane(identity)
-        if brane is None:
-            self._branes.create_brane(
-                brane_id=identity,
-                brane_type=OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
-                source_event_id=event.id,
-            )
-        elif not rebuild or (brane.brane_type, brane.source_event_id) != (
-            OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
-            event.id,
-        ):
-            raise RegistrationPublicationConflict
-        relation_id, participants = self._relation(registration)
-        if participants is None:
-            self._require_graph(registration, event)
-            return
-        source = self._branes.get_brane(participants[1].target_id)
-        if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
-            raise RegistrationPublicationConflict
-        old = self._relations.get_relation(relation_id)
-        if old is not None:
-            if not rebuild or (old.relation_type, old.source_event_id) != (
-                OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
-                event.id,
-            ):
-                raise RegistrationPublicationConflict
+        def delete_relation(relation_id):
             native_execute(
                 self._connection, "DELETE FROM relations WHERE id = %(1)s", (relation_id,)
             )
-        self._relations.create_relation(
-            relation_id=relation_id,
-            relation_type=OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
-            participants=participants,
-            source_event_id=event.id,
+
+        ensure_registration_graph(
+            self, registration, event, rebuild=rebuild, delete_relation=delete_relation
         )
-        self._require_graph(registration, event)
 
     def _require_graph(self, registration, event, *, graph=None):
         checked_registration_graph(self, registration, event, graph)

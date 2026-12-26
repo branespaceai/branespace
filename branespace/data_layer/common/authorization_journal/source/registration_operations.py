@@ -326,3 +326,41 @@ def checked_registration_graph(store, registration, event, graph):
     ):
         raise RegistrationPersistenceUnavailable
     return relation_id, participants, relation
+
+
+def ensure_registration_graph(store, registration, event, *, rebuild, delete_relation):
+    identity = registration.payload["registration_id"]
+    brane = store._branes.get_brane(identity)
+    if brane is None:
+        store._branes.create_brane(
+            brane_id=identity,
+            brane_type=OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+            source_event_id=event.id,
+        )
+    elif not rebuild or (brane.brane_type, brane.source_event_id) != (
+        OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+        event.id,
+    ):
+        raise RegistrationPublicationConflict
+    relation_id, participants = store._relation(registration)
+    if participants is None:
+        store._require_graph(registration, event)
+        return
+    source = store._branes.get_brane(participants[1].target_id)
+    if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
+        raise RegistrationPublicationConflict
+    old = store._relations.get_relation(relation_id)
+    if old is not None:
+        if not rebuild or (old.relation_type, old.source_event_id) != (
+            OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+            event.id,
+        ):
+            raise RegistrationPublicationConflict
+        delete_relation(relation_id)
+    store._relations.create_relation(
+        relation_id=relation_id,
+        relation_type=OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+        participants=participants,
+        source_event_id=event.id,
+    )
+    store._require_graph(registration, event)
