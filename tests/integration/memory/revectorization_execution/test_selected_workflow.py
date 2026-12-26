@@ -40,6 +40,7 @@ from tests.support.memory.revectorization.start import (
     _build_fixture,
     _insert_active_generation,
     _install_handler,
+    _stage_ready_rebuild,
 )
 
 
@@ -173,6 +174,7 @@ class SelectedMemoryWorkflow:
 
     def test_lost_http_wake_recovers_private_promotion_and_publishes_terminal_history(self):
         job_id = self.queue_http()
+        _stage_ready_rebuild(self.fixture, job_id)
         page = self.work()
         self.assertEqual(page.total_count, 1)
         self.assertEqual(page.items[0].job_id, job_id)
@@ -186,9 +188,13 @@ class SelectedMemoryWorkflow:
                 context.promote(lambda database: self._promote_source_to_target(database, context))
                 return {"schema_version": 1, "outcome": "activated"}
             if context.phase == "promotion_reconciliation":
-                context.confirm_promoted(
-                    lambda _database: self._confirm_active(context, target=True)
-                )
+
+                def confirm(database):
+                    generation = database.snapshot().generation
+                    self._confirm_active(context, target=True, pin=generation.generation_pin)
+                    database.confirm_promoted()
+
+                context.confirm_promoted(confirm)
                 return {"schema_version": 1, "outcome": "already_active"}
             raise AssertionError("unexpected phase")
 
