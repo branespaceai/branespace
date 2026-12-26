@@ -7,7 +7,9 @@ from contextlib import contextmanager
 from pyodbc import Error
 
 from branespace.data_layer.common.agent_custody.tool_invocations.rejections import (
+    append_rejection_event,
     read_rejection_ledger,
+    rejection_predecessor,
     rejection_root,
     replay_rejections,
 )
@@ -20,14 +22,10 @@ from branespace.data_layer.sqlserver.extensions.runtime import SQLServerRuntimeS
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.tools.approvals import SQLServerToolOperationApprovalStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    validate_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.approvals import TOOL_APPROVAL_EVENT_TYPE
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.execution.operations import (
-    TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_PROPOSAL_REJECTED_EVENT,
     validate_tool_proposal_rejection_fact,
@@ -65,37 +63,11 @@ class SQLServerToolProposalRejectionStore:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         value = validate_tool_proposal_rejection_fact(payload)
         with self._read_boundary():
-            job, run, metadata = self._root(value["run_id"])
-            metadata = validate_sequential_agent_run_job_metadata(job.payload)
-            prior = self._read(run.id)
-            moves = self._runtime.list_moves_for_run(run.id)
-            if (
-                job.id != expected_job_id
-                or metadata["binding_digest"] != expected_binding_digest
-                or job.state is not JobState.RUNNING
-                or (run.state is not RunState.RUNNING)
-                or (not moves)
-                or (moves[-1].id != value["source_model_move_id"])
-                or any(move.state is not MoveState.COMPLETED for move in moves)
-                or any((move.sequence != ordinal for ordinal, move in enumerate(moves, 1)))
-                or any(
-                    event.payload["source_model_move_id"] == value["source_model_move_id"]
-                    for event in prior
-                )
-                or (prior and prior[-1].payload["proposal_ordinal"] >= value["proposal_ordinal"])
-                or (len(prior) >= MAX_PROPOSALS)
-            ):
-                raise ToolProposalRejectionPersistenceError("tool_rejection_parent_invalid")
-            self._require_source(value, metadata)
+            run, metadata, prior = rejection_predecessor(
+                self, value, expected_job_id, expected_binding_digest
+            )
             with repository_write(self, scope), self._transactions.savepoint():
-                event = self._events.append(
-                    event_type=TOOL_PROPOSAL_REJECTED_EVENT,
-                    actor_id=metadata["agent_provider_plugin_id"],
-                    source=TOOL_INVOCATION_EVENT_SOURCE,
-                    payload=value,
-                )
-                if self._read(run.id) != prior + (event,):
-                    raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
+                event = append_rejection_event(self, value, run, metadata, prior)
                 return event
 
     def _read(self, run_id):

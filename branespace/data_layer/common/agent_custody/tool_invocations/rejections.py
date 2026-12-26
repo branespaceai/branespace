@@ -16,7 +16,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
+    validate_sequential_agent_run_job_metadata,
 )
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_PROPOSAL_REJECTED_EVENT,
@@ -33,6 +35,44 @@ def rejection_root(job, run):
     if metadata["execution_profile"] not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
         raise ToolProposalRejectionPersistenceError("tool_rejection_profile_invalid")
     return job, run, metadata
+
+
+def rejection_predecessor(store, value, expected_job_id, expected_binding_digest):
+    job, run, metadata = store._root(value["run_id"])
+    metadata = validate_sequential_agent_run_job_metadata(job.payload)
+    prior = store._read(run.id)
+    moves = store._runtime.list_moves_for_run(run.id)
+    if (
+        job.id != expected_job_id
+        or metadata["binding_digest"] != expected_binding_digest
+        or job.state is not JobState.RUNNING
+        or run.state is not RunState.RUNNING
+        or not moves
+        or moves[-1].id != value["source_model_move_id"]
+        or any(move.state is not MoveState.COMPLETED for move in moves)
+        or any(move.sequence != ordinal for ordinal, move in enumerate(moves, 1))
+        or any(
+            event.payload["source_model_move_id"] == value["source_model_move_id"]
+            for event in prior
+        )
+        or (prior and prior[-1].payload["proposal_ordinal"] >= value["proposal_ordinal"])
+        or len(prior) >= MAX_PROPOSALS
+    ):
+        raise ToolProposalRejectionPersistenceError("tool_rejection_parent_invalid")
+    store._require_source(value, metadata)
+    return run, metadata, prior
+
+
+def append_rejection_event(store, value, run, metadata, prior):
+    event = store._events.append(
+        event_type=TOOL_PROPOSAL_REJECTED_EVENT,
+        actor_id=metadata["agent_provider_plugin_id"],
+        source=TOOL_INVOCATION_EVENT_SOURCE,
+        payload=value,
+    )
+    if store._read(run.id) != prior + (event,):
+        raise ToolProposalRejectionPersistenceError("tool_rejection_readback_invalid")
+    return event
 
 
 @lru_cache(maxsize=5)
