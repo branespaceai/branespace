@@ -1,6 +1,5 @@
 import asyncio
 import sqlite3
-import tempfile
 import unittest
 from collections import Counter
 from concurrent.futures import Future
@@ -30,7 +29,7 @@ from tests.support.agents.inputs.queue_lifecycle import (
 from tests.support.agents.inputs.queue_prompt_domains import (
     QueuePromptDomainChecks,
 )
-from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
+from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, managed_session_service
 
 
 class Surface:
@@ -41,6 +40,14 @@ class Surface:
 
 
 class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
+    def _post_command(self):
+        return self.client.post(self.path, json=self.command, headers=self.headers)
+
+    def _enqueue(self):
+        response = self._post_command()
+        self.assertEqual(response.status_code, 202, response.text)
+        return response
+
     def test_enqueue_and_duplicate_return_the_acknowledged_writer_snapshot(self):
         responses = []
         for _ in range(2):
@@ -49,7 +56,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                 "content_transaction",
                 wraps=self.endpoint.service.content_transaction,
             ) as visits:
-                response = self.client.post(self.path, json=self.command, headers=self.headers)
+                response = self._post_command()
             self.assertEqual(response.status_code, 202, response.text)
             self.assertEqual(visits.call_count, 1)
             self.assertFalse(visits.call_args.kwargs.get("readonly", False))
@@ -59,9 +66,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertEqual(responses[0]["items"][0]["state"], "pending")
 
     def test_inventory_and_first_claim_share_one_acknowledged_writer(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self._post_command().status_code, 202)
         self.endpoint._work_poll = Mock()
         self.endpoint._work_poll.read.return_value.pending_inputs = True
         with (
@@ -86,10 +91,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         )
 
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.service, profile, revision = configured_service(Path(temporary.name))
-        self.addCleanup(self.service.close)
+        self.service, profile, revision = self.enterContext(managed_session_service())
         self.session_id = self.service.create_session(
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
@@ -149,17 +151,26 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             self.assertLessEqual(reads, 13)
             self.assertFalse(self.endpoint._futures)
 
-    def test_canonical_input_without_projection_cannot_be_treated_as_empty(self):
-        result = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(result.status_code, 202, result.text)
-        # Corrupt the projection in a separate fixture writer. An admitted
-        # operation correctly rejects unregistered raw mutation before commit.
-        with self.endpoint.service.execution.provider.session() as writer, writer.transaction():
-            writer._connection.execute("DELETE FROM conversation_pending_inputs")
+    def _assert_inconsistent_projection(self):
         with self.endpoint.service.transaction(readonly=True) as reader:
             self.assertFalse(reader.ledger_is_empty())
         with self.assertRaises(PendingInputConflict):
             self.endpoint.service.sessions()
+
+    def test_canonical_input_without_projection_cannot_be_treated_as_empty(self):
+        self._enqueue()
+        # Corrupt the projection in a separate fixture writer. An admitted
+        # operation correctly rejects unregistered raw mutation before commit.
+        with self.endpoint.service.execution.provider.session() as writer, writer.transaction():
+            writer._connection.execute("DELETE FROM conversation_pending_inputs")
+        self._assert_inconsistent_projection()
+
+    def _ordinary_command(self):
+        return dict(
+            family="ordinary",
+            surface={"authority_scope": AUTHORITY_SCOPE},
+            submission=self.command["submission"],
+        )
 
     def test_enqueue_after_empty_observation_is_found_by_the_next_tick(self):
         queues = self.endpoint.service
@@ -176,11 +187,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                     session_id=self.session_id,
                     input_id=str(uuid4()),
                     mode="queue",
-                    command=dict(
-                        family="ordinary",
-                        surface={"authority_scope": AUTHORITY_SCOPE},
-                        submission=self.command["submission"],
-                    ),
+                    command=self._ordinary_command(),
                 )
 
         with patch.object(queues, "content_transaction", side_effect=intervene):
@@ -214,13 +221,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         ) as context:
             store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
             event_id = store.latest_turn(self.session_id).source_event_id
-            raw = canonical_json_bytes(
-                dict(
-                    family="ordinary",
-                    surface={"authority_scope": AUTHORITY_SCOPE},
-                    submission=self.command["submission"],
-                )
-            )
+            raw = canonical_json_bytes(self._ordinary_command())
             record = PendingInput(
                 str(uuid4()),
                 self.session_id,
@@ -242,10 +243,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                 f"VALUES ({','.join('?' for _ in columns)})",
                 (*values.values(), event_id),
             )
-        with self.endpoint.service.transaction(readonly=True) as reader:
-            self.assertFalse(reader.ledger_is_empty())
-        with self.assertRaises(PendingInputConflict):
-            self.endpoint.service.sessions()
+        self._assert_inconsistent_projection()
 
     def test_pause_only_reconciliation_returns_updated_control(self):
         submission = self.command["submission"]
@@ -271,9 +269,12 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertTrue(snapshot["control"]["paused"])
         self.assertEqual(snapshot["control"]["revision"], 1)
 
+    def _poll_and_wait(self):
+        self.endpoint._poll_once()
+        self.endpoint._futures[self.session_id].result(timeout=5)
+
     def test_update_hold_leaves_pending_prompt_unchanged_then_hands_off_once(self):
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         before = self.endpoint.snapshot(session_id=self.session_id)
         hold = self.endpoint.pause_for_update()
         self.assertTrue(self.endpoint.update_pause_settled(hold))
@@ -282,8 +283,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             sessions.assert_not_called()
         self.assertEqual(self.endpoint.snapshot(session_id=self.session_id), before)
         self.endpoint.resume_after_update(hold)
-        self.endpoint._poll_once()
-        self.endpoint._futures[self.session_id].result(timeout=5)
+        self._poll_and_wait()
         later = self.endpoint.pause_for_update()
         self.endpoint._poll_once()
         self.assertTrue(self.endpoint.update_pause_settled(later))
@@ -295,13 +295,11 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
     def test_accepted_queue_receipt_settles_without_second_acknowledgement_writer(self):
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         with patch.object(
             self.endpoint.service, "acknowledge", wraps=self.endpoint.service.acknowledge
         ) as acknowledge:
-            self.endpoint._poll_once()
-            self.endpoint._futures[self.session_id].result(timeout=5)
+            self._poll_and_wait()
             acknowledge.assert_not_called()
         with self.endpoint.service.content_transaction(readonly=True) as (_, store):
             record = store.get(self.command["input_id"])
@@ -309,8 +307,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             self.assertEqual(store.get_turn(record.turn_id).conversation_id, self.session_id)
 
     def test_claim_carries_command_without_a_second_content_visit(self):
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         original, reads = self.endpoint.service.command, []
 
         def read(record, *, store=None, content=None):
@@ -320,18 +317,25 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             return original(record, store=store, content=content)
 
         with patch.object(self.endpoint.service, "command", read):
-            self.endpoint._poll_once()
-            self.endpoint._futures[self.session_id].result(timeout=5)
+            self._poll_and_wait()
         self.assertEqual(reads, [self.command["input_id"]])
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
+
+    @staticmethod
+    def _execute_sites(calls):
+        return {
+            site.rsplit(":", 1)[-1]
+            for call in calls.calls
+            if call["method"] == "execute"
+            for site in call["sites"]
+        }
 
     def test_acceptance_decodes_the_command_observed_with_the_current_claim(self):
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )
 
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         claimed = self.endpoint.service.claim(self.session_id)
         self.assertEqual(claimed.state, "dispatching")
         calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
@@ -342,12 +346,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             self.assertEqual((observed, command), (claimed, expected))
             with self.assertRaises(PendingInputConflict):
                 store.claim_command(replace(claimed, revision=claimed.revision + 1))
-        sites = {
-            site.rsplit(":", 1)[-1]
-            for call in calls.calls
-            if call["method"] == "execute"
-            for site in call["sites"]
-        }
+        sites = self._execute_sites(calls)
         self.assertIn("read_current_intake", sites)
         self.assertNotIn("acquire_command_rows", sites)
 
@@ -356,19 +355,12 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             PortableDriverCalls,
         )
 
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self._post_command().status_code, 202)
         claimed = self.endpoint.service.claim(self.session_id)
         calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with calls.enabled(), calls.measure("acceptance"):
             self.assertTrue(self.endpoint._dispatch(claimed))
-        writers = {
-            site.rsplit(":", 1)[-1]
-            for call in calls.calls
-            if call["method"] == "execute"
-            for site in call["sites"]
-        }
+        writers = self._execute_sites(calls)
         self.assertIn("write_document", writers)
         scalar_finishes = [
             row
@@ -391,9 +383,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             self.assertEqual(tuple(row), ("completed", turn_id, row[4], row[5], row[4], row[5]))
 
     def test_rewritten_acceptance_receipt_rolls_back_turn_and_link(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self._post_command().status_code, 202)
         claimed = self.endpoint.service.claim(self.session_id)
         from branespace.data_layer.common.agent_custody.turns.transitions import _GraphTurn
 
@@ -423,8 +413,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             )
 
     def test_http_enqueue_then_actual_ordinary_handoff_and_receipt(self):
-        result = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(result.status_code, 202, result.text)
+        result = self._enqueue()
         self.assertEqual(result.headers["cache-control"], "no-store")
         self.assertEqual(result.json()["items"][0]["state"], "pending")
         self.assertNotIn("surface", result.json()["items"][0]["command"])
@@ -436,8 +425,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertEqual(item["state"], "running", item)
         turn = self.service.get_turn(session_id=self.session_id, turn_id=item["turn_id"])
         self.assertEqual(turn.submitted_text_blocks, ("Work after this turn",))
-        duplicate = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(duplicate.status_code, 202, duplicate.text)
+        self._enqueue()
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
     def test_answer_commits_the_exact_running_input_before_notifying_the_scheduler(self):
@@ -449,7 +437,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
     def test_restart_uses_the_durable_queue_link_to_settle_with_the_answer(self):
         self._finish_queued_answer(stale=False, restarted=True)
 
-    def test_worker_with_only_the_acceptance_receipt_settles_its_own_input(self):
+    def _claim_for_worker(self):
         from branespace.app.server.features.agents.agent_sessions.worker import AgentSessionWorker
         from tests.support.agents.runs.session_service import _SuccessfulAgentRunCommand
 
@@ -461,10 +449,12 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             generation_id=generation,
         )
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self._post_command().status_code, 202)
         item = self.endpoint.service.claim(self.session_id)
+        return command, generation, worker, item
+
+    def test_worker_with_only_the_acceptance_receipt_settles_its_own_input(self):
+        command, generation, worker, item = self._claim_for_worker()
         submit = self.service.submit_turn
         receipts = []
 
@@ -490,21 +480,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertEqual(command.invocation_count, 1)
 
     def _finish_queued_answer(self, *, stale, restarted=False):
-        from branespace.app.server.features.agents.agent_sessions.worker import AgentSessionWorker
-        from tests.support.agents.runs.session_service import _SuccessfulAgentRunCommand
-
-        command = _SuccessfulAgentRunCommand(app_home=self.service.app_home)
-        generation = str(uuid4())
-        worker = AgentSessionWorker(
-            service=self.service,
-            command=command,
-            authority_scope=AUTHORITY_SCOPE,
-            generation_id=generation,
-        )
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
-        item = self.endpoint.service.claim(self.session_id)
+        command, generation, worker, item = self._claim_for_worker()
         self.assertTrue(self.endpoint._dispatch(item))
         turn = self.service.claim_next_turn(generation_id=generation)
         key = self.session_id, turn.turn_id
@@ -523,8 +499,10 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                 received.append((reader.get(item.input_id), values.get("settled")))
             return notify(session_id, turn_id, **values)
 
-        with patch.object(self.endpoint, "offer_terminal_turn", observe):
-            self.service.terminal_turn_listener = self.endpoint.offer_terminal_turn
+        with (
+            patch.object(self.endpoint, "offer_terminal_turn", observe),
+            patch.object(self.service, "terminal_turn_listener", self.endpoint.offer_terminal_turn),
+        ):
             asyncio.run(worker._execute_claim(turn))
         self.assertEqual(command.invocation_count, 1)
         self.assertEqual(
@@ -556,9 +534,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
 
     def test_closed_submission_and_unsupported_steering(self):
         self.command["submission"]["grant_permissions"] = True
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 422
-        )
+        self.assertEqual(self._post_command().status_code, 422)
         command = dict(
             input_id=str(uuid4()),
             mode="steer",
@@ -602,17 +578,14 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             delegation_lifetime_seconds=600,
             response_operators=None,
         )
-        result = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(result.status_code, 202, result.text)
+        result = self._enqueue()
         self.assertEqual(
             result.json()["items"][0]["command"]["run_defaults"],
             self.command["submission"]["run_defaults"],
         )
 
     def test_archived_queue_cannot_block_another_conversation(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self._post_command().status_code, 202)
         self.service.archive_session(
             session_id=self.session_id,
             command_origin="local.http",
@@ -640,9 +613,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertEqual(self.endpoint.snapshot(session_id=other)["items"][0]["state"], "running")
 
     def test_shutdown_drains_an_admitted_handoff_before_returning(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
+        self.assertEqual(self._post_command().status_code, 202)
         entered, release, closed = Event(), Event(), Event()
         submit = self.session.submit_turn
 
@@ -654,24 +625,26 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
 
         with patch.object(self.session, "submit_turn", side_effect=blocked_submit):
             item = self.endpoint.service.claim(self.session_id)
-            future = self.endpoint._executor.submit(self.endpoint._dispatch, item)
-            self.assertTrue(entered.wait(5))
-            closing = Thread(target=lambda: (self.endpoint.close(), closed.set()))
-            closing.start()
+            future = closing = None
             try:
+                future = self.endpoint._executor.submit(self.endpoint._dispatch, item)
+                self.assertTrue(entered.wait(5))
+                closing = Thread(target=lambda: (self.endpoint.close(), closed.set()))
+                closing.start()
                 self.assertFalse(closed.wait(0.05), "Shutdown returned with live admission custody")
             finally:
                 release.set()
-                closing.join(5)
-                future.result(timeout=5)
+                if closing is not None and closing.ident is not None:
+                    closing.join(5)
+                if future is not None:
+                    future.result(timeout=5)
             self.assertTrue(closed.is_set())
         self.assertEqual(
             self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "running"
         )
 
     def test_pause_after_claim_does_not_cancel_owned_handoff(self):
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         claim = self.endpoint.service.claim(self.session_id)
         paused = self.client.post(
             self.path + "/control", json={"revision": 0, "paused": True}, headers=self.headers
@@ -683,9 +656,14 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertEqual(snapshot["items"][0]["state"], "running")
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
+    def _assert_held_without_turn(self):
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
+        self.assertEqual(
+            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "held"
+        )
+
     def test_presenter_is_rechecked_inside_selected_acceptance(self):
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         claim = self.endpoint.service.claim(self.session_id)
         surface = self.endpoint.require_surface
         calls = []
@@ -701,14 +679,10 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         ):
             self.endpoint._dispatch(claim)
         self.assertEqual(len(calls), 2)
-        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
-        self.assertEqual(
-            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "held"
-        )
+        self._assert_held_without_turn()
 
     def test_admission_cannot_change_captured_ordinary_prompt(self):
-        response = self.client.post(self.path, json=self.command, headers=self.headers)
-        self.assertEqual(response.status_code, 202, response.text)
+        self._enqueue()
         claim = self.endpoint.service.claim(self.session_id)
         submit = self.session.submit_turn
 
@@ -717,14 +691,9 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
 
         with patch.object(self.session, "submit_turn", side_effect=changed_submission):
             self.endpoint._dispatch(claim)
-        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
-        self.assertEqual(
-            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "held"
-        )
+        self._assert_held_without_turn()
 
     def test_acknowledged_queue_write_with_close_fault_requires_inspection(self):
-        from contextlib import contextmanager
-
         provider = self.endpoint.service.execution.provider
         provider_type = type(provider)
         original, exited_writers = provider_type.phase_session, []
@@ -738,7 +707,7 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                 raise OSError("synthetic private native detail")
 
         with patch.object(provider_type, "phase_session", lost_close):
-            response = self.client.post(self.path, json=self.command, headers=self.headers)
+            response = self._post_command()
         self.assertEqual(len(exited_writers), 1)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("Inspect the queue", response.text)
