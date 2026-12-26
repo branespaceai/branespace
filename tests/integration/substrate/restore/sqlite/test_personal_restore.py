@@ -35,7 +35,7 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
     artifact = backup_fixture.SQLitePersonalBackupTests.artifact
 
     def later_message(self):
-        self.selected = select_core_storage(self.home)
+        self.selected = self.enterContext(select_core_storage(self.home))
         return create_text_message(
             home=self.home,
             storage_provider=self.selected.conversation_storage(),
@@ -75,7 +75,7 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
         objects.delete(ObjectId(artifact.content_object_id))
         finished = self.apply(record)
         self.assertEqual(finished.phase, "settled")
-        selected = select_core_storage(self.home)
+        selected = self.enterContext(select_core_storage(self.home))
         self.assertEqual(selected.binding.identity, backup.revision.identity)
         with (
             selected.conversation_storage().session(readonly=True) as session,
@@ -99,10 +99,11 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
         from branespace.kernel.domain.governance.identity import PrincipalScope
 
         def service():
+            selected = self.enterContext(select_core_storage(self.home))
             return AgentSessionService(
                 app_home=self.home,
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                storage_provider=select_core_storage(self.home).conversation_storage(),
+                storage_provider=selected.conversation_storage(),
             )
 
         arguments = dict(command_origin="local.cli", authority_scope="test:restore")
@@ -115,7 +116,8 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
         self.assertTrue(any(item["kind"] == "permanent_deletion" for item in review["entries"]))
         self.apply(record)
         with (
-            select_core_storage(self.home).conversation_storage().session(readonly=True) as session,
+            select_core_storage(self.home) as selected,
+            selected.conversation_storage().session(readonly=True) as session,
             session.read_snapshot(),
         ):
             identity = session.local_identity.read()
@@ -137,10 +139,11 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
         from branespace.kernel.domain.governance.identity import PrincipalScope
 
         def service():
+            selected = self.enterContext(select_core_storage(self.home))
             return AgentSessionService(
                 app_home=self.home,
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                storage_provider=select_core_storage(self.home).conversation_storage(),
+                storage_provider=selected.conversation_storage(),
             )
 
         arguments = dict(command_origin="local.cli", authority_scope="test:repeated-restore")
@@ -163,7 +166,8 @@ class SQLitePersonalRestoreTests(unittest.TestCase):
         self.assertTrue(any(item["kind"] == "permanent_deletion" for item in review["entries"]))
         self.apply(second)
         with (
-            select_core_storage(self.home).conversation_storage().session(readonly=True) as session,
+            select_core_storage(self.home) as selected,
+            selected.conversation_storage().session(readonly=True) as session,
             session.read_snapshot(),
         ):
             identity = session.local_identity.read()
