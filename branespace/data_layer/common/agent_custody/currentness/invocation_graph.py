@@ -108,7 +108,7 @@ class InvocationGraphAdapter:
             run_binding,
             store_operations,
         )
-        from branespace.data_layer.common.sequential import challenge_records
+        from branespace.data_layer.common.sequential import challenge_records, challenge_transitions
         from branespace.data_layer.common.transactions.query_parts import identity as identity_facts
         from branespace.data_layer.common.transactions.query_parts import (
             ownership as ownership_facts,
@@ -137,6 +137,7 @@ class InvocationGraphAdapter:
                 identity_facts,
                 self.challenges,
                 challenge_records,
+                challenge_transitions,
                 personal_operations,
                 run_binding,
                 store_operations,

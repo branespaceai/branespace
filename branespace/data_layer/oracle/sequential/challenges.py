@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     prepare_unopposed,
 )
 from branespace.data_layer.common.sequential import challenge_records as _preparation_records
+from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_records import (
     _challenge_from_row_or_none,
     payload_values,
@@ -30,19 +31,9 @@ from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
-    SequentialRunResponseConstructionSupervisedChallenge,
-    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
-    expire_sequential_run_response_construction_challenge,
-    invalidate_sequential_run_response_construction_challenge,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeValidationError,
-    SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
-    expire_sequential_run_challenge,
-    invalidate_sequential_run_challenge,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
@@ -191,7 +182,7 @@ class OracleSequentialRunChallengeStore:
             )
         if sequential_existing is not None:
             try:
-                replacement = _invalidate_replaced_challenge(
+                replacement = challenge_transitions._invalidate_replaced_challenge(
                     sequential_existing, transitioned_at=now
                 )
                 self._replace(expected=sequential_existing, replacement=replacement)
@@ -262,7 +253,7 @@ class OracleSequentialRunChallengeStore:
         if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
             return current
         try:
-            expired = _expire_challenge(current, transitioned_at=now)
+            expired = challenge_transitions._expire_challenge(current, transitioned_at=now)
         except SequentialRunChallengeValidationError as exc:
             raise SequentialRunChallengePersistenceError(
                 "active initial Run challenge cannot expire safely."
@@ -311,7 +302,8 @@ class OracleSequentialRunChallengeStore:
                     "stale initial Run challenge selection is inconsistent."
                 )
             self._replace(
-                expected=current, replacement=_expire_challenge(current, transitioned_at=now)
+                expected=current,
+                replacement=challenge_transitions._expire_challenge(current, transitioned_at=now),
             )
         direct = OracleDirectChallengeParticipant(self._connection, transactions=self._transactions)
         direct_rows = native_rows(
@@ -561,36 +553,6 @@ class OracleSequentialRunChallengeStore:
 
     def _require_write_scope(self, scope: TransactionScope) -> None:
         self._transactions.require_active_for_connection(scope, connection=self._connection)
-
-
-def _expire_challenge(
-    challenge: SequentialRunDurableSupervisedChallenge, *, transitioned_at: str
-) -> SequentialRunDurableSupervisedChallenge:
-    if type(challenge) is SequentialRunSupervisedChallenge:
-        return expire_sequential_run_challenge(challenge, transitioned_at=transitioned_at)
-    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
-        return expire_sequential_run_response_construction_challenge(
-            challenge, transitioned_at=transitioned_at
-        )
-    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
-
-
-def _invalidate_replaced_challenge(
-    challenge: SequentialRunDurableSupervisedChallenge, *, transitioned_at: str
-) -> SequentialRunDurableSupervisedChallenge:
-    if type(challenge) is SequentialRunSupervisedChallenge:
-        return invalidate_sequential_run_challenge(
-            challenge,
-            invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
-            transitioned_at=transitioned_at,
-        )
-    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
-        return invalidate_sequential_run_response_construction_challenge(
-            challenge,
-            invalidation_code=SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED,
-            transitioned_at=transitioned_at,
-        )
-    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
 
 
 _PREPARATION_PROGRAM = preparation_program(

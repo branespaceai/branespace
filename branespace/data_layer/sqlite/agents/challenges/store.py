@@ -9,6 +9,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     preparation_program,
     prepare_unopposed,
 )
+from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_transitions import (
     MUTABLE_COLUMNS as _MUTABLE_COLUMNS,
 )
@@ -33,19 +34,9 @@ from branespace.data_layer.sqlite.computer_executions.store import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
-    SequentialRunResponseConstructionSupervisedChallenge,
-    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
-    expire_sequential_run_response_construction_challenge,
-    invalidate_sequential_run_response_construction_challenge,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeValidationError,
-    SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
-    expire_sequential_run_challenge,
-    invalidate_sequential_run_challenge,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
@@ -192,7 +183,7 @@ class SQLiteSequentialRunChallengeStore:
             )
         if sequential_existing is not None:
             try:
-                replacement = _invalidate_replaced_challenge(
+                replacement = challenge_transitions._invalidate_replaced_challenge(
                     sequential_existing,
                     transitioned_at=now,
                 )
@@ -267,7 +258,7 @@ class SQLiteSequentialRunChallengeStore:
         if now_value < require_timestamp("expires_at", current.payload["expires_at"]):
             return current
         try:
-            expired = _expire_challenge(
+            expired = challenge_transitions._expire_challenge(
                 current,
                 transitioned_at=now,
             )
@@ -331,7 +322,7 @@ class SQLiteSequentialRunChallengeStore:
                 )
             self._replace(
                 expected=current,
-                replacement=_expire_challenge(
+                replacement=challenge_transitions._expire_challenge(
                     current,
                     transitioned_at=now,
                 ),
@@ -560,46 +551,6 @@ class SQLiteSequentialRunChallengeStore:
             scope,
             connection=self._connection,
         )
-
-
-def _expire_challenge(
-    challenge: SequentialRunDurableSupervisedChallenge,
-    *,
-    transitioned_at: str,
-) -> SequentialRunDurableSupervisedChallenge:
-    if type(challenge) is SequentialRunSupervisedChallenge:
-        return expire_sequential_run_challenge(
-            challenge,
-            transitioned_at=transitioned_at,
-        )
-    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
-        return expire_sequential_run_response_construction_challenge(
-            challenge,
-            transitioned_at=transitioned_at,
-        )
-    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
-
-
-def _invalidate_replaced_challenge(
-    challenge: SequentialRunDurableSupervisedChallenge,
-    *,
-    transitioned_at: str,
-) -> SequentialRunDurableSupervisedChallenge:
-    if type(challenge) is SequentialRunSupervisedChallenge:
-        return invalidate_sequential_run_challenge(
-            challenge,
-            invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
-            transitioned_at=transitioned_at,
-        )
-    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
-        return invalidate_sequential_run_response_construction_challenge(
-            challenge,
-            invalidation_code=(
-                SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED
-            ),
-            transitioned_at=transitioned_at,
-        )
-    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
 
 
 _PREPARATION_PROGRAM = preparation_program(

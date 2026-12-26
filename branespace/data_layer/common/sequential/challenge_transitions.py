@@ -1,9 +1,22 @@
-"""Structural checks for a durable sequential Run challenge transition."""
+"""Shared transitions for native sequential Run challenge stores."""
 
+from __future__ import annotations
+
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
+    SequentialRunResponseConstructionSupervisedChallenge,
+    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
+    expire_sequential_run_response_construction_challenge,
+    invalidate_sequential_run_response_construction_challenge,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunSupervisedChallenge,
+    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
+    expire_sequential_run_challenge,
+    invalidate_sequential_run_challenge,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
+    SequentialRunChallengePersistenceError,
     SequentialRunDurableSupervisedChallenge,
 )
 
@@ -44,3 +57,33 @@ def challenge_transition_error(
     if replacement.state not in allowed.get(expected.state, set()):
         return "initial Run challenge transition is not admitted."
     return None
+
+
+def _expire_challenge(
+    challenge: SequentialRunDurableSupervisedChallenge, *, transitioned_at: str
+) -> SequentialRunDurableSupervisedChallenge:
+    if type(challenge) is SequentialRunSupervisedChallenge:
+        return expire_sequential_run_challenge(challenge, transitioned_at=transitioned_at)
+    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
+        return expire_sequential_run_response_construction_challenge(
+            challenge, transitioned_at=transitioned_at
+        )
+    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
+
+
+def _invalidate_replaced_challenge(
+    challenge: SequentialRunDurableSupervisedChallenge, *, transitioned_at: str
+) -> SequentialRunDurableSupervisedChallenge:
+    if type(challenge) is SequentialRunSupervisedChallenge:
+        return invalidate_sequential_run_challenge(
+            challenge,
+            invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
+            transitioned_at=transitioned_at,
+        )
+    if type(challenge) is SequentialRunResponseConstructionSupervisedChallenge:
+        return invalidate_sequential_run_response_construction_challenge(
+            challenge,
+            invalidation_code=SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED,
+            transitioned_at=transitioned_at,
+        )
+    raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")

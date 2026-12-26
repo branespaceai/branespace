@@ -4,7 +4,7 @@ from importlib import import_module
 
 from branespace.data_layer.common.agent_custody.currentness.parents import _read
 from branespace.data_layer.common.agent_custody.turns.graph import _Native
-from branespace.data_layer.common.sequential import challenge_records
+from branespace.data_layer.common.sequential import challenge_records, challenge_transitions
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
@@ -30,7 +30,7 @@ def preparation_program(namespace, dialect, store_type, driver_error, records):
             f"branespace.data_layer.{dialect}.computer.challenge_coordination"
         )
     programs = (
-        capture_command_implementations(namespace),
+        capture_command_implementations(namespace, vars(challenge_transitions)),
         capture_command_implementations(vars(coordination)),
         capture_command_implementations(vars(records), vars(challenge_records)),
         quarantine._QUARANTINE_PROGRAM,
