@@ -154,13 +154,17 @@ def register_agent_session_parsers(
     watch_parser.set_defaults(func=run_watch)
 
 
-def run_list(args: argparse.Namespace, *, selected_storage=None) -> int:
+def _run_session_command(args, command, *, selected_storage):
     return run_storage_command(
         args,
-        _run_list,
+        command,
         selector=select_core_storage,
         selected_storage=selected_storage,
     )
+
+
+def run_list(args: argparse.Namespace, *, selected_storage=None) -> int:
+    return _run_session_command(args, _run_list, selected_storage=selected_storage)
 
 
 def _run_list(args, *, selected_storage):
@@ -181,12 +185,7 @@ def _run_list(args, *, selected_storage):
 
 
 def run_create(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_create,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_create, selected_storage=selected_storage)
 
 
 def _run_create(args, *, selected_storage):
@@ -205,12 +204,7 @@ def _run_create(args, *, selected_storage):
 
 
 def run_show(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_show,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_show, selected_storage=selected_storage)
 
 
 def _run_show(args, *, selected_storage):
@@ -239,12 +233,7 @@ def _run_show(args, *, selected_storage):
 
 
 def run_turn(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_turn,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_turn, selected_storage=selected_storage)
 
 
 def _run_turn(args, *, selected_storage):
@@ -260,12 +249,7 @@ def _run_turn(args, *, selected_storage):
 
 
 def run_submit(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_submit,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_submit, selected_storage=selected_storage)
 
 
 def _run_submit(args, *, selected_storage):
@@ -290,12 +274,7 @@ def _run_submit(args, *, selected_storage):
 
 
 def run_rename(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_rename,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_rename, selected_storage=selected_storage)
 
 
 def _run_rename(args, *, selected_storage):
@@ -316,12 +295,7 @@ def _run_rename(args, *, selected_storage):
 
 
 def run_archive(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_archive,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_archive, selected_storage=selected_storage)
 
 
 def _run_archive(args, *, selected_storage):
@@ -329,12 +303,7 @@ def _run_archive(args, *, selected_storage):
 
 
 def run_restore(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_restore,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_restore, selected_storage=selected_storage)
 
 
 def _run_restore(args, *, selected_storage):
@@ -359,12 +328,7 @@ def _run_archive_state(args: argparse.Namespace, *, restore: bool, selected_stor
 
 
 def run_cancel(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_cancel,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_cancel, selected_storage=selected_storage)
 
 
 def _run_cancel(args, *, selected_storage):
@@ -385,12 +349,7 @@ def _run_cancel(args, *, selected_storage):
 
 
 def run_watch(args: argparse.Namespace, *, selected_storage=None) -> int:
-    return run_storage_command(
-        args,
-        _run_watch,
-        selector=select_core_storage,
-        selected_storage=selected_storage,
-    )
+    return _run_session_command(args, _run_watch, selected_storage=selected_storage)
 
 
 def _run_watch(args, *, selected_storage):
