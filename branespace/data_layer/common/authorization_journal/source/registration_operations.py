@@ -13,8 +13,10 @@ from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnk
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENT_SOURCE,
     REGISTRATION_PUBLISHED_EVENT,
+    REGISTRATION_RETIRED_EVENT,
     publication_event,
     replay_registration_event,
+    retirement_event,
 )
 
 from .selection_history import historical_registration_records
@@ -103,3 +105,36 @@ def publish(self, *, scope, expected, registration, actor_id):
         if self.get_registration(registration.payload["registration_id"]) != registration:
             raise RegistrationPersistenceUnavailable
         return registration
+
+
+def retire(self, *, scope, expected, actor_id):
+    with self._mutation(scope):
+        if actor_id != "local.node.operator":
+            raise RegistrationPublicationConflict
+        payload = retirement_event(expected)
+        if self.get_slot(expected.slot_digest) != expected:
+            raise RegistrationPublicationConflict
+        event = self._events.append(
+            event_type=REGISTRATION_RETIRED_EVENT,
+            source=REGISTRATION_EVENT_SOURCE,
+            actor_id=actor_id,
+            payload=payload,
+        )
+        retired, _ = replay_registration_event(expected, event.event_type, payload)
+        self._write_pointer(retired, event.id)
+        if self.get_slot(retired.slot_digest) != retired:
+            raise RegistrationPersistenceUnavailable
+        return retired
+
+
+def rebuild(self, *, scope, slot_digest):
+    with self._mutation(scope):
+        slot, records, last = self._lineage(slot_digest)
+        if last is None:
+            raise RegistrationPublicationConflict
+        for registration, event in records.values():
+            self._ensure_graph(registration, event, rebuild=True)
+        self._write_pointer(slot, last.id)
+        if self.get_slot(slot_digest) != slot:
+            raise RegistrationPersistenceUnavailable
+        return slot
