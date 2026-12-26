@@ -27,6 +27,7 @@ from branespace.kernel.services.extensions.plugins.settings_schema_catalog impor
     DeclaredPluginSettingsSchemaCatalog,
 )
 from branespace.kernel.services.extensions.plugins.source_catalog import PluginLifecycleState
+from tests.support.extensions.plugin_activation import feature_manifest_data
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MEMORY_PLUGIN_ID = "ai.branespace.core.memory"
@@ -799,32 +800,16 @@ def write_manifest(
     migrations: tuple[str, ...] = (),
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "id": plugin_id,
-                "name": plugin_id,
-                "version": "0.1.0",
-                "type": "feature",
-                "entrypoints": entrypoints if entrypoints is not None else {},
-                "capabilities": {
-                    "provides": [
-                        {"name": capability_name, "risk_class": "low"}
-                        for capability_name in provides
-                    ],
-                    "requires": [],
-                },
-                "brane_types": [],
-                "relation_types": [],
-                "event_types": [],
-                "projections": [],
-                "streams": [],
-                "migrations": list(migrations),
-                "settings_schema": {},
-            }
-        ),
-        encoding="utf-8",
-    )
+    data = feature_manifest_data(plugin_id)
+    data["entrypoints"] = entrypoints if entrypoints is not None else {}
+    data["capabilities"] = {
+        "provides": [
+            {"name": capability_name, "risk_class": "low"} for capability_name in provides
+        ],
+        "requires": [],
+    }
+    data["migrations"] = list(migrations)
+    path.write_text(json.dumps(data), encoding="utf-8")
 
 
 if __name__ == "__main__":
