@@ -234,27 +234,8 @@ def capability_invocation_trace_response_from_projection(
     | CapabilityInvocationTraceV3Response
 ):
     common = {
-        "sequence": projection.sequence,
-        "event_id": projection.event_id,
-        "actor_id": projection.actor_id,
-        "source": projection.source,
-        "created_at": projection.created_at,
-        "invocation_id": projection.invocation_id,
-        "command_name": projection.command_name,
-        "command_origin": projection.command_origin,
-        "capability_name": projection.capability_name,
-        "requested_provider_id": projection.requested_provider_id,
-        "selected_provider_id": projection.selected_provider_id,
-        "selected_provider_plugin_id": projection.selected_provider_plugin_id,
-        "selected_capability_name": projection.selected_capability_name,
-        "selected_risk_class": projection.selected_risk_class,
-        "invocation_state": projection.invocation_state,
-        "invocation_reason": projection.invocation_reason,
-        "provider_error_type": projection.provider_error_type,
-        "provider_error_reason": projection.provider_error_reason,
-        "response_error": projection.response_error,
-        "payload_persisted": projection.payload_persisted,
-        "response_data_persisted": projection.response_data_persisted,
+        field: getattr(projection, field)
+        for field in _CapabilityInvocationTraceResponseBase.model_fields
     }
     if projection.schema_version == 1:
         if projection.caller_plugin_id is None or projection.initiator is not None:
@@ -301,12 +282,7 @@ class InvalidCapabilityInvocationTraceResponse(BaseModel):
         cls,
         projection: InvalidCapabilityInvocationTraceProjection,
     ) -> InvalidCapabilityInvocationTraceResponse:
-        return cls(
-            sequence=projection.sequence,
-            event_id=projection.event_id,
-            created_at=projection.created_at,
-            error=projection.error,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class CapabilityInvocationTraceListResponse(BaseModel):
