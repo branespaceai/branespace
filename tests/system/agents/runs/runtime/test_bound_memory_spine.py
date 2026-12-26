@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -52,30 +52,37 @@ from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_
 
 _PRIVATE_INPUT = "bound-memory-private-input-2af35f61"
 _RECALLED_CONTEXT = "recalled-context-sentinel-e043b72a"
+_RECALL_SOURCE = (
+    "def handle(request, context):\n"
+    "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+    "    recalled = context.recall_bound_memory()\n"
+    "    memory = tuple(item['handle'] for item in recalled['items'])\n"
+    "    model = context.invoke_bound_model_inference("
+    "layout=base + memory, generation={})\n"
+    "    return {'schema_version': 1, 'output': ["
+    "{'type': block['type'], 'text': block['text']} "
+    "for block in model['output']]}\n"
+)
+
+
+@contextmanager
+def _bound_memory(source: str, **options):
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        sequential_runtime_fixture(
+            Path(temporary),
+            handler_source=source,
+            goal_text=_PRIVATE_INPUT,
+            memory_mode="bound",
+            **options,
+        ) as arranged,
+    ):
+        yield arranged
 
 
 class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
     def test_empty_recall_model_terminal_and_observe_use_real_coordinator(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    base = context.seal_base_blocks(tuple(request['goal']))\n"
-            "    recalled = context.recall_bound_memory()\n"
-            "    memory = tuple(item['handle'] for item in recalled['items'])\n"
-            "    model = context.invoke_bound_model_inference("
-            "layout=base + memory, generation={})\n"
-            "    return {'schema_version': 1, 'output': ["
-            "{'type': block['type'], 'text': block['text']} "
-            "for block in model['output']]}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_INPUT,
-                memory_mode="bound",
-            ) as arranged,
-        ):
+        with _bound_memory(_RECALL_SOURCE) as arranged:
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
             self.assertEqual(result.state, "succeeded")
@@ -88,24 +95,7 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
                 result.response["output"],
                 [{"type": "text", "text": "retain"}],
             )
-            self.assertEqual(result.observation.coordination_state, "recorded")
-            self.assertEqual(result.observation.observation_lane_state, "succeeded")
-            self._assert_moves(
-                arranged.app_home,
-                result.run_id,
-                (SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE, SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE),
-            )
-            self._assert_memory_facts(
-                arranged.app_home,
-                (MEMORY_RECALL_CAPABILITY_NAME, MEMORY_OBSERVE_CAPABILITY_NAME),
-            )
-            self.assertEqual(
-                arranged.memory_call_logs[0].read_text(encoding="utf-8").splitlines(),
-                [
-                    "recall provider call sentinel",
-                    "observe provider call sentinel",
-                ],
-            )
+            self._assert_recall_and_observe(arranged, result)
             self.assertFalse(arranged.memory_call_logs[1].exists())
             self._assert_database_family_absent(arranged.app_home, _PRIVATE_INPUT)
 
@@ -122,15 +112,7 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
             "{'type': block['type'], 'text': block['text']} "
             "for block in result['output']]}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_INPUT,
-                memory_mode="bound",
-            ) as arranged,
-        ):
+        with _bound_memory(source) as arranged:
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
             self.assertEqual(result.state, "succeeded")
@@ -158,28 +140,11 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
             self._assert_database_family_absent(arranged.app_home, _PRIVATE_INPUT)
 
     def test_contributed_recall_flows_into_model_layout_then_observe(self) -> None:
-        source = (
-            "def handle(request, context):\n"
-            "    base = context.seal_base_blocks(tuple(request['goal']))\n"
-            "    recalled = context.recall_bound_memory()\n"
-            "    memory = tuple(item['handle'] for item in recalled['items'])\n"
-            "    model = context.invoke_bound_model_inference("
-            "layout=base + memory, generation={})\n"
-            "    return {'schema_version': 1, 'output': ["
-            "{'type': block['type'], 'text': block['text']} "
-            "for block in model['output']]}\n"
-        )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_INPUT,
-                memory_mode="bound",
-                memory_recall_items=(_RECALLED_CONTEXT,),
-                model_echo_last_input=True,
-            ) as arranged,
-        ):
+        with _bound_memory(
+            _RECALL_SOURCE,
+            memory_recall_items=(_RECALLED_CONTEXT,),
+            model_echo_last_input=True,
+        ) as arranged:
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
             self.assertEqual(result.state, "succeeded")
@@ -187,24 +152,7 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
                 result.response["output"],
                 [{"type": "text", "text": _RECALLED_CONTEXT}],
             )
-            self.assertEqual(result.observation.coordination_state, "recorded")
-            self.assertEqual(result.observation.observation_lane_state, "succeeded")
-            self._assert_moves(
-                arranged.app_home,
-                result.run_id,
-                (SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE, SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE),
-            )
-            self._assert_memory_facts(
-                arranged.app_home,
-                (MEMORY_RECALL_CAPABILITY_NAME, MEMORY_OBSERVE_CAPABILITY_NAME),
-            )
-            self.assertEqual(
-                arranged.memory_call_logs[0].read_text(encoding="utf-8").splitlines(),
-                [
-                    "recall provider call sentinel",
-                    "observe provider call sentinel",
-                ],
-            )
+            self._assert_recall_and_observe(arranged, result)
             self.assertEqual(
                 arranged.model_call_log.read_text(encoding="utf-8").splitlines(),
                 ["model.infer called"],
@@ -237,15 +185,7 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
             "layout=base + memory, generation={})\n"
             "    return {'schema_version': 1, 'output': list(model['output'])}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_INPUT,
-                memory_mode="bound",
-            ) as arranged,
-        ):
+        with _bound_memory(source) as arranged:
             slot = _create_sequential_agent_live_cancellation_control_slot()
             effect_entered = threading.Event()
             release_effect = threading.Event()
@@ -271,15 +211,17 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
 
             canceller = threading.Thread(target=cancel)
             canceller.start()
-            with patch.object(
-                memory_adr121,
-                "_invoke_memory_recall_profile_participant",
-                blocked_invoke,
-            ):
-                result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
-                    arranged.custody
-                )
-            canceller.join(timeout=10)
+            try:
+                with patch.object(
+                    memory_adr121,
+                    "_invoke_memory_recall_profile_participant",
+                    blocked_invoke,
+                ):
+                    result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                        arranged.custody
+                    )
+            finally:
+                canceller.join(timeout=10)
 
             self.assertFalse(canceller.is_alive())
             self.assertEqual(cancellation_failures, [])
@@ -292,13 +234,7 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
             self.assertEqual(result.observation.coordination_state, "recorded")
             self.assertEqual(result.observation.observation_lane_state, "succeeded")
             self.assertFalse(arranged.model_call_log.exists())
-            self.assertEqual(
-                arranged.memory_call_logs[0].read_text(encoding="utf-8").splitlines(),
-                [
-                    "recall provider call sentinel",
-                    "observe provider call sentinel",
-                ],
-            )
+            self._assert_recall_calls(arranged)
             self._assert_cancelled_aggregate(
                 arranged.app_home,
                 job_id=result.job_id,
@@ -306,6 +242,29 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
                 expected_move_states=(MoveState.COMPLETED,),
             )
             self._assert_database_family_absent(arranged.app_home, _PRIVATE_INPUT)
+
+    def _assert_recall_and_observe(self, arranged, result) -> None:
+        self.assertEqual(result.observation.coordination_state, "recorded")
+        self.assertEqual(result.observation.observation_lane_state, "succeeded")
+        self._assert_moves(
+            arranged.app_home,
+            result.run_id,
+            (SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE, SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE),
+        )
+        self._assert_memory_facts(
+            arranged.app_home,
+            (MEMORY_RECALL_CAPABILITY_NAME, MEMORY_OBSERVE_CAPABILITY_NAME),
+        )
+        self._assert_recall_calls(arranged)
+
+    def _assert_recall_calls(self, arranged) -> None:
+        self.assertEqual(
+            arranged.memory_call_logs[0].read_text(encoding="utf-8").splitlines(),
+            [
+                "recall provider call sentinel",
+                "observe provider call sentinel",
+            ],
+        )
 
     def _assert_moves(
         self,
@@ -398,8 +357,11 @@ class SequentialAgentBoundMemoryRuntimeSpineTests(unittest.TestCase):
         expected: tuple[str, ...],
     ) -> None:
         self.assertFalse((app_home / "data" / "plugins").exists())
-        provider = select_core_storage(app_home).conversation_storage()
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        with (
+            select_core_storage(app_home) as selected,
+            selected.conversation_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             actual = tuple(
                 sorted(
                     item.proposition
