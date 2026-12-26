@@ -19,6 +19,8 @@ from branespace.data_layer.common.authorization_journal.source.remote_current im
 )
 from branespace.data_layer.common.authorization_journal.source.remote_graph import (
     read_source_graph,
+    require_source_brane,
+    require_source_relation,
     source_graph_eligible,
 )
 from branespace.data_layer.common.transactions.observations import (
@@ -310,11 +312,7 @@ class SQLiteRemoteSourceStore:
         brane = (
             self._branes.get_brane(source.source_brane_id) if _facts is None else _facts["brane"]
         )
-        if brane is None or (brane.brane_type, brane.source_event_id) != (
-            CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
-            first,
-        ):
-            raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
+        require_source_brane(brane, first)
 
     def _require_relation(self, source, event_id, *, audit=False, _facts=None):
         relation = (
@@ -330,14 +328,7 @@ class SQLiteRemoteSourceStore:
             )
             if relations != (relation,):
                 raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
-        if relation is None or (
-            relation.relation_type,
-            relation.participants,
-            relation.source_event_id,
-            relation.weight,
-            relation.schema_version,
-        ) != (REMOTE_SOURCE_CONNECTION_RELATION, source.relation_participants, event_id, 1.0, 1):
-            raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
+        require_source_relation(source, event_id, relation)
         event = self._events.get_event(event_id) if _facts is None else _facts["relation_event"]
         expected = sorted(
             (

@@ -1,4 +1,4 @@
-"""One bounded native acquisition of a custom source's complete current graph.
+"""Custom remote source graph acquisition and evidence checks.
 
 Only inert rows are packed. The ordinary source, connection and relation
 validators still decide whether those rows describe an admissible source.
@@ -18,7 +18,10 @@ from branespace.data_layer.common.transactions.canonical_commands import (
 from branespace.data_layer.common.transactions.observations import native_readers_match
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.substrate.connections import CONNECTION_CREATED_EVENT_TYPE
-from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_CONNECTION_RELATION
+from branespace.kernel.domain.tools.remote.sources import (
+    CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
+    REMOTE_SOURCE_CONNECTION_RELATION,
+)
 from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
 
 from .current import source_head, validate_source_current
@@ -147,6 +150,25 @@ def source_graph_eligible(store, implementations):
     return command_implementations_current(SOURCE_GRAPH_PROGRAM) and native_readers_match(
         (store, store._events, store._branes, store._relations), implementations, store._connection
     )
+
+
+def require_source_brane(brane, first):
+    if brane is None or (brane.brane_type, brane.source_event_id) != (
+        CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
+        first,
+    ):
+        raise RemoteSourcePersistenceError("remote_source_brane_mismatch")
+
+
+def require_source_relation(source, event_id, relation):
+    if relation is None or (
+        relation.relation_type,
+        relation.participants,
+        relation.source_event_id,
+        relation.weight,
+        relation.schema_version,
+    ) != (REMOTE_SOURCE_CONNECTION_RELATION, source.relation_participants, event_id, 1.0, 1):
+        raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
 
 
 def _one(rows, *, optional=False):
