@@ -728,42 +728,7 @@ class RuntimeRegistrationContext(
         normalized_provider_id = _registration_provider_id(provider_id)
         if execution_profile not in AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES:
             raise CapabilityRegistrationError("agent run execution profile is not supported.")
-        provider = _single_provider(self, normalized_provider_id)
-        if provider is None:
-            raise CapabilityRegistrationError(
-                "agent run model requirement provider is not registered exactly once."
-            )
-        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
-            raise CapabilityRegistrationError(
-                "agent run model requirement provider must provide agent.run."
-            )
-        if provider.risk_class is not RiskClass.HIGH:
-            raise CapabilityRegistrationError("agent.run provider risk class must be high.")
-        matching_handlers = tuple(
-            handler
-            for handler in self._provider_handlers
-            if handler.provider_id == normalized_provider_id
-            and handler.provider_plugin_id == self.plugin_id
-            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
-        )
-        if len(matching_handlers) != 1:
-            raise CapabilityRegistrationError(
-                "agent run model requirement provider must register exactly one handler."
-            )
-        try:
-            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise CapabilityRegistrationError(
-                "agent run model requirement provider handler declaration is invalid."
-            ) from exc
-        if exact_handler != matching_handlers[0]:
-            raise CapabilityRegistrationError(
-                "agent run model requirement provider handler declaration is invalid."
-            )
-        if not exact_handler.accepts_context:
-            raise CapabilityRegistrationError(
-                "agent run model requirement provider handler must accept context."
-            )
+        _require_agent_run_provider(self, normalized_provider_id, "agent run model requirement")
         if any(
             requirement.provider_id == normalized_provider_id
             and requirement.execution_profile == execution_profile
@@ -805,42 +770,9 @@ class RuntimeRegistrationContext(
             raise CapabilityRegistrationError(
                 "agent run Memory-aware execution profile is not supported."
             )
-        provider = _single_provider(self, normalized_provider_id)
-        if provider is None:
-            raise CapabilityRegistrationError(
-                "agent run Memory-aware requirement provider is not registered exactly once."
-            )
-        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
-            raise CapabilityRegistrationError(
-                "agent run Memory-aware requirement provider must provide agent.run."
-            )
-        if provider.risk_class is not RiskClass.HIGH:
-            raise CapabilityRegistrationError("agent.run provider risk class must be high.")
-        matching_handlers = tuple(
-            handler
-            for handler in self._provider_handlers
-            if handler.provider_id == normalized_provider_id
-            and handler.provider_plugin_id == self.plugin_id
-            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        _require_agent_run_provider(
+            self, normalized_provider_id, "agent run Memory-aware requirement"
         )
-        if len(matching_handlers) != 1:
-            raise CapabilityRegistrationError(
-                "agent run Memory-aware requirement provider must register exactly one handler."
-            )
-        try:
-            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise CapabilityRegistrationError(
-                "agent run Memory-aware requirement provider handler declaration is invalid."
-            ) from exc
-        if exact_handler != matching_handlers[0]:
-            raise CapabilityRegistrationError(
-                "agent run Memory-aware requirement provider handler declaration is invalid."
-            )
-        if not exact_handler.accepts_context:
-            raise CapabilityRegistrationError(
-                "agent run Memory-aware requirement provider handler must accept context."
-            )
         if any(
             requirement.provider_id == normalized_provider_id
             for requirement in self._agent_run_memory_aware_requirements
@@ -920,3 +852,34 @@ def _single_provider(
         and descriptor.provider_plugin_id == context.plugin_id
     )
     return matches[0] if len(matches) == 1 else None
+
+
+def _require_agent_run_provider(
+    context: RuntimeRegistrationContext, provider_id: str, role: str
+) -> None:
+    provider = _single_provider(context, provider_id)
+    if provider is None:
+        raise CapabilityRegistrationError(f"{role} provider is not registered exactly once.")
+    if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+        raise CapabilityRegistrationError(f"{role} provider must provide agent.run.")
+    if provider.risk_class is not RiskClass.HIGH:
+        raise CapabilityRegistrationError("agent.run provider risk class must be high.")
+    matching_handlers = tuple(
+        handler
+        for handler in context._provider_handlers
+        if handler.provider_id == provider_id
+        and handler.provider_plugin_id == context.plugin_id
+        and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+    )
+    if len(matching_handlers) != 1:
+        raise CapabilityRegistrationError(f"{role} provider must register exactly one handler.")
+    try:
+        exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise CapabilityRegistrationError(
+            f"{role} provider handler declaration is invalid."
+        ) from exc
+    if exact_handler != matching_handlers[0]:
+        raise CapabilityRegistrationError(f"{role} provider handler declaration is invalid.")
+    if not exact_handler.accepts_context:
+        raise CapabilityRegistrationError(f"{role} provider handler must accept context.")
