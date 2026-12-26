@@ -5,9 +5,12 @@ from typing import Any
 
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCheckpoint,
+    RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionPromotionMetadata,
+    RelevanceHostProjectionReadinessState,
     RelevanceHostProjectionValidationError,
 )
 from branespace.kernel.ports.relevance.relevance_projections import (
@@ -67,6 +70,73 @@ COLUMN_NAMES = (
 )
 COLUMNS = ",\n".join(COLUMN_NAMES)
 QUALIFIED_COLUMNS = ",\n".join(f"coordination.{name} AS {name}" for name in COLUMN_NAMES)
+
+
+def initial_coordination_values(
+    authorization: RelevanceHostProjectionJobAuthorization,
+    target_corpus_revision: int,
+    now: str,
+    *,
+    encode_json: Callable[[dict[str, Any]], str],
+) -> dict[str, Any]:
+    payload = authorization.payload
+    target_generation = authorization.target_generation
+    coverage = (
+        RelevanceHostProjectionCoverageState.COMPLETE
+        if target_corpus_revision == 0
+        else RelevanceHostProjectionCoverageState.LAGGING
+    )
+    return {
+        "job_id": authorization.job_id,
+        "authorization_json": encode_json(dict(payload)),
+        "authorization_digest": authorization.digest,
+        "operation_route_digest": payload["operation_route_digest"],
+        "maintenance_route_digest": payload["maintenance_route_digest"],
+        "source_authority_id": payload["source_authority_id"],
+        "source_corpus_id": payload["source_corpus_id"],
+        "provider_id": payload["provider_id"],
+        "provider_plugin_id": payload["provider_plugin_id"],
+        "provider_runtime_artifact_digest": payload["provider_runtime_artifact_digest"],
+        "embedding_target_digest": payload["embedding_target_digest"],
+        "embedding_binding_digest": payload["embedding_binding_digest"],
+        "target_generation": target_generation.generation,
+        "target_generation_digest": target_generation.digest,
+        "lifecycle_state": RelevanceHostProjectionLifecycleState.ACTIVE.value,
+        "readiness_state": RelevanceHostProjectionReadinessState.INDEXING.value,
+        "acquisition_generation": 0,
+        "checkpoint_revision": 0,
+        "target_revision": 0,
+        "target_corpus_revision": target_corpus_revision,
+        "indexed_through_revision": 0,
+        "coverage_state": coverage.value,
+        "settled_operation_id": None,
+        "settled_operation_kind": None,
+        "settled_batch_digest": None,
+        "provider_receipt_digest": None,
+        "terminal_provider_outcome": None,
+        "terminal_provider_outcome_digest": None,
+        "inflight_operation_id": None,
+        "inflight_operation_kind": None,
+        "inflight_opening_acquisition_generation": None,
+        "inflight_opening_checkpoint_revision": None,
+        "inflight_opening_target_revision": None,
+        "inflight_target_generation_digest": None,
+        "inflight_base_generation_digest": None,
+        "inflight_target_corpus_revision": None,
+        "inflight_from_revision": None,
+        "inflight_through_revision": None,
+        "inflight_batch_digest": None,
+        "inflight_opened_at": None,
+        "promotion_checkpoint_digest": None,
+        "promotion_ranking_descriptor_digest": None,
+        "promotion_corpus_revision": None,
+        "created_at": now,
+        "updated_at": now,
+        "last_acquired_at": None,
+        "promotion_reserved_at": None,
+        "promoted_at": None,
+        "invalidated_at": None,
+    }
 
 
 def coordination_record_from_row(

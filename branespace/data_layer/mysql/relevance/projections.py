@@ -16,6 +16,9 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 from branespace.data_layer.common.relevance.current.projection_checks import (
     promotion_fences_match as _promotion_fences_match,
 )
+from branespace.data_layer.common.relevance.current.projection_records import (
+    initial_coordination_values,
+)
 from branespace.data_layer.mysql.database.mutations import mutate_returning
 from branespace.data_layer.mysql.database.statements import execute as native_execute
 from branespace.data_layer.mysql.database.statements import iter_rows
@@ -132,64 +135,9 @@ class MySQLRelevanceHostProjectionCoordinationStore:
         exact_now = _timestamp("now", now)
         self._require_matching_job(exact_authorization)
         self._require_matching_base(exact_authorization, exact_target)
-        payload = exact_authorization.payload
-        target_generation = exact_authorization.target_generation
-        coverage = (
-            RelevanceHostProjectionCoverageState.COMPLETE
-            if exact_target == 0
-            else RelevanceHostProjectionCoverageState.LAGGING
+        values = initial_coordination_values(
+            exact_authorization, exact_target, exact_now, encode_json=encode_canonical_json
         )
-        values = {
-            "job_id": exact_authorization.job_id,
-            "authorization_json": encode_canonical_json(dict(payload)),
-            "authorization_digest": exact_authorization.digest,
-            "operation_route_digest": payload["operation_route_digest"],
-            "maintenance_route_digest": payload["maintenance_route_digest"],
-            "source_authority_id": payload["source_authority_id"],
-            "source_corpus_id": payload["source_corpus_id"],
-            "provider_id": payload["provider_id"],
-            "provider_plugin_id": payload["provider_plugin_id"],
-            "provider_runtime_artifact_digest": payload["provider_runtime_artifact_digest"],
-            "embedding_target_digest": payload["embedding_target_digest"],
-            "embedding_binding_digest": payload["embedding_binding_digest"],
-            "target_generation": target_generation.generation,
-            "target_generation_digest": target_generation.digest,
-            "lifecycle_state": RelevanceHostProjectionLifecycleState.ACTIVE.value,
-            "readiness_state": RelevanceHostProjectionReadinessState.INDEXING.value,
-            "acquisition_generation": 0,
-            "checkpoint_revision": 0,
-            "target_revision": 0,
-            "target_corpus_revision": exact_target,
-            "indexed_through_revision": 0,
-            "coverage_state": coverage.value,
-            "settled_operation_id": None,
-            "settled_operation_kind": None,
-            "settled_batch_digest": None,
-            "provider_receipt_digest": None,
-            "terminal_provider_outcome": None,
-            "terminal_provider_outcome_digest": None,
-            "inflight_operation_id": None,
-            "inflight_operation_kind": None,
-            "inflight_opening_acquisition_generation": None,
-            "inflight_opening_checkpoint_revision": None,
-            "inflight_opening_target_revision": None,
-            "inflight_target_generation_digest": None,
-            "inflight_base_generation_digest": None,
-            "inflight_target_corpus_revision": None,
-            "inflight_from_revision": None,
-            "inflight_through_revision": None,
-            "inflight_batch_digest": None,
-            "inflight_opened_at": None,
-            "promotion_checkpoint_digest": None,
-            "promotion_ranking_descriptor_digest": None,
-            "promotion_corpus_revision": None,
-            "created_at": exact_now,
-            "updated_at": exact_now,
-            "last_acquired_at": None,
-            "promotion_reserved_at": None,
-            "promoted_at": None,
-            "invalidated_at": None,
-        }
         try:
             row = insert_projection(self._connection, self._transactions, values)
         except (JsonCodecError, IntegrityError) as exc:
