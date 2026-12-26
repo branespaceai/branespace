@@ -474,30 +474,20 @@ class _PreparedAgentRunMemoryAwareExecution:
                 authority_scope = self.__authority_scope
                 custody = self.__custody
             _require_current_mount(mounted_runtime, app_home, source_roots)
-            custody._revalidate_currentness()
-            first = _inspect_agent_run_memory_aware_outer_authority(
-                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
-                app_home=app_home,
-                binding=binding,
-                authority_scope=authority_scope,
-                initiator=initiator,
-            )
-            if first is _AgentRunMemoryAwareAuthorityState.DENIED:
-                return "authority_denied"
-            if first is not _AgentRunMemoryAwareAuthorityState.READY:
-                return "unavailable"
-            custody._revalidate_currentness()
-            second = _inspect_agent_run_memory_aware_outer_authority(
-                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
-                app_home=app_home,
-                binding=binding,
-                authority_scope=authority_scope,
-                initiator=initiator,
-            )
-            if second is _AgentRunMemoryAwareAuthorityState.DENIED:
-                return "authority_denied"
-            if second is not _AgentRunMemoryAwareAuthorityState.READY:
-                return "unavailable"
+            # Recheck the outer grants against fresh custody on both passes.
+            for _ in range(2):
+                custody._revalidate_currentness()
+                authority = _inspect_agent_run_memory_aware_outer_authority(
+                    storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
+                    app_home=app_home,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    initiator=initiator,
+                )
+                if authority is _AgentRunMemoryAwareAuthorityState.DENIED:
+                    return "authority_denied"
+                if authority is not _AgentRunMemoryAwareAuthorityState.READY:
+                    return "unavailable"
             custody._revalidate_currentness()
             _require_current_mount(mounted_runtime, app_home, source_roots)
             with self.__lock:
