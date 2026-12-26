@@ -364,6 +364,29 @@ def _validate_terminal_evidence(
         ) from exc
 
 
+def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list[str]:
+    """Collect canonical locks in event order, then retain surviving run projections."""
+    reader._raise_for_orphan_operation_projection()
+    canonical_locks = []
+    for event, fact in reader._canonical_intent_evidence():
+        try:
+            operation = reader._operation_projection_for_intent(event)
+        except ComputerExecutionPersistenceError:
+            operation = None
+        if operation is None or reader._operation_is_quarantining(
+            operation, intent=fact, intent_event_id=event.id
+        ):
+            canonical_locks.append((event.sequence, fact.physical_resource_lock_id))
+    canonical_locks.extend(
+        reader._canonical_run_quarantining_locks(excluded_operation=excluded_operation)
+    )
+    locks = [lock for _, lock in sorted(canonical_locks)]
+    locks.extend(
+        reader._run_intent_recorded_projection_locks(excluded_operation=excluded_operation)
+    )
+    return locks
+
+
 def _run_intent_matches_operation(event, *, intent, operation):
     return (
         create_intent_sequential_run_computer_operation(intent=intent, intent_event_id=event.id)

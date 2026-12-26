@@ -8,6 +8,7 @@ from pyodbc import Error
 
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
     _admitted_intent_fact,
+    _quarantine_locks_before_reservations,
     _reservation_matches_operation,
     _run_intent_from_event,
     _run_intent_matches_operation,
@@ -117,24 +118,7 @@ class SQLServerComputerQuarantineReader:
             ) from None
 
     def _read_locks(self, *, excluded_operation=None):
-        self._raise_for_orphan_operation_projection()
-        canonical_locks = []
-        for event, fact in self._canonical_intent_evidence():
-            try:
-                operation = self._operation_projection_for_intent(event)
-            except ComputerExecutionPersistenceError:
-                operation = None
-            if operation is None or self._operation_is_quarantining(
-                operation, intent=fact, intent_event_id=event.id
-            ):
-                canonical_locks.append((event.sequence, fact.physical_resource_lock_id))
-        canonical_locks.extend(
-            self._canonical_run_quarantining_locks(excluded_operation=excluded_operation)
-        )
-        locks = [lock for _, lock in sorted(canonical_locks)]
-        locks.extend(
-            self._run_intent_recorded_projection_locks(excluded_operation=excluded_operation)
-        )
+        locks = _quarantine_locks_before_reservations(self, excluded_operation=excluded_operation)
         rows = native_rows(
             self._connection,
             "SELECT physical_resource_lock_id, operation_schema_id, operation_id, reserved_at FROM "
