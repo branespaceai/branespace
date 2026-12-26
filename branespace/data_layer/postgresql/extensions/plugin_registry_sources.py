@@ -111,13 +111,7 @@ class PostgreSQLPluginRegistrySourceStore:
             SET revision = %s, status = 'deleted', updated_at = %s, deleted_at = %s
             WHERE source_id = %s AND status = 'active' AND revision = %s
             """,
-            (
-                record.revision,
-                record.updated_at,
-                record.deleted_at,
-                record.source_id,
-                expected_revision,
-            ),
+            registry.tombstone_values(record, expected_revision),
         )
         if cursor.rowcount != 1:
             raise PluginRegistrySourceStoreRevisionConflict(

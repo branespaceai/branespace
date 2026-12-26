@@ -78,17 +78,7 @@ class OraclePluginRegistrySourceStore:
                     "enabled = :2, priority = :3, revision = :4, updated_at = :5\n            WHERE "
                     "source_id = :6 AND status = 'active' AND revision = :7\n            "
                 ),
-                native_bindings(
-                    (
-                        record.document.display_name,
-                        int(record.document.enabled),
-                        record.document.priority,
-                        record.revision,
-                        record.updated_at,
-                        record.source_id,
-                        expected_revision,
-                    )
-                ),
+                native_bindings(registry.integer_replacement_values(record, expected_revision)),
             )
             if cursor != 1:
                 raise PluginRegistrySourceStoreRevisionConflict(
@@ -111,15 +101,7 @@ class OraclePluginRegistrySourceStore:
                     "'deleted', updated_at = :2, deleted_at = :3\n            WHERE source_id = :4 AND "
                     "status = 'active' AND revision = :5\n            "
                 ),
-                native_bindings(
-                    (
-                        record.revision,
-                        record.updated_at,
-                        record.deleted_at,
-                        record.source_id,
-                        expected_revision,
-                    )
-                ),
+                native_bindings(registry.tombstone_values(record, expected_revision)),
             )
             if cursor != 1:
                 raise PluginRegistrySourceStoreRevisionConflict(

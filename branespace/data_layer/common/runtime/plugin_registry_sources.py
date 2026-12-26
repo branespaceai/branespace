@@ -190,3 +190,29 @@ def integer_write_values(record: PluginRegistrySourceRecord) -> tuple[object, ..
         record.created_at,
         record.updated_at,
     )
+
+
+def integer_replacement_values(
+    record: PluginRegistrySourceRecord, expected_revision: str
+) -> tuple[object, ...]:
+    return (
+        record.document.display_name,
+        int(record.document.enabled),
+        record.document.priority,
+        record.revision,
+        record.updated_at,
+        record.source_id,
+        expected_revision,
+    )
+
+
+def tombstone_values(
+    record: PluginRegistrySourceRecord, expected_revision: str
+) -> tuple[object, ...]:
+    return (
+        record.revision,
+        record.updated_at,
+        record.deleted_at,
+        record.source_id,
+        expected_revision,
+    )

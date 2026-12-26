@@ -77,15 +77,7 @@ class SQLitePluginRegistrySourceStore:
             SET display_name = ?, enabled = ?, priority = ?, revision = ?, updated_at = ?
             WHERE source_id = ? AND status = 'active' AND revision = ?
             """,
-            (
-                record.document.display_name,
-                int(record.document.enabled),
-                record.document.priority,
-                record.revision,
-                record.updated_at,
-                record.source_id,
-                expected_revision,
-            ),
+            registry.integer_replacement_values(record, expected_revision),
         )
         if cursor.rowcount != 1:
             raise PluginRegistrySourceStoreRevisionConflict(
@@ -109,13 +101,7 @@ class SQLitePluginRegistrySourceStore:
             SET revision = ?, status = 'deleted', updated_at = ?, deleted_at = ?
             WHERE source_id = ? AND status = 'active' AND revision = ?
             """,
-            (
-                record.revision,
-                record.updated_at,
-                record.deleted_at,
-                record.source_id,
-                expected_revision,
-            ),
+            registry.tombstone_values(record, expected_revision),
         )
         if cursor.rowcount != 1:
             raise PluginRegistrySourceStoreRevisionConflict(
