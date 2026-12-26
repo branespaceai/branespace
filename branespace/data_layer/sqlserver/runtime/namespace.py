@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from threading import Lock
 
+from branespace.data_layer.common.runtime import namespace as namespace_checks
 from branespace.data_layer.sqlserver.database.connection import open_connection
 from branespace.data_layer.sqlserver.database.locks import session_lock
 from branespace.data_layer.sqlserver.database.migrations import require_valid_objects
@@ -31,21 +32,7 @@ from branespace.kernel.services.runtime.namespace_lifecycle import (
 
 
 class _RuntimeNamespace:
-    def __init__(
-        self,
-        runtime,
-        expected_store_id,
-        *,
-        expected_identity=None,
-        expected_revision=None,
-        expected_history=None,
-    ):
-        self._runtime = runtime
-        self.expected_store_id = expected_store_id
-        self.expected_identity = expected_identity
-        self.expected_revision = expected_revision
-        self.expected_history = expected_history
-        self._custody_failed = False
+    __init__ = namespace_checks.initialize_runtime
 
     def _require_custody(self):
         if self._custody_failed:
@@ -95,18 +82,7 @@ class _RuntimeNamespace:
                 connection,
                 "SELECT * FROM managed_namespace_history ORDER BY revision DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
             )
-            if (
-                current is None
-                or (current["store_id"], current["history_id"])
-                != (history.identity.store_id, history.history_id)
-                or current["schema_checksum"] != SCHEMA_CHECKSUM
-            ):
-                raise NamespaceAdmissionError(
-                    "Managed namespace identity or schema is unavailable."
-                )
-            return NamespaceStamp(
-                current["store_id"], current["history_id"], current["generation"]
-            ), current["phase"]
+            return namespace_checks.checked_namespace_state(current, history, SCHEMA_CHECKSUM)
 
     def _require_current_core(self, connection, *, transactions=None):
         owner = transactions if transactions is not None else SQLServerUnitOfWork(connection)
