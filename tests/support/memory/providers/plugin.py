@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -468,38 +468,33 @@ def _insert_active_generation(
         "Synthetic Memory generation seed.",
         struct.pack("<" + "f" * dimensions, 1.0, *([0.0] * (dimensions - 1))),
     )
-    provider = select_core_storage(fixture.app_home).conversation_storage()
-    with provider.session() as session, session.transaction() as scope:
+    with (
+        conversation_storage_scope(fixture.app_home) as provider,
+        provider.session() as session,
+        session.transaction() as scope,
+    ):
         store = session.memory_corpus
-        store.reserve(
-            owner=owner, observation=observation, expected_generation_pin=None, scope=scope
-        )
-        store.retain(
-            owner=owner,
-            observation=observation,
-            expected_generation_pin=None,
-            generation=generation,
-            items=(item,),
-            scope=scope,
-        )
+        inputs = dict(owner=owner, observation=observation, expected_generation_pin=None)
+        store.reserve(**inputs, scope=scope)
+        store.retain(**inputs, generation=generation, items=(item,), scope=scope)
 
 
 def _generation_row(fixture: _Fixture, memory_scope_id: str) -> tuple[Any, ...] | None:
-    provider = select_core_storage(fixture.app_home).conversation_storage()
-    with provider.session(readonly=True) as session, session.read_snapshot():
-        generation = session.memory_corpus.snapshot(
-            owner=MemoryCorpusOwner(MEMORY_PLUGIN_ID, memory_scope_id)
-        ).generation
-    if generation is None:
-        return None
-    space = generation.vector_space
-    return (
-        generation.generation_pin,
-        space.payload["provider_id"],
-        space.model_id,
-        space.payload["schema_id"],
-        space.digest,
-    )
+    with conversation_storage_scope(fixture.app_home) as provider:
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            generation = session.memory_corpus.snapshot(
+                owner=MemoryCorpusOwner(MEMORY_PLUGIN_ID, memory_scope_id)
+            ).generation
+        if generation is None:
+            return None
+        space = generation.vector_space
+        return (
+            generation.generation_pin,
+            space.payload["provider_id"],
+            space.model_id,
+            space.payload["schema_id"],
+            space.digest,
+        )
 
 
 def _replace_embedding_provider_release(

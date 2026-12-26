@@ -8,7 +8,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import branespace.app.services.memory.operation_contracts.active_generation_pin_values as pin_values
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_observe_authority,
     grant_memory_recall_authority,
@@ -74,38 +74,41 @@ def _build_fixture(root: Path) -> _Fixture:
 
 
 def _grant_recall(fixture: _Fixture, materialized: Any) -> None:
-    grant_memory_recall_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
-        selection=materialized.participant.selection,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.source_root,),
-    )
+    with conversation_storage_scope(fixture.app_home) as provider:
+        grant_memory_recall_authority(
+            storage_provider=provider,
+            home=fixture.app_home,
+            caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
+            selection=materialized.participant.selection,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(fixture.source_root,),
+        )
 
 
 def _grant_observe(fixture: _Fixture, materialized: Any) -> None:
-    grant_memory_observe_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
-        selection=materialized.participant.selection,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.source_root,),
-    )
+    with conversation_storage_scope(fixture.app_home) as provider:
+        grant_memory_observe_authority(
+            storage_provider=provider,
+            home=fixture.app_home,
+            caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
+            selection=materialized.participant.selection,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(fixture.source_root,),
+        )
 
 
 def _grant_embedding(fixture: _Fixture) -> None:
-    grant_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
-        provider_id=pin_fixtures.EMBEDDING_PROVIDER_ID,
-        model_id=pin_fixtures.EMBEDDING_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.source_root,),
-        actor_id="test-user",
-    )
+    with conversation_storage_scope(fixture.app_home) as provider:
+        grant_model_embedding_authority(
+            storage_provider=provider,
+            home=fixture.app_home,
+            caller_plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,
+            provider_id=pin_fixtures.EMBEDDING_PROVIDER_ID,
+            model_id=pin_fixtures.EMBEDDING_MODEL_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(fixture.source_root,),
+            actor_id="test-user",
+        )
 
 
 def _set_mode(fixture: _Fixture, mode: str) -> None:
