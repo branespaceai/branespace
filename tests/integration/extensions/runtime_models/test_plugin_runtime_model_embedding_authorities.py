@@ -878,10 +878,11 @@ def activated_embedding_runtime(
         if not activation.activated:
             raise AssertionError(f"fixture activation failed: {activation.failure_detail}")
 
-        yield load_plugin_runtime_providers(
+        with load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=(source_root,),
-        )
+        ) as runtime:
+            yield runtime
 
 
 def embedding_manifest(

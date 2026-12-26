@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -55,9 +57,10 @@ class ProviderAccountCatalogSecretCustodyTests(unittest.TestCase):
             }
 
         selected = _selected_catalog_provider(resolve)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             mounted = load_and_mount_plugin_runtime(home=app_home, plugin_source_roots=())
+            cleanup.callback(lambda: asyncio.run(mounted.stop()))
             before = durable_snapshot(app_home)
 
             def build_context(**kwargs: Any) -> RecordingCatalogContext:
