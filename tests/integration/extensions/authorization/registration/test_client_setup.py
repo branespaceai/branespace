@@ -15,19 +15,12 @@ from branespace.app.runtime.oauth.client_setup_http import (
 )
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
-from branespace.app.server.features.governance.connections.oauth import AppOAuthCallbackEndpoint
 from branespace.app.services.extensions.runtime.facets.authorization_metadata import (
     AuthorizationMetadataRuntimeFacet,
 )
-from branespace.app.services.governance.authorizations.ceremony import callback as callback_attempt
 from branespace.app.services.governance.authorizations.ceremony import (
     discovery as discovery_attempt,
 )
-from branespace.app.services.governance.authorizations.ceremony import exchange as token_attempt
-from branespace.app.services.governance.authorizations.custody.credentials import (
-    OAuthCredentialVault,
-)
-from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
 from branespace.app.services.governance.authorizations.registration.adapters import (
     adapter_release,
     client_adapter_option,
@@ -47,13 +40,19 @@ from tests.integration.extensions.authorization.discovery.test_discovery_attempt
     OAuthDiscoveryScenario,
     PendingVault,
 )
-from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.connections.sqlite_contention import held_read_snapshot
-from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_web_setup as web_fixture
+
+
+def stub_probe(case):
+    def probe(transport):
+        transport._require_dispatch()
+        return 401, b"", None
+
+    case.enterContext(patch.object(_ProbeTransport, "probe_once", probe))
 
 
 class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
@@ -61,12 +60,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-
-        def probe(transport):
-            transport._require_dispatch()
-            return 401, b"", None
-
-        self.enterContext(patch.object(_ProbeTransport, "probe_once", probe))
+        stub_probe(self)
 
     def test_saved_setup_inspection_does_not_acquire_a_writer_lock(self):
         view = self.prepare()
@@ -162,6 +156,50 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         transport._require_dispatch()
         return 200, json.dumps(value).encode()
 
+    def _dynamic_review(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            return self.configure_dynamic(self.decide(initial))
+
+    def _registration(self, setup):
+        return inspect_oauth_client_registration(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            registration_id=setup.payload["registration_id"],
+        )
+
+    def _rename_connection(self, display_name):
+        update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            connection_id=self.connection.connection_id,
+            display_name=display_name,
+            settings=self.connection.settings,
+            secret_refs=self.connection.secret_refs,
+            command_origin="local.cli",
+        )
+
+    def _rename_source(self, public_name):
+        return self.commands.update(
+            **(
+                self.body
+                | {
+                    "source_brane_id": self.source.source_brane_id,
+                    "expected_revision": self.source.revision,
+                    "public_name": public_name,
+                    "idempotency_key": str(uuid4()),
+                }
+            )
+        )
+
+    def _reopen_endpoint(self):
+        return web_fixture.callback_endpoint(
+            self,
+            storage_provider=sqlite_storage_provider(self.home),
+            mounted_runtime=self.commands._mounted,
+        )
+
     def test_two_reviews_register_once_and_publish_existing_registration_contract(self):
         self._register_client_and_sign_in()
 
@@ -206,9 +244,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(calls, ["protected_resource", "authorization_server", "registration"])
 
     def test_registration_declined_by_selected_adapter_never_posts(self):
-        initial = self.prepare()
-        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
-            review = self.configure_dynamic(self.decide(initial))
+        review = self._dynamic_review()
         normalize = self.runtime.authorization_metadata_adapters[0]._normalizer
         seen = []
 
@@ -238,9 +274,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertIsNone(current.payload["registration_id"])
 
     def test_changed_adapter_artifact_invalidates_review_before_registration(self):
-        initial = self.prepare()
-        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
-            review = self.configure_dynamic(self.decide(initial))
+        review = self._dynamic_review()
         facet = self.runtime.authorization_metadata_adapters[0]
         changed = replace(facet, runtime_artifact_revision="sha256:" + "a" * 64)
         runtime = replace(self.runtime, authorization_metadata_adapters=(changed,))
@@ -295,9 +329,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             post.assert_not_called()
 
     def _register_client_and_sign_in(self):
-        initial = self.prepare()
-        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
-            review = self.configure_dynamic(self.decide(initial))
+        review = self._dynamic_review()
         self.assertEqual(review["client_setup"]["state"], "registration_review", review)
         calls = []
 
@@ -317,21 +349,14 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(again, ready)
         self.assertEqual(len(calls), 1)
         current = self.setup._client_setup.inspect(self.connection.connection_id)
-        registered = inspect_oauth_client_registration(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            registration_id=current.payload["registration_id"],
-        )
+        registered = self._registration(current)
         self.assertEqual(registered.payload["client_id"], "disposable-public-client")
         self.assertEqual(tuple(registered.payload["default_scopes"]), ())
         self.assertEqual(
             registered.payload["origin"]["command_operation_id"], current.payload["id"]
         )
-        next_step = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=False,
+        next_step = web_fixture.prepare_source(
+            self.setup, self.target, self.source, replace_existing=False
         )
         self.assertEqual(next_step["step"], "registration")
         self.assertIsNone(self.inspect())
@@ -341,44 +366,12 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self._register_client_and_sign_in()
         authorization = self.inspect()
         old_setup = self.setup._client_setup.inspect(self.connection.connection_id)
-        old_registration = inspect_oauth_client_registration(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            registration_id=old_setup.payload["registration_id"],
-        )
-        update_connection(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            plugin_source_roots=self.roots,
-            connection_id=self.connection.connection_id,
-            display_name="Renamed connection",
-            settings=self.connection.settings,
-            secret_refs=self.connection.secret_refs,
-            command_origin="local.cli",
-        )
-        source = self.commands.update(
-            **(
-                self.body
-                | {
-                    "source_brane_id": self.source.source_brane_id,
-                    "expected_revision": self.source.revision,
-                    "public_name": "Renamed source",
-                    "idempotency_key": str(uuid4()),
-                }
-            )
-        ).source
+        old_registration = self._registration(old_setup)
+        self._rename_connection("Renamed connection")
+        source = self._rename_source("Renamed source").source
         self.endpoint.close()
-        endpoint = AppOAuthCallbackEndpoint(
-            storage_provider=sqlite_storage_provider(self.home),
-            app_home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.commands._mounted,
-            core_port=8765,
-            presenter_registry=self.registry,
-        )
-        self.addCleanup(endpoint.close)
-        client = callback_client(endpoint, FakeAuthorityVerifier())
-        self.addCleanup(client.close)
+        endpoint = self._reopen_endpoint()
+        client = web_fixture.setup_client(self, endpoint)
         with patch("socket.getaddrinfo", side_effect=AssertionError("prepare used network")):
             response = client.post(
                 f"/api/v1/connections/{self.connection.connection_id}/oauth/prepare",
@@ -399,14 +392,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(current.payload["effects"], ())
         self.assertIsNone(current.payload["registration_id"])
         self.assertEqual(self.inspect(), authorization)
-        self.assertEqual(
-            inspect_oauth_client_registration(
-                storage_provider=sqlite_storage_provider(self.home),
-                home=self.home,
-                registration_id=old_setup.payload["registration_id"],
-            ),
-            old_registration,
-        )
+        self.assertEqual(self._registration(old_setup), old_registration)
 
     def test_metadata_document_oidc_discovery_and_optional_issuer_reach_ready(self):
         initial = self.prepare()
@@ -456,11 +442,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(ready["client_setup"]["state"], "ready", ready)
         self.assertIn("https://issuer.example/.well-known/openid-configuration", reads)
         self.assertIn(client_id, reads)
-        next_step = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=False,
+        next_step = web_fixture.prepare_source(
+            self.setup, self.target, self.source, replace_existing=False
         )
         changed = self.setup.select(
             **self.target,
@@ -513,11 +496,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         with patch.object(OAuthClientRegistrationTransport, "post_once", register):
             self.decide(review)
         first_client = self.setup._client_setup.inspect(self.connection.connection_id)
-        next_step = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=False,
+        next_step = web_fixture.prepare_source(
+            self.setup, self.target, self.source, replace_existing=False
         )
         returned = "account:read extra:read offline_access user:read"
         self.complete_sign_in(
@@ -536,12 +516,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
         self.assertEqual(self.setup.inspect(**self.target)["step"], "idle")
 
-        replacement = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=True,
-            configure_client=True,
+        replacement = web_fixture.prepare_source(
+            self.setup, self.target, self.source, replace_existing=True, configure_client=True
         )
         with patch.object(OAuthMetadataHttpTransport, "get_once", metadata):
             configured = self.decide(replacement)
@@ -553,11 +529,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertNotEqual(
             updated_client.payload["registration_id"], first_client.payload["registration_id"]
         )
-        registration = inspect_oauth_client_registration(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            registration_id=updated_client.payload["registration_id"],
-        )
+        registration = self._registration(updated_client)
         self.assertEqual(tuple(registration.payload["default_scopes"]), ())
         self.assertEqual(len(registration_requests), 2)
         self.assertEqual(registration_requests[0]["scope"], "account:read user:read")
@@ -570,26 +542,15 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(reopened["step"], "client_setup")
         self.assertEqual(reopened["client_setup"]["state"], "ready")
         self.assertEqual(reopened["client_setup"]["operation_id"], updated_client.payload["id"])
-        endpoint = AppOAuthCallbackEndpoint(
-            storage_provider=sqlite_storage_provider(self.home),
-            app_home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.commands._mounted,
-            core_port=8765,
-            presenter_registry=self.registry,
-        )
-        self.addCleanup(endpoint.close)
+        endpoint = self._reopen_endpoint()
         self.assertEqual(endpoint._setup.inspect(**self.target), reopened)
         with patch(
             "time.time_ns", return_value=(updated_client.payload["deadline_epoch_ms"] + 1) * 10**6
         ):
             self.assertEqual(endpoint._setup.inspect(**self.target), reopened)
         self.assertEqual(last_event_sequence(self.home), before_inspection)
-        next_step = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=True,
+        next_step = web_fixture.prepare_source(
+            self.setup, self.target, self.source, replace_existing=True
         )
         self.complete_sign_in(next_step, documents=(resource, server), token_scope=returned)
         current = self.inspect()
@@ -613,16 +574,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
         self.assertEqual(ready["client_setup"]["state"], "ready")
         self.assertEqual(self.setup.inspect(**self.target), ready)
-        update_connection(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            plugin_source_roots=self.roots,
-            connection_id=self.connection.connection_id,
-            display_name="Changed after client setup",
-            settings=self.connection.settings,
-            secret_refs=self.connection.secret_refs,
-            command_origin="local.cli",
-        )
+        self._rename_connection("Changed after client setup")
         before = last_event_sequence(self.home)
         self.assertEqual(self.setup.inspect(**self.target)["step"], "idle")
         self.assertEqual(last_event_sequence(self.home), before)
@@ -652,12 +604,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             ready = self.decide(review)
         self.assertEqual(ready["client_setup"]["state"], "ready", ready)
         original = self.setup._client_setup.inspect(self.connection.connection_id)
-        replacement = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=False,
-            configure_client=True,
+        replacement = web_fixture.prepare_source(
+            self.setup, self.target, self.source, replace_existing=False, configure_client=True
         )
         server["issuer"] = "https://other.example"
         resource["authorization_servers"] = [server["issuer"]]
@@ -675,11 +623,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             current.payload["parents"]["registration_slot_revision"],
             original.payload["parents"]["registration_slot_revision"],
         )
-        registered = inspect_oauth_client_registration(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            registration_id=current.payload["registration_id"],
-        )
+        registered = self._registration(current)
         self.assertEqual(registered.payload["issuer"], "https://other.example")
         self.assertEqual(registered.payload["client_id"], "other-issuer-client")
 
@@ -733,17 +677,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                     },
                 )
             ),
-            patch.object(
-                discovery_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
-            ),
-            patch.object(
-                callback_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
-            ),
-            patch.object(
-                token_attempt,
-                "OAuthCredentialVault",
-                side_effect=lambda: OAuthCredentialVault(vault),
-            ),
+            web_fixture.sign_in_vault(vault),
             patch.object(
                 discovery_attempt.webbrowser,
                 "open",
@@ -775,7 +709,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                     "session_state": "ignored-provider-extension",
                 }
             )
-            response = callback_client(self.endpoint, FakeAuthorityVerifier()).get(
+            response = web_fixture.setup_client(self, self.endpoint).get(
                 "/api/v1/oauth/callback?" + query
             )
             self.assertEqual(response.status_code, 200)
@@ -799,9 +733,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(denied["client_setup"]["state"], "declined")
 
     def test_lost_registration_response_remains_uncertain_and_never_replays(self):
-        initial = self.prepare()
-        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
-            review = self.configure_dynamic(self.decide(initial))
+        review = self._dynamic_review()
 
         def lost(transport, body):
             transport._require_dispatch()
@@ -823,9 +755,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             OAuthClientSetupCommands,
         )
 
-        initial = self.prepare()
-        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
-            review = self.configure_dynamic(self.decide(initial))
+        review = self._dynamic_review()
         with (
             patch.object(
                 OAuthClientRegistrationTransport, "post_once", side_effect=KeyboardInterrupt
@@ -849,23 +779,10 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertEqual(current.payload["state"], "outcome_unknown")
             self.assertIsNone(current.payload["registration_id"])
             self.assertEqual(current.payload["effects"][-1]["state"], "dispatched")
-            source = self.commands.update(
-                **(
-                    self.body
-                    | {
-                        "source_brane_id": self.source.source_brane_id,
-                        "expected_revision": self.source.revision,
-                        "public_name": "Changed after uncertain registration",
-                        "idempotency_key": str(uuid4()),
-                    }
-                )
-            ).source
+            source = self._rename_source("Changed after uncertain registration").source
             before = last_event_sequence(self.home)
-            view = self.setup.prepare(
-                **self.target,
-                source_id=source.source_brane_id,
-                expected_source_revision=source.revision,
-                replace_existing=False,
+            view = web_fixture.prepare_source(
+                self.setup, self.target, source, replace_existing=False
             )
             self.assertEqual(view["request_id"], current.payload["id"])
             self.assertEqual(view["client_setup"]["state"], "outcome_unknown")
@@ -886,20 +803,8 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_source_change_invalidates_registration_review_without_posting(self):
-        initial = self.prepare()
-        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
-            review = self.configure_dynamic(self.decide(initial))
-        self.commands.update(
-            **(
-                self.body
-                | {
-                    "source_brane_id": self.source.source_brane_id,
-                    "expected_revision": self.source.revision,
-                    "public_name": "Changed while reviewing",
-                    "idempotency_key": str(uuid4()),
-                }
-            )
-        )
+        review = self._dynamic_review()
+        self._rename_source("Changed while reviewing")
         before = last_event_sequence(self.home)
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("stale approval used network")),

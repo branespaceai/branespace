@@ -9,13 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.client_setup_http import OAuthClientRegistrationTransport
-from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
-from branespace.app.server.features.governance.connections.oauth import AppOAuthCallbackEndpoint
-from branespace.app.services.governance.local_access.web_shell_presenter import (
-    InMemoryWebShellPresenterRegistry,
-    WebShellPresenterBootstrap,
-)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
@@ -27,7 +21,6 @@ from branespace.kernel.services.connections.oauth._authorization.client_setup im
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_PUBLISHED_EVENT,
 )
-from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
 from tests.integration.extensions.authorization.registration_storage.fixture import storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
     SelectionFixture,
@@ -38,9 +31,9 @@ from tests.integration.extensions.authorization.registration_storage.test_callba
 from tests.integration.extensions.authorization.registration_storage.test_discovery_writer import (
     DiscoveryWriterContract,
 )
-from tests.support.http.fakes import FakeAuthorityVerifier
 
 from . import test_client_setup as existing
+from . import test_web_setup as web_fixture
 
 
 class SelectedClientSetupContract(SelectionFixture):
@@ -56,26 +49,7 @@ class SelectedClientSetupContract(SelectionFixture):
         self.home = self.home.resolve()
         SelectionFixture.arrange(self)
         _, self.custom_query, _ = self.custom()
-        self.origin = "http://127.0.0.1:8766"
-        self.host_generation = str(uuid4())
-        self.registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=self.host_generation,
-            shell_origin=self.origin,
-            actor_id="local.node.operator",
-            authority_scope=f"app_home:{self.home}",
-        )
-        self.addCleanup(self.registry.close)
-        self.session = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=self.registry.handoff_code),
-            shell_origin=self.origin,
-            actor_id="local.node.operator",
-            authority_scope=f"app_home:{self.home}",
-            host_generation_id=self.host_generation,
-        )
-        self.presenter = {
-            "presenter_session_id": self.session.presenter_session_id,
-            "host_generation_id": self.host_generation,
-        }
+        self.presenter = web_fixture.presenter_identity(self)
         self.target = {
             "connection_id": self.connection.connection_id,
             "presenter": self.presenter,
@@ -86,11 +60,7 @@ class SelectedClientSetupContract(SelectionFixture):
         self.registration_calls = []
         self.open_endpoint()
 
-        def probe(transport):
-            transport._require_dispatch()
-            return 401, b"", None
-
-        self.enterContext(patch.object(_ProbeTransport, "probe_once", probe))
+        existing.stub_probe(self)
         self.enterContext(
             patch.object(
                 OAuthClientRegistrationTransport,
@@ -100,18 +70,11 @@ class SelectedClientSetupContract(SelectionFixture):
         )
 
     def open_endpoint(self):
-        self.endpoint = AppOAuthCallbackEndpoint(
-            storage_provider=self.reopen(),
-            app_home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.mounted,
-            core_port=8765,
-            presenter_registry=self.registry,
+        self.endpoint = web_fixture.callback_endpoint(
+            self, storage_provider=self.reopen(), mounted_runtime=self.mounted
         )
-        self.addCleanup(self.endpoint.close)
         self.setup = self.endpoint._setup
-        self.client = callback_client(self.endpoint, FakeAuthorityVerifier())
-        self.addCleanup(self.client.close)
+        self.client = web_fixture.setup_client(self, self.endpoint)
 
     def registration_response(self, transport, body):
         transport._require_dispatch()

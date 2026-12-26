@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
@@ -44,6 +45,76 @@ from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+def presenter_identity(case):
+    case.origin = "http://127.0.0.1:8766"
+    case.host_generation = str(uuid4())
+    case.registry = InMemoryWebShellPresenterRegistry(
+        host_generation_id=case.host_generation,
+        shell_origin=case.origin,
+        actor_id="local.node.operator",
+        authority_scope=f"app_home:{case.home}",
+    )
+    case.addCleanup(case.registry.close)
+    case.session = case.registry.redeem(
+        bootstrap=WebShellPresenterBootstrap(handoff_code=case.registry.handoff_code),
+        shell_origin=case.origin,
+        actor_id="local.node.operator",
+        authority_scope=f"app_home:{case.home}",
+        host_generation_id=case.host_generation,
+    )
+    return {
+        "presenter_session_id": case.session.presenter_session_id,
+        "host_generation_id": case.host_generation,
+    }
+
+
+def callback_endpoint(case, *, storage_provider, mounted_runtime):
+    endpoint = AppOAuthCallbackEndpoint(
+        storage_provider=storage_provider,
+        app_home=case.home,
+        plugin_source_roots=case.roots,
+        mounted_runtime=mounted_runtime,
+        core_port=8765,
+        presenter_registry=case.registry,
+    )
+    case.addCleanup(endpoint.close)
+    return endpoint
+
+
+def setup_client(case, endpoint):
+    client = callback_client(endpoint, FakeAuthorityVerifier())
+    case.addCleanup(client.close)
+    return client
+
+
+def prepare_source(setup, target, source, *, replace_existing, **options):
+    return setup.prepare(
+        **target,
+        source_id=source.source_brane_id,
+        expected_source_revision=source.revision,
+        replace_existing=replace_existing,
+        **options,
+    )
+
+
+@contextmanager
+def sign_in_vault(vault):
+    with (
+        patch.object(
+            discovery_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
+        ),
+        patch.object(
+            callback_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
+        ),
+        patch.object(
+            token_attempt,
+            "OAuthCredentialVault",
+            side_effect=lambda: OAuthCredentialVault(vault),
+        ),
+    ):
+        yield
+
+
 class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
     def reloaded_presenter(self):
         session = self.registry.redeem(
@@ -58,14 +129,18 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             "host_generation_id": self.host_generation,
         }
 
+    def _setup_http(self):
+        client = setup_client(self, self.endpoint)
+        prefix = f"/api/v1/connections/{self.connection.connection_id}/oauth"
+        headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+        return client, prefix, headers
+
     def test_reload_replaces_only_the_old_pages_options_after_explicit_prepare(self):
         self.web(prepare_only=True)
         presenter = self.reloaded_presenter()
         before = last_event_sequence(self.home)
         old_handle = self.setup._handles[self.connection.connection_id]
-        client = callback_client(self.endpoint, FakeAuthorityVerifier())
-        prefix = f"/api/v1/connections/{self.connection.connection_id}/oauth"
-        headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+        client, prefix, headers = self._setup_http()
         with patch("socket.getaddrinfo", side_effect=AssertionError("reload performed DNS")):
             observed = client.post(
                 prefix + "/inspect", headers=headers, json={"presenter": presenter}
@@ -120,9 +195,8 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_retired_presenter_requests_renewal_without_changing_saved_setup(self):
         self.web(prepare_only=True)
         before = last_event_sequence(self.home)
-        client = callback_client(self.endpoint, FakeAuthorityVerifier())
-        path = f"/api/v1/connections/{self.connection.connection_id}/oauth/inspect"
-        headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+        client, prefix, headers = self._setup_http()
+        path = prefix + "/inspect"
         rejected = client.post(
             path,
             headers=headers,
@@ -144,23 +218,12 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         with patch("socket.getaddrinfo", side_effect=AssertionError("reload performed DNS")):
             self.assertEqual(self.setup.inspect(**target)["step"], "idle")
             self.assertEqual(self.inspect(), before)
-            fresh = self.setup.prepare(
-                **target,
-                source_id=self.source.source_brane_id,
-                expected_source_revision=self.source.revision,
-                replace_existing=True,
-            )
+            fresh = prepare_source(self.setup, target, self.source, replace_existing=True)
             stopped = self.inspect()
             self.assertEqual(stopped.lifecycle.state, "absent")
             self.assertEqual(stopped.operations[-1].state.outcome, "no_effect")
             self.assertEqual(
-                self.setup.prepare(
-                    **target,
-                    source_id=self.source.source_brane_id,
-                    expected_source_revision=self.source.revision,
-                    replace_existing=True,
-                ),
-                fresh,
+                prepare_source(self.setup, target, self.source, replace_existing=True), fresh
             )
             with self.assertRaises(discovery_attempt.OAuthDiscoveryUnavailable):
                 self.decide(old_proof)
@@ -208,24 +271,18 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                 self.assertTrue(finish.wait(5), "metadata read was not released")
             return original_read(attempt, role)
 
-        def prepare():
-            return self.setup.prepare(
-                **target,
-                source_id=self.source.source_brane_id,
-                expected_source_revision=self.source.revision,
-                replace_existing=True,
-            )
-
         with (
             self.network(),
             patch.object(discovery_attempt._DiscoveryAttempt, "read", read),
             patch.object(discovery_attempt.webbrowser, "open", side_effect=AssertionError),
             ThreadPoolExecutor(max_workers=2) as executor,
         ):
-            decision = executor.submit(self.decide, self.proof(review["review"]))
-            self.assertTrue(reading.wait(5), "metadata read never started")
-            replacement = executor.submit(prepare)
             try:
+                decision = executor.submit(self.decide, self.proof(review["review"]))
+                self.assertTrue(reading.wait(5), "metadata read never started")
+                replacement = executor.submit(
+                    prepare_source, self.setup, target, self.source, replace_existing=True
+                )
                 self.assertTrue(replacing.wait(5), "replacement never started")
                 self.assertFalse(old_handle.closed)
                 self.assertFalse(replacement.done())
@@ -236,6 +293,23 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertTrue(old_handle.closed)
             self.assertEqual(len(self.sockets), 2)
             self.assertEqual(self.inspect().operations[-1].state.outcome, "no_effect")
+
+    def _assert_reload_refused(self, before):
+        target = self.target | {"presenter": self.reloaded_presenter()}
+        self.assertEqual(self.setup.inspect(**target)["step"], "idle")
+        client, prefix, headers = self._setup_http()
+        response = client.post(
+            prefix + "/prepare",
+            headers=headers,
+            json={
+                "presenter": target["presenter"],
+                "source_id": self.source.source_brane_id,
+                "expected_source_revision": self.source.revision,
+                "replace_existing": True,
+            },
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.inspect(), before)
 
     def test_reload_does_not_clear_an_uncertain_approval_write(self):
         from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
@@ -257,20 +331,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             with self.assertRaises(discovery_attempt.OAuthDiscoveryOutcomeUnknown):
                 self.decide(self.proof(review["review"]))
             before = self.inspect()
-            target = self.target | {"presenter": self.reloaded_presenter()}
-            self.assertEqual(self.setup.inspect(**target)["step"], "idle")
-            response = callback_client(self.endpoint, FakeAuthorityVerifier()).post(
-                f"/api/v1/connections/{self.connection.connection_id}/oauth/prepare",
-                headers={"Authorization": "Bearer fixture", "Origin": self.origin},
-                json={
-                    "presenter": target["presenter"],
-                    "source_id": self.source.source_brane_id,
-                    "expected_source_revision": self.source.revision,
-                    "replace_existing": True,
-                },
-            )
-            self.assertEqual(response.status_code, 503)
-            self.assertEqual(self.inspect(), before)
+            self._assert_reload_refused(before)
 
     def test_reload_preserves_a_pending_callback_and_does_not_start_another_sign_in(self):
         review = self.web()
@@ -287,67 +348,24 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             before = self.inspect()
             self.assertEqual(before.operations[-1].state.stage, "pending_callback")
             material = dict(vault.values)
-            target = self.target | {"presenter": self.reloaded_presenter()}
-            self.assertEqual(self.setup.inspect(**target)["step"], "idle")
-            response = callback_client(self.endpoint, FakeAuthorityVerifier()).post(
-                f"/api/v1/connections/{self.connection.connection_id}/oauth/prepare",
-                headers={"Authorization": "Bearer fixture", "Origin": self.origin},
-                json={
-                    "presenter": target["presenter"],
-                    "source_id": self.source.source_brane_id,
-                    "expected_source_revision": self.source.revision,
-                    "replace_existing": True,
-                },
-            )
-            self.assertEqual(response.status_code, 503)
-            self.assertEqual(self.inspect(), before)
+            self._assert_reload_refused(before)
             self.assertEqual(vault.values, material)
             self.assertEqual(len(self.sockets), 2)
             browser.assert_called_once()
 
     def web(self, *, prepare_only=False):
         self.source, *_ = self.selected()
-        self.origin = "http://127.0.0.1:8766"
-        self.host_generation = str(uuid4())
-        self.registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=self.host_generation,
-            shell_origin=self.origin,
-            actor_id="local.node.operator",
-            authority_scope=f"app_home:{self.home}",
-        )
-        self.addCleanup(self.registry.close)
-        self.session = self.registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=self.registry.handoff_code),
-            shell_origin=self.origin,
-            actor_id="local.node.operator",
-            authority_scope=f"app_home:{self.home}",
-            host_generation_id=self.host_generation,
-        )
-        self.presenter_identity = {
-            "presenter_session_id": self.session.presenter_session_id,
-            "host_generation_id": self.host_generation,
-        }
-        self.endpoint = AppOAuthCallbackEndpoint(
-            storage_provider=self.captured_provider(),
-            app_home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.commands._mounted,
-            core_port=8765,
-            presenter_registry=self.registry,
+        self.presenter_identity = presenter_identity(self)
+        self.endpoint = callback_endpoint(
+            self, storage_provider=self.captured_provider(), mounted_runtime=self.commands._mounted
         )
         self.setup = self.endpoint._setup
-        self.addCleanup(self.setup.close)
         self.target = {
             "connection_id": self.connection.connection_id,
             "presenter": self.presenter_identity,
             "shell_origin": self.origin,
         }
-        self.options = self.setup.prepare(
-            **self.target,
-            source_id=self.source.source_brane_id,
-            expected_source_revision=self.source.revision,
-            replace_existing=False,
-        )
+        self.options = prepare_source(self.setup, self.target, self.source, replace_existing=False)
         self.assertIsNone(self.inspect())
         OAuthSetupResponse.model_validate(self.options)
         if prepare_only:
@@ -373,9 +391,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             prepared_sequence = last_event_sequence(self.home)
             self.assertGreater(prepared_sequence, before)
             self.assertEqual(self.setup._handles, {})
-            client = callback_client(self.endpoint, FakeAuthorityVerifier())
-            prefix = f"/api/v1/connections/{self.connection.connection_id}/oauth"
-            headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+            client, prefix, headers = self._setup_http()
             body = {
                 "presenter": self.presenter_identity,
                 "source_id": source.source_brane_id,
@@ -413,9 +429,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             (item,) = options["registrations"]["items"]
             self.assertEqual(item["registration_id"], registration.payload["registration_id"])
             prepared = self.setup._handles[self.connection.connection_id].selection
-            client = callback_client(self.endpoint, FakeAuthorityVerifier())
-            prefix = f"/api/v1/connections/{self.connection.connection_id}/oauth"
-            headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+            client, prefix, headers = self._setup_http()
             body = {
                 "presenter": self.presenter_identity,
                 "request_id": options["request_id"],
@@ -499,9 +513,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(self.setup.inspect(**self.target), review)
         self.assertEqual(self.inspect().approvals[-1].payload["state"], "prepared")
         first = self.proof(review["review"])
-        client = callback_client(self.endpoint, FakeAuthorityVerifier())
-        headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
-        prefix = f"/api/v1/connections/{self.connection.connection_id}/oauth"
+        client, prefix, headers = self._setup_http()
 
         def submit(proof):
             response = client.post(
@@ -556,17 +568,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                     },
                 )
             ),
-            patch.object(
-                discovery_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
-            ),
-            patch.object(
-                callback_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
-            ),
-            patch.object(
-                token_attempt,
-                "OAuthCredentialVault",
-                side_effect=lambda: OAuthCredentialVault(vault),
-            ),
+            sign_in_vault(vault),
             patch.object(
                 discovery_attempt.webbrowser,
                 "open",
