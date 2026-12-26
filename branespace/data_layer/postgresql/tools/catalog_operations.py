@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 
@@ -30,11 +29,14 @@ from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
 )
 from branespace.data_layer.common.authorization_journal.catalog import operations
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
+    catalog_lineages,
+    catalog_relations,
     has_catalog_projection,
     observation_conflict,
     read_server_batch,
     readiness_mismatch,
     replay_lineage,
+    validate_server_batch,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -64,7 +66,6 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
 )
@@ -76,7 +77,6 @@ from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_RELATION,
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
-    replay_catalog_event,
 )
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
@@ -127,17 +127,7 @@ class PostgreSQLCatalogOperationStore:
                ORDER BY sequence LIMIT %s""",
             (list(CATALOG_EVENTS), requested, len(requested) * 3 + 1),
         ).fetchall()
-        lineages, parent_sequences = defaultdict(list), set()
-        for row in rows:
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
-            lineages[fact["operation_id"]].append(row)
-        for lineage in lineages.values():
-            if len(lineage) > 3:
-                raise ValueError
-            # Validate the record before deriving its exact parent coordinates.
-            first = _event(lineage[0])
-            value = replay_catalog_event(None, first.event_type, first.payload).record.payload
-            parent_sequences.update((value["connection_revision"], value["grant_event_revision"]))
+        lineages, parent_sequences = catalog_lineages(rows, _event)
         parents = {
             row["sequence"]: row
             for row in self._connection.execute(
@@ -164,35 +154,17 @@ class PostgreSQLCatalogOperationStore:
                ORDER BY relation_id, position""",
             ([row["id"] for row in relation_rows],),
         ).fetchall()
-        participants, related = defaultdict(list), defaultdict(list)
-        for row in participant_rows:
-            participants[row["relation_id"]].append(
-                {key: value for key, value in row.items() if key != "relation_id"}
-            )
-        relations = {}
-        for row in relation_rows:
-            relation = _relation(row, participants[row["id"]])
-            relations[relation.id] = relation
-            for target in {
-                part.target_id
-                for part in relation.participants
-                if part.target_type is RelationTargetType.BRANE
-            }:
-                related[target].append(relation)
-        result = {}
-        for identity in requested:
-            current, first, expected = self._replay_lineage(
-                identity, lineages[identity], parents=parents
-            )
-            result[identity] = self._validated_snapshot(
-                current,
-                first,
-                expected,
-                branes.get(identity),
-                relations.get(identity),
-                related=related[identity],
-            )
-        return tuple(result[identity] for identity in identities)
+        relations, related = catalog_relations(relation_rows, participant_rows, _relation)
+        return validate_server_batch(
+            self,
+            identities,
+            requested,
+            lineages=lineages,
+            parents=parents,
+            branes=branes,
+            relations=relations,
+            related=related,
+        )
 
     def _validated_snapshot(self, current, first, participants, brane, relation, *, related):
         if not has_catalog_projection(

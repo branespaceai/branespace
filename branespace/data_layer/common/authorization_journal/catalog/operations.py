@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+
 from branespace.data_layer.common.transactions.observations import read_graph_observation
+from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
@@ -285,3 +288,56 @@ def replay_lineage(self, identity, rows, parents, decode_event):
                 else self._participants(current.record, first, parents=parents)
             )
     return (current, first, participants)
+
+
+def catalog_lineages(rows, decode_event):
+    lineages, parent_sequences = defaultdict(list), set()
+    for row in rows:
+        fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
+        lineages[fact["operation_id"]].append(row)
+    for lineage in lineages.values():
+        if len(lineage) > 3:
+            raise ValueError
+        # Validate the record before deriving its exact parent coordinates.
+        first = decode_event(lineage[0])
+        value = replay_catalog_event(None, first.event_type, first.payload).record.payload
+        parent_sequences.update((value["connection_revision"], value["grant_event_revision"]))
+    return lineages, parent_sequences
+
+
+def catalog_relations(relation_rows, participant_rows, decode_relation):
+    participants, related = defaultdict(list), defaultdict(list)
+    for row in participant_rows:
+        participants[row["relation_id"]].append(
+            {key: value for key, value in row.items() if key != "relation_id"}
+        )
+    relations = {}
+    for row in relation_rows:
+        relation = decode_relation(row, participants[row["id"]])
+        relations[relation.id] = relation
+        for target in {
+            part.target_id
+            for part in relation.participants
+            if part.target_type is RelationTargetType.BRANE
+        }:
+            related[target].append(relation)
+    return relations, related
+
+
+def validate_server_batch(
+    store, identities, requested, *, lineages, parents, branes, relations, related
+):
+    result = {}
+    for identity in requested:
+        current, first, expected = store._replay_lineage(
+            identity, lineages[identity], parents=parents
+        )
+        result[identity] = store._validated_snapshot(
+            current,
+            first,
+            expected,
+            branes.get(identity),
+            relations.get(identity),
+            related=related[identity],
+        )
+    return tuple(result[identity] for identity in identities)
