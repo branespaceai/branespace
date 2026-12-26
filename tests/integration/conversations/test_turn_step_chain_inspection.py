@@ -8,7 +8,6 @@ from pathlib import Path
 from branespace.app.services.agents.conversations import (
     append_capability_result_message,
     inspect_turn_step_chain,
-    record_model_capability_request_causality,
 )
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
@@ -34,7 +33,7 @@ from tests.support.conversations.events import (
     append_model_invocation_event,
 )
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
-from tests.support.conversations.relations import create_model_input_relation
+from tests.support.conversations.relations import create_model_input_relation, record_causality
 from tests.support.substrate.home import initialized_home
 
 
@@ -191,17 +190,6 @@ class TurnStepChainInspectionTests(unittest.TestCase):
             self.assertFalse(result.model_invocation_event.found)
             self.assertFalse(result.trace_event.found)
             self.assertEqual(result.causality_relation_count, 0)
-
-
-def record_causality(home: Path, model_event_id: str, trace_event_id: str):
-    return record_model_capability_request_causality(
-        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
-        home=home,
-        plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-        model_invocation_event_id=model_event_id,
-        capability_invocation_trace_event_id=trace_event_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
 
 
 def seed_result_message(home: Path, trace_event_id: str):

@@ -8,7 +8,6 @@ from pathlib import Path
 from branespace.app.services.agents.conversations import (
     inspect_capability_invocation_model_request_links,
     inspect_model_invocation_capability_request_links,
-    record_model_capability_request_causality,
 )
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
@@ -21,7 +20,6 @@ from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
@@ -31,7 +29,7 @@ from tests.support.conversations.events import (
     append_capability_trace_event,
     append_model_invocation_event,
 )
-from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
+from tests.support.conversations.relations import record_causality
 from tests.support.substrate.home import initialized_home
 
 
@@ -41,14 +39,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            recorded = record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            recorded = record_causality(app_home, model_event.id, trace_event.id)
 
             result = inspect_model_invocation_capability_request_links(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -81,14 +72,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
-            recorded = record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            recorded = record_causality(app_home, model_event.id, trace_event.id)
 
             result = inspect_capability_invocation_model_request_links(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),

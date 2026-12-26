@@ -35,7 +35,14 @@ from tests.support.conversations.fixtures import (
     CONVERSATION_PLUGIN_SOURCE_ROOT,
     write_stale_core_conversations_manifest,
 )
+from tests.support.conversations.relations import record_causality
 from tests.support.substrate.home import initialized_home
+
+
+def _event_relations(home: Path, event_id: str):
+    return read_relations_for_target(
+        database_path(home), target_type="event", target_id=event_id, limit=10
+    )
 
 
 class ModelCapabilityRequestCausalityTests(unittest.TestCase):
@@ -78,12 +85,7 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="local-user",
             )
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=model_event.id,
-                limit=10,
-            )
+            relations = _event_relations(app_home, model_event.id)
             self.assertEqual(len(relations), 1)
             relation = relations[0]
             link_event = read_event_result_by_id(
@@ -139,28 +141,9 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
 
-            first = record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            second = record_model_capability_request_causality(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=model_event.id,
-                limit=10,
-            )
+            first = record_causality(app_home, model_event.id, trace_event.id)
+            second = record_causality(app_home, model_event.id, trace_event.id)
+            relations = _event_relations(app_home, model_event.id)
 
         self.assertEqual(first.state, "created")
         self.assertEqual(second.state, "found")
@@ -181,18 +164,7 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
             def record() -> None:
                 try:
                     barrier.wait(timeout=10)
-                    results.append(
-                        record_model_capability_request_causality(
-                            storage_provider=SQLiteConversationStorageProvider(
-                                database_path(app_home)
-                            ),
-                            home=app_home,
-                            plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                            model_invocation_event_id=model_event.id,
-                            capability_invocation_trace_event_id=trace_event.id,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        )
-                    )
+                    results.append(record_causality(app_home, model_event.id, trace_event.id))
                 except Exception as exc:  # pragma: no cover - surfaced below
                     errors.append(exc)
 
@@ -202,12 +174,7 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
             for thread in threads:
                 thread.join(timeout=10)
 
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=model_event.id,
-                limit=10,
-            )
+            relations = _event_relations(app_home, model_event.id)
 
         self.assertEqual(errors, [])
         self.assertEqual(len(results), 2)
@@ -224,20 +191,8 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
                 ConversationCommandError,
                 "model invocation event was not found",
             ):
-                record_model_capability_request_causality(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                    home=app_home,
-                    plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                    model_invocation_event_id="missing-model-event",
-                    capability_invocation_trace_event_id=trace_event.id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=trace_event.id,
-                limit=10,
-            )
+                record_causality(app_home, "missing-model-event", trace_event.id)
+            relations = _event_relations(app_home, trace_event.id)
 
         self.assertEqual(relations, ())
 
@@ -251,20 +206,8 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
                 ConversationCommandError,
                 "expected kernel.model.invocation.completed",
             ):
-                record_model_capability_request_causality(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                    home=app_home,
-                    plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                    model_invocation_event_id=model_event.id,
-                    capability_invocation_trace_event_id=trace_event.id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=model_event.id,
-                limit=10,
-            )
+                record_causality(app_home, model_event.id, trace_event.id)
+            relations = _event_relations(app_home, model_event.id)
 
         self.assertEqual(relations, ())
 
@@ -283,20 +226,8 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
                 ConversationCommandError,
                 "model invocation event is invalid",
             ) as raised:
-                record_model_capability_request_causality(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                    home=app_home,
-                    plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                    model_invocation_event_id=model_event.id,
-                    capability_invocation_trace_event_id=trace_event.id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=model_event.id,
-                limit=10,
-            )
+                record_causality(app_home, model_event.id, trace_event.id)
+            relations = _event_relations(app_home, model_event.id)
 
         self.assertEqual(relations, ())
         self.assertNotIn("private model output", str(raised.exception))
@@ -313,20 +244,10 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
                 ConversationCommandError,
                 "core conversations source contract is unavailable",
             ):
-                record_model_capability_request_causality(
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                    home=app_home,
-                    plugin_source_roots=(stale_source_root,),
-                    model_invocation_event_id=model_event.id,
-                    capability_invocation_trace_event_id=trace_event.id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                record_causality(
+                    app_home, model_event.id, trace_event.id, source_root=stale_source_root
                 )
-            relations = read_relations_for_target(
-                database_path(app_home),
-                target_type="event",
-                target_id=model_event.id,
-                limit=10,
-            )
+            relations = _event_relations(app_home, model_event.id)
 
         self.assertEqual(relations, ())
 
