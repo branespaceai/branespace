@@ -1,4 +1,4 @@
-"""One complete canonical membership/private-scope acquisition per fixed entry."""
+"""Canonical membership evidence for native stores and fixed entry reads."""
 
 from branespace.kernel.domain.governance.identity import (
     IDENTITY_EVENT_SOURCE,
@@ -29,6 +29,49 @@ _MEMBERSHIP_COLUMNS = (
     "bound_issuer",
     "bound_subject",
 )
+
+
+def membership_from_binding(key, record, binding):
+    membership = ManagedMembership(
+        key,
+        PrincipalScope(record["principal_id"], record["private_space_id"]),
+        record["ownership_relation_id"],
+        record["binding_event_id"],
+        record["state"],
+        record["revision"],
+        record["source_event_id"],
+    )
+    if (
+        binding.id != membership.binding_event_id
+        or binding.id != record["binding_source_event_id"]
+        or binding.source != IDENTITY_EVENT_SOURCE
+        or binding.payload != membership.provision_payload()
+    ):
+        raise ManagedIdentityError("Managed identity binding contradicts its event.")
+    return membership
+
+
+def require_latest_membership(membership, binding, latest):
+    expected_type = (
+        MANAGED_PROVISIONED
+        if membership.revision == 1
+        else MEMBERSHIP_ACTIVATED
+        if membership.state == "active"
+        else MEMBERSHIP_REVOKED
+    )
+    expected_payload = (
+        membership.provision_payload() if membership.revision == 1 else membership.state_payload()
+    )
+    if (
+        latest is None
+        or latest.id != membership.source_event_id
+        or latest.source != IDENTITY_EVENT_SOURCE
+        or latest.event_type != expected_type
+        or latest.payload != expected_payload
+        or latest.sequence < binding.sequence
+        or (membership.revision == 1 and membership.state != "active")
+    ):
+        raise ManagedIdentityError("Managed membership contradicts current history.")
 
 
 def read_membership(components, connection, key, history):

@@ -2,6 +2,10 @@
 
 from psycopg import Connection
 
+from branespace.data_layer.common.agent_custody.managed.membership import (
+    membership_from_binding,
+    require_latest_membership,
+)
 from branespace.data_layer.postgresql.governance.identity.resource_ownership import (
     PostgreSQLResourceOwnershipStore,
 )
@@ -9,9 +13,7 @@ from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventSto
 from branespace.data_layer.postgresql.substrate.graph import PostgreSQLRelationStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.governance.identity import (
-    IDENTITY_EVENT_SOURCE,
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-    PrincipalScope,
 )
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_PROVISIONED,
@@ -52,22 +54,7 @@ class PostgreSQLManagedIdentityStore:
         if len(rows) != 1 or len(bindings) != 1:
             raise ManagedIdentityError("Managed identity binding needs repair.")
         row, binding = rows[0], _event(bindings[0])
-        membership = ManagedMembership(
-            key,
-            PrincipalScope(row["principal_id"], row["private_space_id"]),
-            row["ownership_relation_id"],
-            row["binding_event_id"],
-            row["state"],
-            row["revision"],
-            row["source_event_id"],
-        )
-        if (
-            binding.id != membership.binding_event_id
-            or binding.id != row["binding_source_event_id"]
-            or binding.source != IDENTITY_EVENT_SOURCE
-            or binding.payload != membership.provision_payload()
-        ):
-            raise ManagedIdentityError("Managed identity binding contradicts its event.")
+        membership = membership_from_binding(key, row, binding)
         latest_row = self._connection.execute(
             """SELECT * FROM events WHERE event_type IN (%s, %s, %s)
             AND (payload_json::jsonb ->> 'context_id') = %s COLLATE "C"
@@ -82,28 +69,7 @@ class PostgreSQLManagedIdentityStore:
             ),
         ).fetchone()
         latest = None if latest_row is None else _event(latest_row)
-        expected_type = (
-            MANAGED_PROVISIONED
-            if membership.revision == 1
-            else MEMBERSHIP_ACTIVATED
-            if membership.state == "active"
-            else MEMBERSHIP_REVOKED
-        )
-        expected_payload = (
-            membership.provision_payload()
-            if membership.revision == 1
-            else membership.state_payload()
-        )
-        if (
-            latest is None
-            or latest.id != membership.source_event_id
-            or latest.source != IDENTITY_EVENT_SOURCE
-            or latest.event_type != expected_type
-            or latest.payload != expected_payload
-            or latest.sequence < binding.sequence
-            or (membership.revision == 1 and membership.state != "active")
-        ):
-            raise ManagedIdentityError("Managed membership contradicts current history.")
+        require_latest_membership(membership, binding, latest)
         ownership = PostgreSQLResourceOwnershipStore(
             self._connection, transactions=self._transactions
         )

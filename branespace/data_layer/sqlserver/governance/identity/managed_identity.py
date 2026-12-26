@@ -5,6 +5,10 @@ import json
 
 from pyodbc import Connection
 
+from branespace.data_layer.common.agent_custody.managed.membership import (
+    membership_from_binding,
+    require_latest_membership,
+)
 from branespace.data_layer.sqlserver.database.statements import execute, rows
 from branespace.data_layer.sqlserver.governance.identity.ownership import (
     SQLServerResourceOwnershipStore,
@@ -13,9 +17,7 @@ from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.governance.identity import (
-    IDENTITY_EVENT_SOURCE,
     PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
-    PrincipalScope,
 )
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_PROVISIONED,
@@ -88,22 +90,7 @@ class SQLServerManagedIdentityStore:
             if len(records) != 1 or len(bindings) != 1:
                 raise ManagedIdentityError("Managed identity binding needs repair.")
             record, binding = records[0], _event(bindings[0])
-            membership = ManagedMembership(
-                key,
-                PrincipalScope(record["principal_id"], record["private_space_id"]),
-                record["ownership_relation_id"],
-                record["binding_event_id"],
-                record["state"],
-                record["revision"],
-                record["source_event_id"],
-            )
-            if (
-                binding.id != membership.binding_event_id
-                or binding.id != record["binding_source_event_id"]
-                or binding.source != IDENTITY_EVENT_SOURCE
-                or binding.payload != membership.provision_payload()
-            ):
-                raise ManagedIdentityError("Managed identity binding contradicts its event.")
+            membership = membership_from_binding(key, record, binding)
             latest_records = rows(
                 self._connection,
                 (
@@ -132,28 +119,7 @@ class SQLServerManagedIdentityStore:
             )
             latest_row = latest_records[0] if latest_records else None
             latest = None if latest_row is None else _event(latest_row)
-            expected_type = (
-                MANAGED_PROVISIONED
-                if membership.revision == 1
-                else MEMBERSHIP_ACTIVATED
-                if membership.state == "active"
-                else MEMBERSHIP_REVOKED
-            )
-            expected_payload = (
-                membership.provision_payload()
-                if membership.revision == 1
-                else membership.state_payload()
-            )
-            if (
-                latest is None
-                or latest.id != membership.source_event_id
-                or latest.source != IDENTITY_EVENT_SOURCE
-                or latest.event_type != expected_type
-                or latest.payload != expected_payload
-                or latest.sequence < binding.sequence
-                or (membership.revision == 1 and membership.state != "active")
-            ):
-                raise ManagedIdentityError("Managed membership contradicts current history.")
+            require_latest_membership(membership, binding, latest)
             ownership = SQLServerResourceOwnershipStore(
                 self._connection, transactions=self._transactions
             )
