@@ -22,6 +22,7 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     provenance_dependencies,
 )
 from branespace.data_layer.common.authorization_journal.source.registration_operations import (
+    check_publication_before_pointer,
     checked_registration_slot,
     replay_registration_row,
     validated_registration,
@@ -46,7 +47,6 @@ from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelatio
 from branespace.data_layer.sqlserver.tools.authorization_graph import read_registration_graph
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.external_authorizations.registrations import (
-    ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -71,9 +71,7 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
     REGISTRATION_EVENT_SOURCE,
     REGISTRATION_EVENTS,
     REGISTRATION_PUBLISHED_EVENT,
-    registration_head,
     registration_publication,
-    replay_registration_event,
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
@@ -172,66 +170,7 @@ class SQLServerAuthorizationRegistrationStore:
                 event=_event,
             )
         )
-        last = heads[0] if heads else None
-        records = {}
-        if last is None:
-            slot = ExternalRegistrationSlot(slot_digest)
-        else:
-            if last.source != REGISTRATION_EVENT_SOURCE:
-                raise RegistrationPersistenceUnavailable
-            previous = heads[1] if len(heads) > 1 else None
-            slot, registration = registration_head(
-                last.event_type,
-                last.payload,
-                None if previous is None else (previous.event_type, previous.payload),
-            )
-            predecessor = ExternalRegistrationSlot(slot_digest)
-            if previous is not None:
-                if previous.source != REGISTRATION_EVENT_SOURCE:
-                    raise RegistrationPersistenceUnavailable
-                before_previous = heads[2] if len(heads) > 2 else None
-                predecessor, previous_record = registration_head(
-                    previous.event_type,
-                    previous.payload,
-                    None
-                    if before_previous is None
-                    else (before_previous.event_type, before_previous.payload),
-                )
-                if previous_record is not None:
-                    self._require_actor(previous_record, previous.actor_id)
-                else:
-                    if previous.actor_id != "local.node.operator" or before_previous is None:
-                        raise RegistrationPersistenceUnavailable
-                    if before_previous.source != REGISTRATION_EVENT_SOURCE:
-                        raise RegistrationPersistenceUnavailable
-                    self._require_actor(
-                        registration_publication(before_previous.payload)[1],
-                        before_previous.actor_id,
-                    )
-            try:
-                observed = replay_registration_event(predecessor, last.event_type, last.payload)
-            except ExternalRegistrationConflict:
-                raise RegistrationPersistenceUnavailable from None
-            if observed != (slot, registration):
-                raise RegistrationPersistenceUnavailable
-            publication = last if registration is not None else previous
-            if registration is None:
-                if last.actor_id != "local.node.operator" or publication is None:
-                    raise RegistrationPersistenceUnavailable
-                _, registration = registration_publication(publication.payload)
-            if publication.source != REGISTRATION_EVENT_SOURCE:
-                raise RegistrationPersistenceUnavailable
-            self._require_actor(registration, publication.actor_id)
-            registration_id = registration.payload["registration_id"]
-            if self._validated_record(registration_id) != (registration, publication):
-                raise RegistrationPersistenceUnavailable
-            records[registration_id] = (registration, publication)
-        if (last is None and row is not None) or (
-            last is not None
-            and (row is None or tuple(row.values()) != self._pointer(slot, last.id))
-        ):
-            raise RegistrationPersistenceUnavailable
-        return slot, records, last
+        return check_publication_before_pointer(self, slot_digest, heads, row)
 
     def _head(self, slot_digest):
         rows = native_rows(

@@ -18,6 +18,7 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
     provenance_dependencies,
 )
 from branespace.data_layer.common.authorization_journal.source.registration_operations import (
+    check_pointer_before_publication,
     checked_registration_slot,
     replay_registration_row,
     validated_registration,
@@ -38,7 +39,6 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.external_authorizations.registrations import (
-    ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
 from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
@@ -59,9 +59,7 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
     REGISTRATION_EVENT_SOURCE,
     REGISTRATION_EVENTS,
     REGISTRATION_PUBLISHED_EVENT,
-    registration_head,
     registration_publication,
-    replay_registration_event,
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
     identity,
@@ -157,60 +155,7 @@ class SQLiteAuthorizationRegistrationStore:
                 event=event_from_row,
             )
         )
-        if not heads:
-            if row is not None:
-                raise RegistrationPersistenceUnavailable
-            return ExternalRegistrationSlot(slot_digest), {}, None
-        head = heads[0]
-        if head.source != REGISTRATION_EVENT_SOURCE:
-            raise RegistrationPersistenceUnavailable
-        slot, record = registration_head(
-            head.event_type,
-            head.payload,
-            None if len(heads) < 2 else (heads[1].event_type, heads[1].payload),
-        )
-        previous = ExternalRegistrationSlot(slot_digest)
-        if len(heads) > 1:
-            prior = heads[1]
-            if prior.source != REGISTRATION_EVENT_SOURCE:
-                raise RegistrationPersistenceUnavailable
-            previous, prior_record = registration_head(
-                prior.event_type,
-                prior.payload,
-                None if len(heads) < 3 else (heads[2].event_type, heads[2].payload),
-            )
-            if prior_record is not None:
-                self._require_actor(prior_record, prior.actor_id)
-            else:
-                if prior.actor_id != "local.node.operator" or len(heads) < 3:
-                    raise RegistrationPersistenceUnavailable
-                before_prior = heads[2]
-                if before_prior.source != REGISTRATION_EVENT_SOURCE:
-                    raise RegistrationPersistenceUnavailable
-                self._require_actor(
-                    registration_publication(before_prior.payload)[1], before_prior.actor_id
-                )
-        try:
-            observed = replay_registration_event(previous, head.event_type, head.payload)
-        except ExternalRegistrationConflict:
-            raise RegistrationPersistenceUnavailable from None
-        if observed != (slot, record):
-            raise RegistrationPersistenceUnavailable
-        if row is None or tuple(row.values()) != self._pointer(slot, head.id):
-            raise RegistrationPersistenceUnavailable
-        publication = head
-        if record is None:
-            if head.actor_id != "local.node.operator" or len(heads) < 2:
-                raise RegistrationPersistenceUnavailable
-            publication = heads[1]
-            _, record = registration_publication(publication.payload)
-        if publication.source != REGISTRATION_EVENT_SOURCE:
-            raise RegistrationPersistenceUnavailable
-        self._require_actor(record, publication.actor_id)
-        if self._validated_record(record.payload["registration_id"]) != (record, publication):
-            raise RegistrationPersistenceUnavailable
-        records = {record.payload["registration_id"]: (record, publication)}
-        return slot, records, head
+        return check_pointer_before_publication(self, slot_digest, heads, row)
 
     def _audit_slot(self, slot_digest):
         slot, records, last = self._lineage(slot_digest)
