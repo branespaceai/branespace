@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -168,14 +169,17 @@ def _prepare_agent_run_invocation(
             allowed=False,
             reason=COMMAND_DENIED_REASON,
         )
+    rejection = partial(
+        invocation_result,
+        decision=decision,
+        caller_plugin_id=caller_plugin_id,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+    )
     if not decision.allowed:
-        return invocation_result(
+        return rejection(
             app_home=None,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
             state="command_denied",
             reason=decision.reason,
         )
@@ -187,13 +191,8 @@ def _prepare_agent_run_invocation(
             else AgentRunRequest.from_payload(request_payload)
         )
     except AgentRunContractValidationError:
-        return invocation_result(
+        return rejection(
             app_home=None,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
             state="payload_invalid",
             reason=PAYLOAD_INVALID_REASON,
         )
@@ -234,24 +233,14 @@ def _prepare_agent_run_invocation(
                     execution_profile=execution_profile,
                 )
         except AgentRunHandlerMissingError:
-            return invocation_result(
+            return rejection(
                 app_home=app_home,
-                decision=decision,
-                caller_plugin_id=caller_plugin_id,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
                 state="handler_missing",
                 reason=HANDLER_MISSING_REASON,
             )
         except AgentRunBindingError, OSError, RuntimeError, ValueError:
-            return invocation_result(
+            return rejection(
                 app_home=app_home,
-                decision=decision,
-                caller_plugin_id=caller_plugin_id,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
                 state="not_routed",
                 reason=NOT_ROUTED_REASON,
             )
@@ -271,24 +260,14 @@ def _prepare_agent_run_invocation(
             AgentRunModelAuthorityRejected,
             PermissionGrantReadError,
         ):
-            return invocation_result(
+            return rejection(
                 app_home=app_home,
-                decision=decision,
-                caller_plugin_id=caller_plugin_id,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
                 state="admission_denied",
                 reason=ADMISSION_DENIED_REASON,
             )
         except AgentRunModelAuthorityUnavailable:
-            return invocation_result(
+            return rejection(
                 app_home=app_home,
-                decision=decision,
-                caller_plugin_id=caller_plugin_id,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
                 state="unavailable",
                 reason=AUTHORITY_SERVICE_UNAVAILABLE_REASON,
             )
