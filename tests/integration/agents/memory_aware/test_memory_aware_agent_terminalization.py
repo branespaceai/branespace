@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
@@ -92,6 +92,34 @@ from tests.support.plugins.lifecycle import (
 )
 
 
+def _invoke_model_only(root: Path, *, behavior: str):
+    source_root = root / "plugins"
+    write_fixture_plugins(source_root, behavior=behavior)
+    app_home = initialized_home(root)
+    activate_fixture_plugins(app_home, source_root)
+    grant_fixture_authority(app_home, source_root)
+    original = agent_run_terminal_facts.require_closure_eligible_running_facts
+
+    with patch.object(
+        agent_run_terminal_facts,
+        "require_closure_eligible_running_facts",
+        wraps=original,
+    ) as seam:
+        result = invoke_fixture(app_home, source_root)
+    return result, seam
+
+
+def _failure_closure(facts):
+    assert facts.failure_closure_event is not None
+    return parse_agent_run_memory_aware_failure_closure_payload(facts.failure_closure_event.payload)
+
+
+@contextmanager
+def _terminal_fixture(**settings):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        yield _TerminalFixture.build(Path(tmpdir), **settings)
+
+
 class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
     def test_incomplete_model_only_success_attempt_precedes_home_access(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -117,48 +145,21 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
 
     def test_model_only_success_preserves_public_fact_eligibility_seam(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="success")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-            original = agent_run_terminal_facts.require_closure_eligible_running_facts
-
-            with patch.object(
-                agent_run_terminal_facts,
-                "require_closure_eligible_running_facts",
-                wraps=original,
-            ) as seam:
-                result = invoke_fixture(app_home, source_root)
+            result, seam = _invoke_model_only(Path(tmpdir), behavior="success")
 
             self.assertEqual(result.invocation_state, "succeeded", result)
             self.assertEqual(seam.call_count, 1)
 
     def test_model_only_failure_variant_preserves_public_fact_eligibility_seam(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            write_fixture_plugins(source_root, behavior="invalid_result")
-            app_home = initialized_home(root)
-            activate_fixture_plugins(app_home, source_root)
-            grant_fixture_authority(app_home, source_root)
-            original = agent_run_terminal_facts.require_closure_eligible_running_facts
-
-            with patch.object(
-                agent_run_terminal_facts,
-                "require_closure_eligible_running_facts",
-                wraps=original,
-            ) as seam:
-                result = invoke_fixture(app_home, source_root)
+            result, seam = _invoke_model_only(Path(tmpdir), behavior="invalid_result")
 
             self.assertEqual(result.invocation_state, "failed", result)
             self.assertEqual(result.invocation_reason, "agent_provider_result_invalid")
             self.assertEqual(seam.call_count, 1)
 
     def test_memory_profile_keeps_full_eligibility_off_the_model_only_seam(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             selection = fixture.append_selection()
             attempt = fixture.append_successful_model_chain(memory_selection_event_id=selection.id)
 
@@ -168,12 +169,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
                 side_effect=AssertionError("model-only seam must not classify Memory facts"),
             ) as seam:
                 terminal = agent_run_terminalization._write_memory_aware_success_terminal(
-                    app_home=fixture.app_home,
-                    initiator=fixture.initiator,
-                    binding=fixture.binding,
-                    authority_scope=fixture.authority_scope,
-                    lifecycle=fixture.lifecycle,
-                    agent_run_invocation_id=fixture.invocation_id,
+                    **fixture.terminal_inputs(),
                     attempt=attempt,
                 )
 
@@ -181,18 +177,12 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             seam.assert_not_called()
 
     def test_success_commits_relation_trace_and_completed_readback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             selection = fixture.append_selection()
             attempt = fixture.append_successful_model_chain(memory_selection_event_id=selection.id)
 
             terminal = agent_run_terminalization._write_memory_aware_success_terminal(
-                app_home=fixture.app_home,
-                initiator=fixture.initiator,
-                binding=fixture.binding,
-                authority_scope=fixture.authority_scope,
-                lifecycle=fixture.lifecycle,
-                agent_run_invocation_id=fixture.invocation_id,
+                **fixture.terminal_inputs(),
                 attempt=attempt,
             )
 
@@ -205,8 +195,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             self.assertIsNone(facts.failure_closure_event)
 
     def test_selection_only_failure_uses_memory_closure_and_canonical_flag(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             fixture.append_selection()
 
             terminal = fixture.write_failure(
@@ -220,18 +209,13 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             )
             facts = fixture.read_facts()
             self.assertEqual(facts.validation_state, "failed", facts.errors)
-            assert facts.failure_closure_event is not None
-            closure = parse_agent_run_memory_aware_failure_closure_payload(
-                facts.failure_closure_event.payload
-            )
+            closure = _failure_closure(facts)
             self.assertIs(closure["memory_selection_recorded"], True)
             self.assertIs(closure["model_intent_recorded"], False)
             self.assertIs(closure["model_relation_recorded"], False)
 
     def test_preselection_failure_records_no_selection_or_model_lineage(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir), recall_required=(True,))
-
+        with _terminal_fixture(recall_required=(True,)) as fixture:
             terminal = fixture.write_failure(
                 failure_reason="memory_recall_unavailable",
                 attempt=None,
@@ -243,17 +227,13 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             )
             facts = fixture.read_facts()
             self.assertEqual(facts.validation_state, "failed", facts.errors)
-            assert facts.failure_closure_event is not None
-            closure = parse_agent_run_memory_aware_failure_closure_payload(
-                facts.failure_closure_event.payload
-            )
+            closure = _failure_closure(facts)
             self.assertIs(closure["memory_selection_recorded"], False)
             self.assertIs(closure["model_intent_recorded"], False)
             self.assertIs(closure["model_relation_recorded"], False)
 
     def test_post_model_failure_commits_preferred_relation_and_all_flags(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             selection = fixture.append_selection()
             attempt = fixture.append_successful_model_chain(memory_selection_event_id=selection.id)
 
@@ -269,18 +249,14 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             facts = fixture.read_facts()
             self.assertEqual(facts.validation_state, "failed", facts.errors)
             self.assertIsNotNone(facts.relation)
-            assert facts.failure_closure_event is not None
-            closure = parse_agent_run_memory_aware_failure_closure_payload(
-                facts.failure_closure_event.payload
-            )
+            closure = _failure_closure(facts)
             self.assertIs(closure["memory_selection_recorded"], True)
             self.assertIs(closure["model_intent_recorded"], True)
             self.assertIs(closure["model_relation_recorded"], True)
             self.assertIs(closure["outer_trace_recorded"], True)
 
     def test_invalid_selection_rolls_back_success_then_closes_without_relation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             fixture.append_selection()
             attempt = fixture.append_successful_model_chain(
                 memory_selection_event_id=str(uuid.uuid4())
@@ -288,12 +264,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             before = fixture.durable_counts()
 
             success = agent_run_terminalization._write_memory_aware_success_terminal(
-                app_home=fixture.app_home,
-                initiator=fixture.initiator,
-                binding=fixture.binding,
-                authority_scope=fixture.authority_scope,
-                lifecycle=fixture.lifecycle,
-                agent_run_invocation_id=fixture.invocation_id,
+                **fixture.terminal_inputs(),
                 attempt=attempt,
             )
 
@@ -315,17 +286,13 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             facts = fixture.read_facts()
             self.assertEqual(facts.validation_state, "failed", facts.errors)
             self.assertIsNone(facts.relation)
-            assert facts.failure_closure_event is not None
-            closure = parse_agent_run_memory_aware_failure_closure_payload(
-                facts.failure_closure_event.payload
-            )
+            closure = _failure_closure(facts)
             self.assertIs(closure["memory_selection_recorded"], True)
             self.assertIs(closure["model_intent_recorded"], False)
             self.assertIs(closure["model_relation_recorded"], False)
 
     def test_duplicate_selection_precedes_an_incomplete_child_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             selection = fixture.append_selection()
             fixture.append_event(
                 event_type=selection.event_type,
@@ -336,12 +303,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             before = fixture.durable_counts()
 
             terminal = agent_run_terminalization._write_memory_aware_success_terminal(
-                app_home=fixture.app_home,
-                initiator=fixture.initiator,
-                binding=fixture.binding,
-                authority_scope=fixture.authority_scope,
-                lifecycle=fixture.lifecycle,
-                agent_run_invocation_id=fixture.invocation_id,
+                **fixture.terminal_inputs(),
                 attempt=incomplete_attempt("unavailable"),
             )
 
@@ -352,8 +314,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             self.assertEqual(fixture.durable_counts(), before)
 
     def test_failure_commit_uncertainty_is_not_retried(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             fixture.append_selection()
             original = agent_run_terminalization.read_agent_run_facts
 
@@ -372,8 +333,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             self.assertEqual(facts.reason_code, "bound_model_not_attempted")
 
     def test_foreign_terminalization_identity_rolls_back_without_writes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             fixture.append_selection()
             before = fixture.durable_counts()
 
@@ -392,8 +352,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             self.assertEqual(fixture.durable_counts(), before)
 
     def test_foreign_success_identity_precedes_an_incomplete_child_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir))
+        with _terminal_fixture() as fixture:
             fixture.append_selection()
             before = fixture.durable_counts()
 
@@ -411,8 +370,7 @@ class MemoryAwareAgentTerminalizationTests(unittest.TestCase):
             self.assertEqual(fixture.durable_counts(), before)
 
     def test_local_operator_terminal_trace_preserves_exact_initiator(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _TerminalFixture.build(Path(tmpdir), local_operator=True)
+        with _terminal_fixture(local_operator=True) as fixture:
             fixture.append_selection()
 
             terminal = fixture.write_failure(
@@ -615,6 +573,16 @@ class _TerminalFixture:
             trace_event=trace,
         )
 
+    def terminal_inputs(self):
+        return dict(
+            app_home=self.app_home,
+            initiator=self.initiator,
+            binding=self.binding,
+            authority_scope=self.authority_scope,
+            lifecycle=self.lifecycle,
+            agent_run_invocation_id=self.invocation_id,
+        )
+
     def write_failure(
         self,
         *,
@@ -622,12 +590,7 @@ class _TerminalFixture:
         attempt: AgentRunBoundModelAttemptResult | None,
     ):
         return agent_run_terminalization._write_memory_aware_failure_terminal(
-            app_home=self.app_home,
-            initiator=self.initiator,
-            binding=self.binding,
-            authority_scope=self.authority_scope,
-            lifecycle=self.lifecycle,
-            agent_run_invocation_id=self.invocation_id,
+            **self.terminal_inputs(),
             failure_reason=failure_reason,
             attempt=attempt,
         )
