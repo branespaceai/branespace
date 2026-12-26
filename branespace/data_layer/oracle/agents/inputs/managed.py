@@ -26,7 +26,6 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     require_uuid,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
     PendingInput,
@@ -201,21 +200,8 @@ class OraclePendingInputStore:
         if current is not None:
             return current
         with self._transactions.savepoint():
-            event = self._append(record, capture)
-            self._branes.create_brane(
-                brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
-            )
-            self._content.publish(brane_id=record.input_id, command=command, scope=scope)
-            self._create_relation(
-                record, "conversation", "conversation", record.session_id, event.id
-            )
-            self._content_relation(record, event.id)
-            self._project(record, event.id)
-            origin = self._events.append(
-                event_type=CAPTURE_EVENT,
-                source=INPUT_SOURCE,
-                actor_id=capture.authority_scope.principal_scope.principal_id,
-                payload=capture.payload(),
+            origin = input_operations.publish_input(
+                self, record, capture, command=command, scope=scope
             )
             values = {**capture.payload(), "source_event_id": origin.id}
             insert(self._connection, "managed_pending_input_origins", values)
@@ -238,24 +224,14 @@ class OraclePendingInputStore:
         scope,
     ):
         self._active(scope)
-        if self._owner(session_id) != principal_scope:
-            raise PendingInputConflict("Managed queue private ownership differs.")
-        current = self.control(session_id, scope=scope)
-        if type(expected_revision) is not int or current.revision != expected_revision:
-            raise PendingInputConflict("Managed queue controls changed. Refresh before editing.")
-        if type(paused) is not bool:
-            raise PendingInputConflict("Managed queue pause state is invalid.")
-        if reviewed_turn_id is not None:
-            require_uuid(reviewed_turn_id)
-            self._reviewed_turn(
-                session_id, reviewed_turn_id, principal_scope, history_id=current.history_id
-            )
-        payload = dict(
-            session_id=session_id,
-            revision=current.revision + 1,
+        current, payload = input_operations.control_change(
+            self,
+            session_id,
+            expected_revision=expected_revision,
             paused=paused,
             reviewed_turn_id=reviewed_turn_id,
-            history_id=current.history_id,
+            principal_scope=principal_scope,
+            scope=scope,
         )
         with self._transactions.savepoint():
             event = self._events.append(

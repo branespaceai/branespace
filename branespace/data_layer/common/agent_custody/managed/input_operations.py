@@ -13,6 +13,7 @@ from branespace.kernel.domain.agents.sessions.managed_input_content import (
     require_managed_input_content,
 )
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    CAPTURE_EVENT,
     CAPTURE_RELATION,
     ManagedPendingInputCapture,
     PendingInputFact,
@@ -353,6 +354,49 @@ def check_create(store, record, capture, *, command, scope):
     ):
         raise PendingInputConflict("Managed queue origin enrollment differs.")
     return None
+
+
+def publish_input(store, record, capture, *, command, scope):
+    event = store._append(record, capture)
+    store._branes.create_brane(
+        brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
+    )
+    store._content.publish(brane_id=record.input_id, command=command, scope=scope)
+    store._create_relation(record, "conversation", "conversation", record.session_id, event.id)
+    store._content_relation(record, event.id)
+    store._project(record, event.id)
+    origin = store._events.append(
+        event_type=CAPTURE_EVENT,
+        source=INPUT_SOURCE,
+        actor_id=capture.authority_scope.principal_scope.principal_id,
+        payload=capture.payload(),
+    )
+    return origin
+
+
+def control_change(
+    store, session_id, *, expected_revision, paused, reviewed_turn_id, principal_scope, scope
+):
+    if store._owner(session_id) != principal_scope:
+        raise PendingInputConflict("Managed queue private ownership differs.")
+    current = store.control(session_id, scope=scope)
+    if type(expected_revision) is not int or current.revision != expected_revision:
+        raise PendingInputConflict("Managed queue controls changed. Refresh before editing.")
+    if type(paused) is not bool:
+        raise PendingInputConflict("Managed queue pause state is invalid.")
+    if reviewed_turn_id is not None:
+        require_uuid(reviewed_turn_id)
+        store._reviewed_turn(
+            session_id, reviewed_turn_id, principal_scope, history_id=current.history_id
+        )
+    payload = dict(
+        session_id=session_id,
+        revision=current.revision + 1,
+        paused=paused,
+        reviewed_turn_id=reviewed_turn_id,
+        history_id=current.history_id,
+    )
+    return current, payload
 
 
 def update(self, record, *, previous, scope):
