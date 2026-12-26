@@ -10,9 +10,11 @@ from branespace.data_layer.common.transactions.query_parts import owned_resource
 from branespace.data_layer.common.transactions.query_parts.ownership import (
     _FACT_COLUMNS,
     _FACT_SELECT,
+    decode_owned_resource,
     ownership_coordinates,
     ownership_page_parameters,
     require_ownership_records,
+    require_ownership_selectors,
 )
 from branespace.data_layer.oracle.database.statements import execute, rows
 from branespace.data_layer.oracle.governance.identity.current import require_private_scope
@@ -121,14 +123,7 @@ class OracleResourceOwnershipStore:
     def get_owned(
         self, resource_id: str, principal_scope: PrincipalScope, *, brane_type: str | None = None
     ) -> ResourceOwnership | None:
-        if (
-            type(resource_id) is not str
-            or type(principal_scope) is not PrincipalScope
-            or brane_type is not None
-            and (type(brane_type) is not str or not brane_type)
-        ):
-            raise ResourceAuthorityError("Private ownership selectors are invalid.")
-        principal_scope.__post_init__()
+        require_ownership_selectors(resource_id, principal_scope, brane_type)
         from branespace.data_layer.common.agent_custody.turns.private_owner import (
             owned_resource_key,
         )
@@ -165,19 +160,7 @@ class OracleResourceOwnershipStore:
                 "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
             }
             records = rows(self._connection, _OWNED_RESOURCE_QUERY, parameters)
-            if not records:
-                return None
-            ownership = ResourceOwnership(
-                **{
-                    name: records[0]["owned_" + name]
-                    for name in ResourceOwnership.__dataclass_fields__
-                }
-            )
-            resource = self._require_ownership_records(
-                ownership,
-                records if records[0]["n_id"] is not None else (),
-            )
-            return ownership, resource
+            return decode_owned_resource(records, reader=self)
 
     def _require_ownership_facts(
         self, ownerships: tuple[ResourceOwnership, ...]

@@ -5,6 +5,7 @@ from types import MappingProxyType
 
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
+    PrincipalScope,
     ResourceAuthorityError,
     ResourceOwnership,
 )
@@ -90,3 +91,29 @@ def ownership_page_parameters(ownerships: tuple[ResourceOwnership, ...]) -> dict
         "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
         "wanted": json.dumps([ownership_coordinates(value) for value in ownerships]),
     }
+
+
+def require_ownership_selectors(
+    resource_id: str, principal_scope: PrincipalScope, brane_type: str | None
+) -> None:
+    if (
+        type(resource_id) is not str
+        or type(principal_scope) is not PrincipalScope
+        or brane_type is not None
+        and (type(brane_type) is not str or not brane_type)
+    ):
+        raise ResourceAuthorityError("Private ownership selectors are invalid.")
+    principal_scope.__post_init__()
+
+
+def decode_owned_resource(records, *, reader) -> tuple[ResourceOwnership, Brane] | None:
+    if not records:
+        return None
+    ownership = ResourceOwnership(
+        **{name: records[0]["owned_" + name] for name in ResourceOwnership.__dataclass_fields__}
+    )
+    resource = reader._require_ownership_records(
+        ownership,
+        records if records[0]["n_id"] is not None else (),
+    )
+    return ownership, resource
