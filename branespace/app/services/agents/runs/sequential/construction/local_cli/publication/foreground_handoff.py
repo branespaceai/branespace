@@ -366,6 +366,17 @@ def _complete_foreground_coordinator_publication(
     return execution
 
 
+def _scrub_foreground_aliases(owner: object) -> None:
+    """Drop the foreground owner's retained references while its lock is held."""
+
+    owner._coordinator = None
+    owner._response_construction_coordinator_result_destination = None
+    owner._response_construction_live_cancellation_slot = None
+    owner._response_construction_custody = None
+    owner._response_construction_destination = None
+    owner._response_construction_execution = None
+
+
 def _acknowledge_foreground_response_construction_outcome(
     owner: object,
     *,
@@ -400,12 +411,7 @@ def _acknowledge_foreground_response_construction_outcome(
             and owner._response_construction_settlement_destination_id == id(destination)
             and owner._response_construction_settlement_execution_id == id(execution)
         ):
-            owner._coordinator = None
-            owner._response_construction_coordinator_result_destination = None
-            owner._response_construction_live_cancellation_slot = None
-            owner._response_construction_custody = None
-            owner._response_construction_destination = None
-            owner._response_construction_execution = None
+            _scrub_foreground_aliases(owner)
             return
         if (
             get_ident() != owner._owner_thread_id
@@ -420,12 +426,7 @@ def _acknowledge_foreground_response_construction_outcome(
         owner._response_construction_settlement_kind = "outcome"
         owner._response_construction_settlement_destination_id = id(destination)
         owner._response_construction_settlement_execution_id = id(execution)
-        owner._coordinator = None
-        owner._response_construction_coordinator_result_destination = None
-        owner._response_construction_live_cancellation_slot = None
-        owner._response_construction_custody = None
-        owner._response_construction_destination = None
-        owner._response_construction_execution = None
+        _scrub_foreground_aliases(owner)
 
 
 def _acknowledge_foreground_response_construction_cleanup(
@@ -457,12 +458,7 @@ def _acknowledge_foreground_response_construction_cleanup(
             and owner._response_construction_settlement_kind == "cleanup"
             and owner._response_construction_settlement_destination_id == id(destination)
         ):
-            owner._coordinator = None
-            owner._response_construction_coordinator_result_destination = None
-            owner._response_construction_live_cancellation_slot = None
-            owner._response_construction_custody = None
-            owner._response_construction_destination = None
-            owner._response_construction_execution = None
+            _scrub_foreground_aliases(owner)
             return
         if (
             get_ident() != owner._owner_thread_id
@@ -496,12 +492,7 @@ def _acknowledge_foreground_response_construction_cleanup(
         owner._response_construction_settlement_kind = "cleanup"
         owner._response_construction_settlement_destination_id = id(destination)
         owner._response_construction_settlement_execution_id = None
-        owner._coordinator = None
-        owner._response_construction_coordinator_result_destination = None
-        owner._response_construction_live_cancellation_slot = None
-        owner._response_construction_custody = None
-        owner._response_construction_destination = None
-        owner._response_construction_execution = None
+        _scrub_foreground_aliases(owner)
 
 
 def _run_foreground_response_construction_attempt(
