@@ -129,12 +129,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                 ExitStack() as stack,
             ):
                 app_home = initialized_home(Path(tmpdir))
-                runtime = load_and_mount_plugin_runtime(
-                    home=app_home,
-                    plugin_source_roots=(),
-                    storage_provider=select_core_storage(app_home).conversation_storage(),
-                )
-                stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+                runtime = _mount_runtime(stack, app_home)
                 selection = _selection(app_home=app_home, runtime=runtime)
                 if not native:
                     selection = {
@@ -245,12 +240,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
     def test_real_http_app_surface_grants_and_selectively_revokes_v2_authority(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))
-            runtime = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(),
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-            )
-            stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+            runtime = _mount_runtime(stack, app_home)
             endpoint = AppAgentRunModelAuthorityEndpoint(
                 storage_provider=runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
@@ -391,12 +381,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))
             prepared = _prepared_selection()
-            runtime = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(),
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-            )
-            stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+            runtime = _mount_runtime(stack, app_home)
             with (
                 patch(
                     "branespace.app.services.agents.runs.core.model_authority."
@@ -452,12 +437,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))
             prepared = _prepared_selection(memory=_prepared_memory())
-            runtime = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(),
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-            )
-            stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+            runtime = _mount_runtime(stack, app_home)
             selection = _selection(app_home=app_home, runtime=runtime)
             selection.update(
                 {
@@ -525,12 +505,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
     def test_v2_revoke_requires_a_bound_exact_grant_kind(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))
-            runtime = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(),
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-            )
-            stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+            runtime = _mount_runtime(stack, app_home)
             with (
                 patch(
                     "branespace.app.services.agents.runs.core.model_authority."
@@ -562,12 +537,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
     def test_current_role_preflight_and_provider_ownership_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
             app_home = initialized_home(Path(tmpdir))
-            runtime = load_and_mount_plugin_runtime(
-                home=app_home,
-                plugin_source_roots=(),
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-            )
-            stack.callback(lambda runtime=runtime: asyncio.run(runtime.stop()))
+            runtime = _mount_runtime(stack, app_home)
             with (
                 patch(
                     "branespace.app.services.agents.runs.core.model_authority."
@@ -629,6 +599,17 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                 self.assertRaises(AgentRunModelAuthorityRejected),
             ):
                 inspect_agent_run_model_authority(**_selection(app_home=app_home, runtime=runtime))
+
+
+def _mount_runtime(stack: ExitStack, home: Path) -> MountedPluginRuntime:
+    selected = stack.enter_context(select_core_storage(home))
+    runtime = load_and_mount_plugin_runtime(
+        home=home,
+        plugin_source_roots=(),
+        storage_provider=selected.conversation_storage(),
+    )
+    stack.callback(lambda: asyncio.run(runtime.stop()))
+    return runtime
 
 
 def _selection(
