@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -180,33 +180,6 @@ class _RoleFacts:
             intent_event_id=intent.id,
         )
 
-    def require_memory_recall_intent_readback(
-        self,
-        *,
-        storage_phase,
-        move: Move,
-        evidence: SequentialMoveIntentEvidence,
-    ) -> None:
-        self._require_intent(storage_phase=storage_phase, move=move, evidence=evidence)
-
-    def require_model_inference_intent_readback(
-        self,
-        *,
-        storage_phase,
-        move: Move,
-        evidence: SequentialMoveIntentEvidence,
-    ) -> None:
-        self._require_intent(storage_phase=storage_phase, move=move, evidence=evidence)
-
-    def require_computer_execution_intent_readback(
-        self,
-        *,
-        storage_phase,
-        move: Move,
-        evidence: SequentialMoveIntentEvidence,
-    ) -> None:
-        self._require_intent(storage_phase=storage_phase, move=move, evidence=evidence)
-
     def acknowledge_intent_commit(self, **_values):
         assert self._storage._phase is None
 
@@ -325,45 +298,6 @@ class _RoleFacts:
             relation_id=relation_id,
         )
 
-    def require_memory_recall_terminal_readback(
-        self,
-        *,
-        storage_phase,
-        move: Move,
-        intent: SequentialMoveIntentEvidence,
-        effect: SequentialMoveEffect[Any],
-        terminal: SequentialMoveTerminalEvidence,
-    ) -> None:
-        self._require_terminal(
-            storage_phase=storage_phase, move=move, effect=effect, terminal=terminal
-        )
-
-    def require_model_inference_terminal_readback(
-        self,
-        *,
-        storage_phase,
-        move: Move,
-        intent: SequentialMoveIntentEvidence,
-        effect: SequentialMoveEffect[Any],
-        terminal: SequentialMoveTerminalEvidence,
-    ) -> None:
-        self._require_terminal(
-            storage_phase=storage_phase, move=move, effect=effect, terminal=terminal
-        )
-
-    def require_computer_execution_terminal_readback(
-        self,
-        *,
-        storage_phase,
-        move: Move,
-        intent: SequentialMoveIntentEvidence,
-        effect: SequentialMoveEffect[Any],
-        terminal: SequentialMoveTerminalEvidence,
-    ) -> None:
-        self._require_terminal(
-            storage_phase=storage_phase, move=move, effect=effect, terminal=terminal
-        )
-
     def _append_event(
         self,
         *,
@@ -448,11 +382,16 @@ class _RoleFacts:
             if event is None or event.payload.get("move_id") != move.id:
                 raise AssertionError("intent evidence did not read back")
 
+    require_memory_recall_intent_readback = _require_intent
+    require_model_inference_intent_readback = _require_intent
+    require_computer_execution_intent_readback = _require_intent
+
     def _require_terminal(
         self,
         *,
         storage_phase,
         move: Move,
+        intent: SequentialMoveIntentEvidence,
         effect: SequentialMoveEffect[Any],
         terminal: SequentialMoveTerminalEvidence,
     ) -> None:
@@ -472,6 +411,10 @@ class _RoleFacts:
         elif terminal.relation_id is not None:
             raise AssertionError("failed Move cannot own a completion relation")
 
+    require_memory_recall_terminal_readback = _require_terminal
+    require_model_inference_terminal_readback = _require_terminal
+    require_computer_execution_terminal_readback = _require_terminal
+
     def _phase(self, phase):
         self._storage.require_phase(phase)
         return phase.session
@@ -486,6 +429,20 @@ class _Harness:
     facts: _RoleFacts
     session: _SessionPredicate
 
+    def invoke_model(self, execute_effect):
+        return self.owner.invoke_model_move(
+            move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
+            facts=self.facts,
+            execute_effect=execute_effect,
+        )
+
+    def invoke_memory(self, execute_effect):
+        return self.owner.invoke_memory_recall(
+            move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
+            facts=_RoleFacts(self.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
+            execute_effect=execute_effect,
+        )
+
 
 @contextmanager
 def _lifecycle_harness(
@@ -495,45 +452,44 @@ def _lifecycle_harness(
     execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 ):
     app_home = initialized_home(root)
-    connection = connect_existing_database(database_path(app_home))
-    runtime_store = SQLiteRuntimeStore(connection)
-    events = SQLiteEventStore(connection)
-    transactions = SQLiteUnitOfWork(connection)
-    runtime = RuntimeService(
-        runtime=runtime_store,
-        events=events,
-        transactions=transactions,
-    )
-    with transactions.transaction() as scope:
-        job = runtime.create_job_in_current_transaction(
-            scope=scope,
-            job_type=AGENT_RUN_JOB_TYPE,
-            payload={
-                "schema_version": 1,
-                "execution_profile": execution_profile,
-                "payload_persisted": False,
-                "response_data_persisted": False,
-            },
-            actor_id="local.node.operator",
+    with closing(connect_existing_database(database_path(app_home))) as connection:
+        runtime_store = SQLiteRuntimeStore(connection)
+        events = SQLiteEventStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        runtime = RuntimeService(
+            runtime=runtime_store,
+            events=events,
+            transactions=transactions,
         )
-        job = runtime.transition_job_in_current_transaction(
-            scope=scope,
-            job_id=job.id,
-            state=JobState.RUNNING,
-            actor_id="local.node.operator",
-        )
-        run = runtime.create_run_in_current_transaction(
-            scope=scope,
-            job_id=job.id,
-            actor_id=_ACTOR_ID,
-        )
-        run = runtime.transition_run_in_current_transaction(
-            scope=scope,
-            run_id=run.id,
-            state=RunState.RUNNING,
-            actor_id=_ACTOR_ID,
-        )
-    try:
+        with transactions.transaction() as scope:
+            job = runtime.create_job_in_current_transaction(
+                scope=scope,
+                job_type=AGENT_RUN_JOB_TYPE,
+                payload={
+                    "schema_version": 1,
+                    "execution_profile": execution_profile,
+                    "payload_persisted": False,
+                    "response_data_persisted": False,
+                },
+                actor_id="local.node.operator",
+            )
+            job = runtime.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                state=JobState.RUNNING,
+                actor_id="local.node.operator",
+            )
+            run = runtime.create_run_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                actor_id=_ACTOR_ID,
+            )
+            run = runtime.transition_run_in_current_transaction(
+                scope=scope,
+                run_id=run.id,
+                state=RunState.RUNNING,
+                actor_id=_ACTOR_ID,
+            )
         with run_storage(app_home) as storage:
             session = _SessionPredicate(storage, memory_allowed=memory_allowed)
             yield _Harness(
@@ -550,8 +506,15 @@ def _lifecycle_harness(
                 facts=_RoleFacts(storage),
                 session=session,
             )
-    finally:
-        connection.close()
+
+
+@contextmanager
+def _temporary_harness(*, memory_allowed: bool = True):
+    with (
+        tempfile.TemporaryDirectory() as root,
+        _lifecycle_harness(Path(root), memory_allowed=memory_allowed) as harness,
+    ):
+        yield harness
 
 
 def _move_metadata(role: SequentialMoveRole) -> dict[str, Any]:
@@ -612,7 +575,7 @@ def _completed_effect(value: Any) -> SequentialMoveEffect[Any]:
 
 class SequentialAgentMoveLifecycleTests(unittest.TestCase):
     def test_tool_snapshot_role_cannot_enter_legacy_move_execution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
                 harness.owner._enter_callback(SequentialMoveRole.TOOL_INVOCATION)
             self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
@@ -620,11 +583,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
 
     def test_zero_one_two_seventeen_and_one_thousand_moves_have_no_core_ceiling(self) -> None:
         for count in (0, 1, 2, 17, 1_000):
-            with (
-                self.subTest(count=count),
-                tempfile.TemporaryDirectory() as tmpdir,
-                _lifecycle_harness(Path(tmpdir)) as harness,
-            ):
+            with self.subTest(count=count), _temporary_harness() as harness:
                 effect_calls = 0
 
                 def execute_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
@@ -632,14 +591,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                     effect_calls += 1
                     return _completed_effect({"transient": effect_calls})
 
-                results = [
-                    harness.owner.invoke_model_move(
-                        move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                        facts=harness.facts,
-                        execute_effect=execute_effect,
-                    )
-                    for _ in range(count)
-                ]
+                results = [harness.invoke_model(execute_effect) for _ in range(count)]
                 snapshot = harness.owner.freeze()
                 moves = harness.runtime_store.list_moves_for_run(harness.run_id)
 
@@ -656,23 +608,11 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 self.assertFalse(snapshot.outcome_unknown)
 
     def test_memory_is_at_most_once_and_can_precede_repeated_model_moves(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
-            memory = harness.owner.invoke_memory_recall(
-                move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                facts=_RoleFacts(harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
-                execute_effect=lambda **_kwargs: _completed_effect(("memory",)),
-            )
-            model = harness.owner.invoke_model_move(
-                move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                facts=harness.facts,
-                execute_effect=lambda **_kwargs: _completed_effect(("model",)),
-            )
+        with _temporary_harness() as harness:
+            memory = harness.invoke_memory(lambda **_kwargs: _completed_effect(("memory",)))
+            model = harness.invoke_model(lambda **_kwargs: _completed_effect(("model",)))
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_memory_recall(
-                    move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                    facts=_RoleFacts(harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL),
-                    execute_effect=lambda **_kwargs: _completed_effect(("second",)),
-                )
+                harness.invoke_memory(lambda **_kwargs: _completed_effect(("second",)))
             snapshot = harness.owner.freeze()
 
             self.assertEqual((memory.move.sequence, model.move.sequence), (1, 2))
@@ -683,11 +623,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
         for memory_allowed in (False, True):
             with (
                 self.subTest(memory_allowed=memory_allowed),
-                tempfile.TemporaryDirectory() as tmpdir,
-                _lifecycle_harness(
-                    Path(tmpdir),
-                    memory_allowed=memory_allowed,
-                ) as harness,
+                _temporary_harness(memory_allowed=memory_allowed) as harness,
             ):
                 if memory_allowed:
                     harness.session.current = False
@@ -702,13 +638,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                     return _completed_effect(None)
 
                 with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                    harness.owner.invoke_memory_recall(
-                        move_metadata=_move_metadata(SequentialMoveRole.MEMORY_RECALL),
-                        facts=_RoleFacts(
-                            harness.owner._storage, role=SequentialMoveRole.MEMORY_RECALL
-                        ),
-                        execute_effect=effect,
-                    )
+                    harness.invoke_memory(effect)
                 self.assertEqual(effect_calls, 0)
                 self.assertEqual(
                     harness.runtime_store.list_moves_for_run(harness.run_id),
@@ -716,12 +646,8 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 )
 
     def test_known_provider_failure_forms_one_failed_tail_and_never_retries(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
-            harness.owner.invoke_model_move(
-                move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                facts=harness.facts,
-                execute_effect=lambda **_kwargs: _completed_effect("first"),
-            )
+        with _temporary_harness() as harness:
+            harness.invoke_model(lambda **_kwargs: _completed_effect("first"))
             effect_calls = 0
 
             def failed_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
@@ -732,17 +658,9 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                     value={"known": "provider_failed"},
                 )
 
-            failed = harness.owner.invoke_model_move(
-                move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                facts=harness.facts,
-                execute_effect=failed_effect,
-            )
+            failed = harness.invoke_model(failed_effect)
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=failed_effect,
-                )
+                harness.invoke_model(failed_effect)
             snapshot = harness.owner.freeze()
             moves = harness.runtime_store.list_moves_for_run(harness.run_id)
 
@@ -755,7 +673,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             self.assertEqual(snapshot.failed_tail.sequence, snapshot.completed_move_count + 1)
 
     def test_t1_fact_failure_rolls_back_move_and_intent_atomically(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             baseline_events = len(SQLiteEventStore(harness.connection).list_events())
             harness.facts.fail_intent_body = True
             effect_calls = 0
@@ -766,11 +684,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 return _completed_effect(None)
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=effect,
-                )
+                harness.invoke_model(effect)
 
             self.assertEqual(effect_calls, 0)
             self.assertEqual(
@@ -782,12 +696,8 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             )
 
     def test_hidden_trailing_move_is_detected_by_next_sequence_before_effect(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
-            harness.owner.invoke_model_move(
-                move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                facts=harness.facts,
-                execute_effect=lambda **_kwargs: _completed_effect("first"),
-            )
+        with _temporary_harness() as harness:
+            harness.invoke_model(lambda **_kwargs: _completed_effect("first"))
             hidden = harness.runtime_store.create_move(
                 run_id=harness.run_id,
                 move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
@@ -801,11 +711,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 return _completed_effect("must not run")
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=effect,
-                )
+                harness.invoke_model(effect)
             moves = harness.runtime_store.list_moves_for_run(harness.run_id)
 
             self.assertEqual(effect_calls, 0)
@@ -814,7 +720,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             self.assertIs(moves[-1].state, MoveState.PENDING)
 
     def test_stale_caller_fixed_delegation_revision_rolls_back_before_move_or_effect(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             harness.facts.bind_admission_revision = None  # This caller supplies fixed metadata.
             stale_metadata = _move_metadata(SequentialMoveRole.MODEL_INFERENCE)
             stale_metadata["delegation_revision_at_admission"] = 2
@@ -837,11 +743,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
 
     def test_effect_or_t2_uncertainty_is_poisoned_and_never_retried(self) -> None:
         for stage in ("effect", "terminal_body", "terminal_readback"):
-            with (
-                self.subTest(stage=stage),
-                tempfile.TemporaryDirectory() as tmpdir,
-                _lifecycle_harness(Path(tmpdir)) as harness,
-            ):
+            with self.subTest(stage=stage), _temporary_harness() as harness:
                 effect_calls = 0
                 harness.facts.fail_terminal_body = stage == "terminal_body"
                 harness.facts.fail_terminal_readback = stage == "terminal_readback"
@@ -858,17 +760,9 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                     return _completed_effect("private result")
 
                 with self.assertRaises(SequentialMoveOutcomeUnknown):
-                    harness.owner.invoke_model_move(
-                        move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                        facts=harness.facts,
-                        execute_effect=effect,
-                    )
+                    harness.invoke_model(effect)
                 with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                    harness.owner.invoke_model_move(
-                        move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                        facts=harness.facts,
-                        execute_effect=effect,
-                    )
+                    harness.invoke_model(effect)
                 snapshot = harness.owner.freeze()
                 moves = harness.runtime_store.list_moves_for_run(harness.run_id)
 
@@ -882,7 +776,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 self.assertTrue(snapshot.outcome_unknown)
 
     def test_callback_first_then_cancel_terminalizes_but_suppresses_delivery(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             effect_calls = 0
 
             def cancel_during_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
@@ -895,11 +789,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 return _completed_effect("transient result")
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=cancel_during_effect,
-                )
+                harness.invoke_model(cancel_during_effect)
             moves = harness.runtime_store.list_moves_for_run(harness.run_id)
             snapshot = harness.owner.freeze()
 
@@ -912,16 +802,12 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             self.assertTrue(snapshot.cancellation_revoked)
 
     def test_cross_thread_and_reentrant_use_poison_without_second_effect(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             errors: list[BaseException] = []
 
             def foreign_callback() -> None:
                 try:
-                    harness.owner.invoke_model_move(
-                        move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                        facts=harness.facts,
-                        execute_effect=lambda **_kwargs: _completed_effect(None),
-                    )
+                    harness.invoke_model(lambda **_kwargs: _completed_effect(None))
                 except BaseException as exc:
                     errors.append(exc)
 
@@ -929,11 +815,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             thread.start()
             thread.join()
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=lambda **_kwargs: _completed_effect(None),
-                )
+                harness.invoke_model(lambda **_kwargs: _completed_effect(None))
 
             self.assertEqual(len(errors), 1)
             self.assertIsInstance(errors[0], SequentialMoveLifecycleUnavailable)
@@ -942,26 +824,18 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 (),
             )
 
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+        with _temporary_harness() as harness:
             inner_errors: list[BaseException] = []
 
             def reentrant_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
                 try:
-                    harness.owner.invoke_model_move(
-                        move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                        facts=harness.facts,
-                        execute_effect=lambda **_kwargs: _completed_effect(None),
-                    )
+                    harness.invoke_model(lambda **_kwargs: _completed_effect(None))
                 except BaseException as exc:
                     inner_errors.append(exc)
                 return _completed_effect(None)
 
             with self.assertRaises(SequentialMoveOutcomeUnknown):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=reentrant_effect,
-                )
+                harness.invoke_model(reentrant_effect)
             snapshot = harness.owner.freeze()
 
             self.assertEqual(len(inner_errors), 1)
@@ -971,19 +845,11 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
 
     def test_freeze_is_idempotent_and_transient_values_are_not_durable(self) -> None:
         sentinel = "PRIVATE-TRANSIENT-CALLBACK-VALUE"
-        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
-            harness.owner.invoke_model_move(
-                move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                facts=harness.facts,
-                execute_effect=lambda **_kwargs: _completed_effect({"text": sentinel}),
-            )
+        with _temporary_harness() as harness:
+            harness.invoke_model(lambda **_kwargs: _completed_effect({"text": sentinel}))
             first = harness.owner.freeze()
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_model_move(
-                    move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                    facts=harness.facts,
-                    execute_effect=lambda **_kwargs: _completed_effect(None),
-                )
+                harness.invoke_model(lambda **_kwargs: _completed_effect(None))
             second = harness.owner.freeze()
             durable_rows = harness.connection.execute(
                 "SELECT payload_json FROM events "
