@@ -10,6 +10,7 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     checkpoint_update,
     operation_to_open,
     provider_outcome_update,
+    source_provider_values,
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     checkpoint_values,
@@ -204,17 +205,12 @@ def get_latest_source_provider_generation(
             "FIRST 1 ROWS ONLY"
         ),
         native_bindings(
-            tuple(
-                (
-                    _text(field, value)
-                    for field, value in (
-                        ("source_authority_id", source_authority_id),
-                        ("source_corpus_id", source_corpus_id),
-                        ("source_plugin_id", source_plugin_id),
-                        ("provider_id", provider_id),
-                        ("provider_plugin_id", provider_plugin_id),
-                    )
-                )
+            source_provider_values(
+                source_authority_id,
+                source_corpus_id,
+                source_plugin_id,
+                provider_id,
+                provider_plugin_id,
             )
         ),
         clob_parameters=_long_clobs(

@@ -37,6 +37,22 @@ def _text(field_name: str, value: object) -> str:
     return value
 
 
+def source_provider_values(
+    source_authority_id: str,
+    source_corpus_id: str,
+    source_plugin_id: str,
+    provider_id: str,
+    provider_plugin_id: str,
+) -> tuple[str, ...]:
+    return (
+        _text("source_authority_id", source_authority_id),
+        _text("source_corpus_id", source_corpus_id),
+        _text("source_plugin_id", source_plugin_id),
+        _text("provider_id", provider_id),
+        _text("provider_plugin_id", provider_plugin_id),
+    )
+
+
 def _digest(field_name: str, value: object) -> str:
     exact = _text(field_name, value)
     if _DIGEST_PATTERN.fullmatch(exact) is None:
