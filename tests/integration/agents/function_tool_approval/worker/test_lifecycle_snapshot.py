@@ -6,14 +6,17 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
+from branespace.app.services.agents.runs.function_tools.execution.lifecycle import (
+    read_function_tool_lifecycle_records,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleSnapshot,
-    SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.governance.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceError
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
@@ -21,20 +24,7 @@ from tests.integration.agents.function_tool_approval.worker import (
 from tests.support.extensions.mcp_gateway import reply
 
 
-class FunctionToolLifecycleSnapshotTests(unittest.TestCase):
-    def setUp(self):
-        self.h = host_fixture.FunctionToolWorkerHostSessionTests()
-        self.addCleanup(self.h.doCleanups)
-        self.h.setUp()
-        self.f, self.host = self.h.f, self.h.host
-
-    def run_worker(self):
-        self.host.mark_worker_execution_started()
-        try:
-            return self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.host)
-        finally:
-            self.host.mark_worker_execution_returned()
-
+class FunctionToolLifecycleSnapshotTests(host_fixture.HostedWorkerFixture, unittest.TestCase):
     def test_frozen_host_preserves_completed_model_tool_model_prefix(self):
         self.h.execute()
         self.f.worker.close()
@@ -135,16 +125,16 @@ class FunctionToolLifecycleSnapshotTests(unittest.TestCase):
         self.assertTrue(self.host.freeze_callbacks().no_active_callback)
 
     def test_lost_tool_settlement_ack_is_not_repaired_by_freeze_readback(self):
-        readback = self.f.journal._store.get
+        readback = self.f.journal._read_record
 
-        def lose(invocation_id):
-            record = readback(invocation_id)
-            if record is not None and record.settlement is not None:
+        def lose(invocation_id, *, phase=None):
+            record = readback(invocation_id, phase=phase)
+            if phase is None and record is not None and record.settlement is not None:
                 raise RuntimeError("synthetic lost tool settlement acknowledgement")
             return record
 
         with (
-            patch.object(self.f.journal._store, "get", side_effect=lose),
+            patch.object(self.f.journal, "_read_record", side_effect=lose),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.h.execute()
@@ -152,28 +142,40 @@ class FunctionToolLifecycleSnapshotTests(unittest.TestCase):
         self.assertEqual(len(moves), 2)
         self.assertIs(moves[-1].state, MoveState.COMPLETED)
         invocation_id = moves[-1].payload["invocation_id"]
-        self.assertIsNotNone(readback(invocation_id).settlement)
+        self.assertIsNotNone(self.f.h.storage.tool_invocations.get(invocation_id).settlement)
         self.assertIsNone(self.f.journal._records[invocation_id].settlement)
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.host.freeze()
+        snapshot = self.host.freeze()
+        self.assertTrue(snapshot.outcome_unknown)
+        self.assertEqual(snapshot.active_move.id, moves[-1].id)
+        self.assertIsNone(snapshot.records[-1].terminal)
         self.assertFalse(self.host.relevant_effect_outcomes_are_known())
         self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.RUNNING)
         self.assertTrue(self.host.freeze_callbacks().no_active_callback)
 
-    def test_duplicate_settlement_after_delivery_prevents_a_known_snapshot(self):
+    def test_duplicate_settlement_after_delivery_blocks_canonical_readback(self):
         self.h.execute()
         self.f.worker.close()
+
+        # Freeze retains acknowledgements. Canonical readback independently verifies them.
+        def readback():
+            return read_function_tool_lifecycle_records(
+                model=self.f.h.moves, journal=self.f.journal
+            )
+
+        self.assertEqual(tuple(readback()), self.host.freeze().records)
         acknowledged = next(iter(self.f.journal._records.values()))
         event = self.f.h.events.get_event(acknowledged.settlement_event_id)
-        with self.f.h.transactions.transaction():
+        # Inject prior corruption independently of the current append guard.
+        with (
+            self.f.h.transactions.transaction(),
+            patch("branespace.data_layer.sqlite.substrate.events.store.project_resource_event"),
+        ):
             self.f.h.events.append(
                 event_type=event.event_type,
                 actor_id=event.actor_id,
                 source=event.source,
                 payload=event.payload,
             )
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.host.freeze()
-        self.assertFalse(self.host.relevant_effect_outcomes_are_known())
-        self.assertIsNone(self.host._lifecycle_snapshot)
+        with self.assertRaises(ToolInvocationPersistenceError):
+            readback()
         self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.RUNNING)
