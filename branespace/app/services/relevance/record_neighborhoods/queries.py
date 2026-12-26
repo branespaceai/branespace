@@ -56,11 +56,6 @@ from branespace.app.services.relevance.record_neighborhoods.query_inputs import 
     _ActivatedRecordCatalogReader,
     _FocusSnapshotReader,
     _materialize_records,
-    _ProviderDurableLifecycleInspector,
-    _ProviderInvoker,
-    _ProviderPreflightInspector,
-    _ProviderRuntimeRouteRevalidator,
-    _ProviderRuntimeRouteSealer,
     _ProviderSelection,
     _public_record,
     _RecordItem,
@@ -72,6 +67,13 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
 )
 from branespace.app.services.relevance.spatial_neighborhoods.candidates import (
     SpatialCandidateAccess,
+)
+from branespace.app.services.relevance.spatial_neighborhoods.provider_invocation import (
+    _ProviderDurableLifecycleInspector,
+    _ProviderInvoker,
+    _ProviderPreflightInspector,
+    _ProviderRuntimeRouteRevalidator,
+    _ProviderRuntimeRouteSealer,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -629,6 +631,7 @@ class SpatialSemanticRecordNeighborhoodService:
         try:
             supplied_runtime_snapshot = self._current_runtime_snapshot()
             preflight = self._provider_preflight_inspector(
+                storage_provider=self._storage.provider,
                 home=self._app_home,
                 caller_plugin_id=(SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID),
                 capability_name=(SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME),
@@ -730,6 +733,7 @@ class SpatialSemanticRecordNeighborhoodService:
                 "exact provider runtime route changed before invocation."
             )
         return self._provider_invoker(
+            storage_provider=self._storage.provider,
             home=self._app_home,
             caller_plugin_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
             capability_name=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_CAPABILITY_NAME,

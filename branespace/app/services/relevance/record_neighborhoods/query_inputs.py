@@ -19,14 +19,6 @@ from branespace.app.services.extensions.domain_records.queries import DomainReco
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
 )
-from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
-from branespace.app.services.governance.capabilities.invocation_preflights import (
-    CapabilityInvocationPreflightInspectionResult,
-)
-from branespace.app.services.governance.capabilities.invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
     MAX_SPATIAL_RECORD_CANDIDATE_ITEMS,
     MAX_SPATIAL_RECORD_CANDIDATE_TEXT_BYTES,
@@ -64,69 +56,6 @@ class SpatialSemanticRecordNeighborhoodV2CursorExpired(SpatialSemanticRecordNeig
 
 class SpatialSemanticRecordNeighborhoodV2CursorStale(SpatialSemanticRecordNeighborhoodConflict):
     pass
-
-
-class _ProviderInvoker(Protocol):
-    def __call__(
-        self,
-        *,
-        home: Path | None,
-        caller_plugin_id: str,
-        capability_name: str,
-        command_origin: str,
-        payload: Any,
-        provider_id: str | None = None,
-        plugin_source_roots: Iterable[Path] = (),
-        runtime_loading_result: Any | None = None,
-    ) -> CapabilityProviderInvocationResult: ...
-
-
-class _ProviderPreflightInspector(Protocol):
-    def __call__(
-        self,
-        *,
-        home: Path | None,
-        caller_plugin_id: str,
-        capability_name: str,
-        command_origin: str,
-        provider_id: str | None = None,
-        plugin_source_roots: Iterable[Path] = (),
-        runtime_loading_result: Any | None = None,
-    ) -> CapabilityInvocationPreflightInspectionResult: ...
-
-
-class _ProviderRuntimeRouteSealer(Protocol):
-    def __call__(
-        self,
-        *,
-        runtime_snapshot: PluginRuntimeLoadingResult,
-        provider_id: str,
-        provider_plugin_id: str,
-        capability_name: str,
-        risk_class: RiskClass,
-        contract_steward_plugin_id: str,
-        contract_id: str,
-        contract_digest: str,
-        require_context: bool,
-    ) -> object: ...
-
-
-class _ProviderRuntimeRouteRevalidator(Protocol):
-    def __call__(
-        self,
-        *,
-        runtime_snapshot: PluginRuntimeLoadingResult,
-        seal: object,
-    ) -> None: ...
-
-
-class _ProviderDurableLifecycleInspector(Protocol):
-    def __call__(
-        self,
-        *,
-        app_home: Path,
-        plugin_id: str,
-    ) -> ActivatedPluginManifestDigest | None: ...
 
 
 class _FocusSnapshotReader(Protocol):

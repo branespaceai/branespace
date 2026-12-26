@@ -62,6 +62,7 @@ class SpatialRecordRankProvider:
         self,
         *,
         app_home: Path,
+        storage_provider,
         plugin_source_roots: tuple[Path, ...],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None,
         provider_invoker: Callable[..., CapabilityProviderInvocationResult],
@@ -74,6 +75,7 @@ class SpatialRecordRankProvider:
         clock: Callable[[], float],
     ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self._plugin_source_roots = plugin_source_roots
         self._runtime_source = runtime_loading_result
         self._provider_invoker = provider_invoker
@@ -147,6 +149,7 @@ class SpatialRecordRankProvider:
         try:
             supplied_runtime_snapshot = self._current_runtime_snapshot()
             preflight = self._provider_preflight_inspector(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 caller_plugin_id=(SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CALLER_PLUGIN_ID),
                 capability_name=(SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME),
@@ -240,6 +243,7 @@ class SpatialRecordRankProvider:
                 "exact semantic-record provider route changed."
             )
         return self._provider_invoker(
+            storage_provider=self._storage_provider,
             home=self._app_home,
             caller_plugin_id=(SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CALLER_PLUGIN_ID),
             capability_name=(SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME),

@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.extensions.domain_records import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import (
@@ -64,6 +64,9 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
             declaration = _activated_declaration()
             record_snapshot = _record_snapshot(declaration)
             vault = SimpleNamespace()
+            storage = ProjectionOnlyStorage((_id(1),), home=home, records=focus.focus_records)
+            preflight = Mock(wraps=_preflight)
+            invoke = Mock(wraps=_provider([]))
             mounted_runtime = mount_plugin_runtime(
                 home=home,
                 loading_result=_RUNTIME,
@@ -76,19 +79,15 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 return_value=record_snapshot,
             ) as reader:
                 service = SpatialSemanticRecordNeighborhoodService(
-                    storage_provider=ProjectionOnlyStorage(
-                        (_id(1),),
-                        home=home,
-                        records=focus.focus_records,
-                    ),
+                    storage_provider=storage,
                     app_home=home,
                     plugin_source_roots=(),
                     runtime_loading_result=mounted_runtime,
                     secret_vault=vault,
                     focus_snapshot_reader=lambda **_: focus,
                     activated_record_catalog_reader=lambda **_: (declaration,),
-                    provider_preflight_inspector=_preflight,
-                    provider_invoker=_provider([]),
+                    provider_preflight_inspector=preflight,
+                    provider_invoker=invoke,
                     provider_runtime_route_sealer=lambda **kwargs: kwargs["runtime_snapshot"],
                     provider_runtime_route_revalidator=lambda **_: None,
                     provider_durable_lifecycle_inspector=lambda **_: _PROVIDER_IDENTITY,
@@ -101,6 +100,12 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
         for call in reader.call_args_list:
             self.assertIs(call.kwargs["mounted_runtime"], mounted_runtime)
             self.assertIs(call.kwargs["vault"], vault)
+
+        for phase, callback in (("preflight", preflight), ("invoke", invoke)):
+            with self.subTest(phase=phase):
+                self.assertTrue(callback.called)
+                for call in callback.call_args_list:
+                    self.assertIs(call.kwargs.get("storage_provider"), storage)
 
     def test_returns_only_typed_current_record_projection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.extensions.domain_records import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import (
@@ -71,12 +71,17 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
             declaration = _activated_declaration()
             record_snapshot = _record_snapshot(declaration, truncated=True)
             observed: list[dict[str, object]] = []
+            storage = _page_storage(home, pages)
+            preflight = Mock(wraps=_preflight)
+            invoke = Mock(wraps=_provider(observed))
             service = _service(
                 home=home,
                 pages=pages,
+                storage_provider=storage,
                 declaration=declaration,
                 record_snapshot_reader=lambda **_: record_snapshot,
-                provider_invoker=_provider(observed),
+                provider_preflight_inspector=preflight,
+                provider_invoker=invoke,
             )
 
             first = service.paged_query(_query(page_size=2))
@@ -106,6 +111,12 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
             },
             {_id(value) for value in range(100, 118)},
         )
+
+        for phase, callback in (("preflight", preflight), ("invoke", invoke)):
+            with self.subTest(phase=phase):
+                self.assertTrue(callback.called)
+                for call in callback.call_args_list:
+                    self.assertIs(call.kwargs.get("storage_provider"), storage)
 
     def test_deadline_fences_repeated_unsupported_focus_page_reads_and_materialization(
         self,
@@ -316,12 +327,20 @@ def _query(
     )
 
 
+def _page_storage(home, pages):
+    return ProjectionOnlyStorage(
+        (_id(1),), home=home, records=(*pages[0].records, *pages[1].records)
+    )
+
+
 def _service(
     *,
     home: Path,
     pages: tuple[SpatialSemanticFocusPage, SpatialSemanticFocusPage],
     declaration: ActivatedDomainRecordType,
     record_snapshot_reader=None,
+    storage_provider=None,
+    provider_preflight_inspector=None,
     provider_invoker=None,
     page_cursor_store: SpatialSemanticPageCursorStore | None = None,
     focus_page_reader: object | None = None,
@@ -332,16 +351,16 @@ def _service(
         return pages[0] if kwargs["cursor"] is None else pages[1]
 
     return SpatialSemanticRecordNeighborhoodV2Service(
-        storage_provider=ProjectionOnlyStorage(
-            (_id(1),),
-            home=home,
-            records=(*pages[0].records, *pages[1].records),
-        ),
+        storage_provider=_page_storage(home, pages)
+        if storage_provider is None
+        else storage_provider,
         app_home=home,
         plugin_source_roots=(),
         runtime_loading_result=_RUNTIME,
         provider_invoker=_provider([]) if provider_invoker is None else provider_invoker,
-        provider_preflight_inspector=_preflight,
+        provider_preflight_inspector=_preflight
+        if provider_preflight_inspector is None
+        else provider_preflight_inspector,
         provider_runtime_route_sealer=lambda **kwargs: kwargs["runtime_snapshot"],
         provider_runtime_route_revalidator=lambda **_: None,
         provider_durable_lifecycle_inspector=lambda **_: _PROVIDER_IDENTITY,
