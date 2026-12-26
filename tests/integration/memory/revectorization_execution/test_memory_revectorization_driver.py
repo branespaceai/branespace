@@ -76,6 +76,12 @@ class _RecordingRunner:
         return self._behavior(**kwargs)
 
 
+def _live_unavailable_runner() -> _RecordingRunner:
+    return _RecordingRunner(
+        lambda **_kwargs: _runner_result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
+    )
+
+
 class MemoryRevectorizationDriverTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = tempfile.TemporaryDirectory()
@@ -137,11 +143,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 
     def test_startup_discovery_returns_one_bounded_hidden_snapshot_without_driving(self) -> None:
         jobs = tuple(self._create_live_job(index=index)[0] for index in range(3))
-        runner = _RecordingRunner(
-            lambda **_kwargs: _runner_result(
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
-            )
-        )
+        runner = _live_unavailable_runner()
         driver = self._driver(runner)
 
         discovery = driver.discover_startup_job_ids(limit=2)
@@ -176,11 +178,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         cutover, cutover_authorization, cutover_parts = self._create_live_job(index=3)
         self._request_cancel(cancelled, cancelled_authorization)
         self._reserve_cutover(cutover, cutover_authorization, cutover_parts)
-        runner = _RecordingRunner(
-            lambda **_kwargs: _runner_result(
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
-            )
-        )
+        runner = _live_unavailable_runner()
 
         result = self._driver(runner).recover_startup()
 
@@ -367,11 +365,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             runtime = SQLiteRuntimeStore(connection)
             runtime.update_job_state(job_id=job.id, state=JobState.RUNNING)
             runtime.update_job_state(job_id=job.id, state=JobState.COMPLETED)
-        runner = _RecordingRunner(
-            lambda **_kwargs: _runner_result(
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
-            )
-        )
+        runner = _live_unavailable_runner()
 
         result = self._driver(runner).wake_job(job_id=job.id)
 
@@ -420,41 +414,15 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertIs(stale.state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
         self.assertEqual(len(runner.calls), 1)
 
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            connection.execute(
-                "DROP TRIGGER memory_revectorization_job_authorizations_identity_immutable"
-            )
-            connection.execute(
-                """
-                UPDATE memory_revectorization_job_authorizations
-                SET authorization_digest = ?
-                WHERE job_id = ?
-                """,
-                (_digest("f"), job.id),
-            )
+        self._corrupt_authorization_digest(job)
         corrupt = driver.wake_job(job_id=job.id)
         self.assertIs(corrupt.state, _MemoryRevectorizationJobDriveState.UNAVAILABLE)
         self.assertEqual(len(runner.calls), 1)
 
     def test_corrupt_startup_page_invokes_no_runner(self) -> None:
         job, _, _ = self._create_live_job(index=1)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            connection.execute(
-                "DROP TRIGGER memory_revectorization_job_authorizations_identity_immutable"
-            )
-            connection.execute(
-                """
-                UPDATE memory_revectorization_job_authorizations
-                SET authorization_digest = ?
-                WHERE job_id = ?
-                """,
-                (_digest("f"), job.id),
-            )
-        runner = _RecordingRunner(
-            lambda **_kwargs: _runner_result(
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
-            )
-        )
+        self._corrupt_authorization_digest(job)
+        runner = _live_unavailable_runner()
 
         result = self._driver(runner).recover_startup()
 
@@ -464,11 +432,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 
     def test_driver_and_results_hide_host_and_job_identities(self) -> None:
         job, _, _ = self._create_live_job(index=1)
-        runner = _RecordingRunner(
-            lambda **_kwargs: _runner_result(
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
-            )
-        )
+        runner = _live_unavailable_runner()
         driver = self._driver(runner)
         discovery = driver.discover_startup_job_ids()
         result = driver.wake_job(job_id=job.id)
@@ -591,6 +555,20 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
                 now=NOW,
             )
         return job, authorization, parts
+
+    def _corrupt_authorization_digest(self, job: Job) -> None:
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            connection.execute(
+                "DROP TRIGGER memory_revectorization_job_authorizations_identity_immutable"
+            )
+            connection.execute(
+                """
+                UPDATE memory_revectorization_job_authorizations
+                SET authorization_digest = ?
+                WHERE job_id = ?
+                """,
+                (_digest("f"), job.id),
+            )
 
     def _request_cancel(
         self,
