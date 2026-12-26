@@ -46,6 +46,16 @@ def _require_current(
     return current
 
 
+def live_parent_values(reservation, approval, move_state):
+    return (
+        reservation.payload["move_id"],
+        approval["run_id"],
+        approval["job_id"],
+        approval["source_model_move_id"],
+        move_state,
+    )
+
+
 def require_reservation_prefix(store, exact: ToolInvocationReservation) -> None:
     from branespace.data_layer.common.agent_custody.tool_invocations.commands import (
         confirmed_reservation_prefix,

@@ -17,6 +17,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations import (
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
     expected_tool_moves,
+    live_parent_values,
     next_call_ordinal,
     require_live_prefix,
     require_reservation_prefix,
@@ -394,13 +395,7 @@ class PostgreSQLToolInvocationStore:
                WHERE m.id = %s AND r.id = %s AND j.id = %s AND source.id = %s
                AND m.state = %s AND r.state = 'running' AND j.state = 'running'
                AND source.state = 'completed' AND source.move_type = 'agent.run.model_inference.v1'""",
-            (
-                reservation.payload["move_id"],
-                value["run_id"],
-                value["job_id"],
-                value["source_model_move_id"],
-                move_state,
-            ),
+            live_parent_values(reservation, value, move_state),
         ).fetchone()
         if row is None:
             raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")

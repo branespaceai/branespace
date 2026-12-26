@@ -16,6 +16,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations import (
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
     expected_tool_moves,
+    live_parent_values,
     next_call_ordinal,
     require_live_prefix,
     require_reservation_prefix,
@@ -362,13 +363,7 @@ class OracleToolInvocationStore:
             "moves source ON source.run_id = r.id WHERE m.id = :1 AND r.id = :2 AND j.id = :3 AND source.id"
             " = :4 AND m.state = :5 AND r.state = 'running' AND j.state = 'running' AND source.state = "
             "'completed' AND DBMS_LOB.COMPARE(source.move_type, 'agent.run.model_inference.v1')=0",
-            (
-                reservation.payload["move_id"],
-                value["run_id"],
-                value["job_id"],
-                value["source_model_move_id"],
-                move_state,
-            ),
+            live_parent_values(reservation, value, move_state),
         )
         if row is None:
             raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")

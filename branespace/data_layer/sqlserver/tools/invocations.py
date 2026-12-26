@@ -16,6 +16,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations import (
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
     expected_tool_moves,
+    live_parent_values,
     next_call_ordinal,
     require_live_prefix,
     require_reservation_prefix,
@@ -404,13 +405,7 @@ class SQLServerToolInvocationStore:
                 "source.move_type IS NULL OR 'agent.run.model_inference.v1' IS NULL THEN "
                 "NULL ELSE 1 END)=0"
             ),
-            (
-                reservation.payload["move_id"],
-                value["run_id"],
-                value["job_id"],
-                value["source_model_move_id"],
-                move_state,
-            ),
+            live_parent_values(reservation, value, move_state),
         )
         if row is None:
             raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")
