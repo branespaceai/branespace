@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -12,6 +12,11 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
+)
+from branespace.app.services.models.embedding import (
+    commands,
+    invocation_events,
+    invoke_model_embedding_with_trace,
 )
 from branespace.app.services.models.embedding.invocation_events import (
     ModelEmbeddingInvocationEventContext,
@@ -22,6 +27,7 @@ from branespace.data_layer.sqlite.database.manager import connect_existing_datab
 from branespace.data_layer.sqlite.substrate.events.store import (
     read_events_by_type,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (
     ModelEmbeddingRequest,
     ModelEmbeddingResponse,
@@ -53,7 +59,10 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     parse_model_embedding_terminal_payload,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from tests.support.models.embedding_invocations import EmbeddingFactFaultProvider
+from tests.support.models.embedding_invocations import (
+    EmbeddingFactFaultProvider,
+    grant_embedding_authority,
+)
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_DOCUMENT_PREPROCESSING_ID,
@@ -92,10 +101,6 @@ _VECTOR_SENTINEL = "dmVjdG9yLXNlbnRpbmVsLTc5YzE="
 _PROVIDER_SENTINEL = "provider-error-sentinel-79c1"
 
 
-def embedding_request_payload(text: str):
-    return model_embedding_request(text)
-
-
 def embedding_response_payload():
     return {
         "schema_version": 1,
@@ -118,36 +123,21 @@ def embedding_response_payload():
     }
 
 
-def model_embedding_fixture(root: Path):
-    return build_model_embedding_fixture(root)
+@contextmanager
+def _granted_embedding_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = build_model_embedding_fixture(Path(tmpdir))
+        grant_embedding_authority(fixture)
+        yield fixture
 
 
-def grant_model_embedding_authority(fixture):
-    from branespace.app.services.models.embedding import grant_model_embedding_authority
-    from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-
-    return grant_model_embedding_authority(
-        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        provider_id=FIXTURE_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.plugin_source_root,),
-        actor_id="test-user",
-    )
-
-
-def invoke_model_embedding_with_trace(fixture, *, text: str, storage_provider=None):
-    from branespace.app.services.models.embedding import invoke_model_embedding_with_trace
-    from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-
+def _invoke_with_trace(fixture, *, storage_provider=None):
     return invoke_model_embedding_with_trace(
         storage_provider=storage_provider,
         home=fixture.app_home,
         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=model_embedding_request(text),
+        payload=model_embedding_request(_CONTENT_SENTINEL),
         provider_id=FIXTURE_PROVIDER_ID,
         plugin_source_roots=(fixture.plugin_source_root,),
     )
@@ -364,23 +354,22 @@ class ModelEmbeddingInvocationEventRecorderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             context = event_context()
-            runtime = load_plugin_runtime_providers(home=app_home, plugin_source_roots=())
-
-            started = record_model_embedding_started_event(
-                runtime_snapshot=runtime,
-                app_home=app_home,
-                context=context,
-            )
-            terminal = record_model_embedding_terminal_event(
-                runtime_snapshot=runtime,
-                app_home=app_home,
-                context=context,
-                terminal_state="completed",
-                terminal_reason=MODEL_EMBEDDING_RESPONSE_VALID_REASON,
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            with load_plugin_runtime_providers(home=app_home, plugin_source_roots=()) as runtime:
+                started = record_model_embedding_started_event(
+                    runtime_snapshot=runtime,
+                    app_home=app_home,
+                    context=context,
+                )
+                terminal = record_model_embedding_terminal_event(
+                    runtime_snapshot=runtime,
+                    app_home=app_home,
+                    context=context,
+                    terminal_state="completed",
+                    terminal_reason=MODEL_EMBEDDING_RESPONSE_VALID_REASON,
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=None,
+                )
 
             self.assertEqual(started.event_type, MODEL_EMBEDDING_STARTED_EVENT_TYPE)
             self.assertEqual(terminal.event_type, MODEL_EMBEDDING_COMPLETED_EVENT_TYPE)
@@ -401,17 +390,16 @@ class ModelEmbeddingInvocationEventRecorderTests(unittest.TestCase):
     def test_missing_post_commit_readback_is_outcome_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            provider = EmbeddingFactFaultProvider(
-                select_core_storage(app_home).conversation_storage(), "missing"
-            )
-            runtime = load_plugin_runtime_providers(
-                home=app_home, storage_provider=provider, plugin_source_roots=()
-            )
-            provider.enabled = True
-            with self.assertRaises(TransactionOutcomeUnknownError):
-                record_model_embedding_started_event(
-                    app_home=app_home, context=event_context(), runtime_snapshot=runtime
-                )
+            with select_core_storage(app_home) as selected:
+                provider = EmbeddingFactFaultProvider(selected.conversation_storage(), "missing")
+                with load_plugin_runtime_providers(
+                    home=app_home, storage_provider=provider, plugin_source_roots=()
+                ) as runtime:
+                    provider.enabled = True
+                    with self.assertRaises(TransactionOutcomeUnknownError):
+                        record_model_embedding_started_event(
+                            app_home=app_home, context=event_context(), runtime_snapshot=runtime
+                        )
             events = read_events_by_type(
                 database_path(app_home), event_types=(MODEL_EMBEDDING_STARTED_EVENT_TYPE,)
             )
@@ -426,13 +414,10 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             _child,
             _invoke,
             all_events,
-            grant_embedding_authority,
         )
 
         for lock in ("IMMEDIATE", "EXCLUSIVE"):
-            with self.subTest(lock=lock), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = build_model_embedding_fixture(Path(tmpdir))
-                grant_embedding_authority(fixture)
+            with self.subTest(lock=lock), _granted_embedding_fixture() as fixture:
                 trace = bound_invocations.record_bound_embedding_trace
                 attempts = []
 
@@ -496,16 +481,13 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                 )
 
     def test_committed_started_fact_with_lost_readback_suppresses_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
-            provider = EmbeddingFactFaultProvider(
-                select_core_storage(fixture.app_home).conversation_storage(), "missing"
-            )
+        with (
+            _granted_embedding_fixture() as fixture,
+            select_core_storage(fixture.app_home) as selected,
+        ):
+            provider = EmbeddingFactFaultProvider(selected.conversation_storage(), "missing")
             provider.enabled = True
-            result = invoke_model_embedding_with_trace(
-                fixture, text=_CONTENT_SENTINEL, storage_provider=provider
-            )
+            result = _invoke_with_trace(fixture, storage_provider=provider)
 
             self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
             self.assertEqual(
@@ -521,18 +503,17 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_committed_terminal_fact_with_lost_readback_suppresses_vectors(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
+        with (
+            _granted_embedding_fixture() as fixture,
+            select_core_storage(fixture.app_home) as selected,
+        ):
             provider = EmbeddingFactFaultProvider(
-                select_core_storage(fixture.app_home).conversation_storage(),
+                selected.conversation_storage(),
                 "missing",
                 event_type=MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
             )
             provider.enabled = True
-            result = invoke_model_embedding_with_trace(
-                fixture, text=_CONTENT_SENTINEL, storage_provider=provider
-            )
+            result = _invoke_with_trace(fixture, storage_provider=provider)
 
             self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
             self.assertIsNone(result.invocation_result.response_envelope)
@@ -547,11 +528,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_confirmed_started_fact_precedes_provider_effect(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
-            from branespace.app.services.models.embedding import commands
-
+        with _granted_embedding_fixture() as fixture:
             effects = []
             original_record = commands.record_model_embedding_started_event
             original_execute = commands._execute_model_embedding_provider
@@ -577,10 +554,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                     side_effect=execute_and_note,
                 ),
             ):
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+                result = _invoke_with_trace(fixture)
 
             self.assertEqual(result.invocation_result.invocation_state, "succeeded")
             self.assertEqual(effects, ["started_confirmed", "provider"])
@@ -595,19 +569,13 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_started_record_failure_has_zero_connection_secret_or_provider_effects(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
-
-            with patch(
-                "branespace.app.services.models.embedding.commands."
+        with _granted_embedding_fixture() as fixture:
+            with patch.object(
+                commands,
                 "record_model_embedding_started_event",
                 side_effect=RuntimeError(_PROVIDER_SENTINEL),
             ):
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+                result = _invoke_with_trace(fixture)
 
             self.assertEqual(result.invocation_result.invocation_state, "unavailable")
             self.assertEqual(
@@ -620,9 +588,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_provider_attempt_unknown_records_one_sanitized_failed_terminal(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
+        with _granted_embedding_fixture() as fixture:
 
             def provider_outcome_unknown(*, prepared):
                 preparation = prepared.preparation
@@ -645,14 +611,12 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                     response_error=None,
                 )
 
-            with patch(
-                "branespace.app.services.models.embedding.commands._execute_model_embedding_provider",
+            with patch.object(
+                commands,
+                "_execute_model_embedding_provider",
                 side_effect=provider_outcome_unknown,
             ) as provider_attempt:
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+                result = _invoke_with_trace(fixture)
 
             self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
             self.assertEqual(
@@ -684,19 +648,13 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_terminal_commit_uncertainty_returns_no_vectors_and_does_not_retry(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
-
-            with patch(
-                "branespace.app.services.models.embedding.invocation_events."
+        with _granted_embedding_fixture() as fixture:
+            with patch.object(
+                invocation_events,
                 "record_model_embedding_terminal_event",
                 side_effect=RuntimeError(_PROVIDER_SENTINEL),
             ):
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+                result = _invoke_with_trace(fixture)
 
             self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
             self.assertEqual(
@@ -714,19 +672,13 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
     def test_terminal_readback_uncertainty_returns_no_vectors_and_does_not_retry(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
-
-            with patch(
-                "branespace.app.services.models.embedding.invocation_events."
+        with _granted_embedding_fixture() as fixture:
+            with patch.object(
+                invocation_events,
                 "record_model_embedding_terminal_event",
                 side_effect=TimeoutError(_PROVIDER_SENTINEL),
             ):
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+                result = _invoke_with_trace(fixture)
 
             self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
             self.assertIsNone(result.invocation_result.response_envelope)
@@ -734,7 +686,7 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_response_bearing_repr_suppresses_input_vectors_and_provider_details(self) -> None:
-        request = ModelEmbeddingRequest.from_payload(embedding_request_payload(_CONTENT_SENTINEL))
+        request = ModelEmbeddingRequest.from_payload(model_embedding_request(_CONTENT_SENTINEL))
         response_payload = embedding_response_payload()
         response_payload["vectors"][0]["data"] = _VECTOR_SENTINEL
 
@@ -742,13 +694,8 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ModelEmbeddingResponse.from_payload(response_payload)
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = model_embedding_fixture(Path(tmpdir))
-            grant_model_embedding_authority(fixture)
-            result = invoke_model_embedding_with_trace(
-                fixture,
-                text=_CONTENT_SENTINEL,
-            )
+        with _granted_embedding_fixture() as fixture:
+            result = _invoke_with_trace(fixture)
 
         rendered = repr(result)
         self.assertNotIn(_CONTENT_SENTINEL, rendered)
