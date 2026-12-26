@@ -194,9 +194,9 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 message_id="missing-message",
             )
 
-        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertFalse(app_home.exists())
-        self.assertEqual(result.relation_count, 0)
+            self.assertEqual(result.database_error, "Conversation storage is unavailable.")
+            self.assertFalse(app_home.exists())
+            self.assertEqual(result.relation_count, 0)
 
     def test_non_message_anchor_discloses_no_brane_or_relations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

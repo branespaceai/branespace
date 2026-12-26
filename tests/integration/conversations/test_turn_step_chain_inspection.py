@@ -243,11 +243,11 @@ class TurnStepChainInspectionTests(unittest.TestCase):
                 follow_up_model_invocation_event_id=None,
             )
 
-        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertFalse(app_home.exists())
-        self.assertFalse(result.model_invocation_event.found)
-        self.assertFalse(result.trace_event.found)
-        self.assertEqual(result.causality_relation_count, 0)
+            self.assertEqual(result.database_error, "Conversation storage is unavailable.")
+            self.assertFalse(app_home.exists())
+            self.assertFalse(result.model_invocation_event.found)
+            self.assertFalse(result.trace_event.found)
+            self.assertEqual(result.causality_relation_count, 0)
 
 
 def create_capability_result_relation(
