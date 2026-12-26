@@ -39,6 +39,7 @@ from tests.unit.app.services.relevance._route_fixtures import (
     SOURCE_MANIFEST_DIGEST,
     SOURCE_RUNTIME_REVISION,
     VECTOR_SPACE_DIGEST,
+    mount_for_test,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     activated_record as _activated_record,
@@ -48,9 +49,6 @@ from tests.unit.app.services.relevance._route_fixtures import (
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     facets as _facets,
-)
-from tests.unit.app.services.relevance._route_fixtures import (
-    mounted_runtime as _mounted_runtime,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     plugin_local_authority as _plugin_local_authority,
@@ -79,6 +77,19 @@ from tests.unit.app.services.relevance._route_fixtures import (
 
 
 class RelevanceRouteResolutionTests(unittest.TestCase):
+    def _host_vector_runtime(self):
+        return mount_for_test(
+            self,
+            supports=(
+                _runtime_support(
+                    authority_kind="core_local",
+                    route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
+                    query_mode=RelevanceQueryMode.HOST_VECTOR,
+                    vector_space_digest=VECTOR_SPACE_DIGEST,
+                ),
+            ),
+        )
+
     def test_absent_declarations_are_explicitly_not_declared(self) -> None:
         resolved = resolve_relevance_route(
             source=_source(semantic_facets=(), routes=(), authority=None),
@@ -134,16 +145,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
 
         for source, selected in cases:
             with self.subTest(implicit=source.authority is None):
-                mounted = _mounted_runtime(
-                    supports=(
-                        _runtime_support(
-                            authority_kind="core_local",
-                            route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
-                            query_mode=RelevanceQueryMode.HOST_VECTOR,
-                            vector_space_digest=VECTOR_SPACE_DIGEST,
-                        ),
-                    ),
-                )
+                mounted = self._host_vector_runtime()
                 resolved = resolve_relevance_route(
                     source=source,
                     selected_authority=selected,
@@ -168,7 +170,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
 
     def test_external_authority_selects_its_exact_authority_local_provider(self) -> None:
         authority = _authority()
-        mounted = _mounted_runtime()
+        mounted = mount_for_test(self)
 
         resolved = resolve_relevance_route(
             source=_source(authority=authority),
@@ -205,7 +207,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             resolve_relevance_route(
                 source=source,
                 selected_authority=_selected(authority, "remote", "settings-10"),
-                mounted_runtime=_mounted_runtime(provider_id="other.relevance"),
+                mounted_runtime=mount_for_test(self, provider_id="other.relevance"),
                 provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
             )
 
@@ -216,7 +218,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             resolve_relevance_route(
                 source=source,
                 selected_authority=_selected(authority, "remote", "settings-10"),
-                mounted_runtime=_mounted_runtime(connection_type_id="example.other_database"),
+                mounted_runtime=mount_for_test(self, connection_type_id="example.other_database"),
                 provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
             )
 
@@ -232,16 +234,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             ),
             settings_revision=None,
         )
-        mounted = _mounted_runtime(
-            supports=(
-                _runtime_support(
-                    authority_kind="core_local",
-                    route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
-                    query_mode=RelevanceQueryMode.HOST_VECTOR,
-                    vector_space_digest=VECTOR_SPACE_DIGEST,
-                ),
-            )
-        )
+        mounted = self._host_vector_runtime()
 
         for selection in (
             None,
@@ -296,7 +289,8 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                 routes=(_route("local", RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
             ),
             selected_authority=_selected(authority, "local", None),
-            mounted_runtime=_mounted_runtime(
+            mounted_runtime=mount_for_test(
+                self,
                 provider_plugin_id="host.relevance",
                 supports=(support,),
             ),
@@ -311,7 +305,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         source = _source(authority=authority)
         selected = _selected(authority, "remote", "settings-15")
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
-        mounted = _mounted_runtime()
+        mounted = mount_for_test(self)
         original = resolve_relevance_route(
             source=source,
             selected_authority=selected,
@@ -320,7 +314,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         )
         assert original.sealed_route is not None
 
-        replacement = _mounted_runtime().loading_result
+        replacement = mount_for_test(self).loading_result
         object.__setattr__(mounted, "_loading_result", replacement)
         with self.assertRaises(RelevanceRouteNoLongerCurrent):
             revalidate_relevance_route(
@@ -330,7 +324,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                 mounted_runtime=mounted,
             )
 
-        escaped = _mounted_runtime()
+        escaped = mount_for_test(self)
         escaped_loading = escaped.loading_result
         foreign_facet = replacement.relevance_provider_runtime_facets[0]
         object.__setattr__(
@@ -351,7 +345,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
 
     def test_ambiguous_exact_runtime_support_fails_closed(self) -> None:
         authority = _authority()
-        mounted = _mounted_runtime()
+        mounted = mount_for_test(self)
         loading = mounted.loading_result
         facet = loading.relevance_provider_runtime_facets[0]
         object.__setattr__(loading, "relevance_provider_runtime_facets", (facet, facet))
@@ -373,7 +367,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         selected = _selected(authority, "remote", "settings-17")
         for drift in ("artifact", "provider_identity", "support", "provider_class"):
             with self.subTest(drift=drift):
-                mounted = _mounted_runtime()
+                mounted = mount_for_test(self)
                 resolved = resolve_relevance_route(
                     source=source,
                     selected_authority=selected,
@@ -429,7 +423,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         authority = _authority()
         source = _source(authority=authority)
         selected = _selected(authority, "remote", "settings-18")
-        mounted = _mounted_runtime()
+        mounted = mount_for_test(self)
         resolved = resolve_relevance_route(
             source=source,
             selected_authority=selected,
@@ -479,7 +473,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         source = _source(authority=authority)
         selected = _selected(authority, "remote", "settings-11")
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
-        mounted = _mounted_runtime()
+        mounted = mount_for_test(self)
         original = resolve_relevance_route(
             source=source,
             selected_authority=selected,
@@ -505,17 +499,17 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             (
                 source,
                 selected,
-                _mounted_runtime(provider_artifact_digest="sha256:" + "5" * 64),
+                mount_for_test(self, provider_artifact_digest="sha256:" + "5" * 64),
             ),
             (
                 replace(source, source_plugin_version="1.2.4"),
                 selected,
-                _mounted_runtime(provider_plugin_version="1.2.4"),
+                mount_for_test(self, provider_plugin_version="1.2.4"),
             ),
             (
                 replace(source, source_manifest_digest="sha256:" + "6" * 64),
                 selected,
-                _mounted_runtime(provider_manifest_digest="sha256:" + "6" * 64),
+                mount_for_test(self, provider_manifest_digest="sha256:" + "6" * 64),
             ),
             (
                 replace(
@@ -523,17 +517,17 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                     source_runtime_artifact_revision="sha256:" + "a" * 64,
                 ),
                 selected,
-                _mounted_runtime(provider_runtime_revision="sha256:" + "a" * 64),
+                mount_for_test(self, provider_runtime_revision="sha256:" + "a" * 64),
             ),
             (
                 replace(source, source_plugin_version="2.1.0"),
                 selected,
-                _mounted_runtime(provider_plugin_version="2.1.0"),
+                mount_for_test(self, provider_plugin_version="2.1.0"),
             ),
             (
                 replace(source, source_manifest_digest="sha256:" + "b" * 64),
                 selected,
-                _mounted_runtime(provider_manifest_digest="sha256:" + "b" * 64),
+                mount_for_test(self, provider_manifest_digest="sha256:" + "b" * 64),
             ),
         )
         for current_source, current_selected, current_mounted in cases:
@@ -582,7 +576,8 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         authority = _authority()
         source = _source(authority=authority)
         selected = _selected(authority, "remote", "settings-14")
-        mounted = _mounted_runtime(
+        mounted = mount_for_test(
+            self,
             supports=(
                 _runtime_support(
                     authority_kind="external_provider",
@@ -595,7 +590,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                     query_mode=RelevanceQueryMode.HOST_VECTOR,
                     vector_space_digest=VECTOR_SPACE_DIGEST,
                 ),
-            )
+            ),
         )
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         original = resolve_relevance_route(
@@ -663,7 +658,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         activated = _activated_record(authority=authority)
         selected = _selected(authority, "remote", "settings-13")
         source = _source(authority=authority)
-        mounted = _mounted_runtime()
+        mounted = mount_for_test(self)
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         with (
             patch(

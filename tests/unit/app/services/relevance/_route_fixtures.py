@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import TestCase
 
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
@@ -254,6 +256,12 @@ def runtime_support(
 
 def _provider_handler(request: object, context: object) -> None:
     del request, context
+
+
+def mount_for_test(test: TestCase, **options) -> MountedPluginRuntime:
+    mounted = mounted_runtime(**options)
+    test.addCleanup(lambda: asyncio.run(mounted.stop()))
+    return mounted
 
 
 def mounted_runtime(

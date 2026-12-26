@@ -52,12 +52,10 @@ from branespace.kernel.domain.relevance.query_v1 import (
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     SOURCE_MANIFEST_DIGEST,
+    mount_for_test,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     authority_declaration as _authority,
-)
-from tests.unit.app.services.relevance._route_fixtures import (
-    mounted_runtime as _mounted_runtime,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     route as _route,
@@ -99,6 +97,7 @@ def _context() -> RelevanceCoordinationContext:
 
 
 def _resolved_external_route(
+    test: unittest.TestCase,
     *,
     source_plugin_id: str = "example.records",
 ) -> tuple[ActivatedRelevanceSource, RelevanceRouteResolution]:
@@ -106,7 +105,8 @@ def _resolved_external_route(
     source = _source(authority=authority)
     if source_plugin_id != source.source_plugin_id:
         source = replace(source, source_plugin_id=source_plugin_id)
-    mounted = _mounted_runtime(
+    mounted = mount_for_test(
+        test,
         provider_plugin_id=source_plugin_id,
         provider_manifest_digest=SOURCE_MANIFEST_DIGEST,
     )
@@ -117,6 +117,43 @@ def _resolved_external_route(
         provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
     )
     return source, resolution
+
+
+def _external_pair(test: unittest.TestCase):
+    return (
+        _resolved_external_route(test, source_plugin_id="example.alpha_records"),
+        _resolved_external_route(test, source_plugin_id="example.beta_records"),
+    )
+
+
+def _coordinate_pair(first, second, *, first_operation: int, second_operation: int):
+    first_source, first_resolution = first
+    second_source, second_resolution = second
+    return coordinate_relevance_query(
+        app_home=unittest.mock.ANY,
+        plugin_source_roots=(),
+        mounted_runtime=unittest.mock.ANY,
+        context=_context(),
+        routes=(
+            RelevanceCoordinationRouteInput(
+                source_plugin_id=first_source.source_plugin_id,
+                resolution=first_resolution,
+                resolve_facts=lambda _route: RelevanceLanePreparation.ready(
+                    _facts(first_source, operation=first_operation)
+                ),
+            ),
+            RelevanceCoordinationRouteInput(
+                source_plugin_id=second_source.source_plugin_id,
+                resolution=second_resolution,
+                resolve_facts=lambda _route: RelevanceLanePreparation.ready(
+                    _facts(second_source, operation=second_operation)
+                ),
+            ),
+        ),
+        max_results=8,
+        resolve_invocation_lane=_lane_resolver(),
+        max_concurrency=2,
+    )
 
 
 def _facts(
@@ -259,7 +296,8 @@ def _lane_resolver() -> Callable[[SealedRelevanceRoute], RelevanceProviderInvoca
 class RelevanceCoordinatorTests(unittest.TestCase):
     def test_completion_and_closed_response_diagnosis_survive_coordination(self) -> None:
         source = _source()
-        mounted = _mounted_runtime(
+        mounted = mount_for_test(
+            self,
             supports=(
                 _runtime_support(
                     authority_kind="core_local",
@@ -267,7 +305,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
                     query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
                     data_egress_class="local_process",
                 ),
-            )
+            ),
         )
         resolution = resolve_relevance_route(
             source=source,
@@ -351,11 +389,11 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         )
 
         clock = [1_800_000_000_000]
-        source, resolution = _resolved_external_route()
+        source, resolution = _resolved_external_route(self)
         discovered = [_DiscoveredRoute(source=source, resolution=resolution)]
         for index in range(4):
             slow_source, slow_resolution = _resolved_external_route(
-                source_plugin_id=f"example.slow{index}"
+                self, source_plugin_id=f"example.slow{index}"
             )
             discovered.append(_DiscoveredRoute(source=slow_source, resolution=slow_resolution))
         context = _context()
@@ -373,7 +411,8 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         service = ProductionRelevanceQueryService(
             app_home=home,
             plugin_source_roots=(),
-            mounted_runtime=_mounted_runtime(
+            mounted_runtime=mount_for_test(
+                self,
                 provider_manifest_digest=SOURCE_MANIFEST_DIGEST,
                 app_home=home,
                 storage_provider=selected_storage.conversation_storage(),
@@ -429,7 +468,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         self.assertIs(settle.call_args.kwargs["response"], healthy.response)
 
     def test_builds_exact_scope_seal_request_and_federates_accepted_response(self) -> None:
-        source, resolution = _resolved_external_route()
+        source, resolution = _resolved_external_route(self)
         preparation = RelevanceLanePreparation.ready(_facts(source, operation=1))
 
         with patch(
@@ -483,7 +522,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(result.federation.participating_routes), 1)
 
     def test_missing_preparation_and_grant_are_explicit_failed_routes(self) -> None:
-        source, resolution = _resolved_external_route()
+        source, resolution = _resolved_external_route(self)
         unavailable = RelevanceLanePreparation.unavailable(
             RelevanceLanePreparationState.PRIVACY_SCOPE_UNAVAILABLE
         )
@@ -578,7 +617,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         self.assertEqual(result.federation.state, "unavailable")
 
     def test_missing_persistent_invocation_lane_fails_before_dispatch(self) -> None:
-        source, resolution = _resolved_external_route()
+        source, resolution = _resolved_external_route(self)
 
         with patch(
             "branespace.app.services.relevance.query.coordinator.invoke_relevance_query"
@@ -612,12 +651,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         )
 
     def test_invocations_fan_out_concurrently_with_distinct_resolved_lanes(self) -> None:
-        first_source, first_resolution = _resolved_external_route(
-            source_plugin_id="example.alpha_records"
-        )
-        second_source, second_resolution = _resolved_external_route(
-            source_plugin_id="example.beta_records"
-        )
+        first, second = _external_pair(self)
         rendezvous = Barrier(2, timeout=1.0)
         lane_ids: set[int] = set()
         lane_ids_lock = Lock()
@@ -634,31 +668,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
             "branespace.app.services.relevance.query.coordinator.invoke_relevance_query",
             side_effect=concurrent_invocation,
         ):
-            result = coordinate_relevance_query(
-                app_home=unittest.mock.ANY,
-                plugin_source_roots=(),
-                mounted_runtime=unittest.mock.ANY,
-                context=_context(),
-                routes=(
-                    RelevanceCoordinationRouteInput(
-                        source_plugin_id=first_source.source_plugin_id,
-                        resolution=first_resolution,
-                        resolve_facts=lambda _route: RelevanceLanePreparation.ready(
-                            _facts(first_source, operation=3)
-                        ),
-                    ),
-                    RelevanceCoordinationRouteInput(
-                        source_plugin_id=second_source.source_plugin_id,
-                        resolution=second_resolution,
-                        resolve_facts=lambda _route: RelevanceLanePreparation.ready(
-                            _facts(second_source, operation=4)
-                        ),
-                    ),
-                ),
-                max_results=8,
-                resolve_invocation_lane=_lane_resolver(),
-                max_concurrency=2,
-            )
+            result = _coordinate_pair(first, second, first_operation=3, second_operation=4)
         elapsed = time.monotonic() - started
 
         self.assertLess(elapsed, 0.5)
@@ -675,41 +685,12 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         )
 
     def test_reused_operation_coordinates_fence_every_affected_lane(self) -> None:
-        first_source, first_resolution = _resolved_external_route(
-            source_plugin_id="example.alpha_records"
-        )
-        second_source, second_resolution = _resolved_external_route(
-            source_plugin_id="example.beta_records"
-        )
+        first, second = _external_pair(self)
 
         with patch(
             "branespace.app.services.relevance.query.coordinator.invoke_relevance_query"
         ) as invoke:
-            result = coordinate_relevance_query(
-                app_home=unittest.mock.ANY,
-                plugin_source_roots=(),
-                mounted_runtime=unittest.mock.ANY,
-                context=_context(),
-                routes=(
-                    RelevanceCoordinationRouteInput(
-                        source_plugin_id=first_source.source_plugin_id,
-                        resolution=first_resolution,
-                        resolve_facts=lambda _route: RelevanceLanePreparation.ready(
-                            _facts(first_source, operation=8)
-                        ),
-                    ),
-                    RelevanceCoordinationRouteInput(
-                        source_plugin_id=second_source.source_plugin_id,
-                        resolution=second_resolution,
-                        resolve_facts=lambda _route: RelevanceLanePreparation.ready(
-                            _facts(second_source, operation=8)
-                        ),
-                    ),
-                ),
-                max_results=8,
-                resolve_invocation_lane=_lane_resolver(),
-                max_concurrency=2,
-            )
+            result = _coordinate_pair(first, second, first_operation=8, second_operation=8)
 
         invoke.assert_not_called()
         self.assertEqual(len(result.federation.failed_routes), 2)
@@ -719,12 +700,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         )
 
     def test_one_lane_timeout_yields_partial_federation_without_losing_success(self) -> None:
-        first_source, first_resolution = _resolved_external_route(
-            source_plugin_id="example.alpha_records"
-        )
-        second_source, second_resolution = _resolved_external_route(
-            source_plugin_id="example.beta_records"
-        )
+        first, second = _external_pair(self)
 
         def mixed_invocation(**kwargs: object) -> RelevanceQueryInvocationResult:
             request = kwargs["request"]
@@ -740,31 +716,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
             "branespace.app.services.relevance.query.coordinator.invoke_relevance_query",
             side_effect=mixed_invocation,
         ):
-            result = coordinate_relevance_query(
-                app_home=unittest.mock.ANY,
-                plugin_source_roots=(),
-                mounted_runtime=unittest.mock.ANY,
-                context=_context(),
-                routes=(
-                    RelevanceCoordinationRouteInput(
-                        source_plugin_id=first_source.source_plugin_id,
-                        resolution=first_resolution,
-                        resolve_facts=lambda _route: RelevanceLanePreparation.ready(
-                            _facts(first_source, operation=5)
-                        ),
-                    ),
-                    RelevanceCoordinationRouteInput(
-                        source_plugin_id=second_source.source_plugin_id,
-                        resolution=second_resolution,
-                        resolve_facts=lambda _route: RelevanceLanePreparation.ready(
-                            _facts(second_source, operation=6)
-                        ),
-                    ),
-                ),
-                max_results=8,
-                resolve_invocation_lane=_lane_resolver(),
-                max_concurrency=2,
-            )
+            result = _coordinate_pair(first, second, first_operation=5, second_operation=6)
 
         self.assertEqual(result.federation.state, "partial")
         self.assertEqual(len(result.federation.participating_routes), 1)

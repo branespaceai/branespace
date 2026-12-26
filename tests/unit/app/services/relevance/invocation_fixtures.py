@@ -52,7 +52,7 @@ from tests.contract.relevance._query_v1_test_support import (
 )
 from tests.integration.relevance.storage.fixture import SQLiteVectorFixture
 from tests.unit.app.services.relevance._route_fixtures import (
-    mounted_runtime as _mounted_runtime,
+    mount_for_test,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     runtime_support as _runtime_support,
@@ -83,10 +83,10 @@ _VECTOR_SPACE_DIGEST = _sha("4")
 
 
 def _invoke_ready(
-    *,
     mounted: object,
     sealed: object,
     request: RelevanceQueryRequest,
+    *,
     consume_operation_nonce: object = lambda _nonce: True,
     revalidate_grant: object = lambda *_args: True,
     revalidate_currentness: object = lambda *_args: True,
@@ -188,6 +188,7 @@ def _response_for(
 
 
 def _sealed_route(
+    test: TestCase,
     *,
     handler: object,
     authority_kind: str,
@@ -315,7 +316,8 @@ def _sealed_route(
     )
     mode = authority.mode(selected_mode_id)
     assert mode is not None
-    mounted = _mounted_runtime(
+    mounted = mount_for_test(
+        test,
         provider_id=_PROVIDER_ID,
         provider_plugin_id=_SOURCE_PLUGIN_ID,
         provider_plugin_version="1.2.3",
@@ -375,7 +377,7 @@ class SelectedInvocationFixture(SQLiteVectorFixture, TestCase):
             )
 
     def sealed_route(self, **kwargs):
-        return _sealed_route(storage_provider=self.provider, **kwargs)
+        return _sealed_route(self, storage_provider=self.provider, **kwargs)
 
     def make_request(self, authority_kind, **kwargs):
         return _request(authority_kind, connection_record=self.connection, **kwargs)
