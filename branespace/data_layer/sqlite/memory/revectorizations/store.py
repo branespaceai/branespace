@@ -6,6 +6,13 @@ from typing import Any
 from branespace.data_layer.common.memory_corpus.job_records import (
     _AUTHORIZATION_COLUMNS,
     _LIVE_SCAN_COLUMNS,
+    _expected_row_identity,
+    _require_authorization,
+    _require_digest,
+    _require_generation,
+    _require_live_scan_limit,
+    _require_text,
+    _require_timestamp,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
@@ -487,75 +494,8 @@ def _require_row_identity(
     row: sqlite3.Row,
     authorization: MemoryRevectorizeJobAuthorization,
 ) -> None:
-    payload = authorization.payload
-    provider = payload["provider"]
-    memory_scope = payload["memory_scope"]
-    authority_scope = payload["authority_scope"]
-    binding = payload["binding"]
-    expected: dict[str, Any] = {
-        "job_id": authorization.job_id,
-        "authorization_digest": authorization.digest,
-        "provider_id": provider["provider_id"],
-        "provider_plugin_id": provider["provider_plugin_id"],
-        "provider_activated_manifest_digest": provider["activated_manifest_digest"],
-        "provider_runtime_artifact_revision": provider["runtime_artifact_revision"],
-        "memory_scope_id": memory_scope["memory_scope_id"],
-        "memory_scope_digest": memory_scope["digest"],
-        "authority_scope_schema_id": authority_scope["schema_id"],
-        "authority_scope_digest": authority_scope["digest"],
-        "binding_schema_id": binding["schema_id"],
-        "binding_digest": binding["digest"],
-    }
+    expected: dict[str, Any] = _expected_row_identity(authorization)
     if any(row[field_name] != expected_value for field_name, expected_value in expected.items()):
         raise MemoryRevectorizationValidationError(
             "persisted Memory revectorization Job authorization identity is inconsistent."
         )
-
-
-def _require_authorization(value: object) -> MemoryRevectorizeJobAuthorization:
-    if type(value) is not MemoryRevectorizeJobAuthorization:
-        raise MemoryRevectorizationValidationError(
-            "authorization must be a MemoryRevectorizeJobAuthorization."
-        )
-    return value
-
-
-def _require_text(field_name: str, value: object) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise MemoryRevectorizationValidationError(
-            f"{field_name} must be a non-empty unpadded string."
-        )
-    return value
-
-
-def _require_timestamp(field_name: str, value: object) -> str:
-    return _require_text(field_name, value)
-
-
-def _require_digest(field_name: str, value: object) -> str:
-    digest = _require_text(field_name, value)
-    if (
-        len(digest) != 71
-        or not digest.startswith("sha256:")
-        or any(character not in "0123456789abcdef" for character in digest[7:])
-    ):
-        raise MemoryRevectorizationValidationError(
-            f"{field_name} must be a lowercase SHA-256 digest."
-        )
-    return digest
-
-
-def _require_generation(value: object) -> int:
-    if type(value) is not int or value < 0:
-        raise MemoryRevectorizationValidationError(
-            "expected_acquisition_generation must be a non-negative integer."
-        )
-    return value
-
-
-def _require_live_scan_limit(value: object) -> int:
-    if type(value) is not int or value < 1 or value > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT:
-        raise MemoryRevectorizationValidationError(
-            "limit must be a positive integer within the Memory revectorization live-scan bound."
-        )
-    return value

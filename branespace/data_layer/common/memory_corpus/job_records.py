@@ -129,16 +129,13 @@ def _record_from_row(
     )
 
 
-def _require_row_identity(
-    row: dict[str, Any],
-    authorization: MemoryRevectorizeJobAuthorization,
-) -> None:
+def _expected_row_identity(authorization: MemoryRevectorizeJobAuthorization) -> dict[str, Any]:
     payload = authorization.payload
     provider = payload["provider"]
     memory_scope = payload["memory_scope"]
     authority_scope = payload["authority_scope"]
     binding = payload["binding"]
-    expected: dict[str, Any] = {
+    return {
         "job_id": authorization.job_id,
         "authorization_digest": authorization.digest,
         "provider_id": provider["provider_id"],
@@ -152,6 +149,13 @@ def _require_row_identity(
         "binding_schema_id": binding["schema_id"],
         "binding_digest": binding["digest"],
     }
+
+
+def _require_row_identity(
+    row: dict[str, Any],
+    authorization: MemoryRevectorizeJobAuthorization,
+) -> None:
+    expected: dict[str, Any] = _expected_row_identity(authorization)
     if any(row[field_name] != expected_value for field_name, expected_value in expected.items()):
         raise MemoryRevectorizationValidationError(
             "persisted Memory revectorization Job authorization identity is inconsistent."
