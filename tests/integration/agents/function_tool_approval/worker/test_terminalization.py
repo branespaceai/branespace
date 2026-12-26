@@ -36,22 +36,19 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SequentialRunDelegationState,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
 )
+from tests.integration.agents.function_tool_approval.worker.test_live_currentness import (
+    revoke_context_grant,
+)
 from tests.support.extensions.mcp_gateway import reply
 
 
-class FunctionToolTerminalizationTests(unittest.TestCase):
-    def setUp(self):
-        self.h = host_fixture.FunctionToolWorkerHostSessionTests()
-        self.addCleanup(self.h.doCleanups)
-        self.h.setUp(maximum_calls=1)
-        self.f, self.host = self.h.f, self.h.host
+class FunctionToolTerminalizationTests(host_fixture.HostedWorkerFixture, unittest.TestCase):
+    maximum_calls = 1
 
     def terminalizer(self):
         from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
@@ -59,13 +56,6 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         )
 
         return _terminalizer(self.h.live)
-
-    def run_worker(self):
-        self.host.mark_worker_execution_started()
-        try:
-            return self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.host)
-        finally:
-            self.host.mark_worker_execution_returned()
 
     def terminal_values(self, *, clean=True):
         self.f.worker.close()
@@ -111,11 +101,7 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
 
     def test_terminal_currentness_cannot_reopen_callbacks_and_distinguishes_lost_observation(self):
         self.f.responses = [worker_fixture.FINAL]
-        self.host.mark_worker_execution_started()
-        try:
-            self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.host)
-        finally:
-            self.host.mark_worker_execution_returned()
+        self.run_worker()
         self.f.worker.close()
         self.host.freeze()
         h, live = self.f.h, self.h.live
@@ -161,21 +147,7 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                 ),
                 SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             )
-        authority = h.admission.context_egress_scope
-        with h.run_storage.provider.session() as session:
-            service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions,
-                events=session.events,
-                transactions=session.transactions,
-            )
-            service.revoke(
-                caller_plugin_id=h.identity.agent_provider_plugin_id,
-                capability_name="model.infer",
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id=authority.schema_id,
-                authority_scope_digest=authority.digest,
-                actor_id="local.node.operator",
-            )
+        self.assertTrue(revoke_context_grant(h, h.admission.context_egress_scope).grant_found)
         with h.run_storage.write("test_terminal_currentness") as phase:
             self.assertIs(
                 live.inspect_lifecycle_currentness(

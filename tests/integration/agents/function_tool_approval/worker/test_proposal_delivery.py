@@ -29,19 +29,8 @@ from tests.integration.agents.function_tool_approval.worker import (
 )
 
 
-class FunctionToolProposalDeliveryTests(unittest.TestCase):
-    def setUp(self):
-        self.h = host_fixture.FunctionToolWorkerHostSessionTests()
-        self.addCleanup(self.h.doCleanups)
-        self.h.setUp(maximum_calls=1)
-        self.f, self.host = self.h.f, self.h.host
-
-    def run_worker(self):
-        self.host.mark_worker_execution_started()
-        try:
-            return self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.host)
-        finally:
-            self.host.mark_worker_execution_returned()
+class FunctionToolProposalDeliveryTests(host_fixture.HostedWorkerFixture, unittest.TestCase):
+    maximum_calls = 1
 
     def test_catalog_lost_before_proposal_delivery_disables_tool_and_allows_final(self):
         self.assert_quarantined_before_delivery(self.f.base.base.catalog.close)

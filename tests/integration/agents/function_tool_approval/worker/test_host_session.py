@@ -36,6 +36,23 @@ from tests.integration.agents.function_tools.execution import test_model_moves a
 from tests.support.extensions.mcp_gateway import reply
 
 
+class HostedWorkerFixture:
+    maximum_calls = 32
+
+    def setUp(self):
+        self.h = FunctionToolWorkerHostSessionTests()
+        self.addCleanup(self.h.doCleanups)
+        self.h.setUp(maximum_calls=self.maximum_calls)
+        self.f, self.host = self.h.f, self.h.host
+
+    def run_worker(self):
+        self.host.mark_worker_execution_started()
+        try:
+            return self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.host)
+        finally:
+            self.host.mark_worker_execution_returned()
+
+
 class FunctionToolWorkerHostSessionTests(unittest.TestCase):
     def setUp(self, *, maximum_calls=32):
         live = live_fixture.FunctionToolLiveCurrentnessTests()
@@ -82,9 +99,7 @@ class FunctionToolWorkerHostSessionTests(unittest.TestCase):
             ("invoke_bound_tool", record_tool),
             ("callback_delivery_window", record_delivery),
         ):
-            patcher = patch.object(self.host, name, side_effect=replacement)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            self.enterContext(patch.object(self.host, name, side_effect=replacement))
 
     def cleanup_host(self):
         with suppress(SequentialAgentWorkerHostSessionUnavailable):

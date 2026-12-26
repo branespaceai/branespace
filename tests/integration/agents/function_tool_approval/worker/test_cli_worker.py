@@ -25,11 +25,8 @@ from tests.integration.agents.function_tool_approval.worker import (
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
-class FunctionToolCliWorkerTests(unittest.TestCase):
-    def test_live_host_delivers_one_terminal_consented_tool_round_trip(self):
-        host = host_fixture.FunctionToolWorkerHostSessionTests()
-        self.addCleanup(host.doCleanups)
-
+class FunctionToolCliWorkerTests(host_fixture.HostedWorkerFixture, unittest.TestCase):
+    def setUp(self):
         def cli_approvals(**values):
             return FunctionToolOperationApprovals.for_controlling_terminal(
                 admission=values["admission"], journal=values["journal"], custody=values["custody"]
@@ -45,7 +42,10 @@ class FunctionToolCliWorkerTests(unittest.TestCase):
                 worker_fixture, "FunctionToolOperationPresenter", FunctionToolCliOperationPresenter
             ),
         ):
-            host.setUp()
+            super().setUp()
+
+    def test_live_host_delivers_one_terminal_consented_tool_round_trip(self):
+        host = self.h
         self.assertIsNone(host.f.owner._presenters)
         displays = []
 
@@ -69,13 +69,7 @@ class FunctionToolCliWorkerTests(unittest.TestCase):
             ),
             fault_server(host.f.base.base.http, remote) as seen,
         ):
-            host.host.mark_worker_execution_started()
-            try:
-                result = host.f.worker.execute(
-                    semantic_input=host.f.semantic, host_callbacks=host.host
-                )
-            finally:
-                host.host.mark_worker_execution_returned()
+            result = self.run_worker()
         self.assertEqual(result.text_outputs, (worker_fixture.FINAL["assistant_text"],))
         self.assertEqual(len(displays), 1)
         self.assertEqual(len(seen), 1)

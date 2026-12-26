@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import unittest
-from datetime import UTC, datetime
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
@@ -26,9 +25,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.durabl
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as fixture
-from tests.integration.agents.function_tools.execution.test_session_authority import (
-    initialize_session,
-)
 
 _joined_lifecycle = SelectedFunctionToolCurrentness.lifecycle
 _exact_turn_claim = FunctionToolRunCurrentness._read_turn_claim
@@ -80,17 +76,28 @@ def standalone_lifecycle(
     ), None
 
 
+def revoke_context_grant(h, authority):
+    # Revocation is an independent write, outside the worker's observed Run phase.
+    with h.run_storage.provider.session() as session:
+        return ScopedPermissionGrantService(
+            grants=session.scoped_permissions,
+            events=session.events,
+            transactions=session.transactions,
+        ).revoke(
+            caller_plugin_id=h.identity.agent_provider_plugin_id,
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id=authority.schema_id,
+            authority_scope_digest=authority.digest,
+            actor_id="local.node.operator",
+        )
+
+
 class FunctionToolLiveCurrentnessTests(unittest.TestCase):
     def setUp(self, *, maximum_calls=32):
         self.f = fixture.RemoteFunctionToolWorkerTests()
         self.addCleanup(self.f.doCleanups)
-        self.f.setUp(
-            session_initializer=lambda **values: initialize_session(
-                **values, now=datetime.now(UTC).replace(microsecond=0)
-            ),
-            currentness_initializer=self.currentness,
-            maximum_calls=maximum_calls,
-        )
+        self.f.setUp(currentness_initializer=self.currentness, maximum_calls=maximum_calls)
 
     def currentness(self, h, profile, computer, worker, session_id):
         proof = _mint_sequential_computer_currentness_from_prepared_resource(
@@ -150,22 +157,7 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
 
     def test_context_grant_revocation_blocks_model_before_any_move(self):
         h = self.f.h
-        authority = h.admission.context_egress_scope
-        with h.run_storage.provider.session() as session:
-            service = ScopedPermissionGrantService(
-                grants=session.scoped_permissions,
-                events=session.events,
-                transactions=session.transactions,
-            )
-            revoked = service.revoke(
-                caller_plugin_id=h.identity.agent_provider_plugin_id,
-                capability_name="model.infer",
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id=authority.schema_id,
-                authority_scope_digest=authority.digest,
-                actor_id="local.node.operator",
-            )
-        self.assertTrue(revoked.grant_found)
+        self.assertTrue(revoke_context_grant(h, h.admission.context_egress_scope).grant_found)
         with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
             self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
         self.assertEqual(h.store.list_moves_for_run(h.run.id), ())
@@ -179,23 +171,10 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
         h = self.f.h
         original = self.live.require_frame_delivery_currentness
         authority = h.admission.context_egress_scope
+        revoked = []
 
         def deliver(moves):
-            with h.run_storage.provider.session() as session:
-                service = ScopedPermissionGrantService(
-                    grants=session.scoped_permissions,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                revoked = service.revoke(
-                    caller_plugin_id=h.identity.agent_provider_plugin_id,
-                    capability_name="model.infer",
-                    risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id=authority.schema_id,
-                    authority_scope_digest=authority.digest,
-                    actor_id="local.node.operator",
-                )
-            self.assertTrue(revoked.grant_found)
+            revoked.append(revoke_context_grant(h, authority).grant_found)
             return original(moves)
 
         with (
@@ -203,6 +182,7 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
+        self.assertEqual(revoked, [True])
         self.assertEqual(self.f.envelope.frames, [])
         self.assertEqual(len(h.store.list_moves_for_run(h.run.id)), 1)
         self.assertEqual(len(h.requests()), 1)

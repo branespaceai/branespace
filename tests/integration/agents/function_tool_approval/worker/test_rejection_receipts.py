@@ -31,13 +31,7 @@ from tests.integration.agents.function_tool_approval.worker import (
 EVENT = "kernel.agent_tool.proposal.rejected"
 
 
-class FunctionToolRejectionReceiptTests(unittest.TestCase):
-    def setUp(self):
-        self.h = host_fixture.FunctionToolWorkerHostSessionTests()
-        self.addCleanup(self.h.doCleanups)
-        self.h.setUp()
-        self.f = self.h.f
-
+class FunctionToolRejectionReceiptTests(host_fixture.HostedWorkerFixture, unittest.TestCase):
     def test_repaired_proposals_leave_only_metadata_receipts_before_one_tool_move(self):
         self.f.responses = [
             {
