@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace as dataclass_replace
 from unittest.mock import patch
 
@@ -162,27 +162,19 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                     admission_revision_drift=admission_revision_drift,
                 )
 
-                if admission_revision_drift:
-                    with (
-                        self.assertRaises(SequentialCancellationCurrentnessUnavailable),
-                        _owned_cancellation_fence(harness) as (fence, scope),
-                    ):
-                        fence.require_cancellation_current_in_transaction(
-                            scope=scope,
-                            job=harness.claim.job,
-                            run=harness.claim.run,
-                            delegation=expired,
-                            reason_code="operator_cancelled",
-                        )
-                else:
-                    with _owned_cancellation_fence(harness) as (fence, scope):
-                        fence.require_cancellation_current_in_transaction(
-                            scope=scope,
-                            job=harness.claim.job,
-                            run=harness.claim.run,
-                            delegation=expired,
-                            reason_code="operator_cancelled",
-                        )
+                expected = (
+                    self.assertRaises(SequentialCancellationCurrentnessUnavailable)
+                    if admission_revision_drift
+                    else nullcontext()
+                )
+                with expected, _owned_cancellation_fence(harness) as (fence, scope):
+                    fence.require_cancellation_current_in_transaction(
+                        scope=scope,
+                        job=harness.claim.job,
+                        run=harness.claim.run,
+                        delegation=expired,
+                        reason_code="operator_cancelled",
+                    )
                 self.assertEqual(delegations.get(expired.delegation_id), expired)
 
     def test_active_operation_exclusion_is_exact_and_fails_closed(self) -> None:
@@ -234,15 +226,18 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 transactions=transactions,
             )
 
-            before = delegations.get(harness.claim.delegation.delegation_id)
-            with _owned_cancellation_fence(harness) as (owned_fence, scope):
-                owned_fence.require_cancellation_current_in_transaction(
+            def require_current(fence, scope, *, reason_code):
+                fence.require_cancellation_current_in_transaction(
                     scope=scope,
                     job=harness.claim.job,
                     run=harness.claim.run,
                     delegation=harness.claim.delegation,
-                    reason_code="operator_cancelled",
+                    reason_code=reason_code,
                 )
+
+            before = delegations.get(harness.claim.delegation.delegation_id)
+            with _owned_cancellation_fence(harness) as (owned_fence, scope):
+                require_current(owned_fence, scope, reason_code="operator_cancelled")
                 owned_fence.invalidate_pending_computer_approval_in_transaction(
                     scope=scope,
                     job=harness.claim.job,
@@ -268,24 +263,12 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             ):
                 with _owned_cancellation_fence(harness) as (fence, scope):
-                    fence.require_cancellation_current_in_transaction(
-                        scope=scope,
-                        job=harness.claim.job,
-                        run=harness.claim.run,
-                        delegation=harness.claim.delegation,
-                        reason_code="outer_authority_revoked",
-                    )
+                    require_current(fence, scope, reason_code="outer_authority_revoked")
                 with (
                     self.assertRaises(SequentialCancellationIntegrityError),
                     _owned_cancellation_fence(harness) as (fence, scope),
                 ):
-                    fence.require_cancellation_current_in_transaction(
-                        scope=scope,
-                        job=harness.claim.job,
-                        run=harness.claim.run,
-                        delegation=harness.claim.delegation,
-                        reason_code="host_shutdown",
-                    )
+                    require_current(fence, scope, reason_code="host_shutdown")
 
             with (
                 patch.object(
@@ -296,22 +279,10 @@ class SequentialAgentCancellationCurrentnessTests(unittest.TestCase):
                 self.assertRaises(SequentialCancellationCurrentnessUnavailable),
                 _owned_cancellation_fence(harness) as (fence, scope),
             ):
-                fence.require_cancellation_current_in_transaction(
-                    scope=scope,
-                    job=harness.claim.job,
-                    run=harness.claim.run,
-                    delegation=harness.claim.delegation,
-                    reason_code="operator_cancelled",
-                )
+                require_current(fence, scope, reason_code="operator_cancelled")
 
             with self.assertRaises(TransactionScopeError):
-                fence.require_cancellation_current_in_transaction(
-                    scope=TransactionScope(),
-                    job=harness.claim.job,
-                    run=harness.claim.run,
-                    delegation=harness.claim.delegation,
-                    reason_code="operator_cancelled",
-                )
+                require_current(fence, TransactionScope(), reason_code="operator_cancelled")
 
             computer_active = reserve_sequential_run_delegation_operation(
                 harness.claim.delegation,
