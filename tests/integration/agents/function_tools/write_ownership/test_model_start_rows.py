@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
@@ -38,13 +39,13 @@ class ModelStartRowsContract(SelectedModelFixture):
     def adapter(self, session):
         return import_module(type(session).__module__)._MODEL_CLAIM_INPUTS.model_start_rows
 
+    def _read_rows(self, session):
+        return self.adapter(session).read(session, self.parents(session))
+
     def mutate(self, session, statement, parameters):
         if self.dialect in ("sqlite", "postgresql"):
-            cursor = session._connection.execute(statement, parameters)
-            try:
+            with closing(session._connection.execute(statement, parameters)) as cursor:
                 return cursor.rowcount
-            finally:
-                cursor.close()
         return import_module(f"branespace.data_layer.{self.dialect}.database.statements").execute(
             session._connection,
             statement,
@@ -97,10 +98,7 @@ class ModelStartRowsContract(SelectedModelFixture):
         self.arrange(maximum=50)
         self.policy(4)
         with self.storage.write("fixture_policy_after_change") as phase:
-            moves, captured, current = self.adapter(phase.session).read(
-                phase.session,
-                self.parents(phase.session),
-            )
+            moves, captured, current = self._read_rows(phase.session)
             self.assertEqual(moves, ())
             self.assertEqual(captured.policy, AgentRunPolicy(50))
             self.assertEqual(current.policy, AgentRunPolicy(4))
@@ -128,15 +126,7 @@ class ModelStartRowsContract(SelectedModelFixture):
                 self.adapter(session).read(session, parents)
             raise RuntimeError("discard duplicate root")
         with self.storage.write("fixture_root_rollback") as phase:
-            self.assertEqual(
-                self.adapter(phase.session)
-                .read(
-                    phase.session,
-                    self.parents(phase.session),
-                )[1]
-                .policy,
-                AgentRunPolicy(50),
-            )
+            self.assertEqual(self._read_rows(phase.session)[1].policy, AgentRunPolicy(50))
 
     def test_prefix_overflow_keeps_distant_extra_move_and_foreign_parent_rejects(self):
         self.arrange(maximum=50)
@@ -160,42 +150,27 @@ class ModelStartRowsContract(SelectedModelFixture):
             # prefix owner before changing identity, then restore its stale head.
             self.mutate(
                 session,
-                "DELETE FROM "
-                + self.table("agent_run_sequential_move_prefixes")
-                + " WHERE run_id="
-                + self.bind("run"),
+                f"DELETE FROM {self.table('agent_run_sequential_move_prefixes')} "
+                f"WHERE run_id={self.bind('run')}",
                 {"run": self.claim.run.id},
             )
             self.mutate(
                 session,
-                "UPDATE "
-                + self.table("moves")
-                + " SET sequence=9000 WHERE id="
-                + self.bind("move"),
+                f"UPDATE {self.table('moves')} SET sequence=9000 WHERE id={self.bind('move')}",
                 {"move": move.id},
             )
             self.mutate(
                 session,
-                "INSERT INTO "
-                + self.table("agent_run_sequential_move_prefixes")
-                + " (delegation_id,run_id,move_count,last_move_id,last_move_state) VALUES ("
-                + self.bind("delegation")
-                + ","
-                + self.bind("run")
-                + ",0,NULL,NULL)",
+                f"INSERT INTO {self.table('agent_run_sequential_move_prefixes')} "
+                "(delegation_id,run_id,move_count,last_move_id,last_move_state) VALUES ("
+                f"{self.bind('delegation')},{self.bind('run')},0,NULL,NULL)",
                 {"delegation": prefix.delegation_id, "run": prefix.run_id},
             )
             with self.assertRaisesRegex(TransactionScopeError, "prefix contradicts"):
                 adapter.read(session, parents)
             raise RuntimeError("discard prefix overflow")
         with self.storage.write("fixture_prefix_rollback") as phase:
-            self.assertEqual(
-                self.adapter(phase.session).read(
-                    phase.session,
-                    self.parents(phase.session),
-                )[0],
-                (),
-            )
+            self.assertEqual(self._read_rows(phase.session)[0], ())
 
     def test_missing_current_policy_projection_is_rejected(self):
         self.arrange(maximum=50)
@@ -234,9 +209,7 @@ class ModelStartRowsContract(SelectedModelFixture):
         with self.storage.write("fixture_policy_projection_rollback") as phase:
             session = phase.session
             self.assertEqual(session.agent_run_policy.inspect(), original)
-            self.assertEqual(
-                self.adapter(session).read(session, self.parents(session))[2], original
-            )
+            self.assertEqual(self._read_rows(session)[2], original)
 
     def test_substituted_policy_reader_or_nested_settings_keeps_ordinary_dispatch(self):
         self.arrange(maximum=50)
