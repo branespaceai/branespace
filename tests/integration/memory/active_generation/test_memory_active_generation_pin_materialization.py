@@ -15,8 +15,8 @@ from branespace.app.services.extensions.management.settings import (
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
+    load_and_mount_plugin_runtime,
     load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
@@ -91,6 +91,14 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self.addCleanup(
             lambda: self.assertFalse((self.fixture.app_home / "data" / "plugins").exists())
         )
+
+    def _mount_current_runtime(self):
+        mounted = load_and_mount_plugin_runtime(
+            home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.source_root,),
+        )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        return mounted
 
     def test_active_recall_and_observe_bind_stored_target_and_keep_opaque_pin(self) -> None:
         fixture = self.fixture
@@ -202,16 +210,8 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self.assertEqual(pin_before[-1], legacy_binding.vector_space_digest)
 
         _replace_embedding_provider_release(fixture, change_included_artifact=False)
-        current_runtime = load_plugin_runtime_providers(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-        )
-        current_mounted_runtime = mount_plugin_runtime(
-            home=fixture.app_home,
-            loading_result=current_runtime,
-            source_roots=(fixture.source_root,),
-        )
-        self.addCleanup(lambda: asyncio.run(current_mounted_runtime.stop()))
+        current_mounted_runtime = self._mount_current_runtime()
+        current_runtime = current_mounted_runtime.loading_result
         current_binding = _resolve_current_embedding_binding(fixture, current_runtime)
 
         self.assertNotEqual(
@@ -279,6 +279,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             home=fixture.app_home,
             plugin_source_roots=(fixture.source_root,),
         )
+        self.addCleanup(current_runtime.close)
         current_binding = _resolve_current_embedding_binding(fixture, current_runtime)
         compatible_binding = _resolve_compatible_model_embedding_operation_binding(
             home=fixture.app_home,
@@ -325,16 +326,8 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self.assertEqual(pin_before[-1], legacy_binding.vector_space_digest)
 
         _replace_embedding_provider_release(fixture, change_included_artifact=True)
-        current_runtime = load_plugin_runtime_providers(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-        )
-        current_mounted_runtime = mount_plugin_runtime(
-            home=fixture.app_home,
-            loading_result=current_runtime,
-            source_roots=(fixture.source_root,),
-        )
-        self.addCleanup(lambda: asyncio.run(current_mounted_runtime.stop()))
+        current_mounted_runtime = self._mount_current_runtime()
+        current_runtime = current_mounted_runtime.loading_result
         current_binding = _resolve_current_embedding_binding(fixture, current_runtime)
         self.assertNotEqual(
             current_binding.vector_space_digest,
