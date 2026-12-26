@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -17,7 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
-from branespace.app.runtime.web_shell import core_child
+from branespace.app.runtime.web_shell import core_child, processes, supervisor
 from branespace.app.runtime.web_shell.control import (
     WebShellControlRequest,
     WebShellCoreControlRequest,
@@ -81,6 +82,27 @@ SUPERVISOR_LIFETIME_ID = "10000000-0000-4000-8000-000000000009"
 TRUSTED_URL = (
     f"{SHELL_ORIGIN}/#branespace_handoff={'a' * 43}&branespace_presenter_handoff={'b' * 43}"
 )
+
+
+@contextmanager
+def _ready_children(core, shell, *, core_origin: str, launch_url: str):
+    with (
+        patch.object(supervisor, "_spawn_core", return_value=(core, 1001)) as spawn_core,
+        patch.object(
+            supervisor,
+            "receive_core_ready_v2_frame",
+            return_value=WebShellCoreReadyV2(
+                core_origin=core_origin,
+                initial_trusted_launch=TrustedWebShellLaunch(launch_url),
+            ),
+        ),
+        patch.object(supervisor, "_spawn_shell", return_value=(shell, 1002)),
+        patch.object(supervisor, "receive_shell_ready_frame"),
+        patch.object(supervisor, "_probe_shell"),
+        patch.object(processes, "CORE_SHUTDOWN_SECONDS", 0.1),
+        patch.object(processes, "WEB_SHELL_SHUTDOWN_SECONDS", 0.1),
+    ):
+        yield spawn_core
 
 
 def _restart_session() -> WebShellSession:
@@ -339,14 +361,20 @@ class WebShellSupervisorTests(unittest.TestCase):
             control_left.close()
             control_right.close()
 
+    def _sleeping_pair(self):
+        core = _sleeping_child("Core")
+        self.addCleanup(_shutdown_children, [core])
+        shell = _sleeping_child("Shell")
+        self.addCleanup(_shutdown_children, [shell])
+        return core, shell
+
     def test_started_session_has_explicit_idempotent_stop_and_redacted_repr(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             materialized_root = root / "materialized"
             materialized_root.mkdir()
             materialized = MaterializedWebShell(root=materialized_root)
-            core = _sleeping_child("Core")
-            shell = _sleeping_child("Shell")
+            core, shell = self._sleeping_pair()
             captured: list[TrustedWebShellLaunch] = []
             core_port = 49153
             shell_port = 49152
@@ -371,46 +399,27 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=listeners,
                 ) as reserve,
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                    return_value=(core, 1001),
+                _ready_children(
+                    core, shell, core_origin=f"http://127.0.0.1:{core_port}", launch_url=TRUSTED_URL
                 ) as spawn_core,
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                    return_value=WebShellCoreReadyV2(
-                        core_origin=f"http://127.0.0.1:{core_port}",
-                        initial_trusted_launch=TrustedWebShellLaunch(TRUSTED_URL),
-                    ),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
-                    return_value=(shell, 1002),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
-                ),
-                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
-                patch(
-                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
-                    0.1,
-                ),
             ):
                 open_origin = Mock()
                 session = start_web_shell(
                     _spec(root), trusted_launch_sink=captured.append, paired_origin_sink=open_origin
                 )
-                open_origin.assert_not_called()
-                self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
-                self.assertEqual([item.url for item in captured], [TRUSTED_URL])
-                self.assertNotIn(TRUSTED_URL, repr(session))
-                supervisor_lifetime_id = spawn_core.call_args.kwargs["supervisor_lifetime_id"]
-                self.assertEqual(UUID(supervisor_lifetime_id).version, 4)
-                self.assertEqual(
-                    session._supervisor_lifetime_id,
-                    supervisor_lifetime_id,
-                )
-                session.stop()
+                try:
+                    open_origin.assert_not_called()
+                    self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
+                    self.assertEqual([item.url for item in captured], [TRUSTED_URL])
+                    self.assertNotIn(TRUSTED_URL, repr(session))
+                    supervisor_lifetime_id = spawn_core.call_args.kwargs["supervisor_lifetime_id"]
+                    self.assertEqual(UUID(supervisor_lifetime_id).version, 4)
+                    self.assertEqual(
+                        session._supervisor_lifetime_id,
+                        supervisor_lifetime_id,
+                    )
+                finally:
+                    session.stop()
                 session.stop()
 
             self.assertIsNotNone(core.process.poll())
@@ -478,8 +487,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 shell_port=49152
             ).mark_initial_pairing_issued()
             persist_installed_runtime_metadata(app_home, metadata)
-            core = _sleeping_child("Core")
-            shell = _sleeping_child("Shell")
+            core, shell = self._sleeping_pair()
             rebound_origin = "http://127.0.0.1:49154"
             rebound_url = TRUSTED_URL.replace(SHELL_ORIGIN, rebound_origin)
             sink = Mock()
@@ -514,30 +522,9 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     return_value=_FakeListener(49153),
                 ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                    return_value=(core, 1001),
+                _ready_children(
+                    core, shell, core_origin=CORE_ORIGIN, launch_url=rebound_url
                 ) as spawn_core,
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                    return_value=WebShellCoreReadyV2(
-                        core_origin=CORE_ORIGIN,
-                        initial_trusted_launch=TrustedWebShellLaunch(rebound_url),
-                    ),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
-                    return_value=(shell, 1002),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
-                ),
-                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
-                patch(
-                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
-                    0.1,
-                ),
             ):
                 session = start_web_shell(
                     replace(_spec(root), rebind_origin=True),
@@ -806,8 +793,7 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_sink_failure_cleans_both_process_groups_without_redisclosure(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
-            core = _sleeping_child("Core")
-            shell = _sleeping_child("Shell")
+            core, shell = self._sleeping_pair()
             core_port = 49153
             shell_port = 49152
             listeners = [_FakeListener(shell_port), _FakeListener(core_port)]
@@ -824,29 +810,8 @@ class WebShellSupervisorTests(unittest.TestCase):
                     "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=listeners,
                 ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                    return_value=(core, 1001),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                    return_value=WebShellCoreReadyV2(
-                        core_origin=f"http://127.0.0.1:{core_port}",
-                        initial_trusted_launch=TrustedWebShellLaunch(TRUSTED_URL),
-                    ),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
-                    return_value=(shell, 1002),
-                ),
-                patch(
-                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
-                ),
-                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell.processes.CORE_SHUTDOWN_SECONDS", 0.1),
-                patch(
-                    "branespace.app.runtime.web_shell.processes.WEB_SHELL_SHUTDOWN_SECONDS",
-                    0.1,
+                _ready_children(
+                    core, shell, core_origin=f"http://127.0.0.1:{core_port}", launch_url=TRUSTED_URL
                 ),
                 self.assertRaises(WebShellLaunchError) as raised,
             ):
