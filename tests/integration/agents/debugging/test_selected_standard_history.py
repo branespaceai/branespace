@@ -2,7 +2,7 @@
 
 import os
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -251,7 +251,7 @@ class _NativeStandardFixture:
         from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
 
         self.native = self.fixture_type()
-        self.addCleanup(self.native.doCleanups)
+        self.native.addCleanup = self.enterContext(ExitStack()).callback
         self.native.setUp()
         self.home = Path(self.enterContext(TemporaryDirectory())) / "home"
         self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)

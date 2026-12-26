@@ -46,6 +46,18 @@ from tests.integration.agents.runs.sequential.http.test_sqlite_metadata import (
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+def _sqlite_profile_runs(home, profile):
+    return history.recent_profile_runs(
+        home, profile, storage_provider=sqlite_storage_provider(home)
+    )
+
+
+def _sqlite_model_round(home, profile, move_id):
+    return history.profile_model_round(
+        home, profile, move_id, storage_provider=sqlite_storage_provider(home)
+    )
+
+
 class AgentDebugHistoryTests(unittest.TestCase):
     def capture_coordinates(self, home, **values):
         with sqlite_storage_provider(home).session(readonly=True) as storage:
@@ -53,7 +65,7 @@ class AgentDebugHistoryTests(unittest.TestCase):
 
     def function_run(self, *, tools=False):
         fixture = turn_fixture.FunctionToolTurnInspectionTests()
-        self.addCleanup(fixture.doCleanups)
+        fixture.addCleanup = self.enterContext(ExitStack()).callback
         fixture.setUp()
         if tools:
             fixture.launch_turn()
@@ -76,34 +88,14 @@ class AgentDebugHistoryTests(unittest.TestCase):
                 side_effect=AssertionError,
             ),
         ):
-            (run,) = history.recent_profile_runs(
-                home, profile, storage_provider=sqlite_storage_provider(home)
-            )
+            (run,) = _sqlite_profile_runs(home, profile)
             (model,) = run["rounds"]
-            selected = history.profile_model_round(
-                home, profile, model["move_id"], storage_provider=sqlite_storage_provider(home)
-            )
+            selected = _sqlite_model_round(home, profile, model["move_id"])
             self.assertEqual(selected["round"], model)
             self.assertEqual(selected["profile_revision"], fixture.turn.selection.preset_revision)
-            self.assertEqual(
-                history.recent_profile_runs(
-                    home, "preset_" + "f" * 32, storage_provider=sqlite_storage_provider(home)
-                ),
-                (),
-            )
-            self.assertIsNone(
-                history.profile_model_round(
-                    home,
-                    "preset_" + "f" * 32,
-                    model["move_id"],
-                    storage_provider=sqlite_storage_provider(home),
-                )
-            )
-            self.assertIsNone(
-                history.profile_model_round(
-                    home, profile, str(uuid4()), storage_provider=sqlite_storage_provider(home)
-                )
-            )
+            self.assertEqual(_sqlite_profile_runs(home, "preset_" + "f" * 32), ())
+            self.assertIsNone(_sqlite_model_round(home, "preset_" + "f" * 32, model["move_id"]))
+            self.assertIsNone(_sqlite_model_round(home, profile, str(uuid4())))
         self.assertFalse(run["rounds_limited"])
         self.assertEqual((model["ordinal"], model["sequence"], model["state"]), (1, 1, "completed"))
         self.assertEqual(model["selection"]["move_id"], model["move_id"])
@@ -113,27 +105,16 @@ class AgentDebugHistoryTests(unittest.TestCase):
 
     def test_limit_marks_actual_omission_and_selected_move_cannot_escape_prefix(self):
         _, home, profile = self.function_run(tools=True)
-        (complete,) = history.recent_profile_runs(
-            home, profile, storage_provider=sqlite_storage_provider(home)
-        )
+        (complete,) = _sqlite_profile_runs(home, profile)
         self.assertEqual(len(complete["rounds"]), 2)
         self.assertEqual(history.MAX_DEBUG_MOVES, 256)
         with (
             patch.object(history, "MAX_DEBUG_MOVES", 1),
         ):
-            (limited,) = history.recent_profile_runs(
-                home, profile, storage_provider=sqlite_storage_provider(home)
-            )
+            (limited,) = _sqlite_profile_runs(home, profile)
             self.assertTrue(limited["rounds_limited"])
             self.assertEqual(len(limited["rounds"]), 1)
-            self.assertIsNone(
-                history.profile_model_round(
-                    home,
-                    profile,
-                    complete["rounds"][-1]["move_id"],
-                    storage_provider=sqlite_storage_provider(home),
-                )
-            )
+            self.assertIsNone(_sqlite_model_round(home, profile, complete["rounds"][-1]["move_id"]))
         for limit in (True, 0, 21):
             with self.assertRaises(history.AgentDebugHistoryUnavailable):
                 history.recent_profile_runs(
@@ -147,24 +128,15 @@ class AgentDebugHistoryTests(unittest.TestCase):
                 "UPDATE conversation_agent_turns SET preset_id = ? WHERE turn_id = ?",
                 ("preset_" + "f" * 32, fixture.turn.turn_id),
             )
-        self.assertEqual(
-            history.recent_profile_runs(
-                home, profile, storage_provider=sqlite_storage_provider(home)
-            ),
-            (),
-        )
+        self.assertEqual(_sqlite_profile_runs(home, profile), ())
         with self.assertRaisesRegex(
             history.AgentDebugHistoryUnavailable, "^agent_debug_history_unavailable$"
         ):
-            history.recent_profile_runs(
-                home, "preset_" + "f" * 32, storage_provider=sqlite_storage_provider(home)
-            )
+            _sqlite_profile_runs(home, "preset_" + "f" * 32)
 
     def test_inspection_snapshot_defers_concurrent_commit_until_read_completion(self):
         _, home, profile = self.function_run()
-        expected = history.recent_profile_runs(
-            home, profile, storage_provider=sqlite_storage_provider(home)
-        )
+        expected = _sqlite_profile_runs(home, profile)
         original = history.inspect_function_tool_run_in_storage
         attempted, completed, errors, threads = Event(), Event(), [], []
 
@@ -194,12 +166,7 @@ class AgentDebugHistoryTests(unittest.TestCase):
 
         try:
             with patch.object(history, "inspect_function_tool_run_in_storage", side_effect=inspect):
-                self.assertEqual(
-                    history.recent_profile_runs(
-                        home, profile, storage_provider=sqlite_storage_provider(home)
-                    ),
-                    expected,
-                )
+                self.assertEqual(_sqlite_profile_runs(home, profile), expected)
         finally:
             for thread in threads:
                 thread.join(2)
@@ -240,11 +207,7 @@ class AgentDebugHistoryTests(unittest.TestCase):
                     run_id=harness.claim.run.id,
                     move_id=None,
                 )
-            (run,) = history.recent_profile_runs(
-                harness.app_home,
-                turn.selection.preset_id,
-                storage_provider=sqlite_storage_provider(harness.app_home),
-            )
+            (run,) = _sqlite_profile_runs(harness.app_home, turn.selection.preset_id)
             self.assertEqual(
                 (run["job_id"], run["run_id"]), (harness.claim.job.id, harness.claim.run.id)
             )
@@ -263,11 +226,7 @@ class AgentDebugHistoryTests(unittest.TestCase):
                     (forged.id, forged.sequence, turn.turn_id),
                 )
             with self.assertRaises(history.AgentDebugHistoryUnavailable):
-                history.recent_profile_runs(
-                    harness.app_home,
-                    turn.selection.preset_id,
-                    storage_provider=sqlite_storage_provider(harness.app_home),
-                )
+                _sqlite_profile_runs(harness.app_home, turn.selection.preset_id)
 
     def test_unproven_capture_coordinates_are_absent_not_caller_authored(self):
         with _currentness_harness() as harness:
@@ -357,10 +316,6 @@ class AgentDebugHistoryTests(unittest.TestCase):
                         turn_id=turn.turn_id,
                     )
                 )
-            (run,) = history.recent_profile_runs(
-                arranged.app_home,
-                turn.selection.preset_id,
-                storage_provider=sqlite_storage_provider(arranged.app_home),
-            )
+            (run,) = _sqlite_profile_runs(arranged.app_home, turn.selection.preset_id)
             self.assertEqual((run["job_id"], run["run_id"]), (arranged.job_id, arranged.run_id))
             self.assertEqual(run["rounds"], [])
