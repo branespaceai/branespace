@@ -267,15 +267,7 @@ class MySQLComputerExecutionStore:
                 "%(2)s, provider_outcome = %(3)s, updated_at = %(4)s WHERE operation_id = "
                 "%(5)s AND state = %(6)s AND updated_at = %(7)s"
             ),
-            (
-                exact_replacement.state.value,
-                exact_replacement.terminal_event_id,
-                exact_replacement.provider_outcome,
-                exact_replacement.updated_at,
-                exact_expected.operation_id,
-                exact_expected.state.value,
-                exact_expected.updated_at,
-            ),
+            direct_store.terminal_update_values(exact_expected, exact_replacement),
             select=(
                 "SELECT schema_id, operation_id, profile_id, state, actor_id, "
                 "command_name, command_origin, authority_scope, challenge_id, "

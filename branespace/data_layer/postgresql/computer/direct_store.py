@@ -249,15 +249,7 @@ class PostgreSQLComputerExecutionStore:
                 AND updated_at = %s
             RETURNING {_OPERATION_COLUMNS_SQL}
             """,
-            (
-                exact_replacement.state.value,
-                exact_replacement.terminal_event_id,
-                exact_replacement.provider_outcome,
-                exact_replacement.updated_at,
-                exact_expected.operation_id,
-                exact_expected.state.value,
-                exact_expected.updated_at,
-            ),
+            direct_store.terminal_update_values(exact_expected, exact_replacement),
         ).fetchone()
         if row is None:
             raise ComputerExecutionCompareAndSetError(

@@ -357,6 +357,21 @@ def validate_terminal_operation_transition(
     return exact_expected, exact_replacement
 
 
+def terminal_update_values(
+    expected: ComputerExecutionOperationRecord,
+    replacement: ComputerExecutionOperationRecord,
+) -> tuple[object, ...]:
+    return (
+        replacement.state.value,
+        replacement.terminal_event_id,
+        replacement.provider_outcome,
+        replacement.updated_at,
+        expected.operation_id,
+        expected.state.value,
+        expected.updated_at,
+    )
+
+
 def parse_physical_resource_reservation_row(
     row: Mapping[str, object] | None,
 ) -> tuple[str, str, str, str] | None:
