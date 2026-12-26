@@ -45,6 +45,7 @@ from branespace.data_layer.sqlite.computer_executions.sequential_operations impo
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
+    connect_readonly_database,
     database_path,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
@@ -521,7 +522,7 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
             exact_read = SQLiteSequentialRunComputerExecutionStore.get_physical_resource_reservation
             present_read_count = 0
 
-            def corrupt_only_post_commit_readback(store, lock_id):
+            def corrupt_intent_receipt(store, lock_id):
                 nonlocal present_read_count
                 reservation = exact_read(store, lock_id)
                 if reservation is None:
@@ -538,7 +539,7 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 patch.object(
                     SQLiteSequentialRunComputerExecutionStore,
                     "get_physical_resource_reservation",
-                    new=corrupt_only_post_commit_readback,
+                    new=corrupt_intent_receipt,
                 ),
                 patch.object(
                     ComputerResourceOperationHandoff,
@@ -548,29 +549,18 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
             ):
                 result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
+            # The second present reservation is validated inside the intent writer.
             self.assertEqual(
                 (result.state, result.reason_code),
-                ("outcome_unknown", "role_effect_outcome_unknown"),
+                ("failed", "binding_or_authority_changed"),
             )
             self.assertGreaterEqual(present_read_count, 2)
             provider_invoke.assert_not_called()
-            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
-                operation = connection.execute(
-                    """
-                    SELECT state, provider_outcome
-                    FROM agent_run_sequential_computer_operations
-                    WHERE run_id = ?
-                    """,
-                    (result.run_id,),
-                ).fetchone()
-                terminal_count = connection.execute(
-                    "SELECT COUNT(*) FROM events WHERE event_type = ?",
-                    (SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
-                ).fetchone()[0]
-            self.assertEqual(tuple(operation), ("intent_recorded", None))
-            self.assertEqual(terminal_count, 0)
+            self._assert_computer_readback(
+                arranged, result.run_id, operation=None, move=None, reservations=0, terminals=0
+            )
 
-        exact_materialize = SequentialComputerDeferredResult.materialize_for_callback_delivery
+        exact_read_delivery = SequentialComputerDeferredResult._read_delivery
         for store_name, read_method in (
             ("operations", "get_operation"),
             ("delegations", "get"),
@@ -584,18 +574,21 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 ) as arranged,
             ):
                 sent_operations: list[str] = []
+                drift_reads = []
                 original_send = worker_module._send_operation_result
 
-                def materialize_with_drift(
+                def read_with_drift(
                     custody: SequentialComputerDeferredResult,
+                    persistence,
                     *,
+                    _reads=drift_reads,
                     _store_name: str = store_name,
                     _read_method: str = read_method,
                 ) -> Mapping[str, object]:
-                    persistence = custody._persistence
                     store = getattr(persistence, _store_name)
-                    with patch.object(type(store), _read_method, return_value=None):
-                        return exact_materialize(custody)
+                    with patch.object(type(store), _read_method, return_value=None) as missing:
+                        _reads.append(missing)
+                        return exact_read_delivery(custody, persistence)
 
                 def record_send(
                     *args: object,
@@ -609,8 +602,8 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 with (
                     patch.object(
                         SequentialComputerDeferredResult,
-                        "materialize_for_callback_delivery",
-                        new=materialize_with_drift,
+                        "_read_delivery",
+                        new=read_with_drift,
                     ),
                     patch.object(worker_module, "_send_operation_result", new=record_send),
                 ):
@@ -620,6 +613,7 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                     (drifted.state, drifted.reason_code, drifted.response),
                     ("outcome_unknown", "role_effect_outcome_unknown", None),
                 )
+                self.assertEqual([read.call_count for read in drift_reads], [1])
                 self.assertEqual(sent_operations, [])
                 with closing(
                     connect_existing_database(database_path(arranged.app_home))
@@ -721,27 +715,114 @@ class SequentialAgentComputerCallbackSystemTests(unittest.TestCase):
                 self.assertEqual(readback_count, 1)
                 if observed_owner == "foreign":
                     self.assertEqual(result.state, "succeeded")
+                    self._assert_computer_readback(
+                        arranged,
+                        result.run_id,
+                        operation=("terminal_recorded", "launch_failed"),
+                        move="completed",
+                        reservations=0,
+                        terminals=1,
+                    )
                 else:
                     self.assertEqual(
                         (result.state, result.reason_code),
                         ("outcome_unknown", "role_effect_outcome_unknown"),
                     )
-                with closing(
-                    connect_existing_database(database_path(arranged.app_home))
-                ) as connection:
-                    operation = connection.execute(
-                        """
-                        SELECT state, provider_outcome
-                        FROM agent_run_sequential_computer_operations
-                        WHERE run_id = ?
-                        """,
-                        (result.run_id,),
-                    ).fetchone()
-                    reservation_count = connection.execute(
-                        "SELECT COUNT(*) FROM computer_execution_physical_resource_reservations"
-                    ).fetchone()[0]
-                self.assertEqual(tuple(operation), ("terminal_recorded", "launch_failed"))
-                self.assertEqual(reservation_count, 0)
+                    # The effect ran but the old owner invalidates the terminal writer.
+                    self._assert_computer_readback(
+                        arranged,
+                        result.run_id,
+                        operation=("intent_recorded", None),
+                        move="running",
+                        reservations=1,
+                        terminals=0,
+                    )
+
+    def test_lost_computer_commit_acknowledgements_withhold_delivery(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.execute_bound_computer(request={"
+            "'schema_version': 1, 'executable': '/bin/printf', "
+            "'arguments': ['%s', 'acknowledgement'], 'cwd': '/tmp'})\n"
+            "    return {'schema_version': 1, 'output': []}\n"
+        )
+        for receipt in ("acknowledge_intent_commit", "acknowledge_terminal_commit"):
+            with (
+                self.subTest(receipt=receipt),
+                tempfile.TemporaryDirectory() as temporary,
+                sequential_runtime_fixture(Path(temporary), handler_source=source) as arranged,
+                patch.object(
+                    SequentialComputerMoveFacts,
+                    receipt,
+                    autospec=True,
+                    side_effect=RuntimeError("lost commit acknowledgement"),
+                ) as acknowledge,
+                patch.object(
+                    ComputerResourceOperationHandoff,
+                    "invoke",
+                    autospec=True,
+                    side_effect=ComputerResourceOperationHandoff.invoke,
+                ) as provider_invoke,
+                patch.object(
+                    worker_module,
+                    "_send_operation_result",
+                    wraps=worker_module._send_operation_result,
+                ) as send,
+            ):
+                result = SequentialAgentRunCoordinator().execute(arranged.custody)
+                acknowledge.assert_called_once()
+                self.assertEqual(
+                    (result.state, result.reason_code, result.response),
+                    ("outcome_unknown", "role_effect_outcome_unknown", None),
+                )
+                send.assert_called_once()
+                frame = send.call_args.args[3]
+                self.assertEqual((frame.operation, frame.state), ("computer_execution", "failed"))
+                if receipt == "acknowledge_intent_commit":
+                    provider_invoke.assert_not_called()
+                    self._assert_computer_readback(
+                        arranged,
+                        result.run_id,
+                        operation=("intent_recorded", None),
+                        move="running",
+                        reservations=1,
+                        terminals=0,
+                    )
+                else:
+                    provider_invoke.assert_called_once()
+                    self._assert_computer_readback(
+                        arranged,
+                        result.run_id,
+                        operation=("terminal_recorded", "launch_failed"),
+                        move="completed",
+                        reservations=0,
+                        terminals=1,
+                    )
+
+    def _assert_computer_readback(
+        self, arranged, run_id, *, operation, move, reservations, terminals
+    ):
+        with closing(connect_readonly_database(database_path(arranged.app_home))) as connection:
+            operations = connection.execute(
+                "SELECT state, provider_outcome FROM agent_run_sequential_computer_operations WHERE run_id = ?",
+                (run_id,),
+            ).fetchall()
+            moves = connection.execute(
+                "SELECT state FROM moves WHERE run_id = ?", (run_id,)
+            ).fetchall()
+            reservation_count = connection.execute(
+                "SELECT COUNT(*) FROM computer_execution_physical_resource_reservations"
+            ).fetchone()[0]
+            terminal_count = connection.execute(
+                "SELECT COUNT(*) FROM events WHERE event_type = ?",
+                (SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,),
+            ).fetchone()[0]
+        self.assertEqual(
+            [tuple(row) for row in operations], [] if operation is None else [operation]
+        )
+        self.assertEqual([row[0] for row in moves], [] if move is None else [move])
+        self.assertEqual(reservation_count, reservations)
+        self.assertEqual(terminal_count, terminals)
 
     def test_unapproved_executable_fails_before_move_or_operation_t1(self) -> None:
         source = (
