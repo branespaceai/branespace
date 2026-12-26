@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from json import dumps, loads
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -66,6 +67,46 @@ def load_runtime(
     result = load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,))
     cleanup.callback(result.close)
     return result
+
+
+@contextmanager
+def mount_handoff(mounted):
+    """Stop a new fixture mount only if setup fails before the caller takes custody."""
+    try:
+        yield
+    except BaseException as error:
+        try:
+            asyncio.run(mounted.stop())
+        except BaseException:
+            error.add_note("Stopping the fixture mount also failed.")
+        raise
+
+
+@contextmanager
+def borrowed_mount(owner, *, home, loading_result, source_roots):
+    from branespace.app.services.extensions.runtime import mount_plugin_runtime
+
+    if owner._owned_storage is None or loading_result._owned_storage is not owner._owned_storage:
+        raise AssertionError("Expected a second mount of the original storage selection.")
+    mounted = mount_plugin_runtime(
+        home=home, loading_result=loading_result, source_roots=source_roots
+    )
+    # Identity tests require the exact snapshot. Only its original owner closes storage.
+    mounted._owned_storage = None
+    try:
+        yield mounted
+    finally:
+        asyncio.run(mounted.stop())
+
+
+@contextmanager
+def mounted_fixture(build, root=None, **options):
+    with tempfile.TemporaryDirectory() if root is None else nullcontext(root) as directory:
+        fixture = build(Path(directory), **options)
+        try:
+            yield fixture
+        finally:
+            asyncio.run(fixture.mounted_runtime.stop())
 
 
 @contextmanager

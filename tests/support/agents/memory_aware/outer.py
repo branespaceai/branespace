@@ -4,6 +4,7 @@ import json
 import shutil
 from contextlib import closing
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from branespace.app.services.agents.runs.memory_aware.bindings import (
@@ -16,6 +17,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -47,6 +49,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
+from tests.support.extensions.runtime_loading import mount_handoff, mounted_fixture
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
@@ -128,18 +131,23 @@ def _build_fixture(
         home=app_home,
         plugin_source_roots=(source_root,),
     )
-    mounted_runtime = mount_plugin_runtime(
-        home=app_home,
-        loading_result=runtime,
-        source_roots=(source_root,),
-    )
-    return _Fixture(
-        app_home=app_home,
-        source_root=source_root,
-        runtime=runtime,
-        mounted_runtime=mounted_runtime,
-        call_log=call_log,
-    )
+    with runtime_result_handoff(runtime, owned=True):
+        mounted_runtime = mount_plugin_runtime(
+            home=app_home,
+            loading_result=runtime,
+            source_roots=(source_root,),
+        )
+    with mount_handoff(mounted_runtime):
+        return _Fixture(
+            app_home=app_home,
+            source_root=source_root,
+            runtime=runtime,
+            mounted_runtime=mounted_runtime,
+            call_log=call_log,
+        )
+
+
+_outer_fixture = partial(mounted_fixture, _build_fixture)
 
 
 def _write_agent_provider(source_root: Path, *, call_log: Path) -> None:

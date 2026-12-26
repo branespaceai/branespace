@@ -18,7 +18,6 @@ from branespace.app.services.agents.runs.memory_aware.bindings import (
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,
-    mount_plugin_runtime,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
@@ -50,11 +49,12 @@ from tests.support.agents.memory_aware.outer import (
     MODEL_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     _activation,
-    _build_fixture,
     _memory_aware_requirement,
+    _outer_fixture,
     _prepare,
     _zero_lane_binding,
 )
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.substrate.home import initialized_home
 
 UNAVAILABLE = AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON
@@ -64,8 +64,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
     def test_real_agent_and_terminal_model_evidence_seals_without_memory_or_provider_calls(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             prebinding = _prepare(fixture)
 
             self.assertIs(type(prebinding), _AgentRunMemoryAwareOuterPrebinding)
@@ -99,11 +98,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
     def test_unrelated_contract_component_conflict_does_not_poison_selected_route(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(
-                Path(tmpdir),
-                include_unrelated_contract_conflict=True,
-            )
+        with _outer_fixture(include_unrelated_contract_conflict=True) as fixture:
             discovery = discover_source_plugins((fixture.source_root,))
             full_catalog = DeclaredCapabilityContractCatalog.from_source_records(discovery.records)
 
@@ -130,9 +125,8 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             self.assertFalse(fixture.call_log.exists())
 
     def test_host_home_source_and_mounted_loading_generation_must_match_exactly(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_fixture(root)
+        with _outer_fixture() as fixture:
+            root = fixture.source_root.parent
             other_root = root / "other_plugins"
             other_root.mkdir()
             copied_stage_home = initialized_home(root / "copied_stage_home")
@@ -172,9 +166,8 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
     def test_exact_mounted_runtime_seam_returns_sealed_agent_activation_by_identity(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_fixture(root)
+        with _outer_fixture() as fixture:
+            root = fixture.source_root.parent
             prebinding = _prepare(fixture)
             roots = (fixture.source_root,)
 
@@ -195,37 +188,33 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 activation,
             )
 
-            equivalent_mount = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=fixture.runtime,
-                source_roots=roots,
-            )
-            cases = (
-                {
-                    "mounted_runtime": equivalent_mount,
-                    "app_home": fixture.app_home,
-                    "source_roots": roots,
-                },
-                {
-                    "mounted_runtime": fixture.mounted_runtime,
-                    "app_home": root / "other_home",
-                    "source_roots": roots,
-                },
-                {
-                    "mounted_runtime": fixture.mounted_runtime,
-                    "app_home": fixture.app_home,
-                    "source_roots": (root / "other_plugins",),
-                },
-            )
-            for arguments in cases:
-                with (
-                    self.subTest(arguments=tuple(arguments)),
-                    self.assertRaisesRegex(
-                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                        f"^{UNAVAILABLE}$",
-                    ),
-                ):
-                    prebinding._caller_activation_for_exact_mounted_runtime(**arguments)
+            with _remount(fixture, fixture.runtime, source_roots=roots) as equivalent_mount:
+                cases = (
+                    {
+                        "mounted_runtime": equivalent_mount,
+                        "app_home": fixture.app_home,
+                        "source_roots": roots,
+                    },
+                    {
+                        "mounted_runtime": fixture.mounted_runtime,
+                        "app_home": root / "other_home",
+                        "source_roots": roots,
+                    },
+                    {
+                        "mounted_runtime": fixture.mounted_runtime,
+                        "app_home": fixture.app_home,
+                        "source_roots": (root / "other_plugins",),
+                    },
+                )
+                for arguments in cases:
+                    with (
+                        self.subTest(arguments=tuple(arguments)),
+                        self.assertRaisesRegex(
+                            _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                            f"^{UNAVAILABLE}$",
+                        ),
+                    ):
+                        prebinding._caller_activation_for_exact_mounted_runtime(**arguments)
 
             original_loading_result = fixture.mounted_runtime._loading_result
             fixture.mounted_runtime._loading_result = replace(fixture.runtime)
@@ -245,30 +234,22 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
     def test_exact_mounted_generation_accepts_more_than_sixty_four_source_roots(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            fixture = _build_fixture(root)
+        with _outer_fixture() as fixture:
+            root = fixture.source_root.parent
             extra_roots = tuple(root / f"empty_plugins_{index}" for index in range(64))
             for extra_root in extra_roots:
                 extra_root.mkdir()
             source_roots = (fixture.source_root, *extra_roots)
-            mounted = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=fixture.runtime,
-                source_roots=source_roots,
-            )
-
-            prebinding = _prepare(
-                fixture,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted,
-            )
-            prebinding._revalidate_currentness()
+            with _remount(fixture, fixture.runtime, source_roots=source_roots) as mounted:
+                prebinding = _prepare(
+                    fixture,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted,
+                )
+                prebinding._revalidate_currentness()
 
     def test_hostile_source_root_inputs_are_masked_to_fixed_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-
+        with _outer_fixture() as fixture:
             for source_roots in (
                 _HostileSourceRootIterable(),
                 (_HostileSourceRootPath(),),
@@ -292,11 +273,12 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             for index, (provider_id, accepted) in enumerate(cases):
-                with self.subTest(provider_id_bytes=len(provider_id.encode()), accepted=accepted):
-                    fixture = _build_fixture(
-                        root / f"case_{index}",
-                        model_provider_id=provider_id,
-                    )
+                with (
+                    self.subTest(provider_id_bytes=len(provider_id.encode()), accepted=accepted),
+                    _outer_fixture(
+                        root=root / f"case_{index}", model_provider_id=provider_id
+                    ) as fixture,
+                ):
                     if accepted:
                         prebinding = _prepare(fixture, model_provider_id=provider_id)
                         prebinding._revalidate_currentness()
@@ -308,8 +290,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                             _prepare(fixture, model_provider_id=provider_id)
 
     def test_model_connection_type_uses_profile_identifier_invariant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             authority = next(
                 item
                 for item in fixture.runtime.model_inference_authorities
@@ -332,26 +313,21 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                             replace(authority, connection_type_id=connection_type_id),
                         ),
                     )
-                    mounted = mount_plugin_runtime(
-                        home=fixture.app_home,
-                        loading_result=runtime,
-                        source_roots=(fixture.source_root,),
-                    )
-                    if accepted:
-                        prebinding = _prepare(fixture, mounted_runtime=mounted)
-                        prebinding._revalidate_currentness()
-                    else:
-                        with self.assertRaisesRegex(
-                            _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                            f"^{UNAVAILABLE}$",
-                        ):
-                            _prepare(fixture, mounted_runtime=mounted)
+                    with _remount(fixture, runtime) as mounted:
+                        if accepted:
+                            prebinding = _prepare(fixture, mounted_runtime=mounted)
+                            prebinding._revalidate_currentness()
+                        else:
+                            with self.assertRaisesRegex(
+                                _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                                f"^{UNAVAILABLE}$",
+                            ):
+                                _prepare(fixture, mounted_runtime=mounted)
 
     def test_agent_requires_only_global_model_infer_and_one_memory_aware_requirement(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             requirement = _memory_aware_requirement(fixture)
             model_only = AgentRunModelRequirementDescriptor(
                 provider_id=AGENT_PROVIDER_ID,
@@ -379,21 +355,21 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             )
 
             for runtime in (missing_requirement, dual_requirement, widened_requirement):
-                mounted = mount_plugin_runtime(
-                    home=fixture.app_home,
-                    loading_result=runtime,
-                    source_roots=(fixture.source_root,),
-                )
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{UNAVAILABLE}$",
+                with (
+                    _remount(fixture, runtime) as mounted,
+                    self.assertRaisesRegex(
+                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                        f"^{UNAVAILABLE}$",
+                    ),
                 ):
                     _prepare(fixture, mounted_runtime=mounted)
 
     def test_separate_compaction_dependency_requires_its_exact_contract(self) -> None:
         for declared in (True, False):
-            with self.subTest(declared=declared), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _build_fixture(Path(tmpdir), compaction_contract=declared)
+            with (
+                self.subTest(declared=declared),
+                _outer_fixture(compaction_contract=declared) as fixture,
+            ):
                 if declared:
                     prebinding = _prepare(fixture)
                     prebinding._revalidate_currentness()
@@ -413,12 +389,10 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                                     fixture.runtime, requirements
                                 ),
                             )
-                            mounted = mount_plugin_runtime(
-                                home=fixture.app_home,
-                                loading_result=runtime,
-                                source_roots=(fixture.source_root,),
-                            )
-                            with self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable):
+                            with (
+                                _remount(fixture, runtime) as mounted,
+                                self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable),
+                            ):
                                 _prepare(fixture, mounted_runtime=mounted)
                 else:
                     with self.assertRaises(_AgentRunMemoryAwareOuterPrebindingUnavailable):
@@ -426,8 +400,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 self.assertFalse(fixture.call_log.exists())
 
     def test_terminal_model_requires_exact_real_sidecar_and_noncomposite_authority(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             model_sidecar = next(
                 sidecar
                 for sidecar in fixture.runtime.provider_contract_sidecars
@@ -456,20 +429,17 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             self.assertEqual(model_sidecar.contract_digest, MODEL_INFER_CONTRACT_DIGEST)
 
             for runtime in (missing_sidecar, composite):
-                mounted = mount_plugin_runtime(
-                    home=fixture.app_home,
-                    loading_result=runtime,
-                    source_roots=(fixture.source_root,),
-                )
-                with self.assertRaisesRegex(
-                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
-                    f"^{UNAVAILABLE}$",
+                with (
+                    _remount(fixture, runtime) as mounted,
+                    self.assertRaisesRegex(
+                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                        f"^{UNAVAILABLE}$",
+                    ),
                 ):
                     _prepare(fixture, mounted_runtime=mounted)
 
     def test_revalidation_detects_handler_and_loaded_result_identity_drift(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             prebinding = _prepare(fixture)
             agent_handler = next(
                 handler
@@ -509,8 +479,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 object.__setattr__(agent_load_result, "detail", original_detail)
 
     def test_plan_activation_and_outer_binding_must_use_exact_sealed_roles(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             prebinding = _prepare(fixture)
             activation = _activation(fixture, AGENT_PLUGIN_ID)
             equivalent_activation = replace(activation)
@@ -531,8 +500,7 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 prebinding._revalidate_outer_binding_roles(wrong_model_binding)
 
     def test_prebinding_is_opaque_noncopyable_nonserializable_and_revocable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
+        with _outer_fixture() as fixture:
             prebinding = _prepare(fixture)
 
             rendered = repr(prebinding)
@@ -556,6 +524,15 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
                 f"^{UNAVAILABLE}$",
             ):
                 prebinding._revalidate_currentness()
+
+
+def _remount(fixture, runtime: PluginRuntimeLoadingResult, *, source_roots=None):
+    return borrowed_mount(
+        fixture.mounted_runtime,
+        home=fixture.app_home,
+        loading_result=runtime,
+        source_roots=(fixture.source_root,) if source_roots is None else source_roots,
+    )
 
 
 def _registry_with_agent_requirements(
