@@ -54,6 +54,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
+    SequentialRunDelegation,
     SequentialRunDelegationState,
     clear_sequential_run_delegation_active_operation,
     reserve_sequential_run_delegation_operation,
@@ -492,34 +493,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
 
         def cancel() -> None:
             packet = self._wait_for_packet(presenter)
-            with closing(connect_existing_database(database_path(self.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                approvals = SQLiteSequentialComputerOperationApprovalStore(
-                    connection,
-                    transactions=transactions,
-                )
-                delegations = SQLiteSequentialRunDelegationStore(
-                    connection,
-                    transactions=transactions,
-                )
-                with transactions.transaction() as scope:
-                    invalidated = approvals.invalidate_for_cancellation_in_current_transaction(
-                        scope=scope,
-                        run_id=self.delegation.scope.run_id,
-                        transitioned_at="2026-07-26T12:01:30Z",
-                    )
-                    current = delegations.get(self.delegation.delegation_id)
-                    assert current is not None
-                    revoked = revoke_sequential_run_delegation(
-                        current,
-                        transitioned_at="2026-07-26T12:01:30Z",
-                    )
-                    delegations.compare_and_set(
-                        scope=scope,
-                        expected_revision=current.revision,
-                        expected_state=current.state,
-                        replacement=revoked,
-                    )
+            invalidated, revoked = self._cancel_pending_operation()
             assert invalidated is not None
             self.assertEqual(invalidated.approval_id, packet.plan.payload["approval_id"])
             # The cancellation is already committed. Another writer may own the database
@@ -879,6 +853,39 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             decision=decision,
             presenter_proof=proof,
         )
+
+    def _cancel_pending_operation(
+        self,
+    ) -> tuple[SequentialComputerOperationApproval | None, SequentialRunDelegation]:
+        with closing(connect_existing_database(database_path(self.app_home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            approvals = SQLiteSequentialComputerOperationApprovalStore(
+                connection,
+                transactions=transactions,
+            )
+            delegations = SQLiteSequentialRunDelegationStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                invalidated = approvals.invalidate_for_cancellation_in_current_transaction(
+                    scope=scope,
+                    run_id=self.delegation.scope.run_id,
+                    transitioned_at="2026-07-26T12:01:30Z",
+                )
+                current = delegations.get(self.delegation.delegation_id)
+                assert current is not None
+                revoked = revoke_sequential_run_delegation(
+                    current,
+                    transitioned_at="2026-07-26T12:01:30Z",
+                )
+                delegations.compare_and_set(
+                    scope=scope,
+                    expected_revision=current.revision,
+                    expected_state=current.state,
+                    replacement=revoked,
+                )
+        return invalidated, revoked
 
     def _read_approval(self, approval_id: str) -> SequentialComputerOperationApproval:
         with closing(connect_existing_database(database_path(self.app_home))) as connection:

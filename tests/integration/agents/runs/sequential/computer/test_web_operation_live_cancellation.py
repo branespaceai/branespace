@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import closing
 from threading import Event as ThreadEvent
 from threading import Thread
 from types import SimpleNamespace
@@ -30,15 +29,6 @@ from branespace.app.services.agents.runs.sequential.http.owner.live_execution im
 from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.data_layer.sqlite.agents.delegations import (
-    SQLiteSequentialComputerOperationApprovalStore,
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
@@ -49,7 +39,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
-    revoke_sequential_run_delegation,
 )
 from tests.integration.agents.runs.sequential.computer import (
     test_web_operation_approval as approval_cases,
@@ -59,6 +48,9 @@ from tests.integration.agents.runs.sequential.computer import (
 class SequentialWebComputerOperationLiveCancellationTests(unittest.TestCase):
     setUp = approval_cases.SequentialWebComputerOperationApprovalTests.setUp
     tearDown = approval_cases.SequentialWebComputerOperationApprovalTests.tearDown
+    _cancel_pending_operation = (
+        approval_cases.SequentialWebComputerOperationApprovalTests._cancel_pending_operation
+    )
     _ceremony = approval_cases.SequentialWebComputerOperationApprovalTests._ceremony
     _insert_run_root = approval_cases.SequentialWebComputerOperationApprovalTests._insert_run_root
     _join = approval_cases.SequentialWebComputerOperationApprovalTests._join
@@ -121,34 +113,7 @@ class SequentialWebComputerOperationLiveCancellationTests(unittest.TestCase):
                 self.delegation.revision,
             )
             self._wait_for_packet(presenter)
-            with closing(connect_existing_database(database_path(self.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                approvals = SQLiteSequentialComputerOperationApprovalStore(
-                    connection,
-                    transactions=transactions,
-                )
-                delegations = SQLiteSequentialRunDelegationStore(
-                    connection,
-                    transactions=transactions,
-                )
-                with transactions.transaction() as scope:
-                    invalidated = approvals.invalidate_for_cancellation_in_current_transaction(
-                        scope=scope,
-                        run_id=self.delegation.scope.run_id,
-                        transitioned_at="2026-07-26T12:01:30Z",
-                    )
-                    current = delegations.get(self.delegation.delegation_id)
-                    assert current is not None
-                    revoked = revoke_sequential_run_delegation(
-                        current,
-                        transitioned_at="2026-07-26T12:01:30Z",
-                    )
-                    delegations.compare_and_set(
-                        scope=scope,
-                        expected_revision=current.revision,
-                        expected_state=current.state,
-                        replacement=revoked,
-                    )
+            invalidated, revoked = self._cancel_pending_operation()
             self.assertIsNotNone(invalidated)
             return SequentialCancellationResult(
                 state="revoked",
