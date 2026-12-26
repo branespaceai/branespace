@@ -23,6 +23,7 @@ from branespace.data_layer.sqlite.relevance.queries import (
 )
 from branespace.data_layer.sqlite.relevance.queries.store import RelevanceQueryRouteBusy
 from branespace.data_layer.sqlite.transactions import write_queue
+from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
@@ -637,8 +638,8 @@ class QueryWriteAdmissionTests(unittest.TestCase):
             def session(self, *, readonly=False, wait_for_locks=True):
                 with provider.session(readonly=readonly, wait_for_locks=wait_for_locks) as session:
                     opened.append(readonly)
-                    connection = session._connection
-                    connection.execute("PRAGMA busy_timeout = 500")
+                    connection = native_sqlite_connection(session._connection)
+                    original_timeout = connection.execute("PRAGMA busy_timeout").fetchone()[0]
 
                     def before_statement(statement):
                         if not connection.in_transaction and statement.strip().startswith(
@@ -651,8 +652,13 @@ class QueryWriteAdmissionTests(unittest.TestCase):
                                 registry.condition.notify_all()
                             later_entered.wait(2)
 
-                    connection.set_trace_callback(before_statement)
-                    yield session
+                    connection.execute("PRAGMA busy_timeout = 500")
+                    try:
+                        connection.set_trace_callback(before_statement)
+                        yield session
+                    finally:
+                        connection.set_trace_callback(None)
+                        connection.execute(f"PRAGMA busy_timeout = {original_timeout}")
 
         def write():
             try:
