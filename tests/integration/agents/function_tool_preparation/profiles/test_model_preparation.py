@@ -22,6 +22,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     install_plugin,
 )
 from branespace.app.services.extensions.runtime import (
+    load_and_mount_plugin_runtime,
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
@@ -76,12 +77,8 @@ def upgrade_model_runtime(harness):
     )
     if not activation.activated:
         raise AssertionError(activation.failure_code)
-    harness.mounted = mount_plugin_runtime(
-        home=harness.home,
-        source_roots=(harness.root,),
-        loading_result=load_plugin_runtime_providers(
-            home=harness.home, plugin_source_roots=(harness.root,)
-        ),
+    harness.mounted = load_and_mount_plugin_runtime(
+        home=harness.home, plugin_source_roots=(harness.root,)
     )
 
 
@@ -294,8 +291,10 @@ class FunctionToolModelInvocationMetadataTests(unittest.TestCase):
     def test_model_event_adapter_writes_only_matching_tool_contract_metadata(self):
         with TemporaryDirectory() as directory:
             home = initialized_home(Path(directory))
-            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=())
-            with closing(connect_database(database_path(home))) as connection:
+            with (
+                load_plugin_runtime_providers(home=home, plugin_source_roots=()) as runtime,
+                closing(connect_database(database_path(home))) as connection,
+            ):
                 events = SQLiteEventStore(connection)
                 before = events.list_events()
                 for request, scope in (

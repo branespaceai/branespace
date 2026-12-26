@@ -35,10 +35,7 @@ from branespace.app.services.agents.tools.preparation.profile import (
 )
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -86,6 +83,15 @@ from tests.support.agents.sequential.runtime import COMPUTER_PLUGIN_ID, _write_c
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tools.repository.repository_paths import REPOSITORY_ROOT
+
+
+def _disable(harness, plugin_id):
+    disable_plugin(
+        home=harness.home,
+        plugin_id=plugin_id,
+        plugin_source_roots=(harness.root,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
 
 
 class FunctionToolProfilePreparationTests(unittest.TestCase):
@@ -162,12 +168,8 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
                 harness.home, RESPONSE_CONSTRUCTION_PLUGIN_ID, harness.root
             )
         asyncio.run(harness.mounted.stop())
-        harness.mounted = mount_plugin_runtime(
-            home=harness.home,
-            source_roots=(harness.root,),
-            loading_result=load_plugin_runtime_providers(
-                home=harness.home, plugin_source_roots=(harness.root,)
-            ),
+        harness.mounted = load_and_mount_plugin_runtime(
+            home=harness.home, plugin_source_roots=(harness.root,)
         )
         resources = harness.mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=()
@@ -282,19 +284,28 @@ def register(context):
             resource_reference=harness.computer_reference,
             durable_quarantined_physical_resource_lock_ids=(),
         )
-        computer = prepare_sequential_run_computer_resource(
-            app_home=harness.home,
-            storage_provider=runtime_storage_provider(harness.home, harness.mounted.loading_result),
-            catalog=catalog,
-            prepared_resource=raw,
-            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-            predicate_count=1,
-            computer_allowance=1,
-            delegation_lifetime_seconds=600,
-            challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
-        )
-        self.addCleanup(computer._revoke_initial_challenge_preparation)
+        try:
+            computer = prepare_sequential_run_computer_resource(
+                app_home=harness.home,
+                storage_provider=runtime_storage_provider(
+                    harness.home, harness.mounted.loading_result
+                ),
+                catalog=catalog,
+                prepared_resource=raw,
+                presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+                approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+                predicate_count=1,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+                challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
+            )
+            self.addCleanup(computer._revoke_initial_challenge_preparation)
+        except BaseException as error:
+            try:
+                catalog.revoke_prepared_resource_for_challenge(raw)
+            except BaseException:
+                error.add_note("Could not revoke the fixture computer preparation.")
+            raise
         return computer
 
     def replace_profile(self, harness, **values):
@@ -306,6 +317,11 @@ def register(context):
             **ORIGIN,
         ).record
         return harness.preset
+
+    def assert_no_effects(self, harness, expected_events):
+        self.assertEqual(harness.events.list_events(), expected_events)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
 
     def test_native_web_and_image_profile_reports_changed_selected_plugin_before_any_call(self):
         harness = self.harness(native=True)
@@ -354,9 +370,7 @@ def register(context):
         self.assertEqual(
             binding.payload["agent_settings_revision"], prepared.worker_settings.payload["revision"]
         )
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
         # Only this separate explicit fixture-consent call creates the session.
         claim = initialize_session(
@@ -472,12 +486,7 @@ def register(context):
         )
         binding = prepared.bind_memory_disabled(computer=computer)
         self.assertEqual(binding.payload["computer_binding"], computer.binding)
-        disable_plugin(
-            home=harness.home,
-            plugin_id=COMPUTER_PLUGIN_ID,
-            plugin_source_roots=(harness.root,),
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
+        _disable(harness, COMPUTER_PLUGIN_ID)
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.bind_memory_disabled(computer=computer)
         self.assertFalse(harness.computer_calls.exists())
@@ -490,12 +499,7 @@ def register(context):
         prepared.require_current()
         current = prepare_function_tool_profile(**self.arguments(harness))
         self.assertEqual(current.projections, prepared.projections)
-        disable_plugin(
-            home=harness.home,
-            plugin_id=options_fixture.PROVIDER_PLUGIN,
-            plugin_source_roots=(harness.root,),
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
+        _disable(harness, options_fixture.PROVIDER_PLUGIN)
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.require_current()
         with self.assertRaises(FunctionToolProfileUnavailable):
@@ -570,12 +574,7 @@ def register(context):
             json.dumps(json.loads(path.read_text()) | {"name": "Changed native source"})
         )
         current.require_current()
-        disable_plugin(
-            home=harness.home,
-            plugin_id="ai.fixture.native",
-            plugin_source_roots=(harness.root,),
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
+        _disable(harness, "ai.fixture.native")
         with self.assertRaises(FunctionToolProfileUnavailable):
             current.require_current()
         self.assertEqual(harness.requests(), [])
@@ -673,9 +672,7 @@ def register(context):
         self.assertEqual(set(service._reviews), {review.inspection.grant_requirements_snapshot_id})
         service.close()
         self.assertEqual(set(resources._preparations), preparations)
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_prepared_authority_preserves_normal_constructor_public_role_and_grant_content(self):
         harness = self.harness(native=True)
@@ -719,9 +716,7 @@ def register(context):
                     "native_web_search",
                 },
             )
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_prepared_authority_refuses_invalid_custody_before_deriving_requirements(self):
         harness = self.harness()
@@ -756,9 +751,7 @@ def register(context):
                 with self.assertRaises(FunctionToolAuthorityUnavailable):
                     FunctionToolProfileAuthority.from_prepared_roles(roles)
             derive.assert_not_called()
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_substituted_prepared_binding_is_rejected_by_final_inspection(self):
         harness = self.harness()
@@ -777,9 +770,7 @@ def register(context):
                 with self.assertRaises(FunctionToolAuthorityUnavailable):
                     authority.inspect()
                 self.assertEqual(authority._snapshots, {})
-        self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_effects(harness, before)
 
     def test_profile_or_provider_drift_after_factory_prevents_review_publication(self):
         factory = FunctionToolProfileAuthority.from_prepared_roles
@@ -817,12 +808,7 @@ def register(context):
                         if changed == "profile":
                             self.replace_profile(harness, display_name="Changed before review")
                         else:
-                            disable_plugin(
-                                home=harness.home,
-                                plugin_id=options_fixture.PROVIDER_PLUGIN,
-                                plugin_source_roots=(harness.root,),
-                                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            )
+                            _disable(harness, options_fixture.PROVIDER_PLUGIN)
                         after_change = harness.events.list_events()
                     finally:
                         proceed.set()
@@ -833,7 +819,5 @@ def register(context):
                 self.assertTrue(authorities[0]._closed.is_set())
                 self.assertEqual(service._reviews, {})
                 self.assertEqual(set(resources._preparations), preparations)
-                self.assertEqual(harness.events.list_events(), after_change)
-                self.assertEqual(harness.requests(), [])
-                self.assertFalse(harness.computer_calls.exists())
+                self.assert_no_effects(harness, after_change)
                 service.close()
