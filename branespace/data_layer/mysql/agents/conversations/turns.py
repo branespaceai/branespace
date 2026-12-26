@@ -5,6 +5,11 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.turns import store_operations
+from branespace.data_layer.common.agent_custody.turns.records import (
+    MUTABLE_TURN_FIELDS,
+    SELECTION_FIELDS,
+    TURN_FIELDS,
+)
 from branespace.data_layer.common.agent_custody.turns.store_operations import require_initial_turn
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.mysql.agents.conversations.attachments import (
@@ -25,7 +30,11 @@ from branespace.data_layer.mysql.runtime.history import (
     MySQLHistoryReader,
 )
 from branespace.data_layer.mysql.substrate.events import _event
-from branespace.kernel.domain.agents.sessions.personal_turns import require_turn_facts
+from branespace.kernel.domain.agents.sessions.personal_turns import (
+    ACTIVE_TURN_EVENTS,
+    TURN_EVENT_TYPES,
+    require_turn_facts,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
@@ -36,55 +45,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-_SELECTION = (
-    "preset_id",
-    "preset_revision",
-    "preset_display_name",
-    "agent_provider_id",
-    "agent_provider_plugin_id",
-    "model_provider_id",
-    "model_provider_plugin_id",
-    "model_id",
-)
-_FIELDS = tuple(
-    name
-    for name in AgentSessionTurnRecord.__dataclass_fields__
-    if name
-    not in {
-        "selection",
-        "attachments",
-        "attachment_egress_confirmed",
-    }
-)
-_MUTABLE = (
-    "state",
-    "revision",
-    "claimed_generation_id",
-    "agent_run_invocation_id",
-    "job_id",
-    "run_id",
-    "move_id",
-    "output_message_id",
-    "output_content_object_id",
-    "latest_event_id",
-    "latest_event_sequence",
-    "reason_code",
-    "reason",
-    "updated_at",
-    "started_at",
-    "terminal_at",
-)
-_TURN_EVENTS = (
-    "kernel.conversation.turn.accepted",
-    "kernel.conversation.turn.dispatch_started",
-    "kernel.conversation.turn.agent_run_bound",
-    "kernel.conversation.turn.cancellation_requested",
-    "kernel.conversation.turn.cancelled",
-    "kernel.conversation.turn.completed",
-    "kernel.conversation.turn.failed",
-    "kernel.conversation.turn.outcome_unknown",
-)
-_ACTIVE_EVENTS = _TURN_EVENTS[:4]
 _ACCEPTED_HISTORY = (
     "CASE WHEN (JSON_CONTAINS_PATH(payload_json,'one','$.managed')=1) THEN (CASE WHEN "
     "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.managed.history_id')) "
@@ -123,9 +83,9 @@ _CONVERSATION_MATCH = (
     "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.conversation_id')) COLLATE "
     "utf8mb4_0900_bin) COLLATE utf8mb4_0900_bin = %(conversation_id)s)"
 )
-_EVENT_BINDS = {f"kind_{index}": kind for index, kind in enumerate(_TURN_EVENTS)}
+_EVENT_BINDS = {f"kind_{index}": kind for index, kind in enumerate(TURN_EVENT_TYPES)}
 _EVENT_NAMES = ",".join("%(" + name + ")s" for name in _EVENT_BINDS)
-_ACTIVE_NAMES = ",".join(f"%(kind_{index})s" for index in range(len(_ACTIVE_EVENTS)))
+_ACTIVE_NAMES = ",".join(f"%(kind_{index})s" for index in range(len(ACTIVE_TURN_EVENTS)))
 
 
 class MySQLAgentSessionTurnStore:
@@ -175,8 +135,8 @@ class MySQLAgentSessionTurnStore:
         require_attachment_facts(
             self._connection, self._transactions, record, attachment_relation_ids
         )
-        values = {name: getattr(record, name) for name in _FIELDS}
-        values |= {name: getattr(record.selection, name) for name in _SELECTION}
+        values = {name: getattr(record, name) for name in TURN_FIELDS}
+        values |= {name: getattr(record.selection, name) for name in SELECTION_FIELDS}
         values["history_id"] = history_id
         with self._transactions.savepoint():
             _execute(
@@ -229,7 +189,7 @@ class MySQLAgentSessionTurnStore:
                 "turn transition event is not newer than current state."
             )
         require_turn_facts(current, self._facts(turn_id))
-        values = {name: getattr(current, name) for name in _MUTABLE}
+        values = {name: getattr(current, name) for name in MUTABLE_TURN_FIELDS}
         values |= {
             "turn_id": previous.turn_id,
             "expected_revision": revision,
@@ -245,7 +205,7 @@ class MySQLAgentSessionTurnStore:
                 self._connection,
                 (
                     f"UPDATE conversation_agent_turns SET "
-                    f"{','.join(name + '=%(' + name + ')s' for name in _MUTABLE)}"
+                    f"{','.join(name + '=%(' + name + ')s' for name in MUTABLE_TURN_FIELDS)}"
                     f" WHERE turn_id=%(turn_id)s AND revision=%(expected_revision)s AND "
                     f"state=%(expected_state)s AND latest_event_id=%(expected_event)s"
                 ),
@@ -560,8 +520,8 @@ class MySQLAgentSessionTurnStore:
     def _record(self, row):
         attachments, relation_ids = read_attachments(self._connection, row["turn_id"])
         record = AgentSessionTurnRecord(
-            **{name: row[name] for name in _FIELDS},
-            selection=AgentSessionTurnSelection(**{name: row[name] for name in _SELECTION}),
+            **{name: row[name] for name in TURN_FIELDS},
+            selection=AgentSessionTurnSelection(**{name: row[name] for name in SELECTION_FIELDS}),
             attachments=attachments,
             attachment_egress_confirmed=bool(attachments),
         )

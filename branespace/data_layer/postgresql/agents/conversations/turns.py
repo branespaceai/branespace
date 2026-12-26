@@ -5,6 +5,11 @@ from contextlib import nullcontext
 from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.turns import store_operations
+from branespace.data_layer.common.agent_custody.turns.records import (
+    MUTABLE_TURN_FIELDS,
+    SELECTION_FIELDS,
+    TURN_FIELDS,
+)
 from branespace.data_layer.common.agent_custody.turns.store_operations import (
     _FUNCTION_TOOL_PROFILES,
     require_initial_turn,
@@ -19,6 +24,10 @@ from branespace.data_layer.postgresql.runtime.history import (
     PostgreSQLHistoryReader,
     history_snapshot,
 )
+from branespace.kernel.domain.agents.sessions.personal_turns import (
+    ACTIVE_TURN_EVENTS,
+    TURN_EVENT_TYPES,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,
@@ -30,55 +39,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-_SELECTION = (
-    "preset_id",
-    "preset_revision",
-    "preset_display_name",
-    "agent_provider_id",
-    "agent_provider_plugin_id",
-    "model_provider_id",
-    "model_provider_plugin_id",
-    "model_id",
-)
-_FIELDS = tuple(
-    name
-    for name in AgentSessionTurnRecord.__dataclass_fields__
-    if name
-    not in {
-        "selection",
-        "attachments",
-        "attachment_egress_confirmed",
-    }
-)
-_MUTABLE = (
-    "state",
-    "revision",
-    "claimed_generation_id",
-    "agent_run_invocation_id",
-    "job_id",
-    "run_id",
-    "move_id",
-    "output_message_id",
-    "output_content_object_id",
-    "latest_event_id",
-    "latest_event_sequence",
-    "reason_code",
-    "reason",
-    "updated_at",
-    "started_at",
-    "terminal_at",
-)
-_TURN_EVENTS = (
-    "kernel.conversation.turn.accepted",
-    "kernel.conversation.turn.dispatch_started",
-    "kernel.conversation.turn.agent_run_bound",
-    "kernel.conversation.turn.cancellation_requested",
-    "kernel.conversation.turn.cancelled",
-    "kernel.conversation.turn.completed",
-    "kernel.conversation.turn.failed",
-    "kernel.conversation.turn.outcome_unknown",
-)
-_ACTIVE_EVENTS = _TURN_EVENTS[:4]
 _ACCEPTED_HISTORY = (
     "CASE WHEN payload_json::jsonb ? 'managed' "
     "THEN payload_json::jsonb->'managed'->>'history_id' ELSE %s END"
@@ -124,7 +84,7 @@ class PostgreSQLAgentSessionTurnStore:
         require_attachment_facts(
             self._connection, self._transactions, record, attachment_relation_ids
         )
-        columns = (*_FIELDS, *_SELECTION, "history_id")
+        columns = (*TURN_FIELDS, *SELECTION_FIELDS, "history_id")
         with self._transactions.savepoint():
             self._connection.execute(
                 "INSERT INTO conversation_agent_turns ("
@@ -133,8 +93,8 @@ class PostgreSQLAgentSessionTurnStore:
                 + ", ".join("%s" for _ in columns)
                 + ")",
                 (
-                    *[getattr(record, name) for name in _FIELDS],
-                    *[getattr(record.selection, name) for name in _SELECTION],
+                    *[getattr(record, name) for name in TURN_FIELDS],
+                    *[getattr(record.selection, name) for name in SELECTION_FIELDS],
                     history_id,
                 ),
             )
@@ -176,7 +136,7 @@ class PostgreSQLAgentSessionTurnStore:
             )
         parameters = to_json_compatible(
             [
-                *[getattr(current, name) for name in _MUTABLE],
+                *[getattr(current, name) for name in MUTABLE_TURN_FIELDS],
                 previous.turn_id,
                 revision,
                 previous.state.value,
@@ -186,7 +146,7 @@ class PostgreSQLAgentSessionTurnStore:
         with repository_write(self, scope) if scope is not None else nullcontext():
             cursor = self._connection.execute(
                 "UPDATE conversation_agent_turns SET "
-                + ", ".join(name + " = %s" for name in _MUTABLE)
+                + ", ".join(name + " = %s" for name in MUTABLE_TURN_FIELDS)
                 + " WHERE turn_id = %s AND revision = %s AND state = %s AND latest_event_id = %s",
                 parameters,
             )
@@ -286,8 +246,8 @@ class PostgreSQLAgentSessionTurnStore:
             "AND state IN ('queued','running','cancellation_requested')",
             (
                 conversation_id,
-                list(_TURN_EVENTS),
-                list(_ACTIVE_EVENTS),
+                list(TURN_EVENT_TYPES),
+                list(ACTIVE_TURN_EVENTS),
                 conversation_id,
             ),
         ).fetchall()
@@ -515,8 +475,8 @@ class PostgreSQLAgentSessionTurnStore:
     def _record(self, row):
         attachments, relation_ids = read_attachments(self._connection, row["turn_id"])
         record = AgentSessionTurnRecord(
-            **{name: row[name] for name in _FIELDS},
-            selection=AgentSessionTurnSelection(**{name: row[name] for name in _SELECTION}),
+            **{name: row[name] for name in TURN_FIELDS},
+            selection=AgentSessionTurnSelection(**{name: row[name] for name in SELECTION_FIELDS}),
             attachments=attachments,
             attachment_egress_confirmed=bool(attachments),
         )

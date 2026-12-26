@@ -28,6 +28,24 @@ TURN_FIELDS = tuple(
     if name not in {"selection", "attachments", "attachment_egress_confirmed"}
 )
 SELECTION_FIELDS = tuple(AgentSessionTurnSelection.__dataclass_fields__)
+MUTABLE_TURN_FIELDS = (
+    "state",
+    "revision",
+    "claimed_generation_id",
+    "agent_run_invocation_id",
+    "job_id",
+    "run_id",
+    "move_id",
+    "output_message_id",
+    "output_content_object_id",
+    "latest_event_id",
+    "latest_event_sequence",
+    "reason_code",
+    "reason",
+    "updated_at",
+    "started_at",
+    "terminal_at",
+)
 
 
 def turn_projection_parts(turn_id, *, dialect):
