@@ -76,6 +76,8 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -321,34 +323,6 @@ def register(context):
 """
 
 
-def _base_manifest(
-    *,
-    plugin_id: str,
-    plugin_type: str,
-    entrypoints: dict[str, str],
-    capabilities: dict[str, object],
-    runtime_artifacts: list[str] | None = None,
-) -> dict[str, object]:
-    manifest: dict[str, object] = {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": plugin_type,
-        "entrypoints": entrypoints,
-        "capabilities": capabilities,
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    if runtime_artifacts is not None:
-        manifest["runtime_artifacts"] = runtime_artifacts
-    return manifest
-
-
 def _contract_reference(operation: str) -> dict[str, str]:
     if operation == "observe":
         return {
@@ -361,10 +335,6 @@ def _contract_reference(operation: str) -> dict[str, str]:
         "contract_id": MEMORY_RECALL_CONTRACT_ID,
         "contract_digest": MEMORY_RECALL_CONTRACT_DIGEST,
     }
-
-
-def _write_json(path: Path, payload: dict[str, object]) -> None:
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _provider_plugin_id(provider_number: int) -> str:
