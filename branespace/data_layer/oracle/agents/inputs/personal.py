@@ -81,9 +81,6 @@ from branespace.kernel.domain.substrate.branes import RELATION_CREATED_EVENT_TYP
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_digest
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-from branespace.kernel.services.runtime.direct_intake import (
-    require_personal_pending_intake_available,
-)
 
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
 
@@ -629,27 +626,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
         )
         return None if latest_row is None else event_from_row(latest_row).payload.get("turn_id")
 
-    @_native_operation
-    def require_claim(self, record, *, _command=None):
-        self._owner(record.session_id)
-        current = self.get(record.input_id)
-        if current != record or record.state != "dispatching" or record.mode != "queue":
-            raise PendingInputConflict("Personal queue claim changed.")
-        if self.latest_turn(record.session_id).active_turn_id is not None:
-            raise PendingInputConflict("Personal conversation has an active turn.")
-        events, rows = self._intake._facts(
-            record.session_id,
-            claims={"pending": record.input_id},
-            **({} if _command is None else {"command": _command}),
-        )
-        require_personal_pending_intake_available(
-            record=record,
-            events=events,
-            routing_rows=rows[0],
-            pending_rows=rows[1],
-            occurrence_rows=rows[2],
-        )
-        return current
+    require_claim = handoff.require_claim
 
     @_native_operation
     def turn_for_run(self, run_id):
@@ -673,28 +650,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
     _require_context_turn = staticmethod(personal_facts.require_context_turn)
     _require_context_input = staticmethod(personal_facts.require_context_input)
 
-    @_native_operation
-    def record_model_context(self, *, turn_id, run_id, invocation_id, input_ids):
-        self._require_writer()
-        self._require()
-        turn = self.get_turn(turn_id)
-        validate_uuid("invocation_id", invocation_id)
-        self._require_context_turn(turn, run_id, input_ids)
-        for input_id in input_ids:
-            record = self.get(input_id)
-            self._require_context_input(record, turn_id)
-        self._events.append_in_current_transaction(
-            scope=self._scope,
-            event_type="kernel.conversation_inputs.model_context.selected",
-            source=INPUT_SOURCE,
-            actor_id="local.node.operator",
-            payload=dict(
-                turn_id=turn_id,
-                run_id=run_id,
-                invocation_id=invocation_id,
-                input_ids=list(input_ids),
-            ),
-        )
+    record_model_context = handoff.record_model_context
 
     def _routing(self, attempt_id):
         self._require()

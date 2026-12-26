@@ -16,6 +16,9 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+from branespace.kernel.services.runtime.direct_intake import (
+    require_personal_pending_intake_available,
+)
 
 _PROFILES = tuple(
     dict.fromkeys(
@@ -570,4 +573,51 @@ def steering_count(self, turn_id):
     return sum(
         record.mode == "steer" and record.target_turn_id == turn_id
         for record in self.list(turn.conversation_id, active=False)
+    )
+
+
+@native_operation
+def require_claim(self, record, *, _command=None):
+    self._owner(record.session_id)
+    current = self.get(record.input_id)
+    if current != record or record.state != "dispatching" or record.mode != "queue":
+        raise PendingInputConflict("Personal queue claim changed.")
+    if self.latest_turn(record.session_id).active_turn_id is not None:
+        raise PendingInputConflict("Personal conversation has an active turn.")
+    events, rows = self._intake._facts(
+        record.session_id,
+        claims={"pending": record.input_id},
+        **({} if _command is None else {"command": _command}),
+    )
+    require_personal_pending_intake_available(
+        record=record,
+        events=events,
+        routing_rows=rows[0],
+        pending_rows=rows[1],
+        occurrence_rows=rows[2],
+    )
+    return current
+
+
+@native_operation
+def record_model_context(self, *, turn_id, run_id, invocation_id, input_ids):
+    self._require_writer()
+    self._require()
+    turn = self.get_turn(turn_id)
+    validate_uuid("invocation_id", invocation_id)
+    self._require_context_turn(turn, run_id, input_ids)
+    for input_id in input_ids:
+        record = self.get(input_id)
+        self._require_context_input(record, turn_id)
+    self._events.append_in_current_transaction(
+        scope=self._scope,
+        event_type="kernel.conversation_inputs.model_context.selected",
+        source=INPUT_SOURCE,
+        actor_id="local.node.operator",
+        payload=dict(
+            turn_id=turn_id,
+            run_id=run_id,
+            invocation_id=invocation_id,
+            input_ids=list(input_ids),
+        ),
     )
