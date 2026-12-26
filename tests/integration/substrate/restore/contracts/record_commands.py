@@ -123,6 +123,54 @@ class RecordWriterContract:
         self.assertEqual(len(page.json()["records"]), 1)
 
 
+def create_record_version(session, scope, layout, principal, document):
+    from branespace.data_layer.common.domain_record_fields.rows import content_identity
+    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+    from branespace.kernel.domain.domain_records.storage import RecordVersion
+    from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+    from branespace.kernel.services.branes.service import BraneRegistryService
+
+    registry = BraneRegistryService(
+        branes=session.branes,
+        relations=session.relations,
+        events=session.events,
+        transactions=session.transactions,
+    )
+    record = registry.create_brane_in_current_transaction(
+        scope=scope,
+        brane_type=layout.declaration.stable_brane_type,
+        actor_id=principal.principal_id,
+    )
+    record_resource_ownership(
+        registry=registry,
+        ownership=session.ownership,
+        transaction_scope=scope,
+        principal_scope=principal,
+        resource_id=record.id,
+        actor_id=principal.principal_id,
+    )
+    version = registry.create_brane_in_current_transaction(
+        scope=scope,
+        brane_type=layout.declaration.version_brane_type,
+        actor_id=principal.principal_id,
+    )
+    session.structured_content.publish(
+        brane_id=version.id,
+        schema_id=layout.declaration.record_schema_id,
+        scope=scope,
+        content=canonical_json_bytes(
+            {"record_schema_id": layout.declaration.record_schema_id, "value": document}
+        ),
+    )
+    event = session.events.append(
+        event_type=layout.declaration.created_event_type,
+        actor_id=principal.principal_id,
+        source="fixture.native",
+        payload={"record_id": record.id},
+    )
+    return RecordVersion(record.id, 1, version.id, content_identity(layout, document), event.id)
+
+
 class NativeRecordFieldContract:
     def test_exact_historical_child_foreign_key_and_selected_resolution(self):
         from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout

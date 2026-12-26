@@ -16,6 +16,7 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.agents.pending_inputs.test_scheduled_tasks import ScheduledDeletionContract
 from tests.integration.domain_records import test_selected_records as records
+from tests.integration.substrate.restore.contracts.record_commands import create_record_version
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 
 
@@ -737,59 +738,12 @@ class PostgreSQLNativeFieldTests(PostgreSQLRestoreFixture):
 
         from psycopg import IntegrityError
 
-        from branespace.data_layer.common.domain_record_fields.rows import (
-            content_identity,
-            decompose_record,
-        )
+        from branespace.data_layer.common.domain_record_fields.rows import decompose_record
         from branespace.data_layer.postgresql.extensions import domain_records as native
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-        from branespace.kernel.domain.domain_records.storage import RecordVersion
-        from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-        from branespace.kernel.services.branes.service import BraneRegistryService
 
         layout, principal = layout or self.layout, principal or self.principal
         with self.storage.session() as session, session.transaction() as scope:
-            registry = BraneRegistryService(
-                branes=session.branes,
-                relations=session.relations,
-                events=session.events,
-                transactions=session.transactions,
-            )
-            record = registry.create_brane_in_current_transaction(
-                scope=scope,
-                brane_type=layout.declaration.stable_brane_type,
-                actor_id=principal.principal_id,
-            )
-            record_resource_ownership(
-                registry=registry,
-                ownership=session.ownership,
-                transaction_scope=scope,
-                principal_scope=principal,
-                resource_id=record.id,
-                actor_id=principal.principal_id,
-            )
-            version = registry.create_brane_in_current_transaction(
-                scope=scope,
-                brane_type=layout.declaration.version_brane_type,
-                actor_id=principal.principal_id,
-            )
-            session.structured_content.publish(
-                brane_id=version.id,
-                schema_id=layout.declaration.record_schema_id,
-                scope=scope,
-                content=canonical_json_bytes(
-                    {"record_schema_id": layout.declaration.record_schema_id, "value": document}
-                ),
-            )
-            event = session.events.append(
-                event_type=layout.declaration.created_event_type,
-                actor_id=principal.principal_id,
-                source="fixture.native",
-                payload={"record_id": record.id},
-            )
-            key = RecordVersion(
-                record.id, 1, version.id, content_identity(layout, document), event.id
-            )
+            key = create_record_version(session, scope, layout, principal, document)
             store = session.record_fields.for_private_scope(principal)
             kwargs = dict(
                 request=self.request,
