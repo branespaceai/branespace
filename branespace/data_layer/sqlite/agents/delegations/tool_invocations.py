@@ -7,7 +7,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from typing import Any
 
-from branespace.data_layer.common.agent_custody.tool_invocations import checks
+from branespace.data_layer.common.agent_custody.tool_invocations import checks, receipts
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
     checked_run_limits,
     expected_tool_moves,
@@ -20,7 +20,6 @@ from branespace.data_layer.common.agent_custody.tool_invocations.pending_history
     read_budget_parents,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
-    read_invocation_dependencies,
     read_invocation_rows,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.readback_set import (
@@ -30,6 +29,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.readback_set im
     require_unused_reservation,
     transition_prefix,
 )
+from branespace.data_layer.common.agent_custody.tool_invocations.receipts import invocation_record
 from branespace.data_layer.common.agent_custody.tool_invocations.reservation import (
     invocation_participants as _participants,
 )
@@ -52,11 +52,9 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
-    TOOL_INVOCATION_MOVE_TYPE,
     TOOL_INVOCATION_RELATION_TYPE,
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     TOOL_INVOCATION_RESERVED_EVENT,
@@ -65,13 +63,9 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     RunToolLimits,
     ToolInvocationReservation,
     tool_invocation_dispatch_fact,
-    tool_invocation_move_metadata,
     tool_invocation_settlement_fact,
-    validate_tool_invocation_dispatch_fact,
-    validate_tool_invocation_settlement_fact,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_TOOL_CALLS,
     require_correlation_id,
@@ -272,82 +266,15 @@ class SQLiteToolInvocationStore:
             ).fetchall()
         else:
             rows = acquired["invocation"]
-        if not rows:
-            return None
-        if len(rows) > 3 or rows[0]["event_type"] != TOOL_INVOCATION_RESERVED_EVENT:
-            raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        reservation = ToolInvocationReservation.from_reserved_fact(
-            parse_bounded_json(rows[0]["payload_json"], maximum_bytes=49_152)
-        )
-        if reservation.payload["invocation_id"] != invocation_id:
-            raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        dispatch = settlement = None
-        dispatch_id = settlement_id = None
-        for row in rows[1:]:
-            fact = parse_bounded_json(row["payload_json"], maximum_bytes=16_384)
-            if (
-                row["event_type"] == TOOL_INVOCATION_DISPATCH_EVENT
-                and dispatch is None
-                and settlement is None
-            ):
-                validate_tool_invocation_dispatch_fact(reservation, fact)
-                dispatch = fact
-                dispatch_id = row["id"]
-            elif row["event_type"] == TOOL_INVOCATION_SETTLED_EVENT and settlement is None:
-                validate_tool_invocation_settlement_fact(
-                    reservation, fact, dispatched=dispatch is not None
-                )
-                if dispatch is not None and fact["settled_at"] < dispatch["dispatched_at"]:
-                    raise ToolInvocationPersistenceError("tool_settlement_time_invalid")
-                settlement = fact
-                settlement_id = row["id"]
-            else:
-                raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
-        dependencies = read_invocation_dependencies(
+        return invocation_record(
             self,
-            reservation,
+            invocation_id,
+            rows,
+            acquired,
+            check_move_state=check_move_state,
+            participants=_participants,
             dialect="sqlite",
             implementations=_READBACK_READERS,
-            groups=acquired,
-        )
-        if dependencies is None:
-            brane = self._branes.get_brane(invocation_id)
-            relation = self._relations.get_relation(invocation_id)
-        else:
-            brane, relation, consumed_approval, move = dependencies
-        if (
-            brane is None
-            or brane.brane_type != TOOL_INVOCATION_RESERVATION_SCHEMA_ID
-            or brane.source_event_id != rows[0]["id"]
-            or relation is None
-            or relation.relation_type != TOOL_INVOCATION_RELATION_TYPE
-            or relation.source_event_id != rows[0]["id"]
-            or relation.participants != _participants(reservation, rows[0]["id"])
-        ):
-            raise ToolInvocationPersistenceError("tool_invocation_causality_missing")
-        approval = reservation.approval
-        consumed = approval.transition(
-            "consumed", expected_revision=2, now=reservation.payload["issued_at"]
-        )
-        if dependencies is None:
-            consumed_approval = self._approvals.get_by_id(approval.payload["approval_id"])
-        if consumed_approval != consumed:
-            raise ToolInvocationPersistenceError("tool_invocation_approval_missing")
-        if dependencies is None:
-            move = self._runtime.get_move(reservation.payload["move_id"])
-        if (
-            move is None
-            or move.run_id != approval.payload["run_id"]
-            or move.move_type != TOOL_INVOCATION_MOVE_TYPE
-            or move.payload
-            != tool_invocation_move_metadata(invocation_id=invocation_id, approval=approval)
-            or check_move_state
-            and move.state
-            is not (MoveState.COMPLETED if settlement is not None else MoveState.RUNNING)
-        ):
-            raise ToolInvocationPersistenceError("tool_invocation_move_mismatch")
-        return ToolInvocationRecord(
-            reservation, dispatch, settlement, move, rows[0]["id"], dispatch_id, settlement_id
         )
 
     def create_reserved(
@@ -825,4 +752,6 @@ _PENDING_HISTORY_READERS = capture_history_readers(
 )
 
 
-_INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(globals(), vars(checks))
+_INVOCATION_NATIVE_IMPLEMENTATIONS = capture_command_implementations(
+    globals(), vars(checks), vars(receipts)
+)
