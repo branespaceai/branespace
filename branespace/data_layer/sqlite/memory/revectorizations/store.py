@@ -3,6 +3,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from branespace.data_layer.common.memory_corpus.job_records import (
+    _AUTHORIZATION_COLUMNS,
+    _LIVE_SCAN_COLUMNS,
+)
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
@@ -38,60 +42,6 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeLiveJobAuthorizationRecord as MemoryRevectorizeLiveJobAuthorizationRecord,
 )
-
-_AUTHORIZATION_COLUMNS = """
-    job_id,
-    authorization_json,
-    authorization_digest,
-    provider_id,
-    provider_plugin_id,
-    provider_activated_manifest_digest,
-    provider_runtime_artifact_revision,
-    memory_scope_id,
-    memory_scope_digest,
-    authority_scope_schema_id,
-    authority_scope_digest,
-    binding_schema_id,
-    binding_digest,
-    state,
-    acquisition_generation,
-    created_at,
-    updated_at,
-    last_acquired_at,
-    cancel_requested_at,
-    cutover_reserved_at,
-    invalidated_at
-"""
-
-_LIVE_SCAN_COLUMNS = """
-    jobs.id AS live_job_id,
-    jobs.job_type AS live_job_type,
-    jobs.state AS live_job_state,
-    jobs.payload_json AS live_job_payload_json,
-    jobs.created_at AS live_job_created_at,
-    jobs.updated_at AS live_job_updated_at,
-    authorizations.job_id AS job_id,
-    authorizations.authorization_json AS authorization_json,
-    authorizations.authorization_digest AS authorization_digest,
-    authorizations.provider_id AS provider_id,
-    authorizations.provider_plugin_id AS provider_plugin_id,
-    authorizations.provider_activated_manifest_digest AS provider_activated_manifest_digest,
-    authorizations.provider_runtime_artifact_revision AS provider_runtime_artifact_revision,
-    authorizations.memory_scope_id AS memory_scope_id,
-    authorizations.memory_scope_digest AS memory_scope_digest,
-    authorizations.authority_scope_schema_id AS authority_scope_schema_id,
-    authorizations.authority_scope_digest AS authority_scope_digest,
-    authorizations.binding_schema_id AS binding_schema_id,
-    authorizations.binding_digest AS binding_digest,
-    authorizations.state AS state,
-    authorizations.acquisition_generation AS acquisition_generation,
-    authorizations.created_at AS created_at,
-    authorizations.updated_at AS updated_at,
-    authorizations.last_acquired_at AS last_acquired_at,
-    authorizations.cancel_requested_at AS cancel_requested_at,
-    authorizations.cutover_reserved_at AS cutover_reserved_at,
-    authorizations.invalidated_at AS invalidated_at
-"""
 
 
 class SQLiteMemoryRevectorizeJobAuthorizationStore:

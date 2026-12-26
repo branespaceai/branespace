@@ -6,6 +6,10 @@ from contextlib import closing
 from pymysql import Connection, DatabaseError
 
 from branespace.data_layer.common.memory_corpus.job_records import (
+    _AUTHORIZATION_COLUMNS as _AUTHORIZATION_COLUMNS,
+)
+from branespace.data_layer.common.memory_corpus.job_records import (
+    _LIVE_SCAN_COLUMNS,
     _live_record_from_row,
     _record_from_row,
     _require_authorization,
@@ -40,40 +44,6 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
     MemoryRevectorizeLiveBuildConflict,
     MemoryRevectorizeLiveJobAuthorizationRecord,
-)
-
-_AUTHORIZATION_COLUMNS = (
-    "\n    job_id,\n    authorization_json,\n    authorization_digest,\n    provider_id,\n    "
-    "provider_plugin_id,\n    provider_activated_manifest_digest,\n    "
-    "provider_runtime_artifact_revision,\n    memory_scope_id,\n    memory_scope_digest,\n   "
-    " authority_scope_schema_id,\n    authority_scope_digest,\n    binding_schema_id,\n    "
-    "binding_digest,\n    state,\n    acquisition_generation,\n    created_at,\n    "
-    "updated_at,\n    last_acquired_at,\n    cancel_requested_at,\n    cutover_reserved_at,\n "
-    "   invalidated_at\n"
-)
-_LIVE_SCAN_COLUMNS = (
-    "\n    jobs.id AS live_job_id,\n    jobs.job_type AS live_job_type,\n    jobs.state AS "
-    "live_job_state,\n    jobs.payload_json AS live_job_payload_json,\n    jobs.created_at "
-    "AS live_job_created_at,\n    jobs.updated_at AS live_job_updated_at,\n    "
-    "authorizations.job_id AS job_id,\n    authorizations.authorization_json AS "
-    "authorization_json,\n    authorizations.authorization_digest AS "
-    "authorization_digest,\n    authorizations.provider_id AS provider_id,\n    "
-    "authorizations.provider_plugin_id AS provider_plugin_id,\n    "
-    "authorizations.provider_activated_manifest_digest AS "
-    "provider_activated_manifest_digest,\n    "
-    "authorizations.provider_runtime_artifact_revision AS "
-    "provider_runtime_artifact_revision,\n    authorizations.memory_scope_id AS "
-    "memory_scope_id,\n    authorizations.memory_scope_digest AS memory_scope_digest,\n    "
-    "authorizations.authority_scope_schema_id AS authority_scope_schema_id,\n    "
-    "authorizations.authority_scope_digest AS authority_scope_digest,\n    "
-    "authorizations.binding_schema_id AS binding_schema_id,\n    "
-    "authorizations.binding_digest AS binding_digest,\n    authorizations.state AS state,\n "
-    "   authorizations.acquisition_generation AS acquisition_generation,\n    "
-    "authorizations.created_at AS created_at,\n    authorizations.updated_at AS "
-    "updated_at,\n    authorizations.last_acquired_at AS last_acquired_at,\n    "
-    "authorizations.cancel_requested_at AS cancel_requested_at,\n    "
-    "authorizations.cutover_reserved_at AS cutover_reserved_at,\n    "
-    "authorizations.invalidated_at AS invalidated_at\n"
 )
 
 
