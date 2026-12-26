@@ -46,37 +46,25 @@ class SequentialAgentRunCompositionPresetCommandOutcomeUnknown(
 
 
 def _document(**values: object) -> SequentialAgentRunCompositionPresetDocument:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocument(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
+    return _validated_document(SequentialAgentRunCompositionPresetDocument, values)
 
 
 def _document_v3(**values: object) -> SequentialAgentRunCompositionPresetDocumentV3:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocumentV3(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
+    return _validated_document(SequentialAgentRunCompositionPresetDocumentV3, values)
 
 
 def _document_v4(**values: object) -> SequentialAgentRunCompositionPresetDocumentV4:
-    try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocumentV4(**normalized)
-    except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
+    return _validated_document(SequentialAgentRunCompositionPresetDocumentV4, values)
 
 
 def _document_v5(**values: object) -> SequentialAgentRunCompositionPresetDocumentV5:
+    return _validated_document(SequentialAgentRunCompositionPresetDocumentV5, values)
+
+
+def _validated_document[Document](schema: type[Document], values: dict[str, object]) -> Document:
     try:
-        normalized = dict(values)
-        normalized["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
-        return SequentialAgentRunCompositionPresetDocumentV5(**normalized)
+        values["memory_mode"] = SequentialAgentRunMemoryMode(values["memory_mode"])
+        return schema(**values)
     except (SequentialAgentRunCompositionPresetValidationError, ValueError) as exc:
         raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
 
