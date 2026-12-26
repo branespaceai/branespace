@@ -25,26 +25,33 @@ from tests.support.capabilities.invocation_traces import (
     PROVIDER_PLUGIN_ID,
 )
 
+_CLI_COMMAND_NAME = "branespace capability-invocations invoke"
+
+
+def _trace_payload(**changes):
+    inputs = dict(
+        invocation_id="invocation-1",
+        command_name="kernel.capability_invocations.invoke",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        caller_plugin_id=CALLER_PLUGIN_ID,
+        capability_name=CAPABILITY_NAME,
+        requested_provider_id=None,
+        selected_provider_id=PROVIDER_ID,
+        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+        selected_capability_name=CAPABILITY_NAME,
+        selected_risk_class="low",
+        invocation_state="succeeded",
+        invocation_reason="provider handler returned a JSON object.",
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+    return capability_invocation_trace_payload(**(inputs | changes))
+
 
 class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_builds_metadata_only_trace_payload(self) -> None:
-        payload = capability_invocation_trace_payload(
-            invocation_id="invocation-1",
-            command_name="branespace capability-invocations invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            capability_name=CAPABILITY_NAME,
-            requested_provider_id=None,
-            selected_provider_id=PROVIDER_ID,
-            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-            selected_capability_name=CAPABILITY_NAME,
-            selected_risk_class="low",
-            invocation_state="succeeded",
-            invocation_reason="provider handler returned a JSON object.",
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
-        )
+        payload = _trace_payload(command_name=_CLI_COMMAND_NAME)
 
         self.assertEqual(
             CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -69,23 +76,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertNotIn("response_data", payload)
 
     def test_parse_trace_payload_accepts_exact_schema_version_one_payload(self) -> None:
-        payload = capability_invocation_trace_payload(
-            invocation_id="invocation-1",
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            capability_name=CAPABILITY_NAME,
-            requested_provider_id=None,
-            selected_provider_id=PROVIDER_ID,
-            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-            selected_capability_name=CAPABILITY_NAME,
-            selected_risk_class="low",
-            invocation_state="succeeded",
-            invocation_reason="provider handler returned a JSON object.",
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
-        )
+        payload = _trace_payload()
 
         parsed = parse_capability_invocation_trace_payload(payload)
 
@@ -96,24 +87,13 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_provider_failure_code_builder_is_closed_and_legacy_parser_normalizes(
         self,
     ) -> None:
-        builder_kwargs = {
-            "invocation_id": "invocation-1",
-            "command_name": "kernel.capability_invocations.invoke",
-            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
-            "caller_plugin_id": CALLER_PLUGIN_ID,
-            "capability_name": CAPABILITY_NAME,
-            "requested_provider_id": None,
-            "selected_provider_id": PROVIDER_ID,
-            "selected_provider_plugin_id": PROVIDER_PLUGIN_ID,
-            "selected_capability_name": CAPABILITY_NAME,
-            "selected_risk_class": "low",
+        failure = {
             "invocation_state": "provider_failed",
             "invocation_reason": "provider handler raised an exception.",
             "provider_error_type": "ProviderError",
             "provider_error_reason": "provider_failed",
-            "response_error": None,
         }
-        canonical = dict(capability_invocation_trace_payload(**builder_kwargs))
+        canonical = dict(_trace_payload(**failure))
         legacy = dict(canonical)
         legacy["provider_error_reason"] = "provider handler raised an exception."
 
@@ -139,12 +119,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 self.subTest(invalid=invalid),
                 self.assertRaises(CapabilityInvocationTraceValidationError),
             ):
-                capability_invocation_trace_payload(
-                    **{
-                        **builder_kwargs,
-                        "provider_error_reason": invalid,
-                    }
-                )
+                _trace_payload(**(failure | {"provider_error_reason": invalid}))
 
     def test_parse_trace_payload_accepts_closed_initiator_schema_without_caller_field(
         self,
@@ -197,25 +172,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 parse_capability_invocation_trace_payload(payload)
 
     def test_parse_trace_payload_rejects_schema_drift_without_exposing_payload_values(self) -> None:
-        payload = dict(
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="kernel.capability_invocations.invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
-        )
+        payload = dict(_trace_payload())
         payload["raw_secret"] = "never-print-this"
 
         with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -228,25 +185,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_parse_trace_payload_rejects_missing_field_without_exposing_payload_values(
         self,
     ) -> None:
-        payload = dict(
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="kernel.capability_invocations.invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="never-print-this",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
-        )
+        payload = dict(_trace_payload(invocation_reason="never-print-this"))
         del payload["response_error"]
 
         with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -257,25 +196,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertNotIn("response_error", str(raised.exception))
 
     def test_parse_trace_payload_rejects_unknown_schema_version_without_echoing_value(self) -> None:
-        payload = dict(
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="kernel.capability_invocations.invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
-        )
+        payload = dict(_trace_payload())
         payload["schema_version"] = 999
 
         with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -287,25 +208,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
     def test_parse_trace_payload_rejects_non_integer_schema_version_values(self) -> None:
         for schema_version in (True, 1.0):
             with self.subTest(schema_version=schema_version):
-                payload = dict(
-                    capability_invocation_trace_payload(
-                        invocation_id="invocation-1",
-                        command_name="kernel.capability_invocations.invoke",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        caller_plugin_id=CALLER_PLUGIN_ID,
-                        capability_name=CAPABILITY_NAME,
-                        requested_provider_id=None,
-                        selected_provider_id=PROVIDER_ID,
-                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        selected_capability_name=CAPABILITY_NAME,
-                        selected_risk_class="low",
-                        invocation_state="succeeded",
-                        invocation_reason="provider handler returned a JSON object.",
-                        provider_error_type=None,
-                        provider_error_reason=None,
-                        response_error=None,
-                    )
-                )
+                payload = dict(_trace_payload())
                 payload["schema_version"] = schema_version
 
                 with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
@@ -315,10 +218,9 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 self.assertNotIn(str(schema_version), str(raised.exception))
 
     def test_allows_missing_invocation_id_before_request_envelope(self) -> None:
-        payload = capability_invocation_trace_payload(
+        payload = _trace_payload(
             invocation_id=None,
-            command_name="branespace capability-invocations invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            command_name=_CLI_COMMAND_NAME,
             caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
             capability_name=HIGH_CAPABILITY_NAME,
             requested_provider_id=HIGH_PROVIDER_ID,
@@ -328,9 +230,6 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             selected_risk_class=None,
             invocation_state="not_routed",
             invocation_reason="no active provider matched the request.",
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
         )
 
         self.assertIsNone(payload["invocation_id"])
@@ -344,110 +243,38 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             CapabilityInvocationTraceValidationError,
             "invocation_state is not traceable",
         ):
-            capability_invocation_trace_payload(
+            _trace_payload(
                 invocation_id=None,
-                command_name="branespace capability-invocations invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
+                command_name=_CLI_COMMAND_NAME,
                 selected_provider_id=None,
                 selected_provider_plugin_id=None,
                 selected_capability_name=None,
                 selected_risk_class=None,
                 invocation_state="payload_invalid",
                 invocation_reason="payload must be a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
             )
 
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "payload_persisted must be a boolean",
         ):
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="branespace capability-invocations invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-                payload_persisted=1,
-            )
+            _trace_payload(command_name=_CLI_COMMAND_NAME, payload_persisted=1)
 
     def test_rejects_padded_required_strings_and_json_invalid_values(self) -> None:
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "caller_plugin_id must not be empty or padded",
         ):
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="branespace capability-invocations invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=" padded ",
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            _trace_payload(command_name=_CLI_COMMAND_NAME, caller_plugin_id=" padded ")
 
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "selected_provider_id must be a string or None",
         ):
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="branespace capability-invocations invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=object(),
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            _trace_payload(command_name=_CLI_COMMAND_NAME, selected_provider_id=object())
 
         with self.assertRaisesRegex(
             CapabilityInvocationTraceValidationError,
             "selected_provider_id must not be empty or padded",
         ):
-            capability_invocation_trace_payload(
-                invocation_id="invocation-1",
-                command_name="branespace capability-invocations invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=None,
-                selected_provider_id=" padded ",
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            _trace_payload(command_name=_CLI_COMMAND_NAME, selected_provider_id=" padded ")
