@@ -93,6 +93,25 @@ def ownership_page_parameters(ownerships: tuple[ResourceOwnership, ...]) -> dict
     }
 
 
+def require_ownership_page(
+    reader, ownerships: tuple[ResourceOwnership, ...], *, observe, read
+) -> tuple[Brane, ...]:
+    """Group bounded evidence by resource and validate in the requested order."""
+    grouped = {value.resource_id: [] for value in ownerships}
+    records = observe(
+        reader, participant="ownership", key=("ownership_graph", ownerships), read=read
+    )
+    for record in records:
+        resource_id = record["n_id"]
+        if resource_id not in grouped or len(grouped[resource_id]) >= 8:
+            raise ResourceAuthorityError("Resource ownership evidence exceeds its bound.")
+        grouped[resource_id].append(record)
+    return tuple(
+        reader._require_ownership_records(ownership, grouped[ownership.resource_id])
+        for ownership in ownerships
+    )
+
+
 def require_ownership_selectors(
     resource_id: str, principal_scope: PrincipalScope, brane_type: str | None
 ) -> None:

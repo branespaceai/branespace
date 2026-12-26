@@ -14,6 +14,7 @@ from branespace.data_layer.common.transactions.query_parts.ownership import (
     ownership_coordinates,
     ownership_page_parameters,
     read_owned_resource,
+    require_ownership_page,
     require_ownership_records,
     require_ownership_selectors,
 )
@@ -25,7 +26,6 @@ from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWor
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
     PrincipalScope,
-    ResourceAuthorityError,
     ResourceOwnership,
 )
 from branespace.kernel.domain.substrate.branes import Brane
@@ -158,21 +158,11 @@ class MySQLResourceOwnershipStore:
         parameters = ownership_page_parameters(ownerships)
         if parameters is None:
             return ()
-        grouped = {value.resource_id: [] for value in ownerships}
-        records = read_observed_record(
+        return require_ownership_page(
             self,
-            participant="ownership",
-            key=("ownership_graph", ownerships),
+            ownerships,
+            observe=read_observed_record,
             read=lambda: tuple(rows(self._connection, _BATCH_QUERY, parameters)),
-        )
-        for record in records:
-            resource_id = record["n_id"]
-            if resource_id not in grouped or len(grouped[resource_id]) >= 8:
-                raise ResourceAuthorityError("Resource ownership evidence exceeds its bound.")
-            grouped[resource_id].append(record)
-        return tuple(
-            self._require_ownership_records(ownership, grouped[ownership.resource_id])
-            for ownership in ownerships
         )
 
     def _require_ownership_fact(self, ownership: ResourceOwnership) -> Brane:
