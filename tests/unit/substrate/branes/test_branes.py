@@ -44,6 +44,7 @@ class BraneRegistryServiceTests(unittest.TestCase):
             self.events.appended[0]["payload"],
             {"brane_id": brane.id, "brane_type": "core.message"},
         )
+        self.assertEqual(self.store.get_brane(brane.id), brane)
 
     def test_create_relation_requires_existing_branes(self) -> None:
         brane = self.service.create_brane(brane_type="core.message", actor_id=None)
@@ -178,6 +179,7 @@ class BraneRegistryServiceTests(unittest.TestCase):
                 ],
             },
         )
+        self.assertEqual(self.store.get_relation(relation.id), relation)
 
     def test_create_brane_in_current_transaction_does_not_start_nested_transaction(
         self,
