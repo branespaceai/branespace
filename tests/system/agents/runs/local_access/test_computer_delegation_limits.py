@@ -102,6 +102,7 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
 
     def test_function_tool_cli_validates_exact_limits_before_mounting_runtime(self):
         module = "branespace.app.cli.sequential.function_tool_run"
+        home = self.enterContext(self.initialized_cli_home())
         limits = {"computer_allowance": "17", "delegation_lifetime_seconds": "3601"}
         candidates = [(limits, True), (dict.fromkeys(limits, str(MAX_EXACT_INTEGER)), True)]
         for key in limits:
@@ -112,7 +113,7 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
         for values, valid in candidates:
             with (
                 self.subTest(values=values),
-                patch(module + "._read_bounded_utf8_stdin", return_value="A test prompt"),
+                patch(module + "._read_bounded_utf8_stdin", return_value="A test prompt") as read,
                 patch(module + ".load_and_mount_plugin_runtime", side_effect=RuntimeError) as mount,
             ):
                 # Stop at the first runtime boundary: this tests input admission without effects.
@@ -122,7 +123,7 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
                         "run-tools",
                         SEQUENTIAL_RESOURCE_REFERENCE,
                         "--home",
-                        "/tmp/test-computer-policy-limits",
+                        str(home),
                         "--preset-id",
                         "preset_" + "a" * 32,
                         "--preset-revision",
@@ -139,6 +140,7 @@ class ComputerDelegationCliBoundaryTests(LocalCliTestCase):
                     ]
                 )
                 self.assertEqual(code, 1)
+                read.assert_called_once_with()
                 self.assertEqual(mount.call_count, int(valid))
 
     def sequential_invoke_args(
