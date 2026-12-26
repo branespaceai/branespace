@@ -70,7 +70,6 @@ from branespace.kernel.services.connections.oauth._journals.registration_events 
     REGISTRATION_EVENTS,
     REGISTRATION_PUBLISHED_EVENT,
     REGISTRATION_RETIRED_EVENT,
-    publication_event,
     registration_head,
     registration_publication,
     replay_registration_event,
@@ -130,34 +129,7 @@ class OracleAuthorizationRegistrationStore:
 
     audit = registration_operations.audit
 
-    def publish(self, *, scope, expected, registration, actor_id):
-        """Idempotency returns historical metadata; it never makes a retired record current."""
-        with self._mutation(scope):
-            payload = publication_event(expected, registration)
-            self._require_actor(registration, actor_id)
-            original = self._publication(registration.payload["registration_id"])
-            if original is not None:
-                if original.payload != payload or original.actor_id != actor_id:
-                    raise RegistrationPublicationConflict
-                if self.get_registration(registration.payload["registration_id"]) != registration:
-                    raise RegistrationPersistenceUnavailable
-                return registration
-            if self.get_slot(expected.slot_digest) != expected:
-                raise RegistrationPublicationConflict
-            if self._require_origin_current(registration, scope) is not None:
-                raise RegistrationPublicationConflict
-            event = self._events.append(
-                event_type=REGISTRATION_PUBLISHED_EVENT,
-                source=REGISTRATION_EVENT_SOURCE,
-                actor_id=actor_id,
-                payload=payload,
-            )
-            self._ensure_graph(registration, event, rebuild=False)
-            replacement, _ = replay_registration_event(expected, event.event_type, payload)
-            self._write_pointer(replacement, event.id)
-            if self.get_registration(registration.payload["registration_id"]) != registration:
-                raise RegistrationPersistenceUnavailable
-            return registration
+    publish = registration_operations.publish
 
     def retire(self, *, scope, expected, actor_id):
         with self._mutation(scope):
@@ -398,15 +370,7 @@ class OracleAuthorizationRegistrationStore:
             raise RegistrationPersistenceUnavailable
         return event
 
-    @staticmethod
-    def _require_actor(registration, actor_id):
-        allowed = (
-            ("local.node.operator",)
-            if registration.payload["origin"]["origin_class"] == "local_operator"
-            else (None, "local.node.operator")
-        )
-        if actor_id not in allowed:
-            raise RegistrationPublicationConflict
+    _require_actor = staticmethod(registration_operations.require_actor)
 
     def _ensure_graph(self, registration, event, *, rebuild):
         identity = registration.payload["registration_id"]
