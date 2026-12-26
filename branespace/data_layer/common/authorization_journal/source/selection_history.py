@@ -28,9 +28,11 @@ from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable,
 )
 from branespace.kernel.ports.external_authorizations.selections import (
+    RegistrationSelectionConflict,
     RegistrationSelectionUnavailable,
 )
 from branespace.kernel.services.connections.oauth import (
+    OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
 )
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
@@ -91,6 +93,34 @@ def publication_relation_mismatch(relation, related, relation_type, participants
         )
         != (relation_type, participants, event.id, 1, 1.0)
     )
+
+
+def selection_relation(selection):
+    value = selection.payload
+    relation_id = str(
+        uuid5(UUID(value["selection_id"]), OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION)
+    )
+    return relation_id, (
+        RelationParticipant("selection", RelationTargetType.BRANE, value["selection_id"], 1),
+        RelationParticipant("registration", RelationTargetType.BRANE, value["registration_id"], 2),
+    )
+
+
+def require_selected_registration(value, registration):
+    if (
+        registration is None
+        or registration.digest != value["registration_record_digest"]
+        or any(
+            registration.payload[name] != value[name]
+            for name in (
+                "connection_type_id",
+                "connection_type_declaration_digest",
+                "authorization_profile_id",
+                "authorization_profile_digest",
+            )
+        )
+    ):
+        raise RegistrationSelectionConflict
 
 
 def publications(store, identities, *, kind, dialect, event):

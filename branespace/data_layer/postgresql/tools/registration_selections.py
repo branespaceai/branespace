@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
-from uuid import UUID, uuid5
 
 from psycopg.pq import TransactionStatus
 
@@ -23,8 +22,11 @@ from branespace.data_layer.common.authorization_journal.source.provenance import
 )
 from branespace.data_layer.common.authorization_journal.source.selection_history import (
     parent_facts,
+    publication_relation_mismatch,
     publications,
     require_parent_facts,
+    require_selected_registration,
+    selection_relation,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -48,7 +50,6 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
 )
@@ -464,20 +465,7 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
             registration = self._registrations.get_registration(value["registration_id"])
         else:
             registration = registrations.get(value["registration_id"])
-        if (
-            registration is None
-            or registration.digest != value["registration_record_digest"]
-            or any(
-                registration.payload[name] != value[name]
-                for name in (
-                    "connection_type_id",
-                    "connection_type_declaration_digest",
-                    "authorization_profile_id",
-                    "authorization_profile_digest",
-                )
-            )
-        ):
-            raise RegistrationSelectionConflict
+        require_selected_registration(value, registration)
         return registration
 
     def _require_current_parents(self, selection):
@@ -527,16 +515,7 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
 
     @staticmethod
     def _relation(selection):
-        value = selection.payload
-        relation_id = str(
-            uuid5(UUID(value["selection_id"]), OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION)
-        )
-        return relation_id, (
-            RelationParticipant("selection", RelationTargetType.BRANE, value["selection_id"], 1),
-            RelationParticipant(
-                "registration", RelationTargetType.BRANE, value["registration_id"], 2
-            ),
-        )
+        return selection_relation(selection)
 
     def _ensure_graph(self, selection, event, *, rebuild):
         selected_id = selection.payload["selection_id"]
@@ -585,17 +564,8 @@ class PostgreSQLAuthorizationRegistrationSelectionStore:
             for item in relations.list_relations_for_brane(selected_id)
             if item.relation_type == OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION
         )
-        if (
-            relation is None
-            or related != (relation,)
-            or (
-                relation.relation_type,
-                relation.participants,
-                relation.source_event_id,
-                relation.schema_version,
-                relation.weight,
-            )
-            != (OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION, participants, event.id, 1, 1.0)
+        if publication_relation_mismatch(
+            relation, related, OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION, participants, event
         ):
             raise RegistrationSelectionUnavailable
 
