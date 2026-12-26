@@ -37,7 +37,7 @@ from branespace.kernel.ports.substrate.transactions import (
 
 class FixedStorageProgramTests(unittest.TestCase):
     def test_changed_fact_or_admission_reader_disables_closed_acquisition(self):
-        from branespace.data_layer.common.runtime import history
+        from branespace.data_layer.common.runtime import history, plugin_lifecycle, plugin_settings
         from branespace.data_layer.common.transactions import fact_readers
         from branespace.data_layer.common.transactions.admission import evidence
         from branespace.data_layer.common.transactions.fact_readers import authority
@@ -50,6 +50,8 @@ class FixedStorageProgramTests(unittest.TestCase):
             (authority, "_runtime_authority_records"),
             (evidence, "_receipt"),
             (history, "CoreStoreIdentity"),
+            (plugin_lifecycle, "current_activation_fact"),
+            (plugin_settings, "PluginSettingsSnapshot"),
             (identity, "require_relation_fact"),
         ):
             with self.subTest(helper=helper), patch.object(module, helper):
