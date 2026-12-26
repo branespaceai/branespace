@@ -48,6 +48,7 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    activate_probe,
     event_types,
     grant_keys,
     lifecycle_states,
@@ -62,6 +63,49 @@ from tests.support.capabilities.admission import (
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
+
+
+def _inspect(
+    home: Path,
+    *,
+    caller_plugin_id: str = CALLER_PLUGIN_ID,
+    capability_name: str = CAPABILITY_NAME,
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+    **options,
+):
+    result = inspect_capability_invocation_preflight(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=command_origin,
+        plugin_source_roots=plugin_source_roots,
+        **options,
+    )
+    runtime = result.runtime_loading_result
+    if runtime is not None and runtime is not options.get("runtime_loading_result"):
+        runtime.close()
+    return result
+
+
+def _high_risk_inputs(root: Path, *, second_provider: bool = False):
+    app_home = initialized_home(root)
+    plugin_source_root = root / "plugins"
+    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
+    if second_provider:
+        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
+    for plugin_id, provider_id in providers:
+        write_provider_fixture(plugin_source_root, plugin_id, provider_id)
+    write_caller_fixture(plugin_source_root)
+    for plugin_id, _ in providers:
+        install_enable_activate_plugin(app_home, plugin_id, plugin_source_root)
+    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+    return {
+        "home": app_home,
+        "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
+        "capability_name": HIGH_CAPABILITY_NAME,
+        "plugin_source_roots": (plugin_source_root,),
+    }
 
 
 class CapabilityInvocationPreflightTests(unittest.TestCase):
@@ -116,27 +160,19 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_explicit_runtime_snapshot_bypasses_admission_runtime_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
-            runtime_snapshot = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-
-            with patch(
-                "branespace.app.services.governance.capabilities.admissions.queries."
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("runtime loader must not be called"),
-            ):
-                result = inspect_capability_invocation_preflight(
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
+            with (
+                load_plugin_runtime_providers(
                     home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    runtime_loading_result=runtime_snapshot,
-                )
+                ) as runtime_snapshot,
+                patch(
+                    "branespace.app.services.governance.capabilities.admissions.queries."
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("runtime loader must not be called"),
+                ),
+            ):
+                result = _inspect(app_home, runtime_loading_result=runtime_snapshot)
 
         self.assertEqual(result.preflight_state, "ready")
         self.assertEqual(result.selected_provider_id, PROVIDER_ID)
@@ -149,13 +185,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 PermissionValidationError,
                 "caller_plugin_id must not be empty or padded.",
             ):
-                inspect_capability_invocation_preflight(
-                    home=app_home,
-                    caller_plugin_id=" padded ",
-                    capability_name=CAPABILITY_NAME,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
+                _inspect(app_home, caller_plugin_id=" padded ")
 
             self.assertFalse(app_home.exists())
 
@@ -163,13 +193,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin="remote.http",
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home, command_origin="remote.http")
 
             self.assertIsNone(result.app_home)
             self.assertEqual(result.command_name, CAPABILITY_INVOCATION_COMMAND)
@@ -198,13 +222,12 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
+            result = _inspect(
+                app_home,
                 caller_plugin_id=" padded.caller ",
                 capability_name=" padded.capability ",
                 command_origin="remote.http",
                 provider_id=" padded.provider ",
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
 
             self.assertIsNone(result.app_home)
@@ -221,13 +244,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home)
 
             self.assertEqual(result.app_home, app_home.resolve())
             self.assertEqual(result.command_name, CAPABILITY_INVOCATION_COMMAND)
@@ -253,13 +270,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home, command_origin=LOCAL_HTTP_COMMAND_ORIGIN)
 
             self.assertTrue(result.command_allowed)
             self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
@@ -269,17 +280,9 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_repo_local_provider_and_caller_probe_are_ready(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home)
 
             self.assertEqual(result.preflight_state, "ready")
             self.assertEqual(result.preflight_reason, LOW_RISK_REASON)
@@ -326,11 +329,10 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
+            result = _inspect(
+                app_home,
                 caller_plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
                 capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -356,31 +358,9 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_multiple_providers_without_explicit_provider_are_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = _inspect(**inputs, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
 
             self.assertEqual(result.preflight_state, "not_routed")
             self.assertEqual(
@@ -397,38 +377,19 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
             grant_permission(
-                home=app_home,
+                home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
                 risk_class="high",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
+            result = _inspect(
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 provider_id=SECOND_HIGH_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
             )
 
             self.assertEqual(result.preflight_state, "handler_missing")
@@ -458,21 +419,12 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_unknown_explicit_provider_id_is_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir))
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
+            result = _inspect(
+                **inputs,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 provider_id="ai.branespace.fixture.missing.default",
-                plugin_source_roots=(plugin_source_root,),
             )
 
             self.assertEqual(result.preflight_state, "not_routed")
@@ -487,21 +439,10 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = _high_risk_inputs(Path(tmpdir))
 
-            denied = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                provider_id=HIGH_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+            denied = _inspect(
+                **inputs, command_origin=LOCAL_CLI_COMMAND_ORIGIN, provider_id=HIGH_PROVIDER_ID
             )
 
             self.assertEqual(denied.preflight_state, "admission_denied")
@@ -516,20 +457,15 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(denied.provider_handler_count, 0)
 
             grant_permission(
-                home=app_home,
+                home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
                 risk_class="high",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            ready = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                provider_id=HIGH_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
+            ready = _inspect(
+                **inputs, command_origin=LOCAL_CLI_COMMAND_ORIGIN, provider_id=HIGH_PROVIDER_ID
             )
 
             self.assertEqual(ready.preflight_state, "handler_missing")
@@ -564,11 +500,10 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
+            result = _inspect(
+                app_home,
                 caller_plugin_id=RAISING_HANDLER_CALLER_PLUGIN_ID,
                 capability_name=RAISING_HANDLER_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -582,13 +517,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = initialized_home(root)
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(root / "missing-plugins",),
-            )
+            result = _inspect(app_home, plugin_source_roots=(root / "missing-plugins",))
 
             self.assertEqual(result.preflight_state, "unavailable")
             self.assertEqual(result.admission_state, "unavailable")
@@ -610,13 +539,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 
             self.assertEqual(result.preflight_state, "unavailable")
             self.assertEqual(result.admission_state, "unavailable")
@@ -628,9 +551,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_grant_read_failure_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             remove_canonical_grant_projection(
                 app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
@@ -638,13 +559,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 risk_class="low",
             )
 
-            result = inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = _inspect(app_home)
 
             self.assertEqual(result.preflight_state, "unavailable")
             self.assertEqual(result.admission_state, "unavailable")
@@ -658,20 +573,12 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_preflight_appends_no_events_and_changes_no_lifecycle_or_grants(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
             before_grants = grant_keys(app_home)
 
-            inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            _inspect(app_home)
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
@@ -682,13 +589,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
-            inspect_capability_invocation_preflight(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            _inspect(app_home)
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 
