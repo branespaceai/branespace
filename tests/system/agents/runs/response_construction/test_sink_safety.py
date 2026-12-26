@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import unittest
 from collections.abc import Mapping
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,9 +50,10 @@ from tests.system.agents.runs.response_construction.test_operation import (
 
 class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
     def test_explicit_control_loss_refuses_before_source_and_withholds_once(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY, provider_ids=(PROVIDER_ID,))
-        stream = _AttemptStream()
-        try:
+        with closing(
+            _OperationFixture(text=PRIVATE_CANARY, provider_ids=(PROVIDER_ID,))
+        ) as fixture:
+            stream = _AttemptStream()
             operation = fixture.operation()
             custody = operation._source.adapter._custody
             adapter_type = type(operation._source.adapter)
@@ -63,30 +65,21 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
 
             result = _result_from_stream(stream)
             capture.assert_not_called()
-            self.assertIs(
-                completion.state,
-                LocalCliSequentialResponseConstructionCompletionState.WITHHELD,
-            )
-            self.assertIs(
-                result.state,
-                AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
-            )
-            self.assertIsNone(result.disclosure)
+            self._assert_withheld(completion, result)
             self.assertFalse(custody.available())
             self.assertNotIn(PRIVATE_CANARY.encode(), stream.getvalue())
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        finally:
-            fixture.close()
 
     def test_real_provider_exception_is_withheld_without_owned_candidate_evidence(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY, provider_ids=(PROVIDER_ID,))
-        stream = _AttemptStream()
+        with closing(
+            _OperationFixture(text=PRIVATE_CANARY, provider_ids=(PROVIDER_ID,))
+        ) as fixture:
+            stream = _AttemptStream()
 
-        class _ExplodingSpan:
-            def sub(self, replacement: str, text: str) -> str:
-                raise RuntimeError(PRIVATE_CANARY, replacement, text)
+            class _ExplodingSpan:
+                def sub(self, replacement: str, text: str) -> str:
+                    raise RuntimeError(PRIVATE_CANARY, replacement, text)
 
-        try:
             operation = fixture.operation()
             handler = inspect.unwrap(fixture.preflight.operators[0]._handler_callable)
             with patch.dict(handler.__globals__, {"_HTTP_URL_SPAN": _ExplodingSpan()}):
@@ -96,26 +89,15 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 )
 
             result = _result_from_stream(stream)
-            self.assertIs(
-                completion.state,
-                LocalCliSequentialResponseConstructionCompletionState.WITHHELD,
-            )
-            self.assertIs(
-                result.state,
-                AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
-            )
-            self.assertIsNone(result.disclosure)
+            self._assert_withheld(completion, result)
             self.assertNotIn(PRIVATE_CANARY.encode(), stream.getvalue())
             self.assertFalse(_reachable_canary(operation))
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        finally:
-            fixture.close()
 
     def test_live_custody_is_claimed_once_before_operation_preparation(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        custody = fixture.live_custody()
-        stream = _AttemptStream()
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
+            custody = fixture.live_custody()
+            stream = _AttemptStream()
             operation = fixture.operation(live_custody=custody)
             completion = _execute_local_cli_sequential_response_construction(
                 operation=operation,
@@ -134,15 +116,12 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 module_name=operation_module.__name__,
             )
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        finally:
-            fixture.close()
 
     def test_consumed_operation_never_attempts_a_second_terminal_output(self) -> None:
-        fixture = _OperationFixture()
-        first_stream = _AttemptStream()
-        second_stream = _AttemptStream()
-        first_output = LocalCliSequentialResponseConstructionOutput(first_stream)
-        try:
+        with closing(_OperationFixture()) as fixture:
+            first_stream = _AttemptStream()
+            second_stream = _AttemptStream()
+            first_output = LocalCliSequentialResponseConstructionOutput(first_stream)
             operation = fixture.operation()
             first = _execute_local_cli_sequential_response_construction(
                 operation=operation, output=first_output
@@ -166,14 +145,11 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
             )
             self.assertEqual((first_stream.write_calls, first_stream.flush_calls), (1, 1))
             self.assertEqual((second_stream.write_calls, second_stream.flush_calls), (0, 0))
-        finally:
-            fixture.close()
 
     def test_preclaim_failure_revokes_source_and_closed_output_is_known_failed(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        withheld_stream = _AttemptStream()
-        closed_stream = _AttemptStream()
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
+            withheld_stream = _AttemptStream()
+            closed_stream = _AttemptStream()
             direct = fixture.operation()
             custody = direct._source.adapter._custody
             with self.assertRaises(SequentialResponseConstructionOperationUnavailable) as raised:
@@ -195,14 +171,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                     output=LocalCliSequentialResponseConstructionOutput(withheld_stream),
                 )
             result = _result_from_stream(withheld_stream)
-            self.assertIs(
-                completion.state, LocalCliSequentialResponseConstructionCompletionState.WITHHELD
-            )
-            self.assertIs(
-                result.state,
-                AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
-            )
-            self.assertIsNone(result.disclosure)
+            self._assert_withheld(completion, result)
             self.assertNotIn(PRIVATE_CANARY.encode(), withheld_stream.getvalue())
             self.assertFalse(withheld._source.adapter._custody.available())
 
@@ -216,13 +185,10 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 completion.state, LocalCliSequentialResponseConstructionCompletionState.FAILED
             )
             self.assertEqual((closed_stream.write_calls, closed_stream.flush_calls), (0, 0))
-        finally:
-            fixture.close()
 
     def test_cli_sink_preparation_failure_consumes_source_and_withholds_once(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY)
-        stream = _AttemptStream()
-        try:
+        with closing(_OperationFixture(text=PRIVATE_CANARY)) as fixture:
+            stream = _AttemptStream()
             operation = fixture.operation()
             custody = operation._source.adapter._custody
             with patch.object(
@@ -236,30 +202,20 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 )
 
             result = _result_from_stream(stream)
-            self.assertIs(
-                completion.state, LocalCliSequentialResponseConstructionCompletionState.WITHHELD
-            )
-            self.assertIs(
-                result.state,
-                AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
-            )
-            self.assertIsNone(result.disclosure)
+            self._assert_withheld(completion, result)
             self.assertFalse(custody.available())
             self.assertIsNone(custody._response)
             self.assertNotIn(PRIVATE_CANARY.encode(), stream.getvalue())
             self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        finally:
-            fixture.close()
 
     def test_fixed_errors_retain_no_path_or_selected_provider_callable(self) -> None:
-        fixture = _OperationFixture(provider_ids=(PROVIDER_ID,))
-        forbidden_callable = fixture.preflight.operators[0]._handler_callable
-        v1_scope = sequential_agent_run_authority_scope(
-            initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
-            binding=fixture.binding,
-            plan_commitment=fixture.valid_v1_plan_commitment(),
-        )
-        try:
+        with closing(_OperationFixture(provider_ids=(PROVIDER_ID,))) as fixture:
+            forbidden_callable = fixture.preflight.operators[0]._handler_callable
+            v1_scope = sequential_agent_run_authority_scope(
+                initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
+                binding=fixture.binding,
+                plan_commitment=fixture.valid_v1_plan_commitment(),
+            )
             with self.assertRaises(SequentialResponseConstructionOperationUnavailable) as factory:
                 fixture.operation(authority_scope=v1_scope)
             _assert_no_path_or_callable(
@@ -306,8 +262,16 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
                 module_name=source_module.__name__,
                 forbidden_callable=forbidden_callable,
             )
-        finally:
-            fixture.close()
+
+    def _assert_withheld(self, completion, result) -> None:
+        self.assertIs(
+            completion.state, LocalCliSequentialResponseConstructionCompletionState.WITHHELD
+        )
+        self.assertIs(
+            result.state,
+            AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
+        )
+        self.assertIsNone(result.disclosure)
 
 
 def _assert_no_path_or_callable(

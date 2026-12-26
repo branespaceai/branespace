@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import unittest
+from contextlib import closing
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.local_http.destination import (
@@ -78,15 +80,11 @@ from tests.system.agents.runs.response_construction.test_operation import (
 
 class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
     def test_success_prebuilds_before_completed_cas_and_hands_exact_bytes_once(self) -> None:
-        fixture = _OperationFixture(text="selected HTTP disclosure", command_origin="local.http")
-        events: list[str] = []
-        try:
-            operation, command_input, custody, lane, identity, settlement, producer, destination = (
-                _http_operation(
-                    fixture,
-                    key="http-sink-success",
-                )
-            )
+        with closing(
+            _OperationFixture(text="selected HTTP disclosure", command_origin="local.http")
+        ) as fixture:
+            events: list[str] = []
+            prepared = _http_operation(fixture, key="http-sink-success")
             original_prebuild = sink_module._prebuild_sequential_http_response_construction_result
             original_claim = _SequentialHttpResponseConstructionStartReleaseCustody.claim_release
 
@@ -110,16 +108,7 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
                     new=claim,
                 ),
             ):
-                handoff = _execute_and_claim(
-                    operation=operation,
-                    command_input=command_input,
-                    release_custody=custody,
-                    identity=identity,
-                    settlement=settlement,
-                    producer=producer,
-                    destination=destination,
-                    now=_LATER,
-                )
+                handoff = _execute_and_claim(prepared, now=_LATER)
 
             self.assertEqual(events, ["prebuild:succeeded", "completed_cas"])
             transport = handoff.take()
@@ -140,24 +129,18 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
             self.assertEqual((transport.status_code, transport.cache_control), (200, "no-store"))
             self.assertNotIn(b"agent.run.sequential.command_result.v1", transport.body)
             self.assertIs(
-                lane._response_construction_release_state.terminal_evidence.disposition,
+                prepared.lane._response_construction_release_state.terminal_evidence.disposition,
                 SequentialHttpFreshRowDisposition.COMPLETED,
             )
             with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable):
                 handoff.take()
-        finally:
-            fixture.close()
 
     def test_preclaim_build_failure_known_fails_once_with_content_free_bytes(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY, command_origin="local.http")
-        events: list[str] = []
-        try:
-            operation, command_input, custody, lane, identity, settlement, producer, destination = (
-                _http_operation(
-                    fixture,
-                    key="http-sink-withheld",
-                )
-            )
+        with closing(
+            _OperationFixture(text=PRIVATE_CANARY, command_origin="local.http")
+        ) as fixture:
+            events: list[str] = []
+            prepared = _http_operation(fixture, key="http-sink-withheld")
             original_prebuild = sink_module._prebuild_sequential_http_response_construction_result
             original_fail = _SequentialHttpResponseConstructionStartReleaseCustody.fail
 
@@ -186,16 +169,7 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
                     new=fail,
                 ),
             ):
-                handoff = _execute_and_claim(
-                    operation=operation,
-                    command_input=command_input,
-                    release_custody=custody,
-                    identity=identity,
-                    settlement=settlement,
-                    producer=producer,
-                    destination=destination,
-                    now=_LATER,
-                )
+                handoff = _execute_and_claim(prepared, now=_LATER)
 
             self.assertEqual(
                 events,
@@ -209,24 +183,18 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
             )
             self.assertIsNone(result.disclosure)
             self.assertNotIn(PRIVATE_CANARY.encode(), transport.body)
-            evidence = lane._response_construction_release_state.terminal_evidence
+            evidence = prepared.lane._response_construction_release_state.terminal_evidence
             self.assertIs(evidence.disposition, SequentialHttpFreshRowDisposition.FAILED)
             self.assertIs(evidence.record.state, CommandIdempotencyRecordState.FAILED)
-            self.assertTrue(settlement._settled)
-            self.assertIsNotNone(settlement._outcome)
-        finally:
-            fixture.close()
+            self.assertTrue(prepared.settlement._settled)
+            self.assertIsNotNone(prepared.settlement._outcome)
 
     def test_completed_readback_uncertainty_discards_disclosure_and_never_falls_back(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY, command_origin="local.http")
-        fail_calls = 0
-        try:
-            operation, command_input, custody, lane, identity, settlement, producer, destination = (
-                _http_operation(
-                    fixture,
-                    key="http-sink-unknown",
-                )
-            )
+        with closing(
+            _OperationFixture(text=PRIVATE_CANARY, command_origin="local.http")
+        ) as fixture:
+            fail_calls = 0
+            prepared = _http_operation(fixture, key="http-sink-unknown")
             original_fail = _SequentialHttpResponseConstructionStartReleaseCustody.fail
 
             def fail(*args, **kwargs):
@@ -245,16 +213,7 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
                     new=fail,
                 ),
             ):
-                handoff = _execute_and_claim(
-                    operation=operation,
-                    command_input=command_input,
-                    release_custody=custody,
-                    identity=identity,
-                    settlement=settlement,
-                    producer=producer,
-                    destination=destination,
-                    now=_LATER,
-                )
+                handoff = _execute_and_claim(prepared, now=_LATER)
 
             result = _parse(handoff.take().body)
             self.assertIs(
@@ -263,36 +222,21 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
             )
             self.assertIsNone(result.disclosure)
             self.assertEqual(fail_calls, 0)
-            self.assertTrue(lane._response_construction_release_state.terminal_attempted)
+            self.assertTrue(prepared.lane._response_construction_release_state.terminal_attempted)
             self.assertFalse(
-                lane._response_construction_release_state.terminal_evidence.finalization_proven
+                prepared.lane._response_construction_release_state.terminal_evidence.finalization_proven
             )
-            self.assertFalse(settlement._settled)
-            self.assertIsNone(settlement._outcome)
-        finally:
-            fixture.close()
+            self.assertFalse(prepared.settlement._settled)
+            self.assertIsNone(prepared.settlement._outcome)
 
     def test_shutdown_after_factory_blocks_x0_and_terminal_claim(self) -> None:
-        fixture = _OperationFixture(text=PRIVATE_CANARY, command_origin="local.http")
-        try:
-            operation, command_input, custody, lane, identity, settlement, producer, destination = (
-                _http_operation(
-                    fixture,
-                    key="http-sink-shutdown",
-                )
-            )
-            with lane._lock:
-                lane._shutdown_requested = True
-            handoff = _execute_and_claim(
-                operation=operation,
-                command_input=command_input,
-                release_custody=custody,
-                identity=identity,
-                settlement=settlement,
-                producer=producer,
-                destination=destination,
-                now=_LATER,
-            )
+        with closing(
+            _OperationFixture(text=PRIVATE_CANARY, command_origin="local.http")
+        ) as fixture:
+            prepared = _http_operation(fixture, key="http-sink-shutdown")
+            with prepared.lane._lock:
+                prepared.lane._shutdown_requested = True
+            handoff = _execute_and_claim(prepared, now=_LATER)
 
             result = _parse(handoff.take().body)
             self.assertIs(
@@ -300,80 +244,49 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
                 AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
             )
             self.assertIsNone(result.disclosure)
-            self.assertFalse(lane._response_construction_release_state.terminal_attempted)
-            self.assertIsNone(lane._response_construction_release_state.terminal_evidence)
-        finally:
-            fixture.close()
+            self.assertFalse(prepared.lane._response_construction_release_state.terminal_attempted)
+            self.assertIsNone(prepared.lane._response_construction_release_state.terminal_evidence)
 
     def test_wrong_input_and_cross_custody_do_not_consume_the_valid_operation(self) -> None:
         fixture_a = _OperationFixture(command_origin="local.http")
-        fixture_b = _OperationFixture(command_origin="local.http")
+        fixture_b = None
         try:
-            (
-                operation_a,
-                input_a,
-                custody_a,
-                lane_a,
-                identity_a,
-                settlement_a,
-                producer_a,
-                destination_a,
-            ) = _http_operation(
-                fixture_a,
-                key="http-sink-affinity-a",
-            )
-            (
-                _operation_b,
-                input_b,
-                custody_b,
-                lane_b,
-                _identity_b,
-                _settlement_b,
-                _producer_b,
-                _destination_b,
-            ) = _http_operation(
-                fixture_b,
-                key="http-sink-affinity-b",
-            )
-            raw = input_a.to_payload()
+            fixture_b = _OperationFixture(command_origin="local.http")
+            first = _http_operation(fixture_a, key="http-sink-affinity-a")
+            second = _http_operation(fixture_b, key="http-sink-affinity-b")
+            raw = first.command_input.to_payload()
             raw["challenge_id"] = "00000000-0000-4000-8000-000000000099"
             wrong = SequentialHttpConstructionStartIdempotencyInput(raw)
 
             for command_input, custody in (
-                (wrong, custody_a),
-                (input_a, custody_b),
-                (input_b, custody_a),
+                (wrong, first.custody),
+                (first.command_input, second.custody),
+                (second.command_input, first.custody),
             ):
                 with self.assertRaises(SequentialHttpResponseConstructionSinkUnavailable):
                     _execute_local_http_sequential_response_construction_operation(
-                        operation=operation_a,
+                        operation=first.operation,
                         command_input=command_input,
                         release_custody=custody,
-                        identity=identity_a,
-                        settlement=settlement_a,
-                        producer=producer_a,
+                        identity=first.identity,
+                        settlement=first.settlement,
+                        producer=first.producer,
                         now=_LATER,
                     )
-            self.assertFalse(lane_a._response_construction_release_state.terminal_attempted)
-            self.assertFalse(lane_b._response_construction_release_state.terminal_attempted)
+            self.assertFalse(first.lane._response_construction_release_state.terminal_attempted)
+            self.assertFalse(second.lane._response_construction_release_state.terminal_attempted)
 
-            handoff = _execute_and_claim(
-                operation=operation_a,
-                command_input=input_a,
-                release_custody=custody_a,
-                identity=identity_a,
-                settlement=settlement_a,
-                producer=producer_a,
-                destination=destination_a,
-                now=_LATER,
-            )
+            handoff = _execute_and_claim(first, now=_LATER)
             self.assertIs(
                 _parse(handoff.take().body).state,
                 AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
             )
         finally:
-            fixture_a.close()
-            fixture_b.close()
+            try:
+                fixture_a.close()
+            finally:
+                if fixture_b is not None:
+                    fixture_b.close()
 
 
 def _http_operation(fixture: _OperationFixture, *, key: str):
@@ -439,32 +352,31 @@ def _http_operation(fixture: _OperationFixture, *, key: str):
         )
     operation = operation_destination._claim_operation(source=source)
     operation_destination._acknowledge_operation(source=source, operation=operation)
-    return operation, command_input, custody, lane, identity, settlement, producer, destination
-
-
-def _execute_and_claim(
-    *,
-    operation,
-    command_input,
-    release_custody,
-    identity,
-    settlement,
-    producer,
-    destination,
-    now,
-):
-    _execute_local_http_sequential_response_construction_operation(
+    return SimpleNamespace(
         operation=operation,
         command_input=command_input,
-        release_custody=release_custody,
+        custody=custody,
+        lane=lane,
         identity=identity,
         settlement=settlement,
         producer=producer,
+        destination=destination,
+    )
+
+
+def _execute_and_claim(prepared, *, now: str):
+    _execute_local_http_sequential_response_construction_operation(
+        operation=prepared.operation,
+        command_input=prepared.command_input,
+        release_custody=prepared.custody,
+        identity=prepared.identity,
+        settlement=prepared.settlement,
+        producer=prepared.producer,
         now=now,
     )
-    handoff = _claim_sequential_http_response_construction_handoff(destination)
+    handoff = _claim_sequential_http_response_construction_handoff(prepared.destination)
     _acknowledge_sequential_http_response_construction_handoff(
-        destination,
+        prepared.destination,
         handoff=handoff,
     )
     return handoff

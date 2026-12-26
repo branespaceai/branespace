@@ -8,7 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -107,34 +107,35 @@ class _BinaryStdout:
         self.text.flush()
 
 
+@contextmanager
+def _cli_console(goal: bytes, *, presenter_approved: bool | None):
+    stdout = _BinaryStdout()
+    stderr = io.StringIO()
+    stdin = SimpleNamespace(buffer=io.BytesIO(goal))
+    with (
+        patch("sys.stdin", stdin),
+        patch("sys.stdout", stdout),
+        patch("sys.stderr", stderr),
+        patch.object(computer_cli, "_select_current_generation_resource", return_value=0),
+        patch.object(
+            LocalSequentialRunResponseConstructionInitialChallengePresenter,
+            "present",
+            return_value=presenter_approved,
+        )
+        if presenter_approved is not None
+        else nullcontext(),
+    ):
+        yield stdout, stderr
+
+
 class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
     def test_real_main_zero_stage_makes_one_canonical_disclosure_handoff(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             app_home, source_root = _build_response_cli_fixture(Path(temporary))
-            stdout = _BinaryStdout()
-            stderr = io.StringIO()
-            stdin = SimpleNamespace(buffer=io.BytesIO(b"zero-stage goal"))
 
-            with (
-                patch("sys.stdin", stdin),
-                patch("sys.stdout", stdout),
-                patch("sys.stderr", stderr),
-                patch.object(
-                    computer_cli,
-                    "_select_current_generation_resource",
-                    return_value=0,
-                ),
-                patch.object(
-                    LocalSequentialRunResponseConstructionInitialChallengePresenter,
-                    "present",
-                    return_value=True,
-                ),
-            ):
+            with _cli_console(b"zero-stage goal", presenter_approved=True) as (stdout, stderr):
                 exit_code = main(
-                    [
-                        *_cli_arguments(app_home, source_root),
-                        "--response-construction",
-                    ]
+                    [*_cli_arguments(app_home, source_root), "--response-construction"]
                 )
 
             result = _sole_canonical_result(stdout.buffer.getvalue())
@@ -152,9 +153,6 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
     def test_real_projected_withholding_is_emitted_once_and_fully_acknowledged(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             app_home, source_root = _build_response_cli_fixture(Path(temporary))
-            stdout = _BinaryStdout()
-            stderr = io.StringIO()
-            stdin = SimpleNamespace(buffer=io.BytesIO(b"withheld after strict success"))
             owners: list[object] = []
             fences: list[object] = []
             open_owner = production_service._open_local_cli_sequential_response_construction_production_execution_owner
@@ -173,18 +171,9 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 return fence
 
             with (
-                patch("sys.stdin", stdin),
-                patch("sys.stdout", stdout),
-                patch("sys.stderr", stderr),
-                patch.object(
-                    computer_cli,
-                    "_select_current_generation_resource",
-                    return_value=0,
-                ),
-                patch.object(
-                    LocalSequentialRunResponseConstructionInitialChallengePresenter,
-                    "present",
-                    return_value=True,
+                _cli_console(b"withheld after strict success", presenter_approved=True) as (
+                    stdout,
+                    stderr,
                 ),
                 patch.object(
                     operation_service,
@@ -203,10 +192,7 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 ),
             ):
                 exit_code = main(
-                    [
-                        *_cli_arguments(app_home, source_root),
-                        "--response-construction",
-                    ]
+                    [*_cli_arguments(app_home, source_root), "--response-construction"]
                 )
 
             result = _sole_canonical_result(stdout.buffer.getvalue())
@@ -323,9 +309,6 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
     def test_live_control_start_return_loss_closes_thread_and_preproduction(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             app_home, source_root = _build_response_cli_fixture(Path(temporary))
-            stdout = _BinaryStdout()
-            stderr = io.StringIO()
-            stdin = SimpleNamespace(buffer=io.BytesIO(b"control-start-loss goal"))
             original_start = _SequentialRunLiveSigintControl.start
 
             def start_then_interrupt(control: _SequentialRunLiveSigintControl) -> None:
@@ -333,13 +316,9 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 raise KeyboardInterrupt
 
             with (
-                patch("sys.stdin", stdin),
-                patch("sys.stdout", stdout),
-                patch("sys.stderr", stderr),
-                patch.object(
-                    computer_cli,
-                    "_select_current_generation_resource",
-                    return_value=0,
+                _cli_console(b"control-start-loss goal", presenter_approved=None) as (
+                    stdout,
+                    stderr,
                 ),
                 patch.object(
                     _SequentialRunLiveSigintControl,
@@ -348,10 +327,7 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 ),
             ):
                 exit_code = main(
-                    [
-                        *_cli_arguments(app_home, source_root),
-                        "--response-construction",
-                    ]
+                    [*_cli_arguments(app_home, source_root), "--response-construction"]
                 )
 
             result = _sole_canonical_result(stdout.buffer.getvalue())
@@ -383,9 +359,6 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             app_home, source_root = _build_response_cli_fixture(Path(temporary))
-            stdout = _BinaryStdout()
-            stderr = io.StringIO()
-            stdin = SimpleNamespace(buffer=io.BytesIO(b"initialization-interrupt goal"))
             previous_handler = signal.getsignal(signal.SIGINT)
             initializer_name = "_initialize_approved_sequential_response_construction_agent_session"
             original_initialize = getattr(session_initialization, initializer_name)
@@ -399,18 +372,9 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 return original_initialize(*arguments, **keywords)
 
             with (
-                patch("sys.stdin", stdin),
-                patch("sys.stdout", stdout),
-                patch("sys.stderr", stderr),
-                patch.object(
-                    computer_cli,
-                    "_select_current_generation_resource",
-                    return_value=0,
-                ),
-                patch.object(
-                    LocalSequentialRunResponseConstructionInitialChallengePresenter,
-                    "present",
-                    return_value=True,
+                _cli_console(b"initialization-interrupt goal", presenter_approved=True) as (
+                    stdout,
+                    stderr,
                 ),
                 patch.object(
                     session_initialization,
@@ -419,10 +383,7 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 ),
             ):
                 exit_code = main(
-                    [
-                        *_cli_arguments(app_home, source_root),
-                        "--response-construction",
-                    ]
+                    [*_cli_arguments(app_home, source_root), "--response-construction"]
                 )
 
             result = _sole_canonical_result(stdout.buffer.getvalue())
@@ -540,6 +501,19 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
         self.assertEqual(foreign_key_failures, [])
 
 
+def _write_response_plugins(source_root: Path, *, handler_source: str) -> None:
+    _write_agent_plugin(
+        source_root,
+        handler_source=handler_source,
+        handler_name="handle",
+    )
+    _write_computer_plugin(
+        source_root,
+        response_payload={"schema_version": 1, "outcome": "launch_failed"},
+    )
+    _copy_response_construction_provider(source_root)
+
+
 def _build_response_cli_fixture(
     root: Path,
     *,
@@ -551,16 +525,7 @@ def _build_response_cli_fixture(
     _copy_contract_steward(source_root)
     _copy_contract_stewards(source_root)
     _write_model_provider(source_root, model_call_log=model_log)
-    _write_agent_plugin(
-        source_root,
-        handler_source=handler_source,
-        handler_name="handle",
-    )
-    _write_computer_plugin(
-        source_root,
-        response_payload={"schema_version": 1, "outcome": "launch_failed"},
-    )
-    _copy_response_construction_provider(source_root)
+    _write_response_plugins(source_root, handler_source=handler_source)
     for plugin_id in (
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.computer_resources",
@@ -595,39 +560,31 @@ def _build_bound_response_cli_fixture(
         synchronous_memory_handlers=True,
         with_retention_settings=True,
     )
-    app_home = fixture.app_home
-    source_root = fixture.source_root
-    _copy_contract_stewards(source_root)
-    _write_agent_plugin(
-        source_root,
-        handler_source=handler_source,
-        handler_name="handle",
-    )
-    _write_computer_plugin(
-        source_root,
-        response_payload={"schema_version": 1, "outcome": "launch_failed"},
-    )
-    _copy_response_construction_provider(source_root)
-    for plugin_id in (
-        "ai.branespace.core.agent_runtime",
-        "ai.branespace.core.computer_resources",
-        COMPUTER_PLUGIN_ID,
-        AGENT_PLUGIN_ID,
-        RESPONSE_CONSTRUCTION_PLUGIN_ID,
-    ):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
-    for caller_plugin_id in (AGENT_PLUGIN_ID, PROVIDER_ONE_PLUGIN_ID):
-        grant_scoped_model_infer(
-            app_home,
-            caller_plugin_id=caller_plugin_id,
-            provider_id=MODEL_INFER_PROVIDER_ID,
-            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-            model_id=RETENTION_MODEL_ID,
-            provider_class="deterministic_test",
-            data_egress_class="none",
-            connection_type_id=None,
-        )
-    return app_home, source_root, fixture.call_logs
+    with fixture.runtime:
+        app_home = fixture.app_home
+        source_root = fixture.source_root
+        _copy_contract_stewards(source_root)
+        _write_response_plugins(source_root, handler_source=handler_source)
+        for plugin_id in (
+            "ai.branespace.core.agent_runtime",
+            "ai.branespace.core.computer_resources",
+            COMPUTER_PLUGIN_ID,
+            AGENT_PLUGIN_ID,
+            RESPONSE_CONSTRUCTION_PLUGIN_ID,
+        ):
+            install_enable_activate_plugin(app_home, plugin_id, source_root)
+        for caller_plugin_id in (AGENT_PLUGIN_ID, PROVIDER_ONE_PLUGIN_ID):
+            grant_scoped_model_infer(
+                app_home,
+                caller_plugin_id=caller_plugin_id,
+                provider_id=MODEL_INFER_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                model_id=RETENTION_MODEL_ID,
+                provider_class="deterministic_test",
+                data_egress_class="none",
+                connection_type_id=None,
+            )
+        return app_home, source_root, fixture.call_logs
 
 
 def _cli_arguments(
@@ -685,9 +642,6 @@ def _invoke_with_control_failure(
     *,
     presenter_approved: bool,
 ) -> tuple[int, dict[str, object], _BinaryStdout, io.StringIO, int]:
-    stdout = _BinaryStdout()
-    stderr = io.StringIO()
-    stdin = SimpleNamespace(buffer=io.BytesIO(b"sticky-control-failure goal"))
     original_settle = _SequentialRunLiveSigintControl.settle
     settle_calls = 0
 
@@ -698,18 +652,9 @@ def _invoke_with_control_failure(
         return True
 
     with (
-        patch("sys.stdin", stdin),
-        patch("sys.stdout", stdout),
-        patch("sys.stderr", stderr),
-        patch.object(
-            computer_cli,
-            "_select_current_generation_resource",
-            return_value=0,
-        ),
-        patch.object(
-            LocalSequentialRunResponseConstructionInitialChallengePresenter,
-            "present",
-            return_value=presenter_approved,
+        _cli_console(b"sticky-control-failure goal", presenter_approved=presenter_approved) as (
+            stdout,
+            stderr,
         ),
         patch.object(
             _SequentialRunLiveSigintControl,
@@ -717,12 +662,7 @@ def _invoke_with_control_failure(
             settle_then_report_failure,
         ),
     ):
-        exit_code = main(
-            [
-                *_cli_arguments(app_home, source_root),
-                "--response-construction",
-            ]
-        )
+        exit_code = main([*_cli_arguments(app_home, source_root), "--response-construction"])
     return (
         exit_code,
         _sole_canonical_result(stdout.buffer.getvalue()),
