@@ -1,17 +1,15 @@
 """Bounded canonical acquisition consent on a selected Oracle session."""
 
 from branespace.data_layer.common.sequential.artifact_approvals import (
+    append_approval_transition,
     append_prepared_approval,
     replay_approval_rows,
 )
-from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
-    ARTIFACT_APPROVAL_EVENT_SOURCE,
     ARTIFACT_APPROVAL_EVENT_TYPE,
-    artifact_approval_fact,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.computer.artifact_approvals import (
@@ -64,21 +62,14 @@ class OracleComputerArtifactApprovalStore:
 
     def compare_and_set(self, *, scope, expected, replacement, now, actor_id):
         self._current(scope)
-        expected.require_successor(replacement, now=now)
-        current = self.get_by_id(expected.payload["approval_id"])
-        if current is None or current.payload != expected.payload:
-            self._invalid()
-        if replacement.payload["state"] in {"approved", "consumed"}:
-            self._require_live_parents(replacement)
-        payload = artifact_approval_fact(expected, replacement, now=now)
-        with repository_write(self, scope):
-            self._events.append(
-                event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
-                source=ARTIFACT_APPROVAL_EVENT_SOURCE,
-                actor_id=actor_id,
-                payload=payload,
-            )
-        return self._readback(replacement)
+        return append_approval_transition(
+            self,
+            scope=scope,
+            expected=expected,
+            replacement=replacement,
+            now=now,
+            actor_id=actor_id,
+        )
 
     def _require_live_parents(self, record):
         if (

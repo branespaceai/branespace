@@ -57,3 +57,21 @@ def append_prepared_approval(store, *, scope, approval, actor_id):
             source_event_id=event.id,
         )
     return store._readback(approval)
+
+
+def append_approval_transition(store, *, scope, expected, replacement, now, actor_id):
+    expected.require_successor(replacement, now=now)
+    current = store.get_by_id(expected.payload["approval_id"])
+    if current is None or current.payload != expected.payload:
+        store._invalid()
+    if replacement.payload["state"] in {"approved", "consumed"}:
+        store._require_live_parents(replacement)
+    payload = artifact_approval_fact(expected, replacement, now=now)
+    with repository_write(store, scope):
+        store._events.append(
+            event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
+            source=ARTIFACT_APPROVAL_EVENT_SOURCE,
+            actor_id=actor_id,
+            payload=payload,
+        )
+    return store._readback(replacement)
