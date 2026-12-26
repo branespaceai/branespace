@@ -6,6 +6,13 @@ from uuid import uuid4
 from branespace.data_layer.common.agent_custody.context_currentness.backup import (
     capture_context_content_relations,
 )
+from branespace.data_layer.common.runtime.objects import (
+    _INPUT_CONTENT,
+    _checked_input_revision,
+    _participant,
+    _require_input_provenance,
+    _require_input_relation,
+)
 from branespace.data_layer.common.tool_results.content import capture_tool_result_relations
 from branespace.data_layer.postgresql.agents.scheduling.backup import (
     capture_schedule_object_relations,
@@ -32,8 +39,6 @@ from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     input_relation_id,
-    require_input_change,
-    require_managed_input_record,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_BRANE,
@@ -42,8 +47,6 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MANAGED_INPUT_CONTENT_SCHEMA_ID,
     PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
-    PendingInputConflict,
-    require_personal_input_change,
 )
 from branespace.kernel.domain.agents.sessions.steering_input_content import SteeringInputCommand
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
@@ -61,37 +64,8 @@ from branespace.kernel.services.branes.identity_facts import (
 
 MAX_OBJECT_REFERENCES = 10_000
 _MESSAGE_CONTENT = "core.message.has_content_object"
-_INPUT_CONTENT = "core.conversation.pending_input.content"
 _ARTIFACT_VERSION = "core.artifact.has_version"
 _ARTIFACT_CONTENT = "core.artifact.has_content_object"
-
-
-def _participant(role, target, kind, position):
-    return RelationParticipant(role, kind, target, position)
-
-
-def _require_input_relation(
-    relation, record, identity_role, target_role, target_type, target, event
-):
-    relation_type = (
-        _INPUT_CONTENT
-        if target_type is RelationTargetType.OBJECT
-        else "core.conversation.pending_input." + identity_role
-    )
-    if (
-        relation is None
-        or relation.id != input_relation_id(record.input_id, identity_role)
-        or relation.source_event_id != event.id
-        or relation.relation_type != relation_type
-        or relation.schema_version != 1
-        or relation.weight != 1.0
-        or relation.participants
-        != (
-            _participant("input", record.input_id, RelationTargetType.BRANE, 1),
-            _participant(target_role, target, target_type, 2),
-        )
-    ):
-        raise CoreStorageUnavailable("Backup input relation contradicts its canonical facts.")
 
 
 def _input_schema(connection, transactions, record, event, owner):
@@ -142,31 +116,7 @@ def _require_input_revisions(snapshot, admitted, owners, schemas):
         for row in cursor:
             snapshot.require_active()
             event = _event(row)
-            record = PendingInput(**dict(event.payload))
-            owner = owners.get(record.session_id)
-            if (
-                event.source != INPUT_SOURCE
-                or owner is None
-                or event.actor_id
-                != (
-                    "local.node.operator"
-                    if schemas.get(record.input_id) == PERSONAL_INPUT_CONTENT_SCHEMA_ID
-                    else owner.principal_id
-                )
-            ):
-                raise CoreStorageUnavailable("Backup input revision has inconsistent authority.")
-            prior = previous.get(record.input_id)
-            try:
-                if schemas.get(record.input_id) == PERSONAL_INPUT_CONTENT_SCHEMA_ID:
-                    require_personal_input_change(record, prior)
-                elif prior is None:
-                    require_managed_input_record(record)
-                    if record.revision != 1 or record.state != "pending":
-                        raise PendingInputConflict("Invalid initial managed input.")
-                else:
-                    require_input_change(record, prior)
-            except PendingInputConflict:
-                raise CoreStorageUnavailable("Backup input revision history is invalid.") from None
+            record, prior = _checked_input_revision(event, previous, owners, schemas)
             if prior is None or record.command_object_id != prior.command_object_id:
                 required.add((record.input_id, event.id))
                 if len(required) > MAX_OBJECT_REFERENCES:
@@ -451,38 +401,7 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
             record = PendingInput(**dict(event.payload))
             input_brane = branes.get_brane(record.input_id)
             first = None if input_brane is None else events.get_event(input_brane.source_event_id)
-            if (
-                record.input_id != parent.target_id
-                or record.command_object_id != object_id
-                or input_brane is None
-                or input_brane.brane_type != INPUT_BRANE
-                or first is None
-                or first.source != INPUT_SOURCE
-                or first.event_type != INPUT_EVENT
-                or first.payload.get("input_id") != record.input_id
-                or first.payload.get("session_id") != record.session_id
-                or first.payload.get("revision") != 1
-                or first.sequence > event.sequence
-                or first.actor_id != event.actor_id
-            ):
-                raise CoreStorageUnavailable("Backup input content provenance is invalid.")
-            initial = PendingInput(**dict(first.payload))
-            if (
-                initial.revision != 1
-                or initial.state != "pending"
-                or initial.turn_id is not None
-                or any(
-                    getattr(initial, field) != getattr(record, field)
-                    for field in (
-                        "input_id",
-                        "session_id",
-                        "mode",
-                        "request_digest",
-                        "target_turn_id",
-                    )
-                )
-            ):
-                raise CoreStorageUnavailable("Backup input immutable provenance differs.")
+            _require_input_provenance(record, parent, object_id, input_brane, first, event)
             _require_input_relation(
                 relation,
                 record,
