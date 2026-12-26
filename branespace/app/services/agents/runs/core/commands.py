@@ -598,10 +598,11 @@ def _invoke_prepared_agent_run(
             ),
             model_input_message_ids=model_input_message_ids,
         )
-    if handler_outcome.state == "outcome_unknown":
+
+    def attempt_status(*, state: str, reason: str) -> AgentRunInvocationResult:
         return run_result(
-            state="outcome_unknown",
-            reason=terminal_values.OUTCOME_UNKNOWN_REASON,
+            state=state,
+            reason=reason,
             agent_run_invocation_id=agent_run_invocation_id,
             lifecycle=lifecycle,
             child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
@@ -609,6 +610,11 @@ def _invoke_prepared_agent_run(
                 None if model_terminal_event is None else model_terminal_event.id
             ),
             model_input_message_ids=model_input_message_ids,
+        )
+
+    if handler_outcome.state == "outcome_unknown":
+        return attempt_status(
+            state="outcome_unknown", reason=terminal_values.OUTCOME_UNKNOWN_REASON
         )
 
     failure_reason = handler_outcome.failure_reason
@@ -637,40 +643,14 @@ def _invoke_prepared_agent_run(
         storage_provider=storage_provider,
     )
     if terminal.state == "outcome_unknown":
-        return run_result(
-            state="outcome_unknown",
-            reason=terminal_values.OUTCOME_UNKNOWN_REASON,
-            agent_run_invocation_id=agent_run_invocation_id,
-            lifecycle=lifecycle,
-            child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
-            model_invocation_terminal_event_id=(
-                None if model_terminal_event is None else model_terminal_event.id
-            ),
-            model_input_message_ids=model_input_message_ids,
+        return attempt_status(
+            state="outcome_unknown", reason=terminal_values.OUTCOME_UNKNOWN_REASON
         )
     if terminal.state == "structural_invalid":
-        return run_result(
-            state="unavailable",
-            reason=terminal_values.LIFECYCLE_INVALID_REASON,
-            agent_run_invocation_id=agent_run_invocation_id,
-            lifecycle=lifecycle,
-            child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
-            model_invocation_terminal_event_id=(
-                None if model_terminal_event is None else model_terminal_event.id
-            ),
-            model_input_message_ids=model_input_message_ids,
-        )
+        return attempt_status(state="unavailable", reason=terminal_values.LIFECYCLE_INVALID_REASON)
     if terminal.state == "unavailable":
-        return run_result(
-            state="unavailable",
-            reason=terminal_values.TERMINALIZATION_UNAVAILABLE_REASON,
-            agent_run_invocation_id=agent_run_invocation_id,
-            lifecycle=lifecycle,
-            child_model_invocation_id=snapshot.attempt.child_model_invocation_id,
-            model_invocation_terminal_event_id=(
-                None if model_terminal_event is None else model_terminal_event.id
-            ),
-            model_input_message_ids=model_input_message_ids,
+        return attempt_status(
+            state="unavailable", reason=terminal_values.TERMINALIZATION_UNAVAILABLE_REASON
         )
     if terminal.state != "succeeded":
         return close_failed_agent_run(
