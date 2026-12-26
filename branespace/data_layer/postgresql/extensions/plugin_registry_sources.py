@@ -25,7 +25,6 @@ from branespace.kernel.domain.extensions.registry_sources import (
 )
 from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
-    PluginRegistrySourceStoreRevisionConflict,
     PluginRegistrySourceStoreUniquenessConflict,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -89,11 +88,7 @@ class PostgreSQLPluginRegistrySourceStore:
                 expected_revision,
             ),
         )
-        if cursor.rowcount != 1:
-            raise PluginRegistrySourceStoreRevisionConflict(
-                "registry source projection revision changed."
-            )
-        return self._required_record(record.source_id)
+        return registry.updated_record(self, record, cursor.rowcount)
 
     def mark_deleted(
         self,
@@ -113,11 +108,7 @@ class PostgreSQLPluginRegistrySourceStore:
             """,
             registry.tombstone_values(record, expected_revision),
         )
-        if cursor.rowcount != 1:
-            raise PluginRegistrySourceStoreRevisionConflict(
-                "registry source projection revision changed."
-            )
-        return self._required_record(record.source_id)
+        return registry.updated_record(self, record, cursor.rowcount)
 
     @contextmanager
     def _read_scope(self):

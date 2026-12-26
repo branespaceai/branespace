@@ -24,7 +24,6 @@ from branespace.kernel.domain.extensions.registry_sources import (
 )
 from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
-    PluginRegistrySourceStoreRevisionConflict,
     PluginRegistrySourceStoreUniquenessConflict,
 )
 from branespace.kernel.services.extensions.plugin_registry_sources.facts import (
@@ -83,11 +82,7 @@ class MySQLPluginRegistrySourceStore:
                 ),
                 native_bindings(registry.integer_replacement_values(record, expected_revision)),
             )
-            if cursor != 1:
-                raise PluginRegistrySourceStoreRevisionConflict(
-                    "registry source projection revision changed."
-                )
-            return self._required_record(record.source_id)
+            return registry.updated_record(self, record, cursor)
 
     def mark_deleted(
         self, *, record: PluginRegistrySourceRecord, expected_revision: str
@@ -107,11 +102,7 @@ class MySQLPluginRegistrySourceStore:
                 ),
                 native_bindings(registry.tombstone_values(record, expected_revision)),
             )
-            if cursor != 1:
-                raise PluginRegistrySourceStoreRevisionConflict(
-                    "registry source projection revision changed."
-                )
-            return self._required_record(record.source_id)
+            return registry.updated_record(self, record, cursor)
 
     @contextmanager
     def _read_scope(self):

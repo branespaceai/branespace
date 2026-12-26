@@ -113,6 +113,16 @@ def checked_projection(store, source_id: str) -> PluginRegistrySourceRecord | No
     return projected
 
 
+def updated_record(
+    store, record: PluginRegistrySourceRecord, changed: int
+) -> PluginRegistrySourceRecord:
+    if changed != 1:
+        raise PluginRegistrySourceStoreRevisionConflict(
+            "registry source projection revision changed."
+        )
+    return store._required_record(record.source_id)
+
+
 def inventory_records(
     store, candidates, *, limit: int, include_deleted: bool
 ) -> list[PluginRegistrySourceRecord]:
