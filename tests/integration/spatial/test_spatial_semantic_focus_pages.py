@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -18,17 +19,12 @@ from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
 
 class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.connection = sqlite3.connect(":memory:")
+        self.connection = self.enterContext(closing(sqlite3.connect(":memory:")))
         self.connection.row_factory = sqlite3.Row
         _create_schema(self.connection)
 
-    def tearDown(self) -> None:
-        self.connection.close()
-
-    def test_pages_every_eligible_completed_turn_newest_first_with_closed_bounds(self) -> None:
-        session_id = _id(1)
-        _insert_session(self.connection, session_id, archived=False)
-        for sequence in range(1, 19):
+    def _insert_completed_turns(self, session_id: str, *, count: int) -> None:
+        for sequence in range(1, count + 1):
             _insert_turn(
                 self.connection,
                 session_id=session_id,
@@ -36,6 +32,30 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
                 accepted_event_sequence=sequence,
                 state="completed",
             )
+
+    def _completed_and_failed_turns(self) -> tuple[str, str, str]:
+        session_id = _id(1)
+        _insert_session(self.connection, session_id, archived=False)
+        completed_turn_id = _insert_turn(
+            self.connection,
+            session_id=session_id,
+            identity=10,
+            accepted_event_sequence=1,
+            state="completed",
+        )
+        failed_turn_id = _insert_turn(
+            self.connection,
+            session_id=session_id,
+            identity=20,
+            accepted_event_sequence=2,
+            state="failed",
+        )
+        return session_id, completed_turn_id, failed_turn_id
+
+    def test_pages_every_eligible_completed_turn_newest_first_with_closed_bounds(self) -> None:
+        session_id = _id(1)
+        _insert_session(self.connection, session_id, archived=False)
+        self._insert_completed_turns(session_id, count=18)
         _insert_turn(
             self.connection,
             session_id=session_id,
@@ -99,9 +119,7 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
             )
 
         first = SpatialSemanticFocusPageStore(self.connection).read_page(
-            focus_session_id=session_id,
-            focus_turn_id=None,
-            corpus_revision=60,
+            focus_session_id=session_id, focus_turn_id=None, corpus_revision=60
         )
         self.assertIsNotNone(first)
         assert first is not None and first.next_cursor is not None
@@ -121,32 +139,13 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
         self.assertIsNone(second.next_cursor)
 
     def test_exact_turn_returns_only_that_completed_turn(self) -> None:
-        session_id = _id(1)
-        _insert_session(self.connection, session_id, archived=False)
-        completed_turn_id = _insert_turn(
-            self.connection,
-            session_id=session_id,
-            identity=10,
-            accepted_event_sequence=1,
-            state="completed",
-        )
-        failed_turn_id = _insert_turn(
-            self.connection,
-            session_id=session_id,
-            identity=20,
-            accepted_event_sequence=2,
-            state="failed",
-        )
+        session_id, completed_turn_id, failed_turn_id = self._completed_and_failed_turns()
 
         completed = SpatialSemanticFocusPageStore(self.connection).read_page(
-            focus_session_id=session_id,
-            focus_turn_id=completed_turn_id,
-            corpus_revision=3,
+            focus_session_id=session_id, focus_turn_id=completed_turn_id, corpus_revision=3
         )
         incomplete = SpatialSemanticFocusPageStore(self.connection).read_page(
-            focus_session_id=session_id,
-            focus_turn_id=failed_turn_id,
-            corpus_revision=3,
+            focus_session_id=session_id, focus_turn_id=failed_turn_id, corpus_revision=3
         )
 
         self.assertIsNotNone(completed)
@@ -172,9 +171,7 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
         )
 
         archived = SpatialSemanticFocusPageStore(self.connection).read_page(
-            focus_session_id=archived_session_id,
-            focus_turn_id=None,
-            corpus_revision=2,
+            focus_session_id=archived_session_id, focus_turn_id=None, corpus_revision=2
         )
         missing = SpatialSemanticFocusPageStore(self.connection).read_page(
             focus_session_id=_id(999),
@@ -194,33 +191,16 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
         second_session_id = _id(2)
         _insert_session(self.connection, first_session_id, archived=False)
         _insert_session(self.connection, second_session_id, archived=False)
-        for sequence in range(1, 10):
-            _insert_turn(
-                self.connection,
-                session_id=first_session_id,
-                identity=100 + sequence,
-                accepted_event_sequence=sequence,
-                state="completed",
-            )
+        self._insert_completed_turns(first_session_id, count=9)
         first = SpatialSemanticFocusPageStore(self.connection).read_page(
-            focus_session_id=first_session_id,
-            focus_turn_id=None,
-            corpus_revision=10,
+            focus_session_id=first_session_id, focus_turn_id=None, corpus_revision=10
         )
         self.assertIsNotNone(first)
         assert first is not None and first.next_cursor is not None
 
         invalid_requests = (
-            {
-                "focus_session_id": first_session_id,
-                "focus_turn_id": None,
-                "corpus_revision": 11,
-            },
-            {
-                "focus_session_id": second_session_id,
-                "focus_turn_id": None,
-                "corpus_revision": 10,
-            },
+            {"focus_session_id": first_session_id, "focus_turn_id": None, "corpus_revision": 11},
+            {"focus_session_id": second_session_id, "focus_turn_id": None, "corpus_revision": 10},
             {
                 "focus_session_id": first_session_id,
                 "focus_turn_id": first.records[0].turn_id,
@@ -233,8 +213,7 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
                 self.assertRaises(SpatialSemanticFocusPageValidationError),
             ):
                 SpatialSemanticFocusPageStore(self.connection).read_page(
-                    **request,
-                    cursor=first.next_cursor,
+                    **request, cursor=first.next_cursor
                 )
 
     def test_corpus_revision_must_be_a_nonnegative_signed_integer(self) -> None:
@@ -247,28 +226,15 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
                 self.assertRaises(SpatialSemanticFocusPageValidationError),
             ):
                 SpatialSemanticFocusPageStore(self.connection).read_page(
-                    focus_session_id=session_id,
-                    focus_turn_id=None,
-                    corpus_revision=invalid,
+                    focus_session_id=session_id, focus_turn_id=None, corpus_revision=invalid
                 )
 
     def test_targeted_record_read_reloads_one_page_without_attachments(self) -> None:
         session_id = _id(1)
         _insert_session(self.connection, session_id, archived=False)
-        for sequence in range(1, 10):
-            _insert_turn(
-                self.connection,
-                session_id=session_id,
-                identity=100 + sequence,
-                accepted_event_sequence=sequence,
-                state="completed",
-            )
+        self._insert_completed_turns(session_id, count=9)
         store = SpatialSemanticFocusPageStore(self.connection)
-        page = store.read_page(
-            focus_session_id=session_id,
-            focus_turn_id=None,
-            corpus_revision=10,
-        )
+        page = store.read_page(focus_session_id=session_id, focus_turn_id=None, corpus_revision=10)
         self.assertIsNotNone(page)
         assert page is not None
 
@@ -284,22 +250,7 @@ class SpatialSemanticFocusPageStoreTests(unittest.TestCase):
         self.assertEqual(reread.records, page.records)
 
     def test_targeted_record_read_is_bounded_unique_and_currently_eligible(self) -> None:
-        session_id = _id(1)
-        _insert_session(self.connection, session_id, archived=False)
-        completed_turn_id = _insert_turn(
-            self.connection,
-            session_id=session_id,
-            identity=10,
-            accepted_event_sequence=1,
-            state="completed",
-        )
-        failed_turn_id = _insert_turn(
-            self.connection,
-            session_id=session_id,
-            identity=20,
-            accepted_event_sequence=2,
-            state="failed",
-        )
+        session_id, completed_turn_id, failed_turn_id = self._completed_and_failed_turns()
         store = SpatialSemanticFocusPageStore(self.connection)
 
         reread = store.read_records(
@@ -334,9 +285,8 @@ class SpatialSemanticFocusPageReaderTests(unittest.TestCase):
             app_home = Path(tmpdir)
             path = database_path(app_home)
             path.parent.mkdir(parents=True)
-            connection = sqlite3.connect(path)
-            connection.row_factory = sqlite3.Row
-            try:
+            with closing(sqlite3.connect(path)) as connection:
+                connection.row_factory = sqlite3.Row
                 _create_schema(connection)
                 session_id = _id(1)
                 _insert_session(connection, session_id, archived=False)
@@ -348,8 +298,6 @@ class SpatialSemanticFocusPageReaderTests(unittest.TestCase):
                     state="completed",
                 )
                 connection.commit()
-            finally:
-                connection.close()
 
             page = read_spatial_semantic_focus_page(
                 app_home=app_home,
