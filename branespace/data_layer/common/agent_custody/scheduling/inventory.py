@@ -24,6 +24,33 @@ def inventory_columns(kind, key, order_key):
     return fields, columns
 
 
+def schedule_rows(store, *, predicate, args, limit):
+    return tuple(
+        store._inventory(
+            kind="schedule",
+            key="schedule_id",
+            table="scheduled_tasks",
+            order_key="next_at",
+            predicate=predicate,
+            args=args,
+            limit=limit,
+        )
+    )
+
+
+def occurrence_rows(store, where, args, *, active, limit):
+    return store._inventory(
+        kind="occurrence",
+        key="occurrence_id",
+        table="scheduled_occurrences",
+        order_key="due_at",
+        predicate=" AND ".join(where) or "1 = 1",
+        args=args,
+        limit=None if active else limit,
+        descending=True,
+    )
+
+
 def schedule_ids(reader, request):
     placeholder = (
         "?"
@@ -37,18 +64,13 @@ def schedule_ids(reader, request):
         if reader.engine in ("sqlite", "postgresql")
         else ({} if request.due_at is None else {"due_at": request.due_at})
     )
-    rows = tuple(
-        reader.store._inventory(
-            kind="schedule",
-            key="schedule_id",
-            table="scheduled_tasks",
-            order_key="next_at",
-            predicate="state != 'deleted'"
-            if request.due_at is None
-            else "state='active' AND next_at<=" + placeholder,
-            args=args,
-            limit=MAX_SCHEDULES + 1,
-        )
+    rows = schedule_rows(
+        reader.store,
+        predicate="state != 'deleted'"
+        if request.due_at is None
+        else "state='active' AND next_at<=" + placeholder,
+        args=args,
+        limit=MAX_SCHEDULES + 1,
     )
     if len(rows) > MAX_SCHEDULES:
         raise ScheduleConflict("Schedule inventory exceeds its bound.")

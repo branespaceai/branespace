@@ -3,7 +3,11 @@
 from contextlib import closing, contextmanager
 
 from branespace.data_layer.common.agent_custody.scheduling import record_reads, record_writes
-from branespace.data_layer.common.agent_custody.scheduling.inventory import inventory_columns
+from branespace.data_layer.common.agent_custody.scheduling.inventory import (
+    inventory_columns,
+    occurrence_rows,
+    schedule_rows,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.agents.inputs.commands import PersonalCommandContentStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
@@ -191,18 +195,13 @@ class PostgreSQLScheduleStore:
         if due_at is not None:
             utc_time(due_at)
         with self._snapshot():
-            rows = tuple(
-                self._inventory(
-                    kind="schedule",
-                    key="schedule_id",
-                    table="scheduled_tasks",
-                    order_key="next_at",
-                    predicate=(
-                        "state != 'deleted'" if due_at is None else "state='active' AND next_at<=%s"
-                    ),
-                    args=() if due_at is None else (due_at,),
-                    limit=MAX_SCHEDULES + 1,
-                )
+            rows = schedule_rows(
+                self,
+                predicate=(
+                    "state != 'deleted'" if due_at is None else "state='active' AND next_at<=%s"
+                ),
+                args=() if due_at is None else (due_at,),
+                limit=MAX_SCHEDULES + 1,
             )
             return record_reads.schedule_inventory(self, rows, limit=MAX_SCHEDULES)
 
@@ -228,18 +227,7 @@ class PostgreSQLScheduleStore:
             args.append(turn_id)
         with (
             self._snapshot(),
-            closing(
-                self._inventory(
-                    kind="occurrence",
-                    key="occurrence_id",
-                    table="scheduled_occurrences",
-                    order_key="due_at",
-                    predicate=" AND ".join(where) or "1 = 1",
-                    args=args,
-                    limit=None if active else limit,
-                    descending=True,
-                )
-            ) as rows,
+            closing(occurrence_rows(self, where, args, active=active, limit=limit)) as rows,
         ):
             return record_reads.occurrence_inventory(
                 self, rows, schedule_id=schedule_id, active=active, limit=limit, turn_id=turn_id
