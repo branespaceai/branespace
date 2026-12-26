@@ -20,9 +20,6 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
 from branespace.app.services.governance.capabilities.invocation_traces import (
     commands as trace_commands,
 )
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    invoke_capability_provider_with_trace,
-)
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
     invoke_prepared_capability_provider,
@@ -44,6 +41,7 @@ from branespace.kernel.domain.governance.commands import (
 from tests.contract.capabilities.generic_exclusion_checks import (
     assert_forged_handlers_denied,
     assert_forged_traces_denied,
+    assert_traced_cli_denied,
 )
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
@@ -283,28 +281,13 @@ class ConstructionTransformGenericExclusionTests(unittest.TestCase):
         self.assertEqual(handler_calls, 0)
 
     def test_traced_cli_invocation_denies_before_provider_or_trace_work(self) -> None:
-        with (
-            patch.object(trace_commands, "invoke_capability_provider") as invoke,
-            patch.object(
-                trace_commands,
-                "trace_capability_provider_invocation_result",
-            ) as trace,
-        ):
-            result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-                capability_name=CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=object(),
-                provider_id=_PROVIDER_ID,
-            )
-
-        self.assertEqual(result.invocation_result.invocation_state, "command_denied")
-        self.assertEqual(result.invocation_result.invocation_reason, _UNSUPPORTED_REASON)
-        self.assertEqual(result.trace_state, "skipped")
-        invoke.assert_not_called()
-        trace.assert_not_called()
+        assert_traced_cli_denied(
+            self,
+            _INVOCATION,
+            CONSTRUCTION_TRANSFORM_CAPABILITY_NAME,
+            _UNSUPPORTED_REASON,
+            home="/must/not/be/resolved",
+        )
 
     def test_trace_sinks_close_every_nested_identity_before_database_work(self) -> None:
         identity_cases = four_identity_cases(

@@ -7,16 +7,8 @@ from unittest.mock import MagicMock, patch
 from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
-    inspect_capability_invocation_preflight,
-)
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    commands as trace_commands,
-)
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    invoke_capability_provider_with_trace,
 )
 from branespace.app.services.governance.capabilities.invocations import (
-    invoke_capability_provider,
     invoke_prepared_capability_provider,
 )
 from branespace.app.services.governance.capabilities.invocations import (
@@ -25,19 +17,16 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
-from branespace.app.services.governance.local_access.http_capability_invocations import (
-    commands as local_http_commands,
-)
-from branespace.kernel.domain.governance.commands import (
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
+from tests.contract.capabilities.generic_exclusion_checks import (
+    assert_http_preflight_and_cli_denied,
+    assert_local_http_denied,
+    assert_traced_cli_denied,
+)
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
     three_identity_cases,
 )
-from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.relevance_consumer"
 _PROVIDER_ID = "ai.example.relevance_provider"
@@ -70,83 +59,21 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
                 )
 
     def test_generic_preflight_and_invocation_stop_before_admission_or_runtime(self) -> None:
-        with patch(
-            "branespace.app.services.governance.capabilities.invocation_preflights.queries."
-            "inspect_capability_admission"
-        ) as admission:
-            preflight = inspect_capability_invocation_preflight(
-                home=Path("/must/not-be-resolved"),
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-                capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                provider_id=_PROVIDER_ID,
-            )
+        assert_http_preflight_and_cli_denied(
+            self, _INVOCATION, RELEVANCE_QUERY_CAPABILITY_NAME, _UNSUPPORTED_REASON
+        )
 
-        self.assertEqual(preflight.preflight_state, "command_denied")
-        self.assertEqual(preflight.preflight_reason, _UNSUPPORTED_REASON)
-        self.assertIsNone(preflight.app_home)
-        admission.assert_not_called()
+        assert_local_http_denied(
+            self, _INVOCATION, RELEVANCE_QUERY_CAPABILITY_NAME, _UNSUPPORTED_REASON
+        )
 
-        with patch.object(
-            invocation_queries,
-            "prepare_capability_provider_invocation",
-        ) as prepare:
-            result = invoke_capability_provider(
-                storage_provider=object(),
-                home=Path("/must/not-be-resolved"),
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-                capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=object(),
-                provider_id=_PROVIDER_ID,
-            )
-
-        self.assertEqual(result.invocation_state, "command_denied")
-        self.assertEqual(result.invocation_reason, _UNSUPPORTED_REASON)
-        self.assertIsNone(result.app_home)
-        prepare.assert_not_called()
-
-        with patch.object(
-            local_http_commands,
-            "prepare_local_http_capability_provider_invocation",
-        ) as prepare_http:
-            local_http = local_http_commands.invoke_capability_from_local_http(
-                home=Path("/must/not-be-resolved"),
-                authority_scope="local-node:test",
-                idempotency_key="must-not-be-reserved",
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-                capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
-                payload=object(),
-                provider_id=_PROVIDER_ID,
-                storage_provider=None,
-            )
-
-        self.assertEqual(local_http.result_state, "command_denied")
-        self.assertEqual(local_http.result_reason, _UNSUPPORTED_REASON)
-        prepare_http.assert_not_called()
-
-        with (
-            patch.object(trace_commands, "invoke_capability_provider") as invoke,
-            patch.object(
-                trace_commands,
-                "trace_capability_provider_invocation_result",
-            ) as trace,
-        ):
-            traced = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(Path("/must/not-be-resolved")),
-                home=Path("/must/not-be-resolved"),
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-                capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=object(),
-                provider_id=_PROVIDER_ID,
-            )
-
-        self.assertEqual(traced.invocation_result.invocation_state, "command_denied")
-        self.assertEqual(traced.invocation_result.invocation_reason, _UNSUPPORTED_REASON)
-        self.assertEqual(traced.trace_state, "skipped")
-        invoke.assert_not_called()
-        trace.assert_not_called()
+        assert_traced_cli_denied(
+            self,
+            _INVOCATION,
+            RELEVANCE_QUERY_CAPABILITY_NAME,
+            _UNSUPPORTED_REASON,
+            home="/must/not-be-resolved",
+        )
 
     def test_forged_prepared_or_handler_identity_never_reaches_context_or_callback(self) -> None:
         identity_cases = three_identity_cases(
