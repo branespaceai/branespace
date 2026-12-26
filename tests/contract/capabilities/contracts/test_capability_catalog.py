@@ -9,6 +9,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     CapabilityNotFoundError,
 )
+from tests.support.extensions.plugin_activation import feature_manifest_data
 
 
 class CapabilityCatalogTests(unittest.TestCase):
@@ -46,29 +47,15 @@ def plugin_manifest(
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
 ) -> PluginManifest:
-    return PluginManifest.from_source_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {},
-            "capabilities": {
-                "provides": [
-                    {"name": capability_name, "risk_class": RiskClass.LOW.value}
-                    for capability_name in provides
-                ],
-                "requires": list(requires),
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {},
-        }
-    )
+    data = feature_manifest_data(plugin_id)
+    data["capabilities"] = {
+        "provides": [
+            {"name": capability_name, "risk_class": RiskClass.LOW.value}
+            for capability_name in provides
+        ],
+        "requires": list(requires),
+    }
+    return PluginManifest.from_source_mapping(data)
 
 
 if __name__ == "__main__":

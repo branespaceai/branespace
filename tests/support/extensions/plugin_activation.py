@@ -122,6 +122,24 @@ def lifecycle_record(
     )
 
 
+def feature_manifest_data(plugin_id: str) -> dict[str, object]:
+    return {
+        "id": plugin_id,
+        "name": plugin_id,
+        "version": "0.1.0",
+        "type": "feature",
+        "entrypoints": {},
+        "capabilities": {"provides": [], "requires": []},
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+
+
 def plugin_manifest(
     plugin_id: str,
     *,
@@ -133,26 +151,16 @@ def plugin_manifest(
     connection_types: tuple[dict[str, object], ...] = (),
     settings_actions: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
-    data: dict[str, object] = {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": version,
-        "type": "feature",
-        "entrypoints": {"python": "fixture_runtime:Plugin"},
-        "capabilities": {
-            "provides": [
-                {"name": capability_name, "risk_class": "low"} for capability_name in provides
-            ],
-            "requires": list(requires),
-        },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": list(migrations),
-        "settings_schema": {},
+    data = feature_manifest_data(plugin_id)
+    data["version"] = version
+    data["entrypoints"] = {"python": "fixture_runtime:Plugin"}
+    data["capabilities"] = {
+        "provides": [
+            {"name": capability_name, "risk_class": "low"} for capability_name in provides
+        ],
+        "requires": list(requires),
     }
+    data["migrations"] = list(migrations)
     if metadata_facet_schemas:
         data["metadata_facet_schemas"] = list(metadata_facet_schemas)
     if connection_types:

@@ -23,6 +23,7 @@ from branespace.kernel.services.extensions.plugins.settings_schema_catalog impor
     DeclaredPluginSettingsSchemaCatalog,
     DeclaredPluginSettingsSchemaCatalogError,
 )
+from tests.support.extensions.plugin_activation import feature_manifest_data
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MEMORY_MANIFEST_PATH = PROJECT_ROOT / "plugins" / "core.memory" / "plugin.json"
@@ -215,27 +216,10 @@ def plugin_manifest(
     *,
     settings_actions: list[dict[str, object]],
 ) -> PluginManifest:
-    return PluginManifest.from_source_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {},
-            "capabilities": {
-                "provides": [],
-                "requires": [],
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {"type": "object"},
-            "settings_actions": settings_actions,
-        }
-    )
+    data = feature_manifest_data(plugin_id)
+    data["settings_schema"] = {"type": "object"}
+    data["settings_actions"] = settings_actions
+    return PluginManifest.from_source_mapping(data)
 
 
 def settings_action(action_id: str) -> dict[str, object]:

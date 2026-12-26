@@ -6,6 +6,7 @@ from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
 )
+from tests.support.extensions.plugin_activation import feature_manifest_data
 
 
 class DeclaredPluginSettingsSchemaCatalogTests(unittest.TestCase):
@@ -75,26 +76,9 @@ def plugin_manifest(
     *,
     settings_schema: dict[str, object],
 ) -> PluginManifest:
-    return PluginManifest.from_source_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {},
-            "capabilities": {
-                "provides": [],
-                "requires": [],
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": settings_schema,
-        }
-    )
+    data = feature_manifest_data(plugin_id)
+    data["settings_schema"] = settings_schema
+    return PluginManifest.from_source_mapping(data)
 
 
 if __name__ == "__main__":

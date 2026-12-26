@@ -8,7 +8,7 @@ from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
-from tests.support.extensions.plugin_activation import valid_connection_type
+from tests.support.extensions.plugin_activation import feature_manifest_data, valid_connection_type
 
 
 class DeclaredPluginContractCatalogTests(unittest.TestCase):
@@ -153,33 +153,20 @@ def plugin_manifest(
     metadata_facet_schemas: tuple[dict[str, object], ...] = (),
     connection_types: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
-    return PluginManifest.from_source_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {},
-            "capabilities": {
-                "provides": [
-                    {
-                        "name": "fixture.noop",
-                        "risk_class": RiskClass.LOW.value,
-                    }
-                ],
-                "requires": [],
-            },
-            "brane_types": list(brane_types),
-            "relation_types": list(relation_types),
-            "event_types": list(event_types),
-            "projections": list(projections),
-            "streams": list(streams),
-            "migrations": [],
-            "settings_schema": settings_schema if settings_schema is not None else {},
-            "metadata_facet_schemas": list(metadata_facet_schemas),
-            "connection_types": list(connection_types),
-        }
-    )
+    data = feature_manifest_data(plugin_id)
+    data["capabilities"] = {
+        "provides": [{"name": "fixture.noop", "risk_class": RiskClass.LOW.value}],
+        "requires": [],
+    }
+    data["brane_types"] = list(brane_types)
+    data["relation_types"] = list(relation_types)
+    data["event_types"] = list(event_types)
+    data["projections"] = list(projections)
+    data["streams"] = list(streams)
+    data["settings_schema"] = settings_schema if settings_schema is not None else {}
+    data["metadata_facet_schemas"] = list(metadata_facet_schemas)
+    data["connection_types"] = list(connection_types)
+    return PluginManifest.from_source_mapping(data)
 
 
 if __name__ == "__main__":

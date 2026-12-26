@@ -6,6 +6,7 @@ from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.extensions.plugins.metadata_facet_schema_catalog import (
     DeclaredPluginMetadataFacetSchemaCatalog,
 )
+from tests.support.extensions.plugin_activation import feature_manifest_data
 
 
 class DeclaredPluginMetadataFacetSchemaCatalogTests(unittest.TestCase):
@@ -100,27 +101,9 @@ def plugin_manifest(
     *,
     metadata_facet_schemas: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
-    return PluginManifest.from_source_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {},
-            "capabilities": {
-                "provides": [],
-                "requires": [],
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {},
-            "metadata_facet_schemas": list(metadata_facet_schemas),
-        }
-    )
+    data = feature_manifest_data(plugin_id)
+    data["metadata_facet_schemas"] = list(metadata_facet_schemas)
+    return PluginManifest.from_source_mapping(data)
 
 
 def valid_metadata_facet_schema(
