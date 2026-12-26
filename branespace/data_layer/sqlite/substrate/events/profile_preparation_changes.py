@@ -14,8 +14,10 @@ from stat import S_ISREG
 from threading import RLock
 
 from branespace.data_layer.common.transactions.admission_rows import (
+    preparation,
     read_current_preparation_frontier,
 )
+from branespace.data_layer.common.transactions.admission_rows.preparation import _head
 from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
@@ -190,10 +192,7 @@ class SQLiteProfilePreparationChangeReader:
         ) as connection:
             yield connection
 
-    def read(self, *, cursor=None, max_events=512, runtime_only=False):
-        return self._read_with_current_head(
-            cursor=cursor, max_events=max_events, runtime_only=runtime_only
-        )
+    read = preparation.read
 
     def _read_with_current_head(self, *, cursor=None, max_events=512, runtime_only=False):
         """Observe admission and relevant changes together before reusing metadata."""
@@ -441,19 +440,6 @@ def _database_identity(path):
     if not S_ISREG(value.st_mode):
         raise ValueError
     return value.st_dev, value.st_ino
-
-
-def _head(row):
-    if row is None:
-        return 0, None, None, None
-    values = tuple(row[name] for name in ("sequence", "id", "event_type", "source"))
-    if (
-        type(values[0]) is not int
-        or not 1 <= values[0] < 2**63
-        or any(type(value) is not str or not value for value in values[1:])
-    ):
-        raise ValueError
-    return values
 
 
 def _read(
