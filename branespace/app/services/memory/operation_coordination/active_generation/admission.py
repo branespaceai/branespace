@@ -218,7 +218,25 @@ class _MemoryProfileLaneAdmissionCustody:
         return "<Memory profile lane-admission custody>"
 
 
-class _PreparedMemoryProfileProviderDatabaseAdmission:
+class _MemoryProfileCopyGuardMixin:
+    """Prevent copying or pickling volatile profile tokens and custody."""
+
+    __slots__ = ()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+
+class _PreparedMemoryProfileProviderDatabaseAdmission(_MemoryProfileCopyGuardMixin):
     """Fieldless token registered to one capsule-owned database preparation."""
 
     __slots__ = ()
@@ -227,23 +245,11 @@ class _PreparedMemoryProfileProviderDatabaseAdmission:
         if _guard is not _MEMORY_PROFILE_PROVIDER_DATABASE_ADMISSION_GUARD:
             raise _pin_unavailable()
 
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
     def __repr__(self) -> str:
         return "<prepared Memory profile provider-database admission>"
 
 
-class _MemoryProfileProviderDatabaseActivationAttempt:
+class _MemoryProfileProviderDatabaseActivationAttempt(_MemoryProfileCopyGuardMixin):
     """Winning activation identity retained only for terminal evidence."""
 
     __slots__ = ()
@@ -252,23 +258,11 @@ class _MemoryProfileProviderDatabaseActivationAttempt:
         if _guard is not _MEMORY_PROFILE_PROVIDER_DATABASE_ACTIVATION_GUARD:
             raise _pin_unavailable()
 
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
     def __repr__(self) -> str:
         return "<Memory profile provider-database terminal claim>"
 
 
-class _MemoryProfileProviderDatabaseTransactionAttempt:
+class _MemoryProfileProviderDatabaseTransactionAttempt(_MemoryProfileCopyGuardMixin):
     """Opaque identity for one delegated Task-7 transaction unwind."""
 
     __slots__ = ()
@@ -276,18 +270,6 @@ class _MemoryProfileProviderDatabaseTransactionAttempt:
     def __init__(self, *, _guard: object) -> None:
         if _guard is not _MEMORY_PROFILE_PROVIDER_DATABASE_TRANSACTION_GUARD:
             raise _pin_unavailable()
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
 
     def __repr__(self) -> str:
         return "<Memory profile provider-database transaction attempt>"
