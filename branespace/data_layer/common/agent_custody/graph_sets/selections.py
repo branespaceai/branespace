@@ -251,6 +251,23 @@ def require_selection_brane(brane, first):
         raise RemoteClientSelectionPersistenceError("remote_client_selection_brane_mismatch")
 
 
+def require_selection_relation(record, event_id, relations, relation):
+    if (
+        len(relations) != 1
+        or relation is None
+        or relations[0] != relation
+        or (
+            relation.relation_type,
+            relation.participants,
+            relation.source_event_id,
+            relation.weight,
+            relation.schema_version,
+        )
+        != (REMOTE_CLIENT_SELECTION_RELATION, record.relation_participants, event_id, 1.0, 1)
+    ):
+        raise RemoteClientSelectionPersistenceError("remote_client_selection_relation_mismatch")
+
+
 def _decode_graph(groups, current):
     identity, relation_id = current.payload["selection_id"], current.relation_id
     if len(groups["brane"]) > 1:

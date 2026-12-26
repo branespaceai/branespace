@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.selections import (
     read_selection_snapshot,
     require_selection_brane,
     require_selection_connection_event,
+    require_selection_relation,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -218,20 +219,7 @@ class PostgreSQLRemoteClientSelectionStore:
             relations = tuple(
                 item for item in related if item.relation_type == REMOTE_CLIENT_SELECTION_RELATION
             )
-        if (
-            len(relations) != 1
-            or relation is None
-            or relations[0] != relation
-            or (
-                relation.relation_type,
-                relation.participants,
-                relation.source_event_id,
-                relation.weight,
-                relation.schema_version,
-            )
-            != (REMOTE_CLIENT_SELECTION_RELATION, record.relation_participants, event_id, 1.0, 1)
-        ):
-            raise RemoteClientSelectionPersistenceError("remote_client_selection_relation_mismatch")
+        require_selection_relation(record, event_id, relations, relation)
 
     def _write_relation(self, record, event_id):
         existing = self._relations.get_relation(record.relation_id)
