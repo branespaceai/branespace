@@ -5,6 +5,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -180,17 +181,16 @@ class BasicContextRuntimeTests(unittest.TestCase):
         self.assertEqual(set(boundaries), {1})
 
     def test_three_turns_reuse_compaction_through_registered_providers(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as cleanup:
             root = Path(temporary)
             plugins, log = root / "plugins", root / "calls.log"
             write_fixture(plugins, log)
             home = initialized_home(root)
-            install_enable_activate_plugin(home, MODEL_PLUGIN_ID, plugins)
-            install_enable_activate_plugin(home, COMPACTOR, plugins)
-            install_enable_activate_plugin(home, AGENT_PLUGIN_ID, plugins)
+            for plugin_id in (MODEL_PLUGIN_ID, COMPACTOR, AGENT_PLUGIN_ID):
+                install_enable_activate_plugin(home, plugin_id, plugins)
             grant_model_authority(home, plugins)
             runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
-            self.addCleanup(runtime.close)
+            cleanup.callback(runtime.close)
             storage = runtime._publication_metadata.storage_provider
             preset = create_agent_run_composition_preset(
                 home=home,
@@ -238,6 +238,7 @@ class BasicContextRuntimeTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
                 storage_provider=storage,
             )
+            cleanup.callback(service.close)
             conversation = service.create_session(
                 command_origin="local.http",
                 authority_scope=AUTHORITY_SCOPE,
