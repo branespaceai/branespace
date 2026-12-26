@@ -62,7 +62,10 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommittedCleanupError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.models.embedding.test_model_embedding_invocation_events import event_context
 from tests.support.conversations.selected import (
@@ -888,8 +891,8 @@ class SelectedEmbeddingExecutionContract:
     def test_embedding_fact_readback_failure_preserves_unknown_commit(self):
         self.check_fact_uncertainty("readback")
 
-    def test_embedding_fact_cleanup_failure_preserves_unknown_commit(self):
-        self.check_fact_uncertainty("cleanup")
+    def test_embedding_fact_cleanup_failure_preserves_acknowledged_commit(self):
+        self.check_fact_uncertainty("cleanup", TransactionCommittedCleanupError)
 
     def test_missing_embedding_fact_readback_preserves_unknown_commit(self):
         self.check_fact_uncertainty("missing")
@@ -918,16 +921,18 @@ class SelectedEmbeddingExecutionContract:
         self.assertEqual(self.fixture.provider_call_count, calls)
         self.assertEqual(len(self.facts()), calls + 1)
 
-    def check_fact_uncertainty(self, phase):
+    def check_fact_uncertainty(self, phase, expected=TransactionOutcomeUnknownError):
         self.configure()
         provider = EmbeddingFactFaultProvider(self.provider, phase)
         runtime = self.runtime(provider)
         provider.enabled = True
-        with self.assertRaises(TransactionOutcomeUnknownError):
+        with self.assertRaises(expected):
             record_model_embedding_started_event(
                 app_home=self.home, runtime_snapshot=runtime, context=event_context()
             )
-        self.assertEqual(len(self.facts()), 1)
+        self.assertEqual(
+            tuple(fact.event_type for fact in self.facts()), (MODEL_EMBEDDING_STARTED_EVENT_TYPE,)
+        )
         self.assertEqual(self.fixture.provider_call_count, 0)
 
 
