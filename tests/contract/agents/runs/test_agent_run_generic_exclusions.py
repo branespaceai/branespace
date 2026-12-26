@@ -10,9 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import RuntimeRegistrationContext
-from branespace.app.services.governance.capabilities.invocation_envelopes import (
-    prepare_capability_invocation_envelope,
-)
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
     inspect_capability_invocation_preflight,
@@ -33,9 +30,6 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
-from branespace.app.services.governance.local_access.http_capability_invocations import (
-    invoke_capability_from_local_http,
-)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
@@ -48,6 +42,10 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
+from tests.contract.agents.runs.generic_exclusion_checks import (
+    assert_envelope_denied,
+    local_http_attempt,
+)
 from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
@@ -228,30 +226,9 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         admission.assert_not_called()
 
     def test_envelope_denies_before_payload_processing_or_preflight(self) -> None:
-        with (
-            patch(
-                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
-                "freeze_invocation_json_object"
-            ) as freeze_payload,
-            patch(
-                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
-                "inspect_capability_invocation_preflight"
-            ) as preflight,
-        ):
-            result = prepare_capability_invocation_envelope(
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id=" padded caller remains unvalidated ",
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=object(),
-                provider_id=" padded provider remains unvalidated ",
-            )
-
-        self.assertEqual(result.preparation_state, "command_denied")
-        self.assertEqual(result.preparation_reason, GENERIC_AGENT_RUN_UNSUPPORTED_REASON)
-        self.assertIsNone(result.payload_error)
-        freeze_payload.assert_not_called()
-        preflight.assert_not_called()
+        assert_envelope_denied(
+            self, AGENT_RUN_CAPABILITY_NAME, GENERIC_AGENT_RUN_UNSUPPORTED_REASON
+        )
 
     def test_direct_invocation_denies_without_preparation(self) -> None:
         with patch(
@@ -410,26 +387,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         connection_storage.assert_not_called()
 
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
-        with (
-            patch(
-                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
-                "prepare_local_http_capability_provider_invocation"
-            ) as prepare,
-            patch(
-                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
-                "reserve_command_idempotency"
-            ) as reserve,
-        ):
-            result = invoke_capability_from_local_http(
-                home=Path("/must/not/be/resolved"),
-                authority_scope="must-not-be-processed",
-                idempotency_key="must-not-be-reserved",
-                caller_plugin_id="ai.example.caller",
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                payload=object(),
-                provider_id="ai.example.agent",
-                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-            )
+        result, prepare, reserve = local_http_attempt(_INVOCATION, AGENT_RUN_CAPABILITY_NAME)
 
         self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
         self.assertEqual(result.result_state, "command_denied")

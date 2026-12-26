@@ -30,15 +30,16 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
-from branespace.app.services.governance.local_access.http_capability_invocations import (
-    invoke_capability_from_local_http,
-)
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from tests.contract.agents.runs.generic_exclusion_checks import (
+    assert_envelope_denied,
+    local_http_attempt,
 )
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
@@ -106,30 +107,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             admission.assert_not_called()
 
     def test_envelope_denies_before_payload_freezing_or_preflight(self) -> None:
-        with (
-            patch(
-                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
-                "freeze_invocation_json_object"
-            ) as freeze_payload,
-            patch(
-                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
-                "inspect_capability_invocation_preflight"
-            ) as preflight,
-        ):
-            result = prepare_capability_invocation_envelope(
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id=" padded caller remains unvalidated ",
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=object(),
-                provider_id=" padded provider remains unvalidated ",
-            )
-
-        self.assertEqual(result.preparation_state, "command_denied")
-        self.assertEqual(result.preparation_reason, UNSUPPORTED_REASON)
-        self.assertIsNone(result.payload_error)
-        freeze_payload.assert_not_called()
-        preflight.assert_not_called()
+        assert_envelope_denied(self, CAPABILITY_NAME, UNSUPPORTED_REASON)
 
     def test_direct_invocation_and_preparation_deny_before_runtime_work(self) -> None:
         with patch.object(
@@ -314,26 +292,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             trace_commands.trace_payload_from_result(forged)
 
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
-        with (
-            patch(
-                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
-                "prepare_local_http_capability_provider_invocation"
-            ) as prepare,
-            patch(
-                "branespace.app.services.governance.local_access.http_capability_invocations.commands."
-                "reserve_command_idempotency"
-            ) as reserve,
-        ):
-            result = invoke_capability_from_local_http(
-                home=Path("/must/not/be/resolved"),
-                authority_scope="must-not-be-processed",
-                idempotency_key="must-not-be-reserved",
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                payload=object(),
-                provider_id=PROVIDER_ID,
-                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-            )
+        result, prepare, reserve = local_http_attempt(_INVOCATION, CAPABILITY_NAME)
 
         self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
         self.assertEqual(result.result_state, "command_denied")
