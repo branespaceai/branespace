@@ -120,9 +120,9 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
                 home=app_home,
                 model_invocation_event_id="missing-model-event",
             )
+            self.assertFalse(app_home.exists())
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertFalse(app_home.exists())
         self.assertFalse(result.model_invocation_event.found)
         self.assertEqual(result.relation_count, 0)
 
@@ -135,9 +135,9 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
                 home=app_home,
                 capability_invocation_trace_event_id="missing-trace-event",
             )
+            self.assertFalse(app_home.exists())
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertFalse(app_home.exists())
         self.assertFalse(result.trace_event.found)
         self.assertEqual(result.relation_count, 0)
 

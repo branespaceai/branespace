@@ -720,11 +720,14 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                 storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id="missing-parent-event",
             )
+            self.assertFalse(database_path(app_home).exists())
+
             child_result = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
                 storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id="missing-child-trace-event",
             )
+            self.assertFalse(database_path(app_home).exists())
 
         self.assertEqual(parent_result.database_error, "Model invocation storage is unavailable.")
         self.assertEqual(parent_result.relation_count, 0)
@@ -732,7 +735,6 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
         self.assertEqual(child_result.database_error, "Model invocation storage is unavailable.")
         self.assertEqual(child_result.relation_count, 0)
         self.assertFalse(child_result.trace_event.found)
-        self.assertFalse(database_path(app_home).exists())
 
 
 if __name__ == "__main__":

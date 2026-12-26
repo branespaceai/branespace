@@ -572,6 +572,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 second_result = invoker(model_request("second call must fail closed"))
             forbidden_reinvocation.assert_not_called()
             self.assertEqual(second_result.invocation_state, "unavailable")
+            self.assertFalse(downstream_call_log_path.exists())
 
         self.assertEqual(
             asdict(result),
@@ -592,7 +593,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertNotIn("host traceback leaked", result_repr)
         self.assertNotIn("private/branespace", result_repr)
         self.assertNotIn("secret-token-123", result_repr)
-        self.assertFalse(downstream_call_log_path.exists())
 
     def test_delegation_persistence_failures_do_not_reinvoke_providers(self) -> None:
         for failure_kind in ("intent", "trace", "relation"):
