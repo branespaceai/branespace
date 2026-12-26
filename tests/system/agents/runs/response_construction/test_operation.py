@@ -6,7 +6,7 @@ import json
 import tempfile
 import unittest
 from collections.abc import Mapping
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from threading import RLock, get_ident
 from traceback import walk_tb
@@ -75,7 +75,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
+    load_and_mount_plugin_runtime,
     mount_plugin_runtime,
 )
 from branespace.kernel.domain.agents.construction import (
@@ -182,8 +182,15 @@ class _OperationFixture:
         provider_ids: tuple[str, ...] = (),
         command_origin: str = "local.cli",
     ) -> None:
-        self.runtime = _PreflightRuntimeFixture(with_provider=bool(provider_ids))
-        self._operation_roots: list[object] = []
+        with ExitStack() as cleanup:
+            self.runtime = _PreflightRuntimeFixture(with_provider=bool(provider_ids))
+            cleanup.callback(self.runtime.close)
+            self._operation_roots: list[object] = []
+            cleanup.callback(self._operation_roots.clear)
+            self._prepare(text, provider_ids, command_origin)
+            self._cleanup = cleanup.pop_all()
+
+    def _prepare(self, text: str, provider_ids: tuple[str, ...], command_origin: str) -> None:
         self.descriptor = _descriptor()
         self.binding = _bound_memory_binding(descriptor=self.descriptor)
         selection = contract.AgentRunSequentialResponseConstructionSelection(
@@ -379,19 +386,21 @@ class _OperationFixture:
                 execution=self.execution,
                 destination=owner._result_destination,
             )
-            operation = owner._result_destination._claim_operation(source=owner)
-            return operation
+            return owner._result_destination._claim_operation(source=owner)
 
     def _bind_local_cli_operation_root(self, owner):
         gates = ComputerExecutionProcessGates()
+        self._cleanup.callback(gates.finish_shutdown, timeout_seconds=1.0)
+        self._cleanup.callback(gates.begin_shutdown)
         fence = _open_local_cli_sequential_response_construction_runtime_fence()
         binding = fence._bind(
             mounted_runtime=self.runtime.mounted_runtime,
             process_gates=gates,
         )
+        self._cleanup.callback(binding._runtime_scope.revoke)
         owner._bind_local_cli_runtime_fence(binding=binding)
         foreground = _open_sequential_agent_foreground_execution_owner()
-        self._operation_roots.append((owner, foreground, fence, binding, gates))
+        self._operation_roots.append((owner, foreground, fence))
         owner._bind_terminal_destination(foreground=foreground, gates=gates)
         return foreground
 
@@ -432,15 +441,7 @@ class _OperationFixture:
         return custody
 
     def close(self) -> None:
-        for _owner, _foreground, _fence, binding, gates in reversed(self._operation_roots):
-            with suppress(BaseException):
-                binding._runtime_scope.revoke()
-            with suppress(BaseException):
-                gates.begin_shutdown()
-            with suppress(BaseException):
-                gates.finish_shutdown(timeout_seconds=1.0)
-        self._operation_roots.clear()
-        self.runtime.close()
+        self._cleanup.close()
 
     def valid_v1_plan_commitment(self) -> str:
         v2 = self.prepare_result.plan.payload
@@ -562,12 +563,12 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
                 operation._source.adapter._custody.construction_execution_id()
 
     def test_selected_real_provider_transforms_before_the_same_gate_and_sink(self) -> None:
-        fixture = _OperationFixture(
-            text="before https://private.example/path after",
-            provider_ids=(PROVIDER_ID,),
-        )
-        stream = _AttemptStream()
-        try:
+        with closing(
+            _OperationFixture(
+                text="before https://private.example/path after", provider_ids=(PROVIDER_ID,)
+            )
+        ) as fixture:
+            stream = _AttemptStream()
             operation = fixture.operation()
 
             completion = _execute_local_cli_sequential_response_construction(
@@ -588,65 +589,50 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
             self.assertNotIn(b"private.example", stream.getvalue())
             self.assertEqual(len(operation._sink_plan.stages), 1)
             self.assertEqual(operation._sink_plan.stages[0].selection.stage_id, "stage:1")
-        finally:
-            fixture.close()
 
 
 class _PreflightRuntimeFixture:
     def __init__(self, *, with_provider: bool) -> None:
-        self._temporary = tempfile.TemporaryDirectory()
-        self.app_home = initialized_home(Path(self._temporary.name))
-        self.source_roots = PLUGIN_SOURCE_ROOTS
-        if with_provider:
-            with select_core_storage(self.app_home) as selected:
-                storage_provider = selected.conversation_storage()
-                install_plugin(
-                    home=self.app_home,
-                    storage_provider=storage_provider,
-                    plugin_id=PLUGIN_ID,
-                    plugin_source_roots=self.source_roots,
-                    command_origin="local.cli",
-                    actor_id="test-user",
+        with ExitStack() as cleanup:
+            self._temporary = tempfile.TemporaryDirectory()
+            self.app_home = initialized_home(Path(cleanup.enter_context(self._temporary)))
+            self.source_roots = PLUGIN_SOURCE_ROOTS
+            if with_provider:
+                with select_core_storage(self.app_home) as selected:
+                    options = dict(
+                        home=self.app_home,
+                        storage_provider=selected.conversation_storage(),
+                        plugin_id=PLUGIN_ID,
+                        command_origin="local.cli",
+                        actor_id="test-user",
+                    )
+                    install_plugin(**options, plugin_source_roots=self.source_roots)
+                    enable_plugin(**options)
+                    activation = activate_plugin(**options, plugin_source_roots=self.source_roots)
+                    if not activation.activated:
+                        raise AssertionError("response-construction provider activation failed")
+                self.mounted_runtime = load_and_mount_plugin_runtime(
+                    home=self.app_home, plugin_source_roots=self.source_roots
                 )
-                enable_plugin(
+            else:
+                self.mounted_runtime = mount_plugin_runtime(
                     home=self.app_home,
-                    storage_provider=storage_provider,
-                    plugin_id=PLUGIN_ID,
-                    command_origin="local.cli",
-                    actor_id="test-user",
+                    loading_result=PluginRuntimeLoadingResult.empty(),
+                    source_roots=self.source_roots,
                 )
-                activation = activate_plugin(
-                    home=self.app_home,
-                    storage_provider=storage_provider,
-                    plugin_id=PLUGIN_ID,
-                    plugin_source_roots=self.source_roots,
-                    command_origin="local.cli",
-                    actor_id="test-user",
-                )
-                if not activation.activated:
-                    raise AssertionError("response-construction provider activation failed")
-            self.runtime_snapshot = load_plugin_runtime_providers(
-                home=self.app_home,
-                plugin_source_roots=self.source_roots,
-            )
-        else:
-            self.runtime_snapshot = PluginRuntimeLoadingResult.empty()
-        self.mounted_runtime = mount_plugin_runtime(
-            home=self.app_home,
-            loading_result=self.runtime_snapshot,
-            source_roots=self.source_roots,
-        )
-        discovery = discover_source_plugins(self.source_roots)
-        if discovery.errors or discovery.conflicts:
-            raise AssertionError("response-construction fixture discovery failed")
-        self.records = discovery.records
+            cleanup.callback(self.stop)
+            self.runtime_snapshot = self.mounted_runtime.loading_result
+            discovery = discover_source_plugins(self.source_roots)
+            if discovery.errors or discovery.conflicts:
+                raise AssertionError("response-construction fixture discovery failed")
+            self.records = discovery.records
+            self._cleanup = cleanup.pop_all()
 
     def stop(self) -> None:
         asyncio.run(self.mounted_runtime.stop())
 
     def close(self) -> None:
-        self.stop()
-        self._temporary.cleanup()
+        self._cleanup.close()
 
 
 def _bound_memory_binding(*, descriptor) -> SequentialAgentRunBinding:
