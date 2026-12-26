@@ -2,16 +2,20 @@
 
 import os
 import unittest
-from dataclasses import replace
+from contextlib import ExitStack
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.models.context.provider import BoundCompactionProvider
 from branespace.app.services.models.context.sources import ConversationContextOwner
+from branespace.app.services.models.context.tool_retention import RetainedToolContext
 from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 from branespace.kernel.ports.models.currentness import ContextCurrentnessRequest
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
@@ -389,7 +393,6 @@ class ContextFactsContract(ContextHistoryReadContract, SelectedWorkerFixture):
             CompactionProviderContext,
         )
         from branespace.app.services.governance.connection_context.queries import _OperationScope
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
         from branespace.kernel.domain.model_context.compaction import ContextSourceSpan, ContextUnit
         from branespace.kernel.services.capabilities.context_compaction import CompactionOperation
         from tests.integration.agents.routing.runtime_fixture import (
@@ -510,7 +513,36 @@ class SQLServerContextFactsTests(
     fixture_type = SQLServerRestoreFixture
 
 
+def _setup_case(case, add_cleanup):
+    add_cleanup(case.doCleanups)
+    case.setUp()
+    add_cleanup(case.tearDown)
+
+    def close_sessions():
+        # Intake creates the service later, during request preparation or launch.
+        if (sessions := getattr(case, "sessions", None)) is not None:
+            sessions.close()
+
+    add_cleanup(close_sessions)
+
+
+def _revoke_grant(provider, selector):
+    with provider.session() as writer:
+        ScopedPermissionGrantService(
+            grants=writer.scoped_permissions,
+            events=writer.events,
+            transactions=writer.transactions,
+        ).revoke(**asdict(selector), actor_id="fixture")
+
+
 class ClosedContextApplicationTests(unittest.TestCase):
+    def _launch_case(self):
+        from tests.integration.agents.function_tools.storage.test_launch import SQLiteLaunchTests
+
+        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
+        _setup_case(case, self.addCleanup)
+        return case
+
     def test_cold_warm_and_changed_context_facts_use_one_native_snapshot(self):
         from tests.integration.extensions.authorization.costs.acquisition_fence import (
             AcquisitionFence,
@@ -522,47 +554,37 @@ class ClosedContextApplicationTests(unittest.TestCase):
         case = SQLiteContextFactsTests("test_model_and_context_facts_share_one_fresh_acquisition")
         # Install before fixture transport creation; only the three named calls
         # enter a measured turn. Setup, revocation and cleanup remain outside it.
-        with meter.enabled():
-            case.setUp()
-            try:
-                model = CurrentnessFactsContract.request_facts(case)
-                owner, context = case.context_request(model)
-                provider = owner.storage_provider
-                request = replace(model, context=context)
-                for index, state in enumerate(("cold", "warm", "revoked"), 1):
-                    if state == "revoked":
-                        case.revoke_model()
-                    with (
-                        self.subTest(state=state),
-                        meter.turn(provider),
-                        meter.operation(
-                            "context.facts",
-                            owner=self,
-                            provider=provider,
-                            budget_row="facts." + state,
-                        ),
-                    ):
-                        facts = provider.function_tool_currentness_facts(request)
-                    report = meter.acquisition_report()
-                    for count in ("acquisitions", "database_units", "cuts"):
-                        self.assertEqual(report["counts"][count], index)
-                    self.assertEqual(report["violations"], [])
-                    self.assertEqual(
-                        facts.grants[0].record.status.value,
-                        "revoked" if state == "revoked" else "active",
-                    )
-            finally:
-                case.tearDown()
-                case.doCleanups()
+        with meter.enabled(), ExitStack() as cleanup:
+            _setup_case(case, cleanup.callback)
+            model = CurrentnessFactsContract.request_facts(case)
+            owner, context = case.context_request(model)
+            provider = owner.storage_provider
+            request = replace(model, context=context)
+            for index, state in enumerate(("cold", "warm", "revoked"), 1):
+                if state == "revoked":
+                    case.revoke_model()
+                with (
+                    self.subTest(state=state),
+                    meter.turn(provider),
+                    meter.operation(
+                        "context.facts",
+                        owner=self,
+                        provider=provider,
+                        budget_row="facts." + state,
+                    ),
+                ):
+                    facts = provider.function_tool_currentness_facts(request)
+                report = meter.acquisition_report()
+                for count in ("acquisitions", "database_units", "cuts"):
+                    self.assertEqual(report["counts"][count], index)
+                self.assertEqual(report["violations"], [])
+                self.assertEqual(
+                    facts.grants[0].record.status.value,
+                    "revoked" if state == "revoked" else "active",
+                )
 
     def test_empty_host_tool_exchange_does_not_open_retention_writer(self):
-        from branespace.app.services.models.context.tool_retention import RetainedToolContext
-        from tests.integration.agents.function_tools.storage.test_launch import SQLiteLaunchTests
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         with (
             patch.object(
                 RetainedToolContext,
@@ -573,16 +595,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
             case.test_public_launch_returns_only_a_committed_selected_run()
 
     def test_empty_exchange_never_dispatches_a_retention_callback(self):
-        from branespace.app.services.models.context.tool_retention import RetainedToolContext
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-        )
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         units, denied = RetainedToolContext.units, []
 
         def forbidden_callback(*args, **kwargs):
@@ -605,16 +618,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
         self.assertEqual(denied, [])
 
     def test_custom_exchange_is_rejected_before_iteration_or_retention(self):
-        from branespace.app.services.models.context.tool_retention import RetainedToolContext
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         iterated, retained = [], []
         retain, units = RetainedToolContext._retain_units, RetainedToolContext.units
 
@@ -635,19 +639,14 @@ class ClosedContextApplicationTests(unittest.TestCase):
             patch.object(RetainedToolContext, "units", custom_exchange),
             patch.object(RetainedToolContext, "_retain_units", observed),
         ):
-            result = execute_function_tool_cli_launch(case.consume())
+            result = case.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(iterated, [])
         self.assertEqual(retained, [])
         self.assertEqual(case.source.requests(), [])
 
     def test_actual_public_launch_uses_closed_context_and_keeps_one_model_effect(self):
-        from tests.integration.agents.function_tools.storage.test_launch import SQLiteLaunchTests
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         observations = []
         acquire = type(case.provider).function_tool_currentness_facts
 
@@ -668,20 +667,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
         self.assertGreater(len(observations), 1)
 
     def test_compaction_revoke_after_outer_callback_denies_before_model_effect(self):
-        from dataclasses import asdict
-
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         calls = []
         acquire = type(case.provider).function_tool_currentness_facts
 
@@ -694,34 +680,19 @@ class ClosedContextApplicationTests(unittest.TestCase):
                     for value in request.context.authority.scoped_grants
                     if value.capability_name == "context.compact"
                 )
-                with provider.session() as writer:
-                    ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions,
-                        events=writer.events,
-                        transactions=writer.transactions,
-                    ).revoke(**asdict(selector), actor_id="fixture")
+                _revoke_grant(provider, selector)
             return acquire(provider, request)
 
         with patch.object(
             type(case.provider), "function_tool_currentness_facts", revoke_before_acquisition
         ):
-            custody = case.consume()
-            result = execute_function_tool_cli_launch(custody)
+            result = case.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertGreaterEqual(len(calls), 2)
         self.assertEqual(case.source.requests(), [])
 
     def test_context_fact_policy_cannot_be_bypassed_by_joint_acquisition(self):
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         initialize, denied = BoundCompactionProvider.__init__, []
 
         def custom_callback(bound, **arguments):
@@ -736,8 +707,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
             bound.require_facts = require_extra_policy
 
         with patch.object(BoundCompactionProvider, "__init__", custom_callback):
-            custody = case.consume()
-            result = execute_function_tool_cli_launch(custody)
+            result = case.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertTrue(denied)
         self.assertEqual(case.source.requests(), [])
@@ -749,21 +719,9 @@ class ClosedContextApplicationTests(unittest.TestCase):
         self._assert_revoked_before_model_entry("model.infer")
 
     def _assert_revoked_before_model_entry(self, capability):
-        from dataclasses import asdict
-
         from branespace.app.services.agents.tools.execution import model
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
 
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         selectors, revoked = [], []
         acquire = type(case.provider).function_tool_currentness_facts
         capture = model.capture_model_input
@@ -778,39 +736,25 @@ class ClosedContextApplicationTests(unittest.TestCase):
 
         def revoke_before_entry(*args, **kwargs):
             capture(*args, **kwargs)
-            with case.provider.session() as writer:
-                ScopedPermissionGrantService(
-                    grants=writer.scoped_permissions,
-                    events=writer.events,
-                    transactions=writer.transactions,
-                ).revoke(**asdict(selectors[-1]), actor_id="fixture")
+            _revoke_grant(case.provider, selectors[-1])
             revoked.append(True)
 
         with (
             patch.object(type(case.provider), "function_tool_currentness_facts", observed),
             patch.object(model, "capture_model_input", revoke_before_entry),
         ):
-            result = execute_function_tool_cli_launch(case.consume())
+            result = case.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(revoked, [True])
         self.assertEqual(case.source.requests(), [])
 
     def test_context_and_profile_fact_policies_are_both_dispatched(self):
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
-
         for target, method in (
             (BoundCompactionProvider, "require_facts"),
             (ConversationContextOwner, "require_closed_facts"),
         ):
             with self.subTest(authority=target.__name__):
-                case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-                self.addCleanup(case.doCleanups)
-                case.setUp()
-                self.addCleanup(case.tearDown)
+                case = self._launch_case()
                 original = getattr(target, method)
                 current = BoundCompactionProvider.require_current
                 state = {"active": False, "denied": []}
@@ -833,9 +777,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
                     patch.object(target, method, additional_authority),
                     patch.object(BoundCompactionProvider, "require_current", marked),
                 ):
-                    custody = case.consume()
-                    self.addCleanup(case.sessions.close)
-                    result = execute_function_tool_cli_launch(custody)
+                    result = case.launch()
                 self.assertNotEqual(result.state, "succeeded")
                 self.assertEqual(state["denied"], [True])
                 self.assertEqual(case.source.requests(), [])
@@ -875,16 +817,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
             self.assertEqual(len(fixture.model_calls()), 1)
 
     def test_model_policy_rejection_prevents_context_fact_acquisition(self):
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         initialize = BoundCompactionProvider.__init__
         denied = []
 
@@ -905,25 +838,14 @@ class ClosedContextApplicationTests(unittest.TestCase):
                 side_effect=AssertionError("replaced callback cannot use fixed facts"),
             ) as facts,
         ):
-            custody = case.consume()
-            self.addCleanup(case.sessions.close)
-            result = execute_function_tool_cli_launch(custody)
+            result = case.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(denied, [True])
         self.assertEqual(facts.call_count, 0)
         self.assertEqual(case.source.requests(), [])
 
     def test_composed_model_callback_rechecks_context_authority(self):
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-        from tests.integration.agents.function_tools.storage.test_launch import (
-            SQLiteLaunchTests,
-            execute_function_tool_cli_launch,
-        )
-
-        case = SQLiteLaunchTests("test_public_launch_returns_only_a_committed_selected_run")
-        self.addCleanup(case.doCleanups)
-        case.setUp()
-        self.addCleanup(case.tearDown)
+        case = self._launch_case()
         initialize, denied = BoundCompactionProvider.__init__, []
 
         def install_callback(bound, **arguments):
@@ -944,7 +866,7 @@ class ClosedContextApplicationTests(unittest.TestCase):
             bound._model_current = replaced_during_model_callback
 
         with patch.object(BoundCompactionProvider, "__init__", install_callback):
-            result = execute_function_tool_cli_launch(case.consume())
+            result = case.launch()
         self.assertNotEqual(result.state, "succeeded")
         self.assertEqual(denied, [True])
         self.assertEqual(case.source.requests(), [])
