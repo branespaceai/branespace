@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
@@ -68,8 +68,12 @@ class InitialProfileContextTests(unittest.TestCase):
             tuple(lane.lane_state for lane in result.lanes),
             ("outcome_unknown" if interrupted else "observed", "observed"),
         )
-        provider = select_core_storage(joined.fixture.memory.app_home).conversation_storage()
-        with provider.session(readonly=True) as session, session.read_snapshot():
+        home = joined.fixture.memory.app_home
+        with (
+            conversation_storage_scope(home) as provider,
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
             for ordinal, participant in enumerate(joined.observe_admitted.plan.participants):
                 owner = MemoryCorpusOwner(
                     participant.provider.provider_plugin_id,
@@ -82,15 +86,8 @@ class InitialProfileContextTests(unittest.TestCase):
                     receipt.disposition, "reserved" if interrupted and ordinal == 0 else "declined"
                 )
                 self.assertIsNone(session.memory_corpus.snapshot(owner=owner).generation)
-                self.assertFalse(
-                    (
-                        joined.fixture.memory.app_home
-                        / "data"
-                        / "plugins"
-                        / owner.plugin_id
-                        / "plugin.sqlite3"
-                    ).exists()
-                )
+                private_db = home / "data" / "plugins" / owner.plugin_id / "plugin.sqlite3"
+                self.assertFalse(private_db.exists())
 
     def test_profile_observers_publish_only_to_the_selected_database(self):
         self.exercise(interrupted=False)
