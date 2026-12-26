@@ -48,40 +48,11 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
     def test_replacing_default_refreshes_its_exact_revision_atomically(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            created = create_sequential_agent_run_composition_preset_v5(
-                home=app_home,
-                **document_values("Research", memory_mode="disabled"),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                preset_id_factory=lambda: PRESET_ID,
-                clock=clock("2026-08-23T10:00:00.000Z"),
-            )
-            set_default_sequential_agent_run_composition_preset(
-                home=app_home,
-                preset_id=PRESET_ID,
-                expected_revision=created.preset.revision,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                clock=clock("2026-08-23T10:01:00.000Z"),
-            )
-            replaced = replace_sequential_agent_run_composition_preset_v5(
-                home=app_home,
-                preset_id=PRESET_ID,
-                expected_revision=created.preset.revision,
-                **document_values("Updated", memory_mode="disabled"),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                clock=clock("2026-08-23T10:02:00.000Z"),
-            )
+            created = _create_research(app_home, memory_mode="disabled")
+            _set_default(app_home, created, "2026-08-23T10:01:00.000Z")
+            replaced = _replace_research(app_home, created, "Updated", "2026-08-23T10:02:00.000Z")
             replaced_default = list_sequential_agent_run_composition_presets(home=app_home).default
-            refreshed = set_default_sequential_agent_run_composition_preset(
-                home=app_home,
-                preset_id=PRESET_ID,
-                expected_revision=replaced.preset.revision,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                clock=clock("2026-08-23T10:03:00.000Z"),
-            )
+            refreshed = _set_default(app_home, replaced, "2026-08-23T10:03:00.000Z")
 
         self.assertIsNotNone(replaced_default)
         self.assertEqual(replaced_default.preset_revision, replaced.preset.revision)
@@ -91,31 +62,11 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
     def test_bound_memory_profile_default_replace_and_tombstone_are_durable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            created = create_sequential_agent_run_composition_preset_v5(
-                home=app_home,
-                **document_values("Research", memory_mode="bound"),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                preset_id_factory=lambda: PRESET_ID,
-                clock=clock("2026-08-23T10:00:00.000Z"),
+            created = _create_research(app_home, memory_mode="bound")
+            replaced = _replace_research(
+                app_home, created, "Private research", "2026-08-23T10:01:00.000Z"
             )
-            replaced = replace_sequential_agent_run_composition_preset_v5(
-                home=app_home,
-                preset_id=PRESET_ID,
-                expected_revision=created.preset.revision,
-                **document_values("Private research", memory_mode="disabled"),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                clock=clock("2026-08-23T10:01:00.000Z"),
-            )
-            defaulted = set_default_sequential_agent_run_composition_preset(
-                home=app_home,
-                preset_id=PRESET_ID,
-                expected_revision=replaced.preset.revision,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id=ACTOR_ID,
-                clock=clock("2026-08-23T10:02:00.000Z"),
-            )
+            defaulted = _set_default(app_home, replaced, "2026-08-23T10:02:00.000Z")
             before_delete = list_sequential_agent_run_composition_presets(home=app_home)
             deleted = delete_sequential_agent_run_composition_preset(
                 home=app_home,
@@ -207,6 +158,40 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
         self.assertIn("agent_run_sequential_composition_presets", tables)
         self.assertIn("agent_run_sequential_composition_preset_default", tables)
         self.assertIn("agent_run_model_only_composition_presets", tables)
+
+
+def _create_research(home, *, memory_mode):
+    return create_sequential_agent_run_composition_preset_v5(
+        home=home,
+        **document_values("Research", memory_mode=memory_mode),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        actor_id=ACTOR_ID,
+        preset_id_factory=lambda: PRESET_ID,
+        clock=clock("2026-08-23T10:00:00.000Z"),
+    )
+
+
+def _set_default(home, mutation, timestamp):
+    return set_default_sequential_agent_run_composition_preset(
+        home=home,
+        preset_id=PRESET_ID,
+        expected_revision=mutation.preset.revision,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        actor_id=ACTOR_ID,
+        clock=clock(timestamp),
+    )
+
+
+def _replace_research(home, created, display_name, timestamp):
+    return replace_sequential_agent_run_composition_preset_v5(
+        home=home,
+        preset_id=PRESET_ID,
+        expected_revision=created.preset.revision,
+        **document_values(display_name, memory_mode="disabled"),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        actor_id=ACTOR_ID,
+        clock=clock(timestamp),
+    )
 
 
 def initialized_home(root: Path) -> Path:
