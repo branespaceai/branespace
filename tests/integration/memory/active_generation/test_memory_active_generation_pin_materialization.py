@@ -92,6 +92,28 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             lambda: self.assertFalse((self.fixture.app_home / "data" / "plugins").exists())
         )
 
+    def _recall(self, scope_id: str, *, nonce: str, mounted=None):
+        fixture = self.fixture
+        return _materialize_memory_recall_participant(
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=fixture.mounted_runtime if mounted is None else mounted,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            selection=_recall_selection(scope_id),
+            operation_nonce=nonce,
+        )
+
+    def _observe(self, scope_id: str, *, nonce: str):
+        fixture = self.fixture
+        return _materialize_memory_observe_participant(
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=fixture.mounted_runtime,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            selection=_observe_selection(scope_id),
+            operation_nonce=nonce,
+        )
+
     def _mount_current_runtime(self):
         mounted = load_and_mount_plugin_runtime(
             home=self.fixture.app_home,
@@ -130,22 +152,8 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
                 side_effect=resolve_after_revocation,
             ),
         ):
-            recall = _materialize_memory_recall_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_recall_selection(ACTIVE_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[0],
-            )
-            observe = _materialize_memory_observe_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_observe_selection(ACTIVE_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[1],
-            )
+            recall = self._recall(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[0])
+            observe = self._observe(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[1])
 
         self.assertIs(recall.pin_state, _MemoryActiveGenerationPinState.ACTIVE)
         self.assertIs(observe.pin_state, _MemoryActiveGenerationPinState.ACTIVE)
@@ -223,13 +231,8 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             legacy_binding.vector_space_digest,
         )
 
-        materialized = _materialize_memory_recall_participant(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-            mounted_runtime=current_mounted_runtime,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            selection=_recall_selection(ACTIVE_SCOPE_ID),
-            operation_nonce=OPERATION_NONCES[0],
+        materialized = self._recall(
+            ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[0], mounted=current_mounted_runtime
         )
 
         self.assertIs(materialized.pin_state, _MemoryActiveGenerationPinState.ACTIVE)
@@ -334,13 +337,8 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             legacy_binding.vector_space_digest,
         )
 
-        participant = _materialize_memory_recall_participant(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-            mounted_runtime=current_mounted_runtime,
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            selection=_recall_selection(ACTIVE_SCOPE_ID),
-            operation_nonce=OPERATION_NONCES[1],
+        participant = self._recall(
+            ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[1], mounted=current_mounted_runtime
         )
         self.addCleanup(participant._active_pin._revoke)
         self.assertEqual(
@@ -351,7 +349,6 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self._assert_handlers_untouched()
 
     def test_empty_recall_is_dependency_free_without_settings_or_model_inspection(self) -> None:
-        fixture = self.fixture
         with (
             patch.object(
                 binding_resolution,
@@ -369,14 +366,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
                 side_effect=AssertionError("empty Recall must not inspect model options"),
             ),
         ):
-            materialized = _materialize_memory_recall_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_recall_selection(EMPTY_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[2],
-            )
+            materialized = self._recall(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[2])
 
         self.assertIs(materialized.pin_state, _MemoryActiveGenerationPinState.EMPTY)
         self.assertIsNone(materialized._active_pin)
@@ -413,14 +403,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             ),
             self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
         ):
-            _materialize_memory_recall_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_recall_selection(ACTIVE_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[3],
-            )
+            self._recall(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[3])
 
         self.assertEqual(
             str(raised.exception),
@@ -450,14 +433,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             ),
             self.assertRaises(_StopMaterialization),
         ):
-            _materialize_memory_recall_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_recall_selection(ACTIVE_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[0],
-            )
+            self._recall(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[0])
 
         self.assertIsNotNone(retained_pin)
         with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
@@ -506,14 +482,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
                 side_effect=resolve_after_revocation,
             ),
         ):
-            materialized = _materialize_memory_observe_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_observe_selection(EMPTY_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[3],
-            )
+            materialized = self._observe(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[3])
 
         self.assertIs(materialized.pin_state, _MemoryActiveGenerationPinState.EMPTY)
         self.assertIsNone(materialized._active_pin)
@@ -580,14 +549,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             ),
             self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
         ):
-            _materialize_memory_observe_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_observe_selection(EMPTY_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[0],
-            )
+            self._observe(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[0])
 
         self.assertIsNotNone(replacement_revision)
         self.assertNotEqual(replacement_revision, fixture.settings_revision)
@@ -623,14 +585,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             patch.object(settings, "_read_settings", side_effect=read_drifted_selector) as reader,
             self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
         ):
-            _materialize_memory_observe_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_observe_selection(EMPTY_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[1],
-            )
+            self._observe(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[1])
 
         reader.assert_called_once()
         self.assertEqual(
@@ -693,7 +648,6 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         self._assert_handlers_untouched()
 
     def test_malformed_or_unavailable_resolver_result_is_never_empty(self) -> None:
-        fixture = self.fixture
         for scope_id, private_detail in (
             (MALFORMED_SCOPE_ID, "malformed"),
             (UNAVAILABLE_SCOPE_ID, "private resolver failure"),
@@ -717,14 +671,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
                 ),
                 self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
             ):
-                _materialize_memory_recall_participant(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    selection=_recall_selection(scope_id),
-                    operation_nonce=OPERATION_NONCES[0],
-                )
+                self._recall(scope_id, nonce=OPERATION_NONCES[0])
 
             self.assertEqual(
                 str(raised.exception),
