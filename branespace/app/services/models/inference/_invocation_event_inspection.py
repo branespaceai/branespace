@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
 
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
@@ -24,7 +24,7 @@ from branespace.kernel.domain.models.model_invocations import (
     ModelInvocationValidationError,
     parse_model_invocation_terminal_payload,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.events import Event, EventValidationError
 from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
 from branespace.kernel.ports.substrate.events import EventReadError, EventReadResult
 
@@ -109,6 +109,24 @@ def event_read_result(events: ConversationEventStore, event_id: str) -> EventRea
     )
 
 
+class _EventMetadata(TypedDict):
+    event_id: str
+    found: bool
+    event_type: str
+    sequence: int
+    created_at: str
+
+
+def _event_metadata(event: Event) -> _EventMetadata:
+    return _EventMetadata(
+        event_id=event.id,
+        found=True,
+        event_type=event.event_type,
+        sequence=event.sequence,
+        created_at=event.created_at,
+    )
+
+
 def delegation_intent_event_from_read_result(
     result: EventReadResult,
 ) -> ModelInferenceDelegationIntentInspectResult:
@@ -124,21 +142,13 @@ def delegation_intent_event_from_read_result(
         )
     if event.event_type != MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE:
         return delegation_intent_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             actor_id=event.actor_id,
             event_error="delegation intent event type unsupported",
         )
     if event.source != MODEL_INFERENCE_DELEGATION_EVENT_SOURCE:
         return delegation_intent_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             actor_id=event.actor_id,
             event_error="delegation intent event source unsupported",
         )
@@ -146,21 +156,13 @@ def delegation_intent_event_from_read_result(
         payload = parse_model_inference_delegation_intent_payload(event.payload)
     except ModelInferenceDelegationValidationError:
         return delegation_intent_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             actor_id=event.actor_id,
             event_error="delegation intent event payload invalid",
         )
 
     return ModelInferenceDelegationIntentInspectResult(
-        event_id=event.id,
-        found=True,
-        event_type=event.event_type,
-        sequence=event.sequence,
-        created_at=event.created_at,
+        **_event_metadata(event),
         actor_id=event.actor_id,
         parent_invocation_id=text_or_none(payload["parent_invocation_id"]),
         original_caller_plugin_id=text_or_none(payload["original_caller_plugin_id"]),
@@ -194,40 +196,24 @@ def capability_trace_event_from_read_result(
         )
     if event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
         return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             event_error="trace event type unsupported",
         )
     if event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
         return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             event_error="trace event source unsupported",
         )
     try:
         payload = parse_capability_invocation_trace_payload(event.payload)
     except CapabilityInvocationTraceValidationError:
         return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             event_error="trace event payload invalid",
         )
 
     return CapabilityInvocationTraceInspectResult(
-        event_id=event.id,
-        found=True,
-        event_type=event.event_type,
-        sequence=event.sequence,
-        created_at=event.created_at,
+        **_event_metadata(event),
         invocation_id=text_or_none(payload["invocation_id"]),
         command_name=text_or_none(payload["command_name"]),
         command_origin=text_or_none(payload["command_origin"]),
@@ -264,20 +250,12 @@ def terminal_event_from_read_result(
         )
     if event.event_type not in _MODEL_INVOCATION_TERMINAL_EVENT_TYPES:
         return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             event_error="terminal event type unsupported",
         )
     if event.source != MODEL_INVOCATION_EVENT_SOURCE:
         return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             event_error="terminal event source unsupported",
         )
     try:
@@ -286,20 +264,12 @@ def terminal_event_from_read_result(
             raise ModelInvocationValidationError("Terminal state contradicts the event type.")
     except ModelInvocationValidationError:
         return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
+            **_event_metadata(event),
             event_error="terminal event payload invalid",
         )
 
     return TerminalModelInvocationEventInspectResult(
-        event_id=event.id,
-        found=True,
-        event_type=event.event_type,
-        sequence=event.sequence,
-        created_at=event.created_at,
+        **_event_metadata(event),
         terminal_state=text_or_none(payload["terminal_state"]),
         caller_plugin_id=text_or_none(payload["caller_plugin_id"]),
         selected_provider_id=text_or_none(payload["selected_provider_id"]),
