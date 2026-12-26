@@ -145,6 +145,15 @@ AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON = (
 )
 AUTHORITY_SERVICE_UNAVAILABLE_REASON = "Exact model authorization service is unavailable."
 
+_AUTHORITY_UNAVAILABLE_ERRORS = (
+    ScopedPermissionGrantReadError,
+    PermissionGrantReadError,
+    ConversationStorageError,
+    CoreStorageUnavailable,
+    TransactionError,
+    ProfilePreparationChangesUnavailable,
+)
+
 _COMMAND_POLICY = CommandPolicy(
     descriptors=(
         CommandDescriptor(
@@ -258,14 +267,7 @@ def inspect_agent_run_model_authority(
             records, review = _read_required_with_review(session.scoped_permissions, derived)
     except AgentRunModelAuthorityError:
         raise
-    except (
-        ScopedPermissionGrantReadError,
-        PermissionGrantReadError,
-        ConversationStorageError,
-        CoreStorageUnavailable,
-        TransactionError,
-        ProfilePreparationChangesUnavailable,
-    ) as exc:
+    except _AUTHORITY_UNAVAILABLE_ERRORS as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     return _result(
         derived,
@@ -402,14 +404,7 @@ def grant_agent_run_model_authority(
         ScopedPermissionValidationError,
     ) as exc:
         raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
-    except (
-        ScopedPermissionGrantReadError,
-        PermissionGrantReadError,
-        ConversationStorageError,
-        CoreStorageUnavailable,
-        TransactionError,
-        ProfilePreparationChangesUnavailable,
-    ) as exc:
+    except _AUTHORITY_UNAVAILABLE_ERRORS as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     return _result(
         derived,
@@ -546,14 +541,7 @@ def revoke_agent_run_model_authority(
         raise AgentRunModelAuthorityOutcomeUnknown(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
-    except (
-        ScopedPermissionGrantReadError,
-        PermissionGrantReadError,
-        ConversationStorageError,
-        CoreStorageUnavailable,
-        TransactionError,
-        ProfilePreparationChangesUnavailable,
-    ) as exc:
+    except _AUTHORITY_UNAVAILABLE_ERRORS as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     return _result(
         derived,
@@ -620,14 +608,7 @@ def require_prepared_agent_run_conversation_history_authority(
         )
     except AgentRunModelAuthorityError:
         raise
-    except (
-        ScopedPermissionGrantReadError,
-        PermissionGrantReadError,
-        ConversationStorageError,
-        CoreStorageUnavailable,
-        TransactionError,
-        ProfilePreparationChangesUnavailable,
-    ) as exc:
+    except _AUTHORITY_UNAVAILABLE_ERRORS as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     if not _all_active(records):
         raise AgentRunModelAuthorityRejected(AUTHORITY_MISSING_REASON)
