@@ -41,7 +41,7 @@ from tests.support.agents.inputs.terminal_history import (
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     _create_qwen_sequential_preset,
-    configured_service,
+    managed_session_service,
 )
 
 from .test_selected_queue import (
@@ -53,10 +53,7 @@ from .test_selected_queue import (
 
 class PendingInputTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.sessions, self.profile, self.revision = configured_service(Path(self.tmp.name))
-        self.addCleanup(self.sessions.close)
+        self.sessions, self.profile, self.revision = self.enterContext(managed_session_service())
         self.session_id = self.sessions.create_session(
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
@@ -84,6 +81,15 @@ class PendingInputTests(unittest.TestCase):
             ),
         )
 
+    def _edit_text(self, inputs, item, text):
+        return inputs.edit(
+            session_id=self.session_id,
+            input_id=item.input_id,
+            revision=item.revision,
+            action="edit",
+            text=text,
+        )
+
     def admission(self, record):
         from branespace.app.services.agents.sessions.inputs.admission import (
             PersonalPendingInputAdmission,
@@ -96,6 +102,28 @@ class PendingInputTests(unittest.TestCase):
 
         return PersonalPendingInputAdmission(self.sessions._execution, record, presenter)
 
+    def _submit_claim(self, claimed, *, input_id):
+        return self.sessions.submit_turn(
+            session_id=self.session_id,
+            preset_id=self.profile,
+            preset_revision=self.revision,
+            model_id=None,
+            text_blocks=("Next prompt",),
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="pending-input-" + input_id,
+            _pending_input_admission=self.admission(claimed),
+        )
+
+    def _cancel_turn(self, result, *, key):
+        self.sessions.cancel_turn(
+            session_id=self.session_id,
+            turn_id=result.turn.turn_id,
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key=key,
+        )
+
     def test_durable_fifo_edit_reorder_and_exact_revision(self):
         first, second = self.enqueue(), self.enqueue("Second")
         self.inputs.edit(
@@ -107,13 +135,7 @@ class PendingInputTests(unittest.TestCase):
         snapshot = self.reopen_inputs().snapshot(self.session_id)
         self.assertEqual(snapshot["items"][0]["input_id"], second.input_id)
         with self.assertRaises(PendingInputConflict):
-            self.inputs.edit(
-                session_id=self.session_id,
-                input_id=first.input_id,
-                revision=first.revision,
-                action="edit",
-                text="Stale",
-            )
+            self._edit_text(self.inputs, first, "Stale")
         claimed = self.inputs.claim(self.session_id)
         self.assertEqual(claimed.input_id, second.input_id)
         self.assertIsNone(self.inputs.claim(self.session_id))
@@ -232,17 +254,7 @@ class PendingInputTests(unittest.TestCase):
         first = self.enqueue()
         self.enqueue("Next in line")
         claimed = self.inputs.claim(self.session_id)
-        accepted = self.sessions.submit_turn(
-            session_id=self.session_id,
-            preset_id=self.profile,
-            preset_revision=self.revision,
-            model_id=None,
-            text_blocks=("Next prompt",),
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="pending-input-" + first.input_id,
-            _pending_input_admission=self.admission(claimed),
-        )
+        accepted = self._submit_claim(claimed, input_id=first.input_id)
         generation = str(uuid4())
         turn = self.sessions.claim_next_turn(generation_id=generation)
         self.assertEqual(turn.turn_id, accepted.turn.turn_id)
@@ -265,28 +277,12 @@ class PendingInputTests(unittest.TestCase):
         first = self.enqueue()
         self.enqueue("Later")
         claimed = self.inputs.claim(self.session_id)
-        result = self.sessions.submit_turn(
-            session_id=self.session_id,
-            preset_id=self.profile,
-            preset_revision=self.revision,
-            model_id=None,
-            text_blocks=("Next prompt",),
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="pending-input-" + first.input_id,
-            _pending_input_admission=self.admission(claimed),
-        )
+        result = self._submit_claim(claimed, input_id=first.input_id)
         self.inputs.hold(claimed, "lost_response")
         snapshot = self.inputs.snapshot(self.session_id)
         self.assertEqual(snapshot["items"][0]["turn_id"], result.turn.turn_id)
         self.assertEqual(snapshot["items"][0]["state"], "running")
-        self.sessions.cancel_turn(
-            session_id=self.session_id,
-            turn_id=result.turn.turn_id,
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="cancel-queue",
-        )
+        self._cancel_turn(result, key="cancel-queue")
         snapshot = self.inputs.snapshot(self.session_id)
         self.assertTrue(snapshot["control"]["paused"])
         self.assertIsNone(self.inputs.claim(self.session_id))
@@ -298,24 +294,8 @@ class PendingInputTests(unittest.TestCase):
     def test_snapshot_rechecks_explicit_resume_and_edit_before_reconciliation(self):
         first, later = self.enqueue(), self.enqueue("Before edit")
         claimed = self.inputs.claim(self.session_id)
-        result = self.sessions.submit_turn(
-            session_id=self.session_id,
-            preset_id=self.profile,
-            preset_revision=self.revision,
-            model_id=None,
-            text_blocks=("Next prompt",),
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="pending-input-" + first.input_id,
-            _pending_input_admission=self.admission(claimed),
-        )
-        self.sessions.cancel_turn(
-            session_id=self.session_id,
-            turn_id=result.turn.turn_id,
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="cancel-before-snapshot",
-        )
+        result = self._submit_claim(claimed, input_id=first.input_id)
+        self._cancel_turn(result, key="cancel-before-snapshot")
         transaction = self.inputs.content_transaction
         concurrent = PendingInputs(self.sessions.app_home, execution=self.sessions._execution)
         intervened = []
@@ -329,13 +309,7 @@ class PendingInputTests(unittest.TestCase):
                 # operator reviews it and changes the queued intent before the
                 # first reader can acquire a writer; these facts must win.
                 concurrent.control(session_id=self.session_id, revision=0, paused=False)
-                concurrent.edit(
-                    session_id=self.session_id,
-                    input_id=later.input_id,
-                    revision=later.revision,
-                    action="edit",
-                    text="After explicit review",
-                )
+                self._edit_text(concurrent, later, "After explicit review")
                 intervened.append(True)
 
         with patch.object(self.inputs, "content_transaction", side_effect=intervene):
@@ -362,15 +336,18 @@ class PendingInputTests(unittest.TestCase):
                 command=dict(family="steer", submission=dict(text="Update")),
             )
 
+    @staticmethod
+    def _read_revision(context, item):
+        return context.session.structured_content.read(
+            brane_id=item.input_id,
+            schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+            object_id=ObjectId(item.command_object_id),
+            max_bytes=2_000_000,
+        )
+
     def test_deleting_conversation_removes_all_queued_content_revisions(self):
         first = self.enqueue("Original pending content")
-        edited = self.inputs.edit(
-            session_id=self.session_id,
-            input_id=first.input_id,
-            revision=first.revision,
-            action="edit",
-            text="Edited pending content",
-        )
+        edited = self._edit_text(self.inputs, first, "Edited pending content")
         self.inputs.control(session_id=self.session_id, revision=0, paused=True)
         self.sessions.archive_session(
             session_id=self.session_id,
@@ -388,12 +365,7 @@ class PendingInputTests(unittest.TestCase):
         with self.inputs.content_transaction(readonly=True) as (context, _store):
             for item in (first, edited):
                 with self.assertRaises(ObjectNotFoundError):
-                    context.session.structured_content.read(
-                        brane_id=item.input_id,
-                        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-                        object_id=ObjectId(item.command_object_id),
-                        max_bytes=2_000_000,
-                    )
+                    self._read_revision(context, item)
         with self.inputs.transaction() as store:
             self.assertIsNone(store.get(first.input_id))
             from branespace.data_layer.sqlite.agents.pending_inputs.store import (
@@ -408,13 +380,7 @@ class PendingInputTests(unittest.TestCase):
 
         with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
             first = self.enqueue("Original database command")
-            edited = self.inputs.edit(
-                session_id=self.session_id,
-                input_id=first.input_id,
-                revision=first.revision,
-                action="edit",
-                text="Edited database command",
-            )
+            edited = self._edit_text(self.inputs, first, "Edited database command")
             reopened = self.reopen_inputs()
             self.assertEqual(
                 reopened.command(edited)["submission"]["goal"][0]["text"],
@@ -425,12 +391,7 @@ class PendingInputTests(unittest.TestCase):
                 (first, "Original database command"),
                 (edited, "Edited database command"),
             ):
-                raw = context.session.structured_content.read(
-                    brane_id=item.input_id,
-                    schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-                    object_id=ObjectId(item.command_object_id),
-                    max_bytes=2_000_000,
-                )
+                raw = self._read_revision(context, item)
                 self.assertEqual(json.loads(raw)["submission"]["goal"][0]["text"], text)
 
     def test_failed_content_publication_rolls_back_enqueue_and_edit(self):
@@ -465,13 +426,7 @@ class PendingInputTests(unittest.TestCase):
             patch.object(SQLiteStructuredContentStore, "publish", fail),
             self.assertRaises(RuntimeError),
         ):
-            self.inputs.edit(
-                session_id=self.session_id,
-                input_id=first.input_id,
-                revision=first.revision,
-                action="edit",
-                text="Must roll back",
-            )
+            self._edit_text(self.inputs, first, "Must roll back")
         self.assertEqual(
             self.inputs.command(first)["submission"]["goal"][0]["text"], "Keep original"
         )
@@ -507,27 +462,11 @@ class PendingInputTests(unittest.TestCase):
     def test_resume_before_a_running_turn_ends_does_not_acknowledge_future_failure(self):
         self.enqueue()
         claimed = self.inputs.claim(self.session_id)
-        result = self.sessions.submit_turn(
-            session_id=self.session_id,
-            preset_id=self.profile,
-            preset_revision=self.revision,
-            model_id=None,
-            text_blocks=("Next prompt",),
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="pending-input-" + claimed.input_id,
-            _pending_input_admission=self.admission(claimed),
-        )
+        result = self._submit_claim(claimed, input_id=claimed.input_id)
         self.enqueue("Later")
         self.inputs.control(session_id=self.session_id, revision=0, paused=True)
         self.inputs.control(session_id=self.session_id, revision=1, paused=False)
-        self.sessions.cancel_turn(
-            session_id=self.session_id,
-            turn_id=result.turn.turn_id,
-            command_origin="local.http",
-            authority_scope=AUTHORITY_SCOPE,
-            idempotency_key="future-cancel",
-        )
+        self._cancel_turn(result, key="future-cancel")
         self.assertTrue(self.inputs.snapshot(self.session_id)["control"]["paused"])
         self.assertIsNone(self.inputs.claim(self.session_id))
 
@@ -651,7 +590,8 @@ class PersonalPendingContract(TerminalQueueHistoryChecks):
                 thread.start()
                 read_during_writer = finished.wait(1)
         finally:
-            thread.join(10)
+            if thread.ident is not None:
+                thread.join(10)
         self.assertFalse(thread.is_alive())
         self.assertTrue(read_during_writer, "A queue read waited for unrelated write admission.")
         self.assertEqual(errors, [])
