@@ -189,7 +189,7 @@ def _reseal_without_storage(fixture):
 
 @contextmanager
 def _mounted_bound_fixture():
-    from branespace.app.services.extensions.runtime import mount_plugin_runtime
+    from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
     from branespace.app.services.models.inference.bound_invocations import (
         _preseal_model_inference_child,
     )
@@ -199,29 +199,27 @@ def _mounted_bound_fixture():
 
     with tempfile.TemporaryDirectory() as directory:
         fixture = _build_fixture(Path(directory))
-        with load_plugin_runtime_providers(
+        mounted = load_and_mount_plugin_runtime(
             home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
-        ) as runtime:
-            mounted = mount_plugin_runtime(
-                home=fixture.app_home, source_roots=(fixture.source_root,), loading_result=runtime
+        )
+        try:
+            runtime = mounted.loading_result
+            original = fixture.child
+            child = _preseal_model_inference_child(
+                caller_activation=original.caller_activation,
+                provider=original.provider,
+                provider_activation=original.provider_activation,
+                provider_contract=original.provider_contract,
+                authority_scope=original.authority_scope,
+                loading_result=runtime,
+                app_home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                mounted_runtime=mounted,
+                storage_provider=runtime._publication_metadata.storage_provider,
             )
-            try:
-                original = fixture.child
-                child = _preseal_model_inference_child(
-                    caller_activation=original.caller_activation,
-                    provider=original.provider,
-                    provider_activation=original.provider_activation,
-                    provider_contract=original.provider_contract,
-                    authority_scope=original.authority_scope,
-                    loading_result=runtime,
-                    app_home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=mounted,
-                    storage_provider=runtime._publication_metadata.storage_provider,
-                )
-                yield replace(fixture, child=child)
-            finally:
-                asyncio.run(mounted.stop())
+            yield replace(fixture, child=child)
+        finally:
+            asyncio.run(mounted.stop())
 
 
 class ModelInferenceInvocationTests(unittest.TestCase):
