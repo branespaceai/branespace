@@ -30,6 +30,8 @@ from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
 )
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
     has_catalog_projection,
+    observation_conflict,
+    readiness_mismatch,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -448,18 +450,8 @@ class OracleCatalogOperationStore:
                 if readiness_revision == revision
                 else self.historical_observation_at(readiness_revision)
             )
-            if (
-                readiness.record.payload["authority_scope"] != value["authority_scope"]
-                or readiness.record.payload["connection_id"] != value["connection_id"]
-                or readiness.record.payload["connection_revision"] != value["connection_revision"]
-                or (readiness.record.grant != original.record.grant)
-                or (
-                    not catalog_selection_matches(
-                        readiness,
-                        selected_definitions,
-                        original_catalog_digest=original.terminal_fact["catalog_digest"],
-                    )
-                )
+            if readiness_mismatch(
+                original, value, readiness, selected_definitions, catalog_selection_matches
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
             return (original, readiness_revision, readiness, authorization)
@@ -509,15 +501,7 @@ class OracleCatalogOperationStore:
                 "WITH " + ctes + " " + query,
                 parameters,
             )
-            if currentness is None:
-                raise ValueError
-            if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(
-                    currentness["conflict_payload_json"], maximum_bytes=32_768
-                )
-                current = self.get(fact["operation_id"])
-                if current is None or current.state != "observed":
-                    raise ValueError
+            if observation_conflict(self, currentness, parse_bounded_json):
                 raise CatalogObservationChanged("catalog_observation_changed")
             return (currentness["sequence"], authorization)
 

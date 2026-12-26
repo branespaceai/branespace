@@ -30,6 +30,8 @@ from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
 )
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
     has_catalog_projection,
+    observation_conflict,
+    readiness_mismatch,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -452,16 +454,8 @@ class PostgreSQLCatalogOperationStore:
             # later mismatch in this read snapshot. An exact equivalent witness
             # still needs its own full journal/projections, but no second replay
             # of the same OAuth authorization history or recipient evidence.
-            if (
-                readiness.record.payload["authority_scope"] != value["authority_scope"]
-                or readiness.record.payload["connection_id"] != value["connection_id"]
-                or readiness.record.payload["connection_revision"] != value["connection_revision"]
-                or readiness.record.grant != original.record.grant
-                or not catalog_selection_matches(
-                    readiness,
-                    selected_definitions,
-                    original_catalog_digest=original.terminal_fact["catalog_digest"],
-                )
+            if readiness_mismatch(
+                original, value, readiness, selected_definitions, catalog_selection_matches
             ):
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
             return original, readiness_revision, readiness, authorization
@@ -510,17 +504,7 @@ class PostgreSQLCatalogOperationStore:
                 "WITH " + ctes + " " + query,
                 parameters,
             ).fetchone()
-            if currentness is None:
-                raise ValueError
-            if currentness["conflict_payload_json"] is not None:
-                fact = parse_bounded_json(
-                    currentness["conflict_payload_json"], maximum_bytes=32_768
-                )
-                # Validate the conflicting canonical lineage and projections
-                # before interpreting it. Corruption also blocks admission.
-                current = self.get(fact["operation_id"])
-                if current is None or current.state != "observed":
-                    raise ValueError
+            if observation_conflict(self, currentness, parse_bounded_json):
                 raise CatalogObservationChanged("catalog_observation_changed")
             return currentness["sequence"], authorization
 
