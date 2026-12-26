@@ -125,12 +125,7 @@ class RetainedCurrentnessChecks:
             provider.function_tool_currentness_facts(request)
             self.assertEqual(payload.call_count, 1)
 
-    def test_retained_facts_cover_only_their_exact_returned_profile_head(self):
-        from branespace.data_layer.common.agent_custody.currentness import read
-        from branespace.kernel.domain.extensions.preparation_changes import (
-            ProfilePreparationChanges,
-        )
-
+    def _request_before_profile_advance(self):
         request = self.request_facts()
         with self.reopen().session() as writer, writer.transaction():
             writer.events.append(
@@ -139,7 +134,15 @@ class RetainedCurrentnessChecks:
                 source="fixture.currentness",
                 payload={},
             )
-        provider = self.retaining_facts_provider()
+        return request, self.retaining_facts_provider()
+
+    def test_retained_facts_cover_only_their_exact_returned_profile_head(self):
+        from branespace.data_layer.common.agent_custody.currentness import read
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChanges,
+        )
+
+        request, provider = self._request_before_profile_advance()
         first = provider.function_tool_currentness_facts(request)
         head = first.profile_changes.cursor
         self.assertNotEqual(head, request.profile_cursor)
@@ -197,15 +200,7 @@ class RetainedCurrentnessChecks:
     def test_returned_head_reuse_reloads_after_independent_grant_revocation(self):
         from branespace.data_layer.common.agent_custody.currentness import read
 
-        request = self.request_facts()
-        with self.reopen().session() as writer, writer.transaction():
-            writer.events.append(
-                event_type="fixture.currentness.advance",
-                actor_id=None,
-                source="fixture.currentness",
-                payload={},
-            )
-        provider = self.retaining_facts_provider()
+        request, provider = self._request_before_profile_advance()
         first = provider.function_tool_currentness_facts(request)
         advanced = replace(
             request, acquisition_id=str(uuid4()), profile_cursor=first.profile_changes.cursor
@@ -319,15 +314,7 @@ class RetainedCurrentnessChecks:
         from branespace.data_layer.common.agent_custody.currentness import read, retention
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-        request = self.request_facts()
-        with self.reopen().session() as writer, writer.transaction():
-            writer.events.append(
-                event_type="fixture.currentness.advance",
-                actor_id=None,
-                source="fixture.currentness",
-                payload={},
-            )
-        provider = self.retaining_facts_provider()
+        request, provider = self._request_before_profile_advance()
         native = getattr(provider, "native", provider)
         boundary = (
             "_resource_read_phase" if self.dialect in ("sqlite", "postgresql") else "phase_session"
