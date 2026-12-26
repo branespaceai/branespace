@@ -2,6 +2,10 @@
 
 import sqlite3
 
+from branespace.data_layer.common.agent_custody.inputs.origin_facts import (
+    verified_origin_brane_event,
+    verify_origin_relation,
+)
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json, encode_canonical_json
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
@@ -10,7 +14,6 @@ from branespace.data_layer.sqlite.substrate.identity.store import SQLiteLocalIde
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.managed_execution import (
-    ORIGIN_CUSTODY_BRANE_TYPE,
     ORIGIN_CUSTODY_CHANGED,
     ORIGIN_CUSTODY_CONTEXT_RELATION,
     ORIGIN_CUSTODY_PREPARED,
@@ -21,12 +24,8 @@ from branespace.kernel.domain.agents.runs.managed_execution import (
     _custody_uuid,
     require_origin_custody_transition,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
-    require_relation_fact,
-)
 
 
 class SQLiteOriginAttemptStore:
@@ -281,28 +280,13 @@ class SQLiteOriginAttemptStore:
     def _graph(self, custody, before):
         events = SQLiteEventStore(self._connection)
         brane = SQLiteBraneStore(self._connection).get_brane(custody.custody_id)
-        brane_event = None if brane is None else events.get_event(brane.source_event_id)
-        require_brane_fact(brane, brane_event, brane_type=ORIGIN_CUSTODY_BRANE_TYPE)
+        brane_event = verified_origin_brane_event(events, brane)
         relations = SQLiteRelationStore(self._connection).list_relations_for_target_by_types(
             target_type=RelationTargetType.BRANE,
             target_id=custody.custody_id,
             relation_types=(ORIGIN_CUSTODY_CONTEXT_RELATION,),
             limit=2,
         )
-        if len(relations) != 1 or relations[0].id != custody.context_relation_id:
-            raise OriginCustodyError("Origin custody context ownership is ambiguous.")
-        relation = relations[0]
-        relation_event = events.get_event(relation.source_event_id)
-        require_relation_fact(
-            relation,
-            relation_event,
-            relation_type=ORIGIN_CUSTODY_CONTEXT_RELATION,
-            participants=(
-                RelationParticipant(
-                    "context", RelationTargetType.BRANE, custody.preparation.context_id, 1
-                ),
-                RelationParticipant("custody", RelationTargetType.BRANE, custody.custody_id, 2),
-            ),
+        verify_origin_relation(
+            events, relations, custody=custody, brane_event=brane_event, before=before
         )
-        if not brane_event.sequence < relation_event.sequence < before:
-            raise OriginCustodyError("Origin custody graph causality is inconsistent.")

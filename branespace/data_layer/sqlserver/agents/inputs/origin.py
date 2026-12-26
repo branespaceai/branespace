@@ -7,7 +7,9 @@ from pyodbc import Connection
 from branespace.data_layer.common.agent_custody.inputs.origin_facts import (
     origin_context,
     origin_values,
+    verified_origin_brane_event,
     verify_origin_history,
+    verify_origin_relation,
 )
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_facts,
@@ -34,7 +36,6 @@ from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.kernel.domain.agents.runs.managed_execution import (
-    ORIGIN_CUSTODY_BRANE_TYPE,
     ORIGIN_CUSTODY_CHANGED,
     ORIGIN_CUSTODY_CONTEXT_RELATION,
     ORIGIN_CUSTODY_PREPARED,
@@ -44,13 +45,9 @@ from branespace.kernel.domain.agents.runs.managed_execution import (
     _custody_uuid,
     require_origin_custody_transition,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
-from branespace.kernel.services.branes.identity_facts import (
-    require_brane_fact,
-    require_relation_fact,
-)
 
 
 class SQLServerOriginAttemptStore:
@@ -278,8 +275,7 @@ class SQLServerOriginAttemptStore:
         brane = SQLServerBraneStore(self._connection, self._transactions).get_brane(
             custody.custody_id
         )
-        brane_event = None if brane is None else events.get_event(brane.source_event_id)
-        require_brane_fact(brane, brane_event, brane_type=ORIGIN_CUSTODY_BRANE_TYPE)
+        brane_event = verified_origin_brane_event(events, brane)
         relations = SQLServerRelationStore(
             self._connection, self._transactions
         ).list_relations_for_target_by_types(
@@ -288,20 +284,6 @@ class SQLServerOriginAttemptStore:
             relation_types=(ORIGIN_CUSTODY_CONTEXT_RELATION,),
             limit=2,
         )
-        if len(relations) != 1 or relations[0].id != custody.context_relation_id:
-            raise OriginCustodyError("Origin custody context ownership is ambiguous.")
-        relation = relations[0]
-        relation_event = events.get_event(relation.source_event_id)
-        require_relation_fact(
-            relation,
-            relation_event,
-            relation_type=ORIGIN_CUSTODY_CONTEXT_RELATION,
-            participants=(
-                RelationParticipant(
-                    "context", RelationTargetType.BRANE, custody.preparation.context_id, 1
-                ),
-                RelationParticipant("custody", RelationTargetType.BRANE, custody.custody_id, 2),
-            ),
+        verify_origin_relation(
+            events, relations, custody=custody, brane_event=brane_event, before=before
         )
-        if not brane_event.sequence < relation_event.sequence < before:
-            raise OriginCustodyError("Origin custody graph causality is inconsistent.")

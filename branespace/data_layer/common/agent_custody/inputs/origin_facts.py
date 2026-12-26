@@ -3,12 +3,19 @@
 import json
 
 from branespace.kernel.domain.agents.runs.managed_execution import (
+    ORIGIN_CUSTODY_BRANE_TYPE,
     ORIGIN_CUSTODY_CHANGED,
+    ORIGIN_CUSTODY_CONTEXT_RELATION,
     ORIGIN_CUSTODY_SOURCE,
     OriginAttemptCustody,
     OriginAttemptPreparation,
     OriginCustodyError,
     require_origin_custody_transition,
+)
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.services.branes.identity_facts import (
+    require_brane_fact,
+    require_relation_fact,
 )
 
 
@@ -101,3 +108,29 @@ def verify_origin_history(custody, first, recent):
     ):
         raise OriginCustodyError("Origin custody transition provenance is inconsistent.")
     require_origin_custody_transition(previous, custody)
+
+
+def verified_origin_brane_event(events, brane):
+    brane_event = None if brane is None else events.get_event(brane.source_event_id)
+    require_brane_fact(brane, brane_event, brane_type=ORIGIN_CUSTODY_BRANE_TYPE)
+    return brane_event
+
+
+def verify_origin_relation(events, relations, *, custody, brane_event, before):
+    if len(relations) != 1 or relations[0].id != custody.context_relation_id:
+        raise OriginCustodyError("Origin custody context ownership is ambiguous.")
+    relation = relations[0]
+    relation_event = events.get_event(relation.source_event_id)
+    require_relation_fact(
+        relation,
+        relation_event,
+        relation_type=ORIGIN_CUSTODY_CONTEXT_RELATION,
+        participants=(
+            RelationParticipant(
+                "context", RelationTargetType.BRANE, custody.preparation.context_id, 1
+            ),
+            RelationParticipant("custody", RelationTargetType.BRANE, custody.custody_id, 2),
+        ),
+    )
+    if not brane_event.sequence < relation_event.sequence < before:
+        raise OriginCustodyError("Origin custody graph causality is inconsistent.")
