@@ -13,6 +13,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_authority.authority_commands import (
     grant_memory_observe_authority,
 )
@@ -60,6 +61,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CONTRACT_ID,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_ID,
@@ -180,71 +182,75 @@ def _build_fixture(
         home=app_home,
         plugin_source_roots=(source_root,),
     )
-    if {
-        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
-        MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
-    } & {activation.plugin_id for activation in runtime.activated_manifest_digests}:
-        raise AssertionError("source-only contract steward acquired lifecycle authority")
-    mounted_runtime = mount_plugin_runtime(
-        home=app_home,
-        loading_result=runtime,
-        source_roots=(source_root,),
-    )
-    owner = _activation(runtime.activated_manifest_digests, PROVIDER_ONE_PLUGIN_ID)
-    embedding_binding = resolve_model_embedding_operation_binding(
-        home=app_home,
-        plugin_source_roots=(source_root,),
-        runtime_snapshot=runtime,
-        caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
-        provider_id=EMBEDDING_PROVIDER_ID,
-        model_id=EMBEDDING_MODEL_ID,
-    )
-    plan_fixture = PlanFixture(
-        app_home=app_home,
-        source_root=source_root,
-        runtime=runtime,
-        call_logs=(memory_call_log_path, memory_call_log_path),
-    )
-    dependency = MemoryDependencyProfile.for_observe(
-        "fixture.memory.dependencies.observe_execution.v1",
-        owner,
-        retention_inference=_retention_dependency(plan_fixture),
-        document_embedding=MemoryDocumentEmbeddingDependency(embedding_binding),
-    )
-    selection = MemoryObserveParticipantSelection(
-        provider_id=MEMORY_PROVIDER_ID,
-        participant_ordinal=0,
-        participant_required=True,
-        memory_scope=MemoryScopeProfile("fixture.memory.scope.personal.v1"),
-        recipient=MemoryRecipientProfile("fixture.memory.recipient.agent.v1"),
-        downstream_flow=MemoryDownstreamFlowProfile("fixture.memory.flow.agent_model.v1"),
-        policy=MemoryPolicyProfile(
-            _PERSISTENCE_ADMITTED_POLICY_ID if persistence_admitted else _NO_PERSISTENCE_POLICY_ID
-        ),
-        limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-        dependency=dependency,
-    )
-    participant = prepare_memory_observe_participant(
-        home=app_home,
-        plugin_source_roots=(source_root,),
-        runtime_snapshot=runtime,
-        caller_plugin_id=CALLER_PLUGIN_ID,
-        selection=selection,
-    )
-    fixture = _Fixture(
-        app_home=app_home,
-        source_root=source_root,
-        mounted_runtime=mounted_runtime,
-        participant=participant,
-        mode_path=mode_path,
-        memory_call_log_path=memory_call_log_path,
-        inference_call_log_path=inference_call_log_path,
-        embedding_call_log_path=embedding_call_log_path,
-        retained_callbacks_key=retained_callbacks_key,
-    )
-    if grant_authorities:
-        _grant_authorities(fixture)
-    return fixture
+    with runtime_result_handoff(runtime, owned=True):
+        if {
+            MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+            MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+        } & {activation.plugin_id for activation in runtime.activated_manifest_digests}:
+            raise AssertionError("source-only contract steward acquired lifecycle authority")
+        mounted_runtime = mount_plugin_runtime(
+            home=app_home,
+            loading_result=runtime,
+            source_roots=(source_root,),
+        )
+    with mount_handoff(mounted_runtime):
+        owner = _activation(runtime.activated_manifest_digests, PROVIDER_ONE_PLUGIN_ID)
+        embedding_binding = resolve_model_embedding_operation_binding(
+            home=app_home,
+            plugin_source_roots=(source_root,),
+            runtime_snapshot=runtime,
+            caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            provider_id=EMBEDDING_PROVIDER_ID,
+            model_id=EMBEDDING_MODEL_ID,
+        )
+        plan_fixture = PlanFixture(
+            app_home=app_home,
+            source_root=source_root,
+            runtime=runtime,
+            call_logs=(memory_call_log_path, memory_call_log_path),
+        )
+        dependency = MemoryDependencyProfile.for_observe(
+            "fixture.memory.dependencies.observe_execution.v1",
+            owner,
+            retention_inference=_retention_dependency(plan_fixture),
+            document_embedding=MemoryDocumentEmbeddingDependency(embedding_binding),
+        )
+        selection = MemoryObserveParticipantSelection(
+            provider_id=MEMORY_PROVIDER_ID,
+            participant_ordinal=0,
+            participant_required=True,
+            memory_scope=MemoryScopeProfile("fixture.memory.scope.personal.v1"),
+            recipient=MemoryRecipientProfile("fixture.memory.recipient.agent.v1"),
+            downstream_flow=MemoryDownstreamFlowProfile("fixture.memory.flow.agent_model.v1"),
+            policy=MemoryPolicyProfile(
+                _PERSISTENCE_ADMITTED_POLICY_ID
+                if persistence_admitted
+                else _NO_PERSISTENCE_POLICY_ID
+            ),
+            limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+            dependency=dependency,
+        )
+        participant = prepare_memory_observe_participant(
+            home=app_home,
+            plugin_source_roots=(source_root,),
+            runtime_snapshot=runtime,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            selection=selection,
+        )
+        fixture = _Fixture(
+            app_home=app_home,
+            source_root=source_root,
+            mounted_runtime=mounted_runtime,
+            participant=participant,
+            mode_path=mode_path,
+            memory_call_log_path=memory_call_log_path,
+            inference_call_log_path=inference_call_log_path,
+            embedding_call_log_path=embedding_call_log_path,
+            retained_callbacks_key=retained_callbacks_key,
+        )
+        if grant_authorities:
+            _grant_authorities(fixture)
+        return fixture
 
 
 def _grant_authorities(fixture: _Fixture) -> None:

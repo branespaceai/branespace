@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import builtins
 import tempfile
-from contextlib import ExitStack
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -78,18 +78,17 @@ from .memory_observe_invocation_runtime import (
 )
 
 
+@contextmanager
+def _fixture(**options):
+    with tempfile.TemporaryDirectory() as root, _build_fixture(Path(root), **options) as fixture:
+        yield fixture
+
+
 class _MemoryObserveInvocationCases:
     def test_persistence_denied_records_only_omission_before_any_active_surface(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(
-                _build_fixture(
-                    Path(tmpdir),
-                    persistence_admitted=False,
-                    grant_authorities=False,
-                )
-            )
+        with _fixture(persistence_admitted=False, grant_authorities=False) as fixture:
             envelope = _seal_memory_observe_envelope(
                 text_inputs=(_PROMPT_SENTINEL,),
                 causal_exclusion_id=str(uuid4()),
@@ -151,13 +150,7 @@ class _MemoryObserveInvocationCases:
             ("retained_commit", "retained", (1, 1)),
             ("declined_commit", "declined", (0, 0)),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 result = _invoke(fixture, mode=mode)
 
                 self.assertEqual(result.invocation_state, "succeeded")
@@ -180,13 +173,7 @@ class _MemoryObserveInvocationCases:
 
     def test_valid_retained_or_declined_response_without_a_write_is_rejected(self) -> None:
         for mode in ("retained_without_commit", "declined_without_commit"):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 result = _invoke(fixture, mode=mode)
 
                 self.assertEqual(result.invocation_state, "response_invalid")
@@ -217,13 +204,7 @@ class _MemoryObserveInvocationCases:
                 (("retained",),),
             ),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 result = _invoke(fixture, mode=mode)
 
                 self.assertEqual(result.invocation_state, expected_state)
@@ -235,27 +216,26 @@ class _MemoryObserveInvocationCases:
                 self.assertEqual(outcome.payload["outcome_reason"], expected_reason)
                 self.assertIsNone(outcome.payload["observe_disposition"])
 
-    def test_malformed_response_after_confirmed_write_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
+    def _assert_unknown_after_write(self, fixture, result, disposition: str) -> None:
+        self.assertEqual(result.invocation_state, "outcome_unknown")
+        self.assertIsNone(result.response)
+        self.assertEqual(_corpus_rows(fixture), ((disposition,),))
+        outcome = _memory_outcome(fixture)
+        self.assertEqual(outcome.payload["outcome_state"], "outcome_unknown")
+        self.assertEqual(
+            outcome.payload["outcome_reason"],
+            MEMORY_OPERATION_PROVIDER_OUTCOME_UNKNOWN_REASON,
+        )
+        self.assertIsNone(outcome.payload["observe_disposition"])
 
+    def test_malformed_response_after_confirmed_write_is_outcome_unknown(self) -> None:
+        with _fixture() as fixture:
             result = _invoke(fixture, mode="malformed_after_commit")
 
-            self.assertEqual(result.invocation_state, "outcome_unknown")
-            self.assertIsNone(result.response)
-            self.assertEqual(_corpus_rows(fixture), (("retained",),))
-            outcome = _memory_outcome(fixture)
-            self.assertEqual(outcome.payload["outcome_state"], "outcome_unknown")
-            self.assertEqual(
-                outcome.payload["outcome_reason"],
-                MEMORY_OPERATION_PROVIDER_OUTCOME_UNKNOWN_REASON,
-            )
-            self.assertIsNone(outcome.payload["observe_disposition"])
+            self._assert_unknown_after_write(fixture, result, "retained")
 
     def test_database_freeze_failure_after_handler_entry_is_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+        with _fixture() as fixture:
             with patch.object(
                 observe_invocations_database_facets_1._MemoryOperationDatabaseFacetOperation,
                 "freeze_and_revoke",
@@ -277,13 +257,7 @@ class _MemoryObserveInvocationCases:
             ("retained_commit", "retained"),
             ("declined_commit", "declined"),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 with patch.object(
                     observe_invocations_database_facets_1._MemoryOperationDatabaseFacetOperation,
                     "freeze_and_revoke",
@@ -291,16 +265,7 @@ class _MemoryObserveInvocationCases:
                 ):
                     result = _invoke(fixture, mode=mode)
 
-                self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertIsNone(result.response)
-                self.assertEqual(_corpus_rows(fixture), ((disposition,),))
-                outcome = _memory_outcome(fixture)
-                self.assertEqual(outcome.payload["outcome_state"], "outcome_unknown")
-                self.assertEqual(
-                    outcome.payload["outcome_reason"],
-                    MEMORY_OPERATION_PROVIDER_OUTCOME_UNKNOWN_REASON,
-                )
-                self.assertIsNone(outcome.payload["observe_disposition"])
+                self._assert_unknown_after_write(fixture, result, disposition)
 
     def test_terminal_fact_failure_preserves_known_or_possible_corpus_effects(
         self,
@@ -309,13 +274,7 @@ class _MemoryObserveInvocationCases:
             ("declined_commit", (("declined",),)),
             ("failure_after_commit", (("retained",),)),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 with patch.object(
                     observe_invocations_observe_outcomes_3,
                     "_record_memory_operation_outcome",
@@ -332,9 +291,7 @@ class _MemoryObserveInvocationCases:
                 )
 
     def test_confirmed_write_then_caught_sticky_child_failure_is_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+        with _fixture() as fixture:
             result = _invoke(fixture, mode="commit_then_double_inference_caught")
 
             self.assertEqual(result.invocation_state, "outcome_unknown")
@@ -348,9 +305,7 @@ class _MemoryObserveInvocationCases:
             )
 
     def test_provider_base_exception_propagates_with_an_intent_only_prefix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+        with _fixture() as fixture:
             with self.assertRaises(BaseException) as raised:
                 _invoke(fixture, mode="base_exception")
 
@@ -363,9 +318,22 @@ class _MemoryObserveInvocationCases:
             self.assertEqual(len(_memory_provider_calls(fixture)), 1)
             self.assertEqual(_corpus_rows(fixture), ())
 
+    def _assert_callbacks_revoked(self, infer_retention, embed_documents, with_transaction) -> None:
+        for callback in (
+            lambda: infer_retention(
+                text_inputs=(_RETENTION_CANDIDATE_SENTINEL,),
+            ),
+            lambda: embed_documents(text_inputs=(_DOCUMENT_SENTINEL,)),
+            lambda: with_transaction(lambda _database: None),
+        ):
+            with (
+                self.subTest(callback=repr(callback)),
+                self.assertRaises(_MemoryObserveContextUnavailable),
+            ):
+                callback()
+
     def test_retained_callbacks_are_revoked_after_successful_return(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
+        with _fixture() as fixture:
             try:
                 result = _invoke(fixture, mode="retain_callbacks_commit")
                 infer_retention, embed_documents, with_transaction = getattr(
@@ -373,18 +341,7 @@ class _MemoryObserveInvocationCases:
                     fixture.retained_callbacks_key,
                 )
 
-                for callback in (
-                    lambda: infer_retention(
-                        text_inputs=(_RETENTION_CANDIDATE_SENTINEL,),
-                    ),
-                    lambda: embed_documents(text_inputs=(_DOCUMENT_SENTINEL,)),
-                    lambda: with_transaction(lambda _database: None),
-                ):
-                    with (
-                        self.subTest(callback=repr(callback)),
-                        self.assertRaises(_MemoryObserveContextUnavailable),
-                    ):
-                        callback()
+                self._assert_callbacks_revoked(infer_retention, embed_documents, with_transaction)
 
                 self.assertEqual(result.invocation_state, "succeeded")
                 self.assertEqual(_inference_calls(fixture), ())
@@ -395,8 +352,7 @@ class _MemoryObserveInvocationCases:
                     delattr(builtins, fixture.retained_callbacks_key)
 
     def test_noncanonical_causal_id_cannot_be_sealed_before_intent_or_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
+        with _fixture() as fixture:
             with self.assertRaisesRegex(ValueError, "Memory Observe envelope unavailable"):
                 _seal_memory_observe_envelope(
                     text_inputs=(_PROMPT_SENTINEL,),
@@ -409,8 +365,7 @@ class _MemoryObserveInvocationCases:
             self.assertEqual(_embedding_calls(fixture), ())
 
     def test_memory_grant_revocation_at_child_gate_prevents_model_egress(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
+        with _fixture() as fixture:
             outer_calls = 0
 
             def revoke_at_child_gate() -> None:
@@ -442,28 +397,30 @@ class _MemoryObserveInvocationCases:
             )
             self.assertEqual(_corpus_rows(fixture), ())
 
+    def _assert_contract_drift(self, fixture, *, mode: str, checkpoint: int) -> None:
+        original_sidecar, drifted_runtime = _drifted_memory_runtime(fixture)
+        checkpoint_count = 0
+
+        def drift() -> None:
+            nonlocal checkpoint_count
+            checkpoint_count += 1
+            if checkpoint_count == checkpoint:
+                fixture.mounted_runtime._loading_result = drifted_runtime
+
+        result = _invoke(
+            fixture,
+            mode=mode,
+            revalidate_outer_flow=drift,
+        )
+
+        self.assertEqual(checkpoint_count, checkpoint)
+        self.assertEqual(original_sidecar, fixture.participant.provider_contract)
+        self.assertEqual(result.invocation_state, "unavailable")
+        self.assertIsNone(result.response)
+
     def test_memory_contract_drift_during_pre_handler_checkpoint_blocks_handler(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-            original_sidecar, drifted_runtime = _drifted_memory_runtime(fixture)
-            checkpoint_count = 0
-
-            def drift_at_pre_handler_checkpoint() -> None:
-                nonlocal checkpoint_count
-                checkpoint_count += 1
-                if checkpoint_count == 2:
-                    fixture.mounted_runtime._loading_result = drifted_runtime
-
-            result = _invoke(
-                fixture,
-                mode="declined_commit",
-                revalidate_outer_flow=drift_at_pre_handler_checkpoint,
-            )
-
-            self.assertEqual(checkpoint_count, 2)
-            self.assertEqual(original_sidecar, fixture.participant.provider_contract)
-            self.assertEqual(result.invocation_state, "unavailable")
-            self.assertIsNone(result.response)
+        with _fixture() as fixture:
+            self._assert_contract_drift(fixture, mode="declined_commit", checkpoint=2)
             self.assertEqual(_memory_provider_calls(fixture), ())
             self.assertEqual(_inference_calls(fixture), ())
             self.assertEqual(_embedding_calls(fixture), ())
@@ -476,27 +433,8 @@ class _MemoryObserveInvocationCases:
     def test_memory_contract_drift_at_retention_checkpoint_blocks_model_egress(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-            original_sidecar, drifted_runtime = _drifted_memory_runtime(fixture)
-            checkpoint_count = 0
-
-            def drift_at_retention_checkpoint() -> None:
-                nonlocal checkpoint_count
-                checkpoint_count += 1
-                if checkpoint_count == 3:
-                    fixture.mounted_runtime._loading_result = drifted_runtime
-
-            result = _invoke(
-                fixture,
-                mode="inference_denial_caught",
-                revalidate_outer_flow=drift_at_retention_checkpoint,
-            )
-
-            self.assertEqual(checkpoint_count, 3)
-            self.assertEqual(original_sidecar, fixture.participant.provider_contract)
-            self.assertEqual(result.invocation_state, "unavailable")
-            self.assertIsNone(result.response)
+        with _fixture() as fixture:
+            self._assert_contract_drift(fixture, mode="inference_denial_caught", checkpoint=3)
             self.assertEqual(len(_memory_provider_calls(fixture)), 1)
             self.assertEqual(_inference_calls(fixture), ())
             self.assertEqual(
@@ -507,8 +445,7 @@ class _MemoryObserveInvocationCases:
             self.assertEqual(_corpus_rows(fixture), ())
 
     def test_custom_awaitable_response_never_runs_plugin_cleanup_hooks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
+        with _fixture() as fixture:
             awaitable_key = fixture.retained_callbacks_key + "_awaitable"
             try:
                 result = _invoke(fixture, mode="custom_awaitable")
@@ -522,18 +459,7 @@ class _MemoryObserveInvocationCases:
                 self.assertIsNone(result.response)
                 self.assertFalse(escaped.close_called)
                 self.assertFalse(escaped.aclose_called)
-                for callback in (
-                    lambda: infer_retention(
-                        text_inputs=(_RETENTION_CANDIDATE_SENTINEL,),
-                    ),
-                    lambda: embed_documents(text_inputs=(_DOCUMENT_SENTINEL,)),
-                    lambda: with_transaction(lambda _database: None),
-                ):
-                    with (
-                        self.subTest(callback=repr(callback)),
-                        self.assertRaises(_MemoryObserveContextUnavailable),
-                    ):
-                        callback()
+                self._assert_callbacks_revoked(infer_retention, embed_documents, with_transaction)
                 self.assertEqual(_inference_calls(fixture), ())
                 self.assertEqual(_embedding_calls(fixture), ())
                 self.assertEqual(_corpus_rows(fixture), ())
@@ -543,8 +469,7 @@ class _MemoryObserveInvocationCases:
                         delattr(builtins, key)
 
     def test_plugin_owned_child_arguments_and_context_identities_are_exact(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
+        with _fixture() as fixture:
             operation_id = str(uuid4())
             causal_exclusion_id = str(uuid4())
             envelope = _seal_memory_observe_envelope(
@@ -602,13 +527,7 @@ class _MemoryObserveInvocationCases:
             ("double_inference_caught", 1, 0),
             ("double_embedding_caught", 0, 1),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 result = _invoke(fixture, mode=mode)
 
                 self.assertEqual(result.invocation_state, "provider_failed")
@@ -622,9 +541,7 @@ class _MemoryObserveInvocationCases:
                 )
 
     def test_cross_thread_callback_is_rejected_and_poisons_apparent_success(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+        with _fixture() as fixture:
             result = _invoke(fixture, mode="cross_thread_inference_caught")
 
             self.assertEqual(result.invocation_state, "provider_failed")
@@ -645,13 +562,7 @@ class _MemoryObserveInvocationCases:
             ("database_to_model_overlap_caught", 0),
             ("model_to_database_overlap_caught", 1),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 result = _invoke(fixture, mode=mode)
 
                 self.assertEqual(result.invocation_state, "provider_failed")
@@ -686,13 +597,7 @@ class _MemoryObserveInvocationCases:
                 1,
             ),
         ):
-            with (
-                self.subTest(mode=mode),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as fixture_lifetime,
-            ):
-                fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+            with self.subTest(mode=mode), _fixture() as fixture:
                 with self.assertRaises(BaseException) as raised:
                     _invoke(fixture, mode=mode)
 
@@ -710,9 +615,7 @@ class _MemoryObserveInvocationCases:
     def test_host_facts_remain_content_free_while_selected_corpus_retains(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as fixture_lifetime:
-            fixture = fixture_lifetime.enter_context(_build_fixture(Path(tmpdir)))
-
+        with _fixture() as fixture:
             result = _invoke(fixture, mode="retained_commit")
 
             self.assertEqual(result.invocation_state, "succeeded")
