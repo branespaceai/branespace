@@ -176,6 +176,11 @@ def require_single_source_relation(store, source, relation):
         raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
 
 
+def require_projected_source_brane(self, source, first, *, _facts=None):
+    brane = self._branes.get_brane(source.source_brane_id) if _facts is None else _facts["brane"]
+    require_source_brane(brane, first)
+
+
 def require_source_brane(brane, first):
     if brane is None or (brane.brane_type, brane.source_event_id) != (
         CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
@@ -195,6 +200,18 @@ def require_source_relation(source, event_id, relation):
         raise RemoteSourcePersistenceError("remote_source_relation_mismatch")
 
 
+def audited_source(store, source_brane_id, row, current, first, latest, relation_event):
+    if current is None:
+        if row is not None or store._branes.get_brane(source_brane_id) is not None:
+            raise RemoteSourcePersistenceError("remote_source_lineage_missing")
+        return None
+    store._require_brane(current, first)
+    store._require_relation(current, relation_event, audit=True)
+    if row is None or dict(row) != store._projection(current, latest, relation_event):
+        raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
+    return current
+
+
 def require_source_page(limit, after_source_id):
     if type(limit) is not int or not 1 <= limit <= 257:
         raise ValueError
@@ -202,6 +219,26 @@ def require_source_page(limit, after_source_id):
         type(after_source_id) is not str or not 1 <= len(after_source_id) <= 255
     ):
         raise ValueError
+
+
+def replay_source_stream(store, source_brane_id, cursor, decode_event):
+    current = first = latest = relation_event = None
+    for row in cursor:
+        event = decode_event(row)
+        if (event.source, event.actor_id) != (
+            REMOTE_SOURCE_EVENT_SOURCE,
+            "local.node.operator",
+        ):
+            raise RemoteSourcePersistenceError("remote_source_lineage_invalid")
+        replacement = replay_source_row(current, source_brane_id, event, row)
+        connection_event = store._connection_creation(replacement.connection_id)
+        require_source_history_parent(replacement, event, connection_event)
+        if current is None or current.relation_digest != replacement.relation_digest:
+            relation_event = event.id
+        current, latest = (replacement, event.id)
+        if first is None:
+            first = event.id
+    return (current, first, latest, relation_event)
 
 
 def replay_source_row(current, source_brane_id, event, row):
@@ -372,6 +409,12 @@ def _publish_source_replacement(store, expected, replacement, event_type, payloa
         store._write_relation(replacement, event.id)
     store._write_projection(replacement, event.id)
     return store._readback(replacement)
+
+
+def source_readback(self, source):
+    if self.get(source.source_brane_id) != source:
+        raise RemoteSourcePersistenceError("remote_source_readback_uncertain")
+    return source
 
 
 def _rebuild_source(store, source_brane_id):

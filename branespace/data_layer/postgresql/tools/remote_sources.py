@@ -23,15 +23,17 @@ from branespace.data_layer.common.authorization_journal.source.remote_graph impo
     _publish_new_source,
     _publish_source_replacement,
     _rebuild_source,
+    audited_source,
     read_source_graph,
     replay_source_row,
+    require_projected_source_brane,
     require_single_source_relation,
-    require_source_brane,
     require_source_connection,
     require_source_history_parent,
     require_source_page,
     require_source_relation,
     source_graph_eligible,
+    source_readback,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -155,15 +157,9 @@ class PostgreSQLRemoteSourceStore:
                 "SELECT * FROM agent_tool_remote_sources WHERE source_brane_id = %s",
                 (source_brane_id,),
             ).fetchone()
-            if current is None:
-                if row is not None or self._branes.get_brane(source_brane_id) is not None:
-                    raise RemoteSourcePersistenceError("remote_source_lineage_missing")
-                return None
-            self._require_brane(current, first)
-            self._require_relation(current, relation_event, audit=True)
-            if row is None or dict(row) != self._projection(current, latest, relation_event):
-                raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
-            return current
+            return audited_source(
+                self, source_brane_id, row, current, first, latest, relation_event
+            )
 
     def list_page(self, *, limit: int, after_source_id: str | None = None):
         """Page canonical source identities and verify every selected projection."""
@@ -254,11 +250,7 @@ class PostgreSQLRemoteSourceStore:
         ).get_active_with_event_revision(source.connection_id)
         require_source_connection(self, source, connection)
 
-    def _require_brane(self, source, first, *, _facts=None):
-        brane = (
-            self._branes.get_brane(source.source_brane_id) if _facts is None else _facts["brane"]
-        )
-        require_source_brane(brane, first)
+    _require_brane = require_projected_source_brane
 
     def _require_relation(self, source, event_id, *, audit=False, _facts=None):
         relation = (
@@ -311,10 +303,7 @@ class PostgreSQLRemoteSourceStore:
             projection,
         )
 
-    def _readback(self, source):
-        if self.get(source.source_brane_id) != source:
-            raise RemoteSourcePersistenceError("remote_source_readback_uncertain")
-        return source
+    _readback = source_readback
 
     @contextmanager
     def _read_boundary(self):
