@@ -635,7 +635,7 @@ class _UnknownPresetSession:
 
 class SQLiteSelectedEmbeddingPresetTests(SelectedEmbeddingPresetContract, unittest.TestCase):
     setUp = _runtime_base.SQLiteRuntimeStorageTests.setUp
-    reopen = _storage_base.SQLiteConversationStorageTests.reopen
+    reopen = _runtime_base.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
