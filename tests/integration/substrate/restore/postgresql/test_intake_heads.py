@@ -2,7 +2,6 @@
 
 import json
 import os
-import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import replace
@@ -154,44 +153,18 @@ class PostgreSQLIntakeHeadTests(PostgreSQLRestoreFixture):
             self.assertEqual([row["attempt_id"] for row in rows[0]], [record.attempt_id])
 
     def test_native_archive_restores_heads_and_trigger_only_authority(self):
-        from branespace.data_layer.postgresql.database.native_tools import (
-            export_core,
-            prepare_replacement,
-        )
-        from tests.integration.substrate.restore.native.native_tools_fixture import (
-            DockerPostgreSQLTools,
-        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import capture_archive
 
         identity, conversation = str(uuid4()), str(uuid4())
         with open_connection(self.runtime) as connection:
             append(connection, FAMILIES[0], identity, conversation, "cancelled")
             retained = head(connection, identity)
         history = self.enroll()
-        namespace = self.bound_namespace(history)
-        departed = namespace.drain()
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        path, tools = directory / "intake.dump", DockerPostgreSQLTools(self.operator)
-        with (
-            namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
-        ):
-            artifact = export_core(snapshot, tools, self.operator, path)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
+        restore = capture_archive(self, history, "intake.dump")
         with open_connection(self.runtime) as connection:
             append(connection, FAMILIES[0], identity, str(uuid4()))
             self.assertEqual(head(connection, identity)["invalid"], 1)
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        restore()
         with open_connection(self.runtime) as connection:
             require_runtime_privileges(connection, self.runtime)
             self.assertEqual(head(connection, identity), retained)

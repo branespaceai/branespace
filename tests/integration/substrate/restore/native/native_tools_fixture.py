@@ -2,7 +2,9 @@
 
 import os
 import shutil
+import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from branespace.data_layer.postgresql.database.native_tools import PostgreSQLTools
@@ -49,3 +51,39 @@ class DockerPostgreSQLTools(PostgreSQLTools):
             environment={"HOME": os.path.expanduser("~"), "PATH": os.defpath, "LC_ALL": "C"},
             **kwargs,
         )
+
+
+def capture_archive(case, history, filename):
+    """Capture now and let the test choose when to replace the departed history."""
+    from branespace.data_layer.postgresql.database.native_tools import (
+        export_core,
+        prepare_replacement,
+    )
+
+    namespace = case.bound_namespace(history)
+    departed = namespace.drain()
+    path = Path(case.enterContext(tempfile.TemporaryDirectory())) / filename
+    tools = DockerPostgreSQLTools(case.operator)
+    with (
+        namespace.capture(expected_history=history, departed=departed) as lease,
+        lease.snapshot() as snapshot,
+    ):
+        artifact = export_core(snapshot, tools, case.operator, path)
+    transition = replace(
+        case.transition(history, departed),
+        backup_digest=artifact.archive_digest,
+        fingerprint_digest=artifact.fingerprint.digest,
+    )
+
+    def restore():
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            with prepare_replacement(
+                lease, tools, case.operator, path, artifact.archive_digest, artifact.fingerprint
+            ) as prepared:
+                case.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_, scope):
+                current = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, current)
+        return current
+
+    return restore

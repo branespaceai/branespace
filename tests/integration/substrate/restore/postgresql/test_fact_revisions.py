@@ -637,16 +637,7 @@ class PostgreSQLFactRevisionTests(PostgreSQLRestoreFixture):
         os.environ.get("BRANESPACE_TEST_POSTGRES_CONTAINER"), "owned native utilities required"
     )
     def test_native_archive_replacement_preserves_heads_and_trigger_authority(self):
-        import tempfile
-        from pathlib import Path
-
-        from branespace.data_layer.postgresql.database.native_tools import (
-            export_core,
-            prepare_replacement,
-        )
-        from tests.integration.substrate.restore.native.native_tools_fixture import (
-            DockerPostgreSQLTools,
-        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import capture_archive
 
         identity = self.local_identity()
         key = self.key()
@@ -654,34 +645,14 @@ class PostgreSQLFactRevisionTests(PostgreSQLRestoreFixture):
             self.event(connection, asdict(key))
             before = self.heads(connection, key)
         history = self.enroll()
-        namespace = self.bound_namespace(history)
-        departed = namespace.drain()
-        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "facts.dump"
-        tools = DockerPostgreSQLTools(self.operator)
-        with (
-            namespace.capture(expected_history=history, departed=departed) as lease,
-            lease.snapshot() as snapshot,
-        ):
-            artifact = export_core(snapshot, tools, self.operator, path)
-        transition = replace(
-            self.transition(history, departed),
-            backup_digest=artifact.archive_digest,
-            fingerprint_digest=artifact.fingerprint.digest,
-        )
+        restore = capture_archive(self, history, "facts.dump")
         with self.open_connection(self.runtime) as connection:
             self.event(connection, asdict(key))
             connection.execute(
                 "UPDATE branes SET created_at=created_at WHERE id=%s", (identity.principal_id,)
             ).close()
             self.assertNotEqual(self.heads(connection, key), before)
-        with namespace.restoration(expected_history=history, departed=departed) as lease:
-            with prepare_replacement(
-                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
-            ) as prepared:
-                self.assertEqual(prepared.replace(), artifact.fingerprint)
-            with lease.transaction() as (_, scope):
-                current = lease.publish_history(transition, scope=scope)
-        namespace.finish_restoration(transition, current)
+        restore()
         with self.open_connection(self.runtime) as connection:
             self.require_runtime_privileges(connection, self.runtime)
             self.assertEqual(self.heads(connection, key), before)
