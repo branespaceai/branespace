@@ -401,6 +401,26 @@ def _publish_selection(store, expected, replacement, kind, payload):
     return replacement
 
 
+def _rebuild_selection(store, selection_id):
+    """Restore the projections from native lineage inside the caller's mutation."""
+    record, first, relation_event = store._lineage(selection_id)
+    if record is None:
+        raise RemoteClientSelectionPersistenceError("remote_client_selection_lineage_missing")
+    brane = store._branes.get_brane(selection_id)
+    if brane is None:
+        store._branes.create_brane(
+            brane_id=selection_id,
+            brane_type=REMOTE_CLIENT_SELECTION_SCHEMA_ID,
+            source_event_id=first.id,
+        )
+    else:
+        store._require_brane(brane, first)
+    store._write_relation(record, relation_event)
+    if store.get(selection_id) != record:
+        raise RemoteClientSelectionPersistenceError("remote_client_selection_readback_unavailable")
+    return record
+
+
 def read_agent_jobs(connection, *, job_type, invocation_id, limit, offset, dialect):
     job_type = require_non_empty("job_type", job_type)
     invocation_id = require_non_empty("invocation_id", invocation_id)

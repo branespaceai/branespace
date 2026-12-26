@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 from branespace.data_layer.common.agent_custody.graph_sets.selections import (
     _publish_selection,
+    _rebuild_selection,
     read_selection_snapshot,
     require_selection_brane,
     require_selection_connection_event,
@@ -27,7 +28,6 @@ from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
     REMOTE_CLIENT_SELECTION_EVENTS,
     REMOTE_CLIENT_SELECTION_RELATION,
-    REMOTE_CLIENT_SELECTION_SCHEMA_ID,
     remote_client_selection_event,
     replay_remote_client_selection,
 )
@@ -97,26 +97,7 @@ class SQLiteRemoteClientSelectionStore:
     def rebuild(self, *, scope, selection_id):
         require_correlation_id(selection_id)
         with self._mutation(scope):
-            record, first, relation_event = self._lineage(selection_id)
-            if record is None:
-                raise RemoteClientSelectionPersistenceError(
-                    "remote_client_selection_lineage_missing"
-                )
-            brane = self._branes.get_brane(selection_id)
-            if brane is None:
-                self._branes.create_brane(
-                    brane_id=selection_id,
-                    brane_type=REMOTE_CLIENT_SELECTION_SCHEMA_ID,
-                    source_event_id=first.id,
-                )
-            else:
-                self._require_brane(brane, first)
-            self._write_relation(record, relation_event)
-            if self.get(selection_id) != record:
-                raise RemoteClientSelectionPersistenceError(
-                    "remote_client_selection_readback_unavailable"
-                )
-            return record
+            return _rebuild_selection(self, selection_id)
 
     def _lineage(self, identity):
         rows = self._connection.execute(
