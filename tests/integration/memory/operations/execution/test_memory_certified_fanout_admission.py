@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -53,12 +55,53 @@ class _FatalProbe(BaseException):
     pass
 
 
+@contextmanager
+def _fanout_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        try:
+            yield fixture
+        finally:
+            asyncio.run(fixture.mounted_runtime.stop())
+
+
+@contextmanager
+def _semantic_fixture(state: str):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = semantic_fixtures._build_fixture(Path(tmpdir))
+        try:
+            if state == "active":
+                pin_fixtures._insert_active_generation(fixture.base)
+            scope_id = (
+                pin_fixtures.EMPTY_SCOPE_ID if state == "empty" else pin_fixtures.ACTIVE_SCOPE_ID
+            )
+            yield fixture, scope_id
+        finally:
+            asyncio.run(fixture.base.mounted_runtime.stop())
+
+
+def _admit_semantic_recall(fixture: semantic_fixtures._Fixture, scope_id: str):
+    selection = replace(
+        pin_fixtures._recall_selection(scope_id),
+        policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
+        limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+    )
+    return _admit_memory_recall_plan(
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        mounted_runtime=fixture.base.mounted_runtime,
+        prebinding_plan=_MemoryRecallPrebindingPlan(
+            caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
+            selections=(selection,),
+        ),
+    )
+
+
 class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
     def test_unpinned_recall_and_observe_are_certified_without_pin_database_access(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             recall_prebinding = _recall_prebinding_plan(fixture, provider_numbers=(1,))
             observe_prebinding = _observe_prebinding_plan(fixture, provider_numbers=(1,))
 
@@ -88,8 +131,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
             observe._revoke()
 
     def test_every_operation_nonce_is_allocated_before_first_lane_admission(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             prebinding = _recall_prebinding_plan(fixture, provider_numbers=(1, 2))
             fixed = (
                 UUID("11111111-1111-4111-8111-111111111111"),
@@ -133,8 +175,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
             admitted._revoke()
 
     def test_later_admission_failure_revokes_every_earlier_lane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             prebinding = _recall_prebinding_plan(fixture, provider_numbers=(1, 2))
             original_admit = plan_admission._admit_memory_recall_participant
             captured = []
@@ -166,8 +207,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                 captured[0]._claim._claim_for_semantic_invocation()
 
     def test_profile_failure_revokes_the_just_created_lane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             captured = []
             original_admit = plan_admission._admit_memory_recall_participant
 
@@ -201,8 +241,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                 captured[0]._claim._claim_for_semantic_invocation()
 
     def test_admitted_plan_cannot_be_subsetted_or_reordered(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             admitted = _admit_memory_recall_plan(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
@@ -226,8 +265,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
             admitted._revoke()
 
     def test_no_persistence_observe_never_inspects_a_generation_resolver(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             prebinding = _observe_prebinding_plan(
                 fixture,
                 provider_numbers=(1,),
@@ -256,8 +294,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
             admitted._revoke()
 
     def test_base_exception_revokes_attempted_and_unattempted_fanout_lanes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             admitted = _admit_memory_recall_plan(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
@@ -291,8 +328,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                     lane._claim._claim_for_semantic_invocation()
 
     def test_base_exception_during_fanout_validation_still_revokes_the_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = fanout_fixtures._build_fixture(Path(tmpdir))
+        with _fanout_fixture() as fixture:
             admitted = _admit_memory_recall_plan(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
@@ -324,29 +360,8 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
 
     def test_empty_and_active_recall_flow_through_real_certified_fanout(self) -> None:
         for state in ("empty", "active"):
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = semantic_fixtures._build_fixture(Path(tmpdir))
-                if state == "active":
-                    pin_fixtures._insert_active_generation(fixture.base)
-                scope_id = (
-                    pin_fixtures.EMPTY_SCOPE_ID
-                    if state == "empty"
-                    else pin_fixtures.ACTIVE_SCOPE_ID
-                )
-                selection = replace(
-                    pin_fixtures._recall_selection(scope_id),
-                    policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                    limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-                )
-                admitted = _admit_memory_recall_plan(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.base.mounted_runtime,
-                    prebinding_plan=_MemoryRecallPrebindingPlan(
-                        caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
-                        selections=(selection,),
-                    ),
-                )
+            with self.subTest(state=state), _semantic_fixture(state) as (fixture, scope_id):
+                admitted = _admit_semantic_recall(fixture, scope_id)
                 semantic_fixtures._grant_recall(fixture, admitted.lanes[0])
                 if state == "active":
                     semantic_fixtures._grant_embedding(fixture)
@@ -380,22 +395,8 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                     self.assertEqual(len(semantic_fixtures._model_calls(fixture)), 1)
 
     def test_stripped_empty_wrapper_is_rejected_before_any_disclosure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = semantic_fixtures._build_fixture(Path(tmpdir))
-            selection = replace(
-                pin_fixtures._recall_selection(pin_fixtures.EMPTY_SCOPE_ID),
-                policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
-                limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
-            )
-            admitted = _admit_memory_recall_plan(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.base.mounted_runtime,
-                prebinding_plan=_MemoryRecallPrebindingPlan(
-                    caller_plugin_id=pin_fixtures.CALLER_PLUGIN_ID,
-                    selections=(selection,),
-                ),
-            )
+        with _semantic_fixture("empty") as (fixture, scope_id):
+            admitted = _admit_semantic_recall(fixture, scope_id)
             semantic_fixtures._grant_recall(fixture, admitted.lanes[0])
 
             result = _invoke_memory_recall_participant(
@@ -419,15 +420,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
 
     def test_empty_and_active_observe_flow_through_real_certified_fanout(self) -> None:
         for state in ("empty", "active"):
-            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = semantic_fixtures._build_fixture(Path(tmpdir))
-                if state == "active":
-                    pin_fixtures._insert_active_generation(fixture.base)
-                scope_id = (
-                    pin_fixtures.EMPTY_SCOPE_ID
-                    if state == "empty"
-                    else pin_fixtures.ACTIVE_SCOPE_ID
-                )
+            with self.subTest(state=state), _semantic_fixture(state) as (fixture, scope_id):
                 selection = replace(
                     pin_fixtures._observe_selection(scope_id),
                     policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
