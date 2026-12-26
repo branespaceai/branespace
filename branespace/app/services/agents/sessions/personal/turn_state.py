@@ -226,38 +226,7 @@ def fail_turn_in_current_transaction(
         claimed=claimed,
         generation_id=generation_id,
     )
-    if current.state is AgentSessionTurnState.CANCELLATION_REQUESTED and not outcome_unknown:
-        _record_model_input_lineage(
-            participants=lineage_participants,
-            events=events,
-            turns=turns,
-            registry=registry,
-            scope=scope,
-            current=current,
-            claimed=claimed,
-            terminal_event_id=terminal_event_id,
-            message_ids=lineage_message_ids,
-            agent_run_invocation_id=agent_run_invocation_id,
-            job_id=job_id,
-            run_id=run_id,
-            move_id=move_id,
-            agent_run_authority_scope=agent_run_authority_scope,
-            expected_agent_run_state=expected_run_state,
-            actor_id=current.selection.agent_provider_plugin_id,
-        )
-        return _cancel_current_turn(
-            registry=registry,
-            scope=scope,
-            events=events,
-            turns=turns,
-            current=current,
-            timestamp=timestamp,
-            agent_run_invocation_id=agent_run_invocation_id,
-            job_id=job_id,
-            run_id=run_id,
-            move_id=move_id,
-            actor_id=actor_id,
-        )
+    cancel = current.state is AgentSessionTurnState.CANCELLATION_REQUESTED and not outcome_unknown
     _record_model_input_lineage(
         participants=lineage_participants,
         events=events,
@@ -276,6 +245,20 @@ def fail_turn_in_current_transaction(
         expected_agent_run_state=expected_run_state,
         actor_id=current.selection.agent_provider_plugin_id,
     )
+    if cancel:
+        return _cancel_current_turn(
+            registry=registry,
+            scope=scope,
+            events=events,
+            turns=turns,
+            current=current,
+            timestamp=timestamp,
+            agent_run_invocation_id=agent_run_invocation_id,
+            job_id=job_id,
+            run_id=run_id,
+            move_id=move_id,
+            actor_id=actor_id,
+        )
     if all(value is not None for value in (job_id, run_id, move_id)):
         _record_turn_execution_relation(
             registry=registry,
