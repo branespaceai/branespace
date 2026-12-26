@@ -457,6 +457,14 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(tuple(self._record(item.job_id) for item in originals), originals)
         self.assertEqual(self._record(promoted.job_id), promoted)
 
+    def _substitute_job(self, original, replacement):
+        read = ProjectionStore.get
+
+        def get(store, job_id):
+            return replacement if job_id == original.job_id else read(store, job_id)
+
+        return patch.object(ProjectionStore, "get", autospec=True, side_effect=get)
+
     def test_historical_finalization_requires_complete_exact_settlement_proof(self):
         owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
         finalized = originals[1]
@@ -483,7 +491,6 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(owner.run_once().state, State.INVALIDATED)
         owner._drifted = False
         foreign = self._record(foreign.job_id)
-        read = ProjectionStore.get
         for name, unproved in (
             ("missing", None),
             ("inflight", unresolved),
@@ -493,32 +500,23 @@ class IndexingSettlementTests(TestCase):
         ):
             with (
                 self.subTest(proof=name),
-                patch.object(
-                    ProjectionStore,
-                    "get",
-                    autospec=True,
-                    side_effect=(
-                        lambda connection, job_id, unproved=unproved: (
-                            unproved if job_id == finalized.job_id else read(connection, job_id)
-                        )
-                    ),
-                ),
+                self._substitute_job(finalized, unproved),
             ):
                 self._report_promotion(owner, promoted, failure)
             self.assertEqual(self._active_failure(failure.problem_key), failure)
         self._report_promotion(owner, promoted, failure)
         self.assertIsNone(self._active_failure(failure.problem_key))
 
-    def test_historical_receipt_is_rechecked_inside_resolution_transaction(self):
-        owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
+    @contextmanager
+    def _unproved_in_writer(self, original, replacement):
         read, resolve = ProjectionStore.get, relevance._resolve_promotion
         checked = []
 
         def unproved_in_writer(store, job_id):
-            if job_id == originals[1].job_id:
+            if job_id == original.job_id:
                 self.assertTrue(store._connection.in_transaction)
                 checked.append(job_id)
-                return unresolved
+                return replacement
             return read(store, job_id)
 
         def resolve_with_missing_proof(*args):
@@ -528,6 +526,11 @@ class IndexingSettlementTests(TestCase):
                 return resolve(*args)
 
         with patch.object(relevance, "_resolve_promotion", resolve_with_missing_proof):
+            yield checked
+
+    def test_historical_receipt_is_rechecked_inside_resolution_transaction(self):
+        owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
+        with self._unproved_in_writer(originals[1], unresolved) as checked:
             self._report_promotion(owner, promoted, failure)
         self.assertEqual(checked, [originals[1].job_id])
         self.assertEqual(self._active_failure(failure.problem_key), failure)
@@ -611,15 +614,7 @@ class IndexingSettlementTests(TestCase):
     def test_startup_release_change_cannot_resolve_unsettled_historical_effect(self):
         _, aborted, unresolved, _, failure = self._retained_incident(runtime_character="6")
         restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        read = ProjectionStore.get
-        with patch.object(
-            ProjectionStore,
-            "get",
-            autospec=True,
-            side_effect=lambda store, job_id: (
-                unresolved if job_id == aborted.job_id else read(store, job_id)
-            ),
-        ):
+        with self._substitute_job(aborted, unresolved):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
 
         self.assertEqual(restarted.requests, [])
@@ -627,41 +622,17 @@ class IndexingSettlementTests(TestCase):
 
     def test_successor_does_not_resolve_a_missing_or_unsettled_original_proof(self):
         owner, aborted, unresolved, promoted, failure = self._retained_incident()
-        read = ProjectionStore.get
         for unproved in (None, unresolved):
             with (
                 self.subTest(unproved=unproved is None),
-                patch.object(
-                    ProjectionStore,
-                    "get",
-                    autospec=True,
-                    side_effect=lambda connection, job_id, unproved=unproved: (
-                        unproved if job_id == aborted.job_id else read(connection, job_id)
-                    ),
-                ),
+                self._substitute_job(aborted, unproved),
             ):
                 self._report_promotion(owner, promoted, failure)
             self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_abort_proof_is_rechecked_inside_resolution_transaction(self):
         owner, aborted, _, promoted, failure = self._retained_incident()
-        read, resolve = ProjectionStore.get, relevance._resolve_promotion
-        checked = []
-
-        def unproved_in_writer(store, job_id):
-            if job_id == aborted.job_id:
-                self.assertTrue(store._connection.in_transaction)
-                checked.append(job_id)
-                return None
-            return read(store, job_id)
-
-        def resolve_with_missing_proof(*args):
-            with patch.object(
-                ProjectionStore, "get", autospec=True, side_effect=unproved_in_writer
-            ):
-                return resolve(*args)
-
-        with patch.object(relevance, "_resolve_promotion", resolve_with_missing_proof):
+        with self._unproved_in_writer(aborted, None) as checked:
             self._report_promotion(owner, promoted, failure)
         self.assertEqual(checked, [aborted.job_id])
         self.assertEqual(self._active_failure(failure.problem_key), failure)
@@ -674,22 +645,13 @@ class IndexingSettlementTests(TestCase):
             promoted = self._promote(owner, 3)
         failure = self._active_failure(problem_key(second))
         self.assertEqual([item.target_id for item in failure.evidence], [second.job_id])
-        read = ProjectionStore.get
-        with patch.object(
-            ProjectionStore,
-            "get",
-            autospec=True,
-            side_effect=lambda connection, job_id: (
-                first_unresolved if job_id == first.job_id else read(connection, job_id)
-            ),
-        ):
+        with self._substitute_job(first, first_unresolved):
             self._report_promotion(owner, promoted, failure)
         self.assertEqual(self._active_failure(failure.problem_key), failure)
         self._report_promotion(owner, promoted, failure)
         self.assertIsNone(self._active_failure(failure.problem_key))
 
-    def test_startup_requires_current_source_and_authority(self):
-        owner, _, _, _, failure = self._retained_incident()
+    def _assert_source_and_authority_required(self, owner, failure):
         self.source_revision = owner.current_revision = 2
         self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
         self.assertEqual(self._active_failure(failure.problem_key), failure)
@@ -701,6 +663,10 @@ class IndexingSettlementTests(TestCase):
         ):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
         self.assertEqual(self._active_failure(failure.problem_key), failure)
+
+    def test_startup_requires_current_source_and_authority(self):
+        owner, _, _, _, failure = self._retained_incident()
+        self._assert_source_and_authority_required(owner, failure)
 
     def _retained_known_failure(self, *, successor=False):
         owner, original = self._owner_and_first_job()
@@ -756,17 +722,7 @@ class IndexingSettlementTests(TestCase):
 
     def test_known_failure_startup_repair_keeps_current_source_and_authority_fences(self):
         owner, _, _, failure = self._retained_known_failure()
-        self.source_revision = owner.current_revision = 2
-        self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-        self.assertEqual(self._active_failure(failure.problem_key), failure)
-        self.source_revision = owner.current_revision = 1
-        with patch.object(
-            owner,
-            "_require_authorization",
-            side_effect=RelevanceHostProjectionMaintenanceUnavailable,
-        ):
-            self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-        self.assertEqual(self._active_failure(failure.problem_key), failure)
+        self._assert_source_and_authority_required(owner, failure)
 
     def test_known_failure_startup_repair_cannot_clear_a_newer_observation(self):
         owner, _, _, failure = self._retained_known_failure()
