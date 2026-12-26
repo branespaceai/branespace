@@ -5,6 +5,7 @@ from uuid import UUID, uuid5
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_BRANE,
     INPUT_SOURCE,
+    MAX_PENDING_INPUTS,
     PendingInput,
     PendingInputConflict,
     require_personal_input_facts,
@@ -172,3 +173,25 @@ def decode_input(row, first, rest, decode):
         if role == "turn":
             turn_sequence = source.sequence
     return record, first.sequence, latest.sequence, expected, turn_sequence
+
+
+def require_context_turn(turn, run_id, input_ids):
+    if (
+        turn is None
+        or turn.run_id != run_id
+        or turn.state != "running"
+        or (not 1 <= len(input_ids) <= MAX_PENDING_INPUTS)
+        or (len(set(input_ids)) != len(input_ids))
+    ):
+        raise PendingInputConflict("Personal model update provenance is unavailable.")
+
+
+def require_context_input(record, turn_id):
+    if (
+        record is None
+        or record.mode != "steer"
+        or record.target_turn_id != turn_id
+        or (record.turn_id != turn_id)
+        or (record.state != "applied")
+    ):
+        raise PendingInputConflict("Personal model update is not an applied exact-turn input.")

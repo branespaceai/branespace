@@ -769,32 +769,19 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
             for record in self.list(turn.conversation_id, active=False)
         )
 
+    _require_context_turn = staticmethod(personal_facts.require_context_turn)
+    _require_context_input = staticmethod(personal_facts.require_context_input)
+
     @_native_operation
     def record_model_context(self, *, turn_id, run_id, invocation_id, input_ids):
         self._require_writer()
         self._require()
         turn = self.get_turn(turn_id)
         validate_uuid("invocation_id", invocation_id)
-        if (
-            turn is None
-            or turn.run_id != run_id
-            or turn.state != "running"
-            or (not 1 <= len(input_ids) <= MAX_PENDING_INPUTS)
-            or (len(set(input_ids)) != len(input_ids))
-        ):
-            raise PendingInputConflict("Personal model update provenance is unavailable.")
+        self._require_context_turn(turn, run_id, input_ids)
         for input_id in input_ids:
             record = self.get(input_id)
-            if (
-                record is None
-                or record.mode != "steer"
-                or record.target_turn_id != turn_id
-                or (record.turn_id != turn_id)
-                or (record.state != "applied")
-            ):
-                raise PendingInputConflict(
-                    "Personal model update is not an applied exact-turn input."
-                )
+            self._require_context_input(record, turn_id)
         self._events.append_in_current_transaction(
             scope=self._scope,
             event_type="kernel.conversation_inputs.model_context.selected",
