@@ -9,8 +9,10 @@ from branespace.data_layer.common.runtime.history import (
     _parse,
     _participants,
     _publish_anchor,
+    _publish_transition,
     _receipt_graph,
     _require_history_admission,
+    _require_transition_backup,
 )
 from branespace.data_layer.common.transactions.admission import require_physical_schema
 from branespace.data_layer.common.transactions.phase import observed_current_history
@@ -366,23 +368,8 @@ class SQLiteHistoryStore:
             if current != transition.admission(prior[0]["id"], prior[0]["sequence"]):
                 raise CoreStorageUnavailable("Restore intent is no longer the current history.")
             return current
-        if (
-            current.identity != transition.identity
-            or current.history_id != transition.backup_history_id
-            or (current.anchor_id, current.anchor_digest)
-            != (transition.anchor_id, transition.anchor_digest)
-        ):
-            raise CoreStorageUnavailable(
-                "Restore transition differs from its exact backup history."
-            )
-        return self._publish(
-            transition,
-            receipt_id=transition.history_id,
-            kind="history",
-            event_type=CORE_HISTORY_TRANSITION_EVENT,
-            brane_type=CORE_HISTORY_BRANE_TYPE,
-            relation_type=CORE_HISTORY_RELATION,
-        )
+        _require_transition_backup(current, transition)
+        return _publish_transition(self, transition)
 
 
 def _admission_rows_query():

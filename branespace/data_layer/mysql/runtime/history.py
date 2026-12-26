@@ -8,8 +8,10 @@ from branespace.data_layer.common.runtime.history import (
     _parse,
     _participants,
     _publish_anchor,
+    _publish_transition,
     _receipt_graph,
     _require_history_admission,
+    _require_transition_backup,
 )
 from branespace.data_layer.common.transactions.admission import require_physical_schema
 from branespace.data_layer.common.transactions.admission_rows import decode_current_admission_rows
@@ -33,7 +35,6 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_ENROLLED_EVENT,
     CORE_ANCHOR_RELATION,
-    CORE_HISTORY_BRANE_TYPE,
     CORE_HISTORY_RELATION,
     CORE_HISTORY_TRANSITION_EVENT,
     CORE_STORE_EVENT_SOURCE,
@@ -291,24 +292,9 @@ class MySQLHistoryStore:
             if current != transition.admission(prior[0]["id"], prior[0]["sequence"]):
                 raise CoreStorageUnavailable("Restore intent is no longer the current history.")
             return current
-        if (
-            current.identity != transition.identity
-            or current.history_id != transition.backup_history_id
-            or (current.anchor_id, current.anchor_digest)
-            != (transition.anchor_id, transition.anchor_digest)
-        ):
-            raise CoreStorageUnavailable(
-                "Restore transition differs from its exact backup history."
-            )
+        _require_transition_backup(current, transition)
         with self._transactions.savepoint():
-            return self._publish(
-                transition,
-                receipt_id=transition.history_id,
-                kind="history",
-                event_type=CORE_HISTORY_TRANSITION_EVENT,
-                brane_type=CORE_HISTORY_BRANE_TYPE,
-                relation_type=CORE_HISTORY_RELATION,
-            )
+            return _publish_transition(self, transition)
 
 
 # The CTE contains scalar keys only. Canonical payload text is joined afterward,

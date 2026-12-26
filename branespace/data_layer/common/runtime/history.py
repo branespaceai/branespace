@@ -12,6 +12,7 @@ from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_RELATION,
     CORE_HISTORY_BRANE_TYPE,
     CORE_HISTORY_RELATION,
+    CORE_HISTORY_TRANSITION_EVENT,
     CORE_STORE_EVENT_SOURCE,
     CoreAnchorEnrollment,
     CoreHistoryAdmission,
@@ -156,4 +157,25 @@ def _publish_anchor(store, enrollment):
         event_type=CORE_ANCHOR_ENROLLED_EVENT,
         brane_type=CORE_ANCHOR_BRANE_TYPE,
         relation_type=CORE_ANCHOR_RELATION,
+    )
+
+
+def _require_transition_backup(current, transition):
+    if (
+        current.identity != transition.identity
+        or current.history_id != transition.backup_history_id
+        or (current.anchor_id, current.anchor_digest)
+        != (transition.anchor_id, transition.anchor_digest)
+    ):
+        raise CoreStorageUnavailable("Restore transition differs from its exact backup history.")
+
+
+def _publish_transition(store, transition):
+    return store._publish(
+        transition,
+        receipt_id=transition.history_id,
+        kind="history",
+        event_type=CORE_HISTORY_TRANSITION_EVENT,
+        brane_type=CORE_HISTORY_BRANE_TYPE,
+        relation_type=CORE_HISTORY_RELATION,
     )
