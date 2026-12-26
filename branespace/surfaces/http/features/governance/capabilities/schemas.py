@@ -118,13 +118,7 @@ class CapabilityInvocationPreflightProviderResponse(BaseModel):
         cls,
         projection: CapabilityInvocationPreflightProviderProjection,
     ) -> CapabilityInvocationPreflightProviderResponse:
-        return cls(
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            capability_name=projection.capability_name,
-            risk_class=projection.risk_class,
-            handler_registered=projection.handler_registered,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class CapabilityInvocationPreflightResponse(BaseModel):
@@ -172,44 +166,11 @@ class CapabilityInvocationPreflightResponse(BaseModel):
         projection: CapabilityInvocationPreflightProjection,
     ) -> CapabilityInvocationPreflightResponse:
         return cls(
-            app_home=projection.app_home,
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            command_allowed=projection.command_allowed,
-            command_reason=projection.command_reason,
-            caller_plugin_id=projection.caller_plugin_id,
-            capability_name=projection.capability_name,
-            requested_provider_id=projection.requested_provider_id,
-            preflight_state=projection.preflight_state,
-            preflight_reason=projection.preflight_reason,
-            admission_state=projection.admission_state,
-            admission_reason=projection.admission_reason,
-            database_error=projection.database_error,
-            grant_read_error=projection.grant_read_error,
-            runtime_lifecycle_error=projection.runtime_lifecycle_error,
-            runtime_activation_error=projection.runtime_activation_error,
-            runtime_failed_import_count=projection.runtime_failed_import_count,
-            runtime_failed_entrypoint_count=projection.runtime_failed_entrypoint_count,
-            runtime_failed_provider_validation_count=(
-                projection.runtime_failed_provider_validation_count
-            ),
-            source_error_count=projection.source_error_count,
-            source_conflict_count=projection.source_conflict_count,
-            route_state=projection.route_state,
-            route_reason=projection.route_reason,
-            provider_count=projection.provider_count,
-            provider_omitted_count=projection.provider_omitted_count,
-            selected_provider_id=projection.selected_provider_id,
-            selected_provider_plugin_id=projection.selected_provider_plugin_id,
-            selected_capability_name=projection.selected_capability_name,
-            selected_risk_class=projection.selected_risk_class,
-            permission_allowed=projection.permission_allowed,
-            permission_reason=projection.permission_reason,
-            caller_active=projection.caller_active,
-            caller_declares_capability=projection.caller_declares_capability,
-            provider_handler_count=projection.provider_handler_count,
-            selected_provider_handler_registered=(projection.selected_provider_handler_registered),
-            handler_ready=projection.handler_ready,
+            **{
+                field: getattr(projection, field)
+                for field in cls.model_fields
+                if field != "providers"
+            },
             providers=tuple(
                 CapabilityInvocationPreflightProviderResponse.from_projection(provider)
                 for provider in projection.providers
