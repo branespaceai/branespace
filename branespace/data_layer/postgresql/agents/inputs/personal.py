@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.common.agent_custody.inputs import personal_facts
+from branespace.data_layer.common.agent_custody.inputs import handoff, personal_facts
 from branespace.data_layer.common.agent_custody.inputs.intake_candidates import (
     candidate_inputs as worker_candidates,
 )
@@ -205,16 +205,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
             raise PendingInputConflict("Personal queue requires initial Core history.")
         return current
 
-    def _owner(self, session_id):
-        self._require()
-        validate_uuid("session_id", session_id)
-        if self._operation_admission is not None and session_id in self._operation_admission[1]:
-            return
-        self._ownership.require_private_scope(self._principal_scope)
-        if self._ownership.get_owned(session_id, self._principal_scope) is None:
-            raise PendingInputConflict("Personal conversation is unavailable.")
-        if self._operation_admission is not None:
-            self._operation_admission[1].add(session_id)
+    _owner = handoff._owner
 
     def _deleted(self, session_id, principal_scope=None):
         self._require()
@@ -279,16 +270,8 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
     _input_relation_role = staticmethod(personal_facts.input_relation_role)
     _owner_from_event = staticmethod(personal_facts.recovery_owner)
 
-    def _require_relation(self, *args, **kwargs):
-        expected = self._relation_fields(*args, **kwargs)
-        relation = self._relations.get_relation(expected.pop("relation_id"))
-        if relation is None or any(
-            getattr(relation, key) != value for key, value in expected.items()
-        ):
-            raise PendingInputConflict("Personal input relation is unavailable.")
-
-    def _create_relation(self, *args, **kwargs):
-        self._relations.create_relation(**self._relation_fields(*args, **kwargs))
+    _require_relation = handoff._require_relation
+    _create_relation = handoff._create_relation
 
     @_native_operation
     def get(self, input_id):
@@ -563,25 +546,8 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
         with self._atomic():
             self._commands.rebuild(brane_id=input_id, scope=self._scope)
 
-    @_native_operation
-    def command(self, record):
-        from branespace.kernel.domain.substrate.objects import ObjectId
-
-        if record.mode != "queue" or self.get(record.input_id) != record:
-            raise PendingInputConflict("Captured execution input is unavailable.")
-        return self._commands.read(
-            brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
-        )
-
-    @_native_operation
-    def steering_command(self, record):
-        from branespace.kernel.domain.substrate.objects import ObjectId
-
-        if record.mode != "steer" or self.get(record.input_id) != record:
-            raise PendingInputConflict("Captured steering input is unavailable.")
-        return self._steering.read(
-            brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
-        )
+    command = handoff.command
+    steering_command = handoff.steering_command
 
     @_native_operation
     def put(self, record, *, previous=None, content=None):
@@ -743,15 +709,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
             raise PendingInputConflict("Run turn projection is unavailable.")
         return turn
 
-    @_native_operation
-    def steering_count(self, turn_id):
-        turn = self.get_turn(turn_id)
-        if turn is None:
-            raise PendingInputConflict("Steering turn is unavailable.")
-        return sum(
-            record.mode == "steer" and record.target_turn_id == turn_id
-            for record in self.list(turn.conversation_id, active=False)
-        )
+    steering_count = handoff.steering_count
 
     _require_context_turn = staticmethod(personal_facts.require_context_turn)
     _require_context_input = staticmethod(personal_facts.require_context_input)

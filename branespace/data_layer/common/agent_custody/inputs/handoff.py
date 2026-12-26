@@ -513,3 +513,61 @@ class PersonalInputReceiptReads:
     @native_operation
     def advance(self, record, *, content=None, **changes):
         return self.put(record.advance(**changes), previous=record, content=content)
+
+
+def _owner(self, session_id):
+    self._require()
+    validate_uuid("session_id", session_id)
+    if self._operation_admission is not None and session_id in self._operation_admission[1]:
+        return
+    self._ownership.require_private_scope(self._principal_scope)
+    if self._ownership.get_owned(session_id, self._principal_scope) is None:
+        raise PendingInputConflict("Personal conversation is unavailable.")
+    if self._operation_admission is not None:
+        self._operation_admission[1].add(session_id)
+
+
+def _require_relation(self, *args, **kwargs):
+    expected = self._relation_fields(*args, **kwargs)
+    relation = self._relations.get_relation(expected.pop("relation_id"))
+    if relation is None or any(
+        (getattr(relation, key) != value for key, value in expected.items())
+    ):
+        raise PendingInputConflict("Personal input relation is unavailable.")
+
+
+def _create_relation(self, *args, **kwargs):
+    self._relations.create_relation(**self._relation_fields(*args, **kwargs))
+
+
+@native_operation
+def command(self, record):
+    from branespace.kernel.domain.substrate.objects import ObjectId
+
+    if record.mode != "queue" or self.get(record.input_id) != record:
+        raise PendingInputConflict("Captured execution input is unavailable.")
+    return self._commands.read(
+        brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+    )
+
+
+@native_operation
+def steering_command(self, record):
+    from branespace.kernel.domain.substrate.objects import ObjectId
+
+    if record.mode != "steer" or self.get(record.input_id) != record:
+        raise PendingInputConflict("Captured steering input is unavailable.")
+    return self._steering.read(
+        brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+    )
+
+
+@native_operation
+def steering_count(self, turn_id):
+    turn = self.get_turn(turn_id)
+    if turn is None:
+        raise PendingInputConflict("Steering turn is unavailable.")
+    return sum(
+        record.mode == "steer" and record.target_turn_id == turn_id
+        for record in self.list(turn.conversation_id, active=False)
+    )
