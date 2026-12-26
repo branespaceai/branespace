@@ -8,12 +8,8 @@ from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
-    ActiveCapabilityRegistry,
-    ActivePluginDescriptor,
-)
 from branespace.kernel.services.capabilities.routing import CapabilityRoutePolicy
+from tests.support.capabilities.registry import ProviderSpec, registry_with
 
 
 class CapabilityRoutePolicyTests(unittest.TestCase):
@@ -42,7 +38,7 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
                 CapabilityRouteRequest(**kwargs)  # type: ignore[arg-type]
 
     def test_no_provider_returns_none_route(self) -> None:
-        decision = CapabilityRoutePolicy(empty_registry()).decide(
+        decision = CapabilityRoutePolicy(registry_with()).decide(
             CapabilityRouteRequest(capability_name="model.infer")
         )
 
@@ -56,15 +52,12 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
 
     def test_one_provider_without_explicit_provider_id_returns_selected_route(self) -> None:
         registry = registry_with(
-            plugins=[active_plugin("models.local")],
-            providers=[
-                active_provider(
-                    "models.local.default",
-                    provider_plugin_id="models.local",
-                    capability_name="model.infer",
-                    risk_class=RiskClass.MEDIUM,
-                )
-            ],
+            ProviderSpec(
+                "models.local.default",
+                plugin_id="models.local",
+                capability="model.infer",
+                risk_class=RiskClass.MEDIUM,
+            )
         )
 
         decision = CapabilityRoutePolicy(registry).decide(
@@ -85,23 +78,13 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
         self,
     ) -> None:
         registry = registry_with(
-            plugins=[
-                active_plugin("models.zed"),
-                active_plugin("models.alpha"),
-            ],
-            providers=[
-                active_provider(
-                    "provider.zed",
-                    provider_plugin_id="models.zed",
-                    capability_name="model.infer",
-                    risk_class=RiskClass.HIGH,
-                ),
-                active_provider(
-                    "provider.alpha",
-                    provider_plugin_id="models.alpha",
-                    capability_name="model.infer",
-                ),
-            ],
+            ProviderSpec(
+                "provider.zed",
+                plugin_id="models.zed",
+                capability="model.infer",
+                risk_class=RiskClass.HIGH,
+            ),
+            ProviderSpec("provider.alpha", plugin_id="models.alpha", capability="model.infer"),
         )
 
         decision = CapabilityRoutePolicy(registry).decide(
@@ -119,23 +102,15 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
 
     def test_explicit_provider_id_selects_matching_provider(self) -> None:
         registry = registry_with(
-            plugins=[
-                active_plugin("models.local"),
-                active_plugin("models.hosted"),
-            ],
-            providers=[
-                active_provider(
-                    "models.local.default",
-                    provider_plugin_id="models.local",
-                    capability_name="model.infer",
-                ),
-                active_provider(
-                    "models.hosted.default",
-                    provider_plugin_id="models.hosted",
-                    capability_name="model.infer",
-                    risk_class=RiskClass.MEDIUM,
-                ),
-            ],
+            ProviderSpec(
+                "models.local.default", plugin_id="models.local", capability="model.infer"
+            ),
+            ProviderSpec(
+                "models.hosted.default",
+                plugin_id="models.hosted",
+                capability="model.infer",
+                risk_class=RiskClass.MEDIUM,
+            ),
         )
 
         decision = CapabilityRoutePolicy(registry).decide(
@@ -157,14 +132,7 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
 
     def test_unknown_explicit_provider_id_returns_invalid_provider_route(self) -> None:
         registry = registry_with(
-            plugins=[active_plugin("models.local")],
-            providers=[
-                active_provider(
-                    "models.local.default",
-                    provider_plugin_id="models.local",
-                    capability_name="model.infer",
-                )
-            ],
+            ProviderSpec("models.local.default", plugin_id="models.local", capability="model.infer")
         )
 
         decision = CapabilityRoutePolicy(registry).decide(
@@ -181,23 +149,15 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
 
     def test_explicit_provider_id_for_another_capability_returns_mismatch_route(self) -> None:
         registry = registry_with(
-            plugins=[
-                active_plugin("models.local"),
-                active_plugin("browser.local"),
-            ],
-            providers=[
-                active_provider(
-                    "models.local.default",
-                    provider_plugin_id="models.local",
-                    capability_name="model.infer",
-                ),
-                active_provider(
-                    "browser.local.default",
-                    provider_plugin_id="browser.local",
-                    capability_name="browser.navigate",
-                    risk_class=RiskClass.HIGH,
-                ),
-            ],
+            ProviderSpec(
+                "models.local.default", plugin_id="models.local", capability="model.infer"
+            ),
+            ProviderSpec(
+                "browser.local.default",
+                plugin_id="browser.local",
+                capability="browser.navigate",
+                risk_class=RiskClass.HIGH,
+            ),
         )
 
         decision = CapabilityRoutePolicy(registry).decide(
@@ -214,40 +174,6 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
         )
         self.assertEqual(decision.provider_count, 1)
         self.assertIsNone(decision.selected_provider)
-
-
-def empty_registry() -> ActiveCapabilityRegistry:
-    return ActiveCapabilityRegistry.from_descriptors(active_plugins=[], providers=[])
-
-
-def registry_with(
-    *,
-    plugins: list[ActivePluginDescriptor],
-    providers: list[ActiveCapabilityProviderDescriptor],
-) -> ActiveCapabilityRegistry:
-    return ActiveCapabilityRegistry.from_descriptors(
-        active_plugins=plugins,
-        providers=providers,
-    )
-
-
-def active_plugin(plugin_id: str) -> ActivePluginDescriptor:
-    return ActivePluginDescriptor(plugin_id=plugin_id)
-
-
-def active_provider(
-    provider_id: str,
-    *,
-    provider_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass = RiskClass.LOW,
-) -> ActiveCapabilityProviderDescriptor:
-    return ActiveCapabilityProviderDescriptor(
-        provider_id=provider_id,
-        provider_plugin_id=provider_plugin_id,
-        capability_name=capability_name,
-        risk_class=risk_class,
-    )
 
 
 if __name__ == "__main__":
