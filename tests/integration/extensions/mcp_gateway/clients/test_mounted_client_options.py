@@ -13,7 +13,6 @@ from uuid import uuid4
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
     load_and_mount_plugin_runtime,
-    load_plugin_runtime_providers,
 )
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness
 from branespace.app.services.governance.connections import create_connection
@@ -65,7 +64,7 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
             patch.object(
                 runtime_observation,
                 "load_plugin_runtime_providers",
-                wraps=load_plugin_runtime_providers,
+                wraps=runtime_observation.load_plugin_runtime_providers,
             ) as loaded,
         ):
             result = catalog._capture(identity, **query, _runtime_observation=observation)
