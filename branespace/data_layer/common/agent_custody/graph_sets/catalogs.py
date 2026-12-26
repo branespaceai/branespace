@@ -112,13 +112,15 @@ def catalog_projection_write(store, participant, writers):
 
 def saved_binding_implementations(catalog, selection, connection, events, branes, relations):
     """Pin this finite native composition beside each adapter's graph readers."""
+    from branespace.data_layer.common.authorization_journal.catalog import operations
+
     from . import catalog_bindings, selections
 
     classes = (catalog, events, branes, relations, selection, events, branes, relations, connection)
     owners = tuple(dict.fromkeys(modules[cls.__module__] for cls in classes))
     dependencies = tuple(
         (vars(owner), key, value)
-        for owner in (*owners, modules[__name__], selections, catalog_bindings)
+        for owner in (*owners, modules[__name__], selections, catalog_bindings, operations)
         for key, value in vars(owner).items()
         if type(value) is FunctionType or key == "_LATEST_EVENT"
     )

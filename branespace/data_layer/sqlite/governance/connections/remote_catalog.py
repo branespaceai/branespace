@@ -25,6 +25,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.catalogs import (
     read_public_saved_binding_facts,
     saved_binding_implementations,
 )
+from branespace.data_layer.common.authorization_journal.catalog import operations
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
     has_catalog_projection,
     observation_conflict,
@@ -266,14 +267,7 @@ class SQLiteCatalogOperationStore:
             raise ValueError
         return current
 
-    def observation_at(self, revision: int) -> CatalogOperation:
-        """Resolve one exact canonical observation; never reconstruct its contents."""
-        with self._read_snapshot():
-            current = self.historical_observation_at(revision)
-            current_revision, _ = self._require_loaded_observation_current(current)
-            if current_revision != revision:
-                raise ValueError
-            return current
+    observation_at = operations.observation_at
 
     def public_saved_binding_facts(
         self,
@@ -334,37 +328,14 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             return current
 
-    def latest_for_source(self, *, source_id: str, connection_id: str):
-        return self.latest_for_sources(((source_id, connection_id),))[0]
+    latest_for_source = operations.latest_for_source
 
     def latest_for_sources(self, selectors):
         return latest_catalogs(self, selectors, dialect="sqlite", head_query=_LATEST_RESERVATION)
 
-    def saved_observation_with_readiness(
-        self, revision: int, *, readiness_revision=None, selected_definitions=None
-    ):
-        original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
-            revision,
-            readiness_revision=readiness_revision,
-            selected_definitions=selected_definitions,
-        )
-        return original, revision, readiness
-
-    def saved_observation_lineage(
-        self, revision, *, readiness_revision=None, selected_definitions=None
-    ):
-        return self.saved_observation_with_readiness_and_authorization(
-            revision,
-            readiness_revision=readiness_revision,
-            selected_definitions=selected_definitions,
-            _lineage_only=True,
-        )[:3]
-
-    def require_saved_observation_authorization(self, original):
-        with self._read_snapshot():
-            if type(original) is not CatalogOperation or original.state != "observed":
-                raise ValueError("Saved catalog lineage is unavailable.")
-            return self._require_recipient(original.record, observation=True)
+    saved_observation_with_readiness = operations.saved_observation_with_readiness
+    saved_observation_lineage = operations.saved_observation_lineage
+    require_saved_observation_authorization = operations.require_saved_observation_authorization
 
     def can_read_saved_binding_guard(self):
         return binding_guard_ready(self, dialect="sqlite", implementations=_SAVED_READERS)
@@ -511,18 +482,8 @@ class SQLiteCatalogOperationStore:
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
             return original, readiness_revision, readiness, authorization
 
-    def require_observation_current(self, expected: CatalogOperation) -> int:
-        revision, _ = self._require_observation_current(expected)
-        return revision
-
-    def _require_observation_current(self, expected: CatalogOperation):
-        """A detached expected operation needs its own fresh canonical read."""
-        with self._read_snapshot():
-            if type(expected) is not CatalogOperation or expected.state != "observed":
-                raise ValueError
-            if self.get(expected.record.payload["operation_id"]) != expected:
-                raise ValueError
-            return self._require_loaded_observation_current(expected)
+    require_observation_current = operations.require_observation_current
+    _require_observation_current = operations._require_observation_current
 
     def _require_loaded_observation_current(
         self,
@@ -559,30 +520,9 @@ class SQLiteCatalogOperationStore:
                 raise CatalogObservationChanged("catalog_observation_changed")
             return currentness["sequence"], authorization
 
-    def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
-        """Read the exact still-authorized dispatch before credential use or admission."""
-        with self._read_snapshot():
-            self._require_dispatch(expected)
-            self._require_current(expected.record)
-            return expected
-
-    def require_oauth_dispatch_current(self, expected: CatalogOperation):
-        """Return the canonical OAuth read only after all dispatch checks pass."""
-        with self._read_snapshot():
-            self._require_dispatch(expected)
-            if expected.record.payload["credential_fences"]["credential_revision"] is None:
-                raise ValueError
-            authorization = self._require_current(expected.record)
-            if authorization is None:
-                raise ValueError
-            snapshot, metadata = authorization
-            return expected, snapshot, metadata
-
-    def _require_dispatch(self, expected):
-        if type(expected) is not CatalogOperation or expected.state != "dispatch_started":
-            raise ValueError
-        if self.get(expected.record.payload["operation_id"]) != expected:
-            raise ValueError
+    require_dispatch_current = operations.require_dispatch_current
+    require_oauth_dispatch_current = operations.require_oauth_dispatch_current
+    _require_dispatch = operations.require_dispatch
 
     def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
         with self._mutation(scope):

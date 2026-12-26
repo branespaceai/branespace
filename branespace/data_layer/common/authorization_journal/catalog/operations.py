@@ -1,5 +1,9 @@
 """Validation of canonical catalog events against their stored projections."""
 
+from __future__ import annotations
+
+from branespace.kernel.domain.tools.remote.operations import CatalogOperation
+
 
 def has_catalog_projection(store, current, first, participants, brane, relation, kind):
     if current is None:
@@ -44,3 +48,89 @@ def observation_conflict(store, currentness, parse):
     if current is None or current.state != "observed":
         raise ValueError
     return True
+
+
+def observation_at(self, revision: int) -> CatalogOperation:
+    """Resolve one exact canonical observation; never reconstruct its contents."""
+    with self._read_snapshot():
+        current = self.historical_observation_at(revision)
+        current_revision, _ = self._require_loaded_observation_current(current)
+        if current_revision != revision:
+            raise ValueError
+        return current
+
+
+def latest_for_source(self, *, source_id: str, connection_id: str):
+    return self.latest_for_sources(((source_id, connection_id),))[0]
+
+
+def saved_observation_with_readiness(
+    self, revision: int, *, readiness_revision=None, selected_definitions=None
+):
+    original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
+        revision,
+        readiness_revision=readiness_revision,
+        selected_definitions=selected_definitions,
+    )
+    return (original, revision, readiness)
+
+
+def saved_observation_lineage(
+    self, revision, *, readiness_revision=None, selected_definitions=None
+):
+    return self.saved_observation_with_readiness_and_authorization(
+        revision,
+        readiness_revision=readiness_revision,
+        selected_definitions=selected_definitions,
+        _lineage_only=True,
+    )[:3]
+
+
+def require_saved_observation_authorization(self, original):
+    with self._read_snapshot():
+        if type(original) is not CatalogOperation or original.state != "observed":
+            raise ValueError("Saved catalog lineage is unavailable.")
+        return self._require_recipient(original.record, observation=True)
+
+
+def require_observation_current(self, expected: CatalogOperation) -> int:
+    revision, _ = self._require_observation_current(expected)
+    return revision
+
+
+def _require_observation_current(self, expected: CatalogOperation):
+    """A detached expected operation needs its own fresh canonical read."""
+    with self._read_snapshot():
+        if type(expected) is not CatalogOperation or expected.state != "observed":
+            raise ValueError
+        if self.get(expected.record.payload["operation_id"]) != expected:
+            raise ValueError
+        return self._require_loaded_observation_current(expected)
+
+
+def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
+    """Read the exact still-authorized dispatch before credential use or admission."""
+    with self._read_snapshot():
+        self._require_dispatch(expected)
+        self._require_current(expected.record)
+        return expected
+
+
+def require_oauth_dispatch_current(self, expected: CatalogOperation):
+    """Return the canonical OAuth read only after all dispatch checks pass."""
+    with self._read_snapshot():
+        self._require_dispatch(expected)
+        if expected.record.payload["credential_fences"]["credential_revision"] is None:
+            raise ValueError
+        authorization = self._require_current(expected.record)
+        if authorization is None:
+            raise ValueError
+        snapshot, metadata = authorization
+        return (expected, snapshot, metadata)
+
+
+def require_dispatch(self, expected):
+    if type(expected) is not CatalogOperation or expected.state != "dispatch_started":
+        raise ValueError
+    if self.get(expected.record.payload["operation_id"]) != expected:
+        raise ValueError
