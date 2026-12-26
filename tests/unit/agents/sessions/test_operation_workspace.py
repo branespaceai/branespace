@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -196,58 +197,24 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
             output.write_text("safe", encoding="utf-8")
             outside = Path(tmpdir) / "outside.txt"
             outside.write_text("evil", encoding="utf-8")
-            original_read = os.read
-            swapped = False
 
-            def swap_after_read(descriptor: int, count: int) -> bytes:
-                nonlocal swapped
-                content = original_read(descriptor, count)
-                if content and not swapped:
-                    swapped = True
-                    output.unlink()
-                    os.symlink(outside, output)
-                return content
+            def swap() -> None:
+                output.unlink()
+                os.symlink(outside, output)
 
-            with (
-                mock.patch.object(
-                    operation_workspace.os,
-                    "read",
-                    side_effect=swap_after_read,
-                ),
-                self.assertRaises(AgentSessionOperationWorkspaceError),
-            ):
-                workspace.collect_output_drafts()
-            self.assertTrue(swapped)
+            self._assert_rejected_after_read(workspace, swap)
 
     def test_rejects_output_that_grows_during_the_bounded_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000152")
             output = workspace.outputs / "result.txt"
             output.write_bytes(b"safe")
-            original_read = os.read
-            grown = False
-            returned_bytes = 0
 
-            def grow_after_read(descriptor: int, count: int) -> bytes:
-                nonlocal grown, returned_bytes
-                content = original_read(descriptor, count)
-                returned_bytes += len(content)
-                if content and not grown:
-                    grown = True
-                    with output.open("r+b") as stream:
-                        stream.truncate(operation_workspace.MAX_WORKSPACE_OUTPUT_FILE_BYTES * 8)
-                return content
+            def grow() -> None:
+                with output.open("r+b") as stream:
+                    stream.truncate(operation_workspace.MAX_WORKSPACE_OUTPUT_FILE_BYTES * 8)
 
-            with (
-                mock.patch.object(
-                    operation_workspace.os,
-                    "read",
-                    side_effect=grow_after_read,
-                ),
-                self.assertRaises(AgentSessionOperationWorkspaceError),
-            ):
-                workspace.collect_output_drafts()
-            self.assertTrue(grown)
+            returned_bytes = self._assert_rejected_after_read(workspace, grow)
             self.assertLessEqual(
                 returned_bytes,
                 operation_workspace.MAX_WORKSPACE_OUTPUT_FILE_BYTES + 1,
@@ -258,27 +225,32 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
             workspace = _empty_workspace(tmpdir, "00000000-0000-4000-8000-000000000153")
             output = workspace.outputs / "result.txt"
             output.write_bytes(b"safe")
-            original_read = os.read
-            rewritten = False
 
-            def rewrite_after_read(descriptor: int, count: int) -> bytes:
-                nonlocal rewritten
-                content = original_read(descriptor, count)
-                if content and not rewritten:
-                    rewritten = True
-                    output.write_bytes(b"evil")
-                return content
+            self._assert_rejected_after_read(workspace, lambda: output.write_bytes(b"evil"))
 
-            with (
-                mock.patch.object(
-                    operation_workspace.os,
-                    "read",
-                    side_effect=rewrite_after_read,
-                ),
-                self.assertRaises(AgentSessionOperationWorkspaceError),
-            ):
-                workspace.collect_output_drafts()
-            self.assertTrue(rewritten)
+    def _assert_rejected_after_read(
+        self, workspace: AgentSessionOperationWorkspace, mutate: Callable[[], object]
+    ) -> int:
+        original_read = os.read
+        mutated = False
+        returned_bytes = 0
+
+        def mutate_after_read(descriptor: int, count: int) -> bytes:
+            nonlocal mutated, returned_bytes
+            content = original_read(descriptor, count)
+            returned_bytes += len(content)
+            if content and not mutated:
+                mutated = True
+                mutate()
+            return content
+
+        with (
+            mock.patch.object(operation_workspace.os, "read", side_effect=mutate_after_read),
+            self.assertRaises(AgentSessionOperationWorkspaceError),
+        ):
+            workspace.collect_output_drafts()
+        self.assertTrue(mutated)
+        return returned_bytes
 
     def test_stops_output_enumeration_after_the_fifth_name(self) -> None:
         yielded = 0
