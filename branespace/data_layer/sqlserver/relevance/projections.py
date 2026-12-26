@@ -25,8 +25,10 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     initial_coordination_values,
+    invalidation_values,
     predecessor_retirement_values,
     promotion_values,
+    target_growth_values,
 )
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
@@ -430,15 +432,8 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
                 "0 WHEN jobs.job_type IS NULL OR %(8)s IS NULL THEN NULL ELSE 1 END)=0 AND "
                 "jobs.state IN ('queued', 'running') )"
             ),
-            (
-                exact_target,
-                coverage.value,
-                readiness.value,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_target_fence,
-                RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+            target_growth_values(
+                current, exact_target, coverage, readiness, exact_now, exact_target_fence
             ),
             select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(5)s",
             select_bindings=("5",),
@@ -690,15 +685,8 @@ class SQLServerRelevanceHostProjectionCoordinationStore:
                 "checkpoint_revision = %(7)s AND target_revision = %(8)s AND "
                 "inflight_operation_id IS NULL"
             ),
-            (
-                exact_now,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_state.value,
-                exact_acquisition,
-                exact_checkpoint,
-                exact_target,
+            invalidation_values(
+                current, exact_now, exact_state, exact_acquisition, exact_checkpoint, exact_target
             ),
             select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(3)s",
             select_bindings=("3",),

@@ -22,8 +22,10 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
 )
 from branespace.data_layer.common.relevance.current.projection_records import (
     initial_coordination_values,
+    invalidation_values,
     predecessor_retirement_values,
     promotion_values,
+    target_growth_values,
 )
 from branespace.data_layer.postgresql.relevance import projection_bases as _bases
 from branespace.data_layer.postgresql.relevance import projection_operations as _operations
@@ -436,15 +438,8 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
                 )
             RETURNING {COLUMNS}
             """,
-            (
-                exact_target,
-                coverage.value,
-                readiness.value,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_target_fence,
-                RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+            target_growth_values(
+                current, exact_target, coverage, readiness, exact_now, exact_target_fence
             ),
         ).fetchone()
         if row is None:
@@ -722,15 +717,8 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
                 AND inflight_operation_id IS NULL
             RETURNING {COLUMNS}
             """,
-            (
-                exact_now,
-                exact_now,
-                current.job_id,
-                current.authorization_digest,
-                exact_state.value,
-                exact_acquisition,
-                exact_checkpoint,
-                exact_target,
+            invalidation_values(
+                current, exact_now, exact_state, exact_acquisition, exact_checkpoint, exact_target
             ),
         ).fetchone()
         if row is None:

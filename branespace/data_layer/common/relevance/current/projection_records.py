@@ -173,6 +173,46 @@ def predecessor_retirement_values(
     )
 
 
+def target_growth_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    target: int,
+    coverage: RelevanceHostProjectionCoverageState,
+    readiness: RelevanceHostProjectionReadinessState,
+    now: str,
+    target_fence: int,
+) -> tuple[str | int, ...]:
+    return (
+        target,
+        coverage.value,
+        readiness.value,
+        now,
+        current.job_id,
+        current.authorization_digest,
+        target_fence,
+        RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    )
+
+
+def invalidation_values(
+    current: RelevanceHostProjectionCoordinationRecord,
+    now: str,
+    state: RelevanceHostProjectionLifecycleState,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> tuple[str | int, ...]:
+    return (
+        now,
+        now,
+        current.job_id,
+        current.authorization_digest,
+        state.value,
+        acquisition,
+        checkpoint,
+        target,
+    )
+
+
 def coordination_record_from_row(
     row: Mapping[str, Any], *, decode_json: Callable[[Any], Any]
 ) -> RelevanceHostProjectionCoordinationRecord:
