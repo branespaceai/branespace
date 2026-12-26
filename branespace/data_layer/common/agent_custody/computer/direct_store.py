@@ -372,6 +372,23 @@ def terminal_update_values(
     )
 
 
+def require_terminal_release(
+    store,
+    released: Mapping[str, object] | None,
+    expected: ComputerExecutionOperationRecord,
+    replacement: ComputerExecutionOperationRecord,
+) -> None:
+    if released is None or released["operation_id"] != expected.operation_id:
+        raise ComputerExecutionPersistenceError("Exact physical reservation was not released.")
+    if (
+        store.get_physical_resource_reservation(expected.physical_resource_lock_id) is not None
+        or store.get_operation(replacement.operation_id) != replacement
+    ):
+        raise ComputerExecutionPersistenceError(
+            "direct computer T2 reservation release readback did not match."
+        )
+
+
 def parse_physical_resource_reservation_row(
     row: Mapping[str, object] | None,
 ) -> tuple[str, str, str, str] | None:

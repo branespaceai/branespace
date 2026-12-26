@@ -309,16 +309,7 @@ class SQLServerComputerExecutionStore:
             select_bindings=("1",),
             deleting=True,
         )
-        if released is None or released["operation_id"] != exact_expected.operation_id:
-            raise ComputerExecutionPersistenceError("Exact physical reservation was not released.")
-        if (
-            self.get_physical_resource_reservation(exact_expected.physical_resource_lock_id)
-            is not None
-            or self.get_operation(exact_replacement.operation_id) != exact_replacement
-        ):
-            raise ComputerExecutionPersistenceError(
-                "direct computer T2 reservation release readback did not match."
-            )
+        direct_store.require_terminal_release(self, released, exact_expected, exact_replacement)
         return persisted
 
     def get_operation(self, operation_id: str) -> ComputerExecutionOperationRecord | None:
