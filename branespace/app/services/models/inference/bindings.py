@@ -394,6 +394,18 @@ def plan_required_model_inference_downstream_binding(
         binding=downstream_binding,
     )
 
+    def required_plan(
+        role: ModelInferenceProviderRoleBindingResult, state: str, reason: str
+    ) -> ModelInferenceDownstreamBindingPlanResult:
+        return plan_result(
+            state=state,
+            reason=reason,
+            primary=primary,
+            downstream=role,
+            downstream_required=True,
+            execution_profile=execution_profile,
+        )
+
     if downstream_provider_id is None:
         downstream = replace(
             downstream,
@@ -404,14 +416,7 @@ def plan_required_model_inference_downstream_binding(
             selected_capability_name=None,
             selected_risk_class=None,
         )
-        return plan_result(
-            state="blocked",
-            reason=EXPLICIT_DOWNSTREAM_REQUIRED_REASON,
-            primary=primary,
-            downstream=downstream,
-            downstream_required=True,
-            execution_profile=execution_profile,
-        )
+        return required_plan(downstream, "blocked", EXPLICIT_DOWNSTREAM_REQUIRED_REASON)
 
     if (
         downstream.binding_state == CapabilityRoleBindingState.MISSING_REQUIRED.value
@@ -426,31 +431,10 @@ def plan_required_model_inference_downstream_binding(
                 binding_state="self_recursive",
                 reason=SELF_RECURSIVE_BINDING_REASON,
             )
-            return plan_result(
-                state="blocked",
-                reason=SELF_RECURSIVE_REASON,
-                primary=primary,
-                downstream=downstream,
-                downstream_required=True,
-                execution_profile=execution_profile,
-            )
-        return plan_result(
-            state="ready",
-            reason=READY_REASON,
-            primary=primary,
-            downstream=downstream,
-            downstream_required=True,
-            execution_profile=execution_profile,
-        )
+            return required_plan(downstream, "blocked", SELF_RECURSIVE_REASON)
+        return required_plan(downstream, "ready", READY_REASON)
 
-    return plan_result(
-        state="blocked",
-        reason=BLOCKED_REASON,
-        primary=primary,
-        downstream=downstream,
-        downstream_required=True,
-        execution_profile=execution_profile,
-    )
+    return required_plan(downstream, "blocked", BLOCKED_REASON)
 
 
 def bind_model_infer_provider_role(
