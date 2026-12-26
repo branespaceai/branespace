@@ -125,6 +125,41 @@ def install_enable_activate_plugin(
         raise AssertionError(f"{plugin_id}: {result.failure_code}: {detail}")
 
 
+def runtime_manifest_data(
+    *,
+    plugin_id: str,
+    plugin_type: str,
+    entrypoints: dict[str, str],
+    capabilities: dict[str, Any],
+    runtime_artifacts: list[str] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "id": plugin_id,
+        "name": plugin_id,
+        "version": "0.1.0",
+        "type": plugin_type,
+        "entrypoints": entrypoints,
+        "capabilities": capabilities,
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+    if runtime_artifacts is not None:
+        payload["runtime_artifacts"] = runtime_artifacts
+    return payload
+
+
+def write_fixture_json(path: Path, payload: dict[str, Any]) -> None:
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
 def write_manifest(
     plugin_dir: Path,
     *,

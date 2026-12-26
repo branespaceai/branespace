@@ -33,6 +33,8 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -503,34 +505,6 @@ def _expected_settings() -> dict[str, Any]:
     }
 
 
-def _base_manifest(
-    *,
-    plugin_id: str,
-    plugin_type: str,
-    entrypoints: dict[str, str],
-    capabilities: dict[str, Any],
-    runtime_artifacts: list[str] | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": plugin_type,
-        "entrypoints": entrypoints,
-        "capabilities": capabilities,
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    if runtime_artifacts is not None:
-        payload["runtime_artifacts"] = runtime_artifacts
-    return payload
-
-
 def _available_embedding_option(*, model_id: str = MODEL_ID) -> dict[str, object]:
     return {
         "model_id": model_id,
@@ -548,10 +522,3 @@ def _read_json_lines(path: Path) -> list[dict[str, object]]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )

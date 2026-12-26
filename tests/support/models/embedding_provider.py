@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MODELS_MANIFEST_PATH = PROJECT_ROOT / "plugins" / "core.models" / "plugin.json"
@@ -173,34 +174,6 @@ def _contract_reference() -> dict[str, str]:
         "contract_id": MODEL_EMBED_CONTRACT_ID,
         "contract_digest": MODEL_EMBED_CONTRACT_DIGEST,
     }
-
-
-def _base_manifest(
-    *,
-    plugin_id: str,
-    plugin_type: str,
-    entrypoints: dict[str, str],
-    capabilities: dict[str, Any],
-    runtime_artifacts: list[str] | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": plugin_type,
-        "entrypoints": entrypoints,
-        "capabilities": capabilities,
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    if runtime_artifacts is not None:
-        payload["runtime_artifacts"] = runtime_artifacts
-    return payload
 
 
 def _provider_runtime_source(*, provider_call_log_path: Path, behavior: str) -> str:
@@ -375,10 +348,3 @@ def register(context):
         resolver=resolve_model_provider_options,
     )
 """
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
