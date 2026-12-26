@@ -21,6 +21,10 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_REQUEST_SCHEMA_ID,
     MODEL_EMBED_RESPONSE_SCHEMA_ID,
 )
+from branespace.kernel.domain.models.model_embedding_authority import (
+    ModelEmbeddingAuthorityScope,
+    ModelMultimodalProjectionAuthorityScope,
+)
 from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_AUTHORITY_DENIED_REASON,
     MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
@@ -42,8 +46,10 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.events import CanonicalEventAppend
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
+from .binding_evidence import ModelEmbeddingOperationBindingContext
 from .bound_storage import embedding_storage_binding
 from .bound_types import _BOUND_EMBEDDING_UNAVAILABLE_REASON, _PresealedModelEmbeddingChild
+from .multimodal_binding import MultimodalEmbeddingTargetBinding
 
 __all__ = (
     "MODEL_EMBEDDING_AUTHORITY_DENIED_REASON",
@@ -345,8 +351,17 @@ def _event_context(
 ) -> ModelEmbeddingInvocationEventContext:
     if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
         raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
-    binding = child.binding
-    scope = child.authority_scope
+    return _event_context_from_binding(
+        request_envelope=request_envelope, binding=child.binding, scope=child.authority_scope
+    )
+
+
+def _event_context_from_binding(
+    *,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+    binding: ModelEmbeddingOperationBindingContext | MultimodalEmbeddingTargetBinding,
+    scope: ModelEmbeddingAuthorityScope | ModelMultimodalProjectionAuthorityScope,
+) -> ModelEmbeddingInvocationEventContext:
     return ModelEmbeddingInvocationEventContext(
         invocation_id=request_envelope.invocation_id,
         command_name=request_envelope.command_name,

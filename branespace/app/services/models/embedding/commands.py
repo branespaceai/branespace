@@ -86,6 +86,9 @@ from .invocation_events import (
     ModelEmbeddingInvocationEventContext,
     record_model_embedding_started_event,
 )
+from .invocation_events import (
+    _event_context_from_binding as _event_context,
+)
 
 MODEL_EMBEDDING_INVOKE_COMMAND = MODEL_EMBED_INVOKE_COMMAND_NAME
 MODEL_EMBEDDING_COMMAND_DENIED_REASON = "model embedding command is not allowed"
@@ -767,38 +770,6 @@ def _exact_embedding_grant_state(
     ):
         return "unavailable"
     return "matched"
-
-
-def _event_context(
-    *,
-    request_envelope: CapabilityInvocationRequestEnvelope,
-    binding: ModelEmbeddingOperationBindingContext,
-    scope: ModelEmbeddingAuthorityScope,
-) -> ModelEmbeddingInvocationEventContext:
-    return ModelEmbeddingInvocationEventContext(
-        invocation_id=request_envelope.invocation_id,
-        command_name=request_envelope.command_name,
-        command_origin=request_envelope.command_origin,
-        caller_plugin_id=request_envelope.caller_plugin_id,
-        capability_name=MODEL_EMBED_CAPABILITY_NAME,
-        selected_provider_id=binding.provider_id,
-        selected_provider_plugin_id=binding.provider_plugin_id,
-        selected_model_id=binding.model_id,
-        provider_class=binding.provider_class,
-        data_egress_class=binding.data_egress_class,
-        connection_type_id=binding.connection_type_id,
-        contract_steward_plugin_id=binding.contract_steward_plugin_id,
-        contract_id=binding.contract_id,
-        contract_digest=binding.contract_digest,
-        activated_manifest_digest=binding.provider_activated_manifest_digest,
-        runtime_artifact_revision=binding.provider_runtime_artifact_revision,
-        binding_schema_id=binding.schema_id,
-        binding_digest=binding.digest,
-        vector_space_schema_id=binding.vector_space.payload["schema_id"],
-        vector_space_digest=binding.vector_space_digest,
-        authority_scope_schema_id=scope.schema_id,
-        authority_scope_digest=scope.digest,
-    )
 
 
 def _admission_failure_state(admission: Any) -> str | None:
