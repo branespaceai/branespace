@@ -9,6 +9,7 @@ from branespace.data_layer.common.agent_custody.managed.origin_records import (
     read_node_binding_projection,
     require_node_binding_history,
     require_node_binding_relation,
+    require_node_binding_update,
 )
 from branespace.data_layer.postgresql.governance.identity.contexts import (
     PostgreSQLManagedContextStore,
@@ -30,7 +31,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     LocalManagedNodeBinding,
     LocalNodeBindingError,
     _node_uuid,
-    require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope
@@ -85,13 +85,7 @@ class PostgreSQLLocalNodeBindingStore:
         row = self._connection.execute(
             "SELECT * FROM local_node_bindings WHERE binding_id = %s", (binding.binding_id,)
         ).fetchone()
-        if (
-            row is None
-            or type(expected_revision) is not int
-            or row["revision"] != expected_revision
-        ):
-            raise LocalNodeBindingError("Local node custody revision changed.")
-        require_local_node_transition(self._record(row), binding, event_type)
+        require_node_binding_update(self, row, binding, expected_revision, event_type)
         changed = self._connection.execute(
             "UPDATE local_node_bindings SET revision = %s, payload_json = %s, source_event_id = %s "
             "WHERE binding_id = %s AND revision = %s",

@@ -8,6 +8,7 @@ from branespace.data_layer.common.agent_custody.managed.origin_records import (
     read_node_binding_projection,
     require_node_binding_history,
     require_node_binding_relation,
+    require_node_binding_update,
 )
 from branespace.data_layer.mysql.database.event_queries import (
     identity_facts,
@@ -29,7 +30,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     LocalManagedNodeBinding,
     LocalNodeBindingError,
     _node_uuid,
-    require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
@@ -112,13 +112,7 @@ class MySQLLocalNodeBindingStore:
             "SELECT * FROM local_node_bindings WHERE binding_id=%(binding_id)s",
             {"binding_id": binding.binding_id},
         )
-        if (
-            record is None
-            or type(expected_revision) is not int
-            or record["revision"] != expected_revision
-        ):
-            raise LocalNodeBindingError("Local node custody revision changed.")
-        require_local_node_transition(self._record(record), binding, event_type)
+        require_node_binding_update(self, record, binding, expected_revision, event_type)
         changed = execute(
             self._connection,
             (

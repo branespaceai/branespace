@@ -281,3 +281,9 @@ def require_node_binding_relation(events, relations, binding, brane_event, befor
     )
     if not brane_event.sequence < relation_event.sequence < before:
         raise LocalNodeBindingError("Local node graph causality is inconsistent.")
+
+
+def require_node_binding_update(store, row, binding, expected_revision, event_type):
+    if row is None or type(expected_revision) is not int or row["revision"] != expected_revision:
+        raise LocalNodeBindingError("Local node custody revision changed.")
+    require_local_node_transition(store._record(row), binding, event_type)
