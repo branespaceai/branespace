@@ -14,6 +14,7 @@ from branespace.kernel.services.connections.oauth._discovery.metadata_effects im
     INVOCATION_SCHEMA_ID,
 )
 from branespace.kernel.services.connections.oauth._operation_records.operations import (
+    OAUTH_AUTHORIZATION_RELATION,
     OAUTH_OPERATION_RECORD_SCHEMA_ID,
     OAUTH_OPERATION_RELATION,
 )
@@ -66,6 +67,29 @@ def effect(self, invocation, event, *, repair=False):
             RelationParticipant("operation", RelationTargetType.BRANE, v["operation_id"], 2),
         ),
         event,
+        repair,
+    )
+
+
+def server_relation_matches(old, relation_id, schema, participants, event):
+    return old is not None and (
+        old.relation_type,
+        old.participants,
+        old.source_event_id,
+        old.schema_version,
+        old.weight,
+    ) == (schema, participants, event.id, 1, 1.0)
+
+
+def authorization_relation(self, auth_id, rows, authorization_event, repair):
+    self._relation(
+        auth_id,
+        OAUTH_AUTHORIZATION_RELATION,
+        (
+            RelationParticipant("authorization", RelationTargetType.BRANE, auth_id, 1),
+            RelationParticipant("connection", RelationTargetType.EVENT, rows[0]["id"], 2),
+        ),
+        authorization_event,
         repair,
     )
 

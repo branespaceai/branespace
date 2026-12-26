@@ -7,6 +7,7 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection impo
 )
 from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
     ReplayGraph,
+    authorization_relation,
     invalidate_graph_batch,
     ordinary_graph,
     ordinary_registration_graph,
@@ -22,7 +23,6 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLRelationStore,
     _relation,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
@@ -32,7 +32,6 @@ from branespace.kernel.ports.external_authorizations.ceremonies import (
 )
 from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAUTH_AUTHORIZATION_RECORD_SCHEMA_ID,
-    OAUTH_AUTHORIZATION_RELATION,
 )
 
 
@@ -52,15 +51,7 @@ class PostgreSQLAuthorizationCeremonyGraph:
             return _ReplayPostgreSQLAuthorizationCeremonyGraph(self._db, self._transactions)
         return self
 
-    @staticmethod
-    def _relation_matches(old, relation_id, schema, participants, event):
-        return old is not None and (
-            old.relation_type,
-            old.participants,
-            old.source_event_id,
-            old.schema_version,
-            old.weight,
-        ) == (schema, participants, event.id, 1, 1.0)
+    _relation_matches = staticmethod(ceremony_graph_reads.server_relation_matches)
 
     operation = ceremony_graph_reads.operation
 
@@ -74,16 +65,7 @@ class PostgreSQLAuthorizationCeremonyGraph:
         ).fetchall()
         if len(rows) != 1 or rows[0]["sequence"] >= authorization_event.sequence:
             raise AuthorizationCeremonyUnavailable
-        self._relation(
-            auth_id,
-            OAUTH_AUTHORIZATION_RELATION,
-            (
-                RelationParticipant("authorization", RelationTargetType.BRANE, auth_id, 1),
-                RelationParticipant("connection", RelationTargetType.EVENT, rows[0]["id"], 2),
-            ),
-            authorization_event,
-            repair,
-        )
+        authorization_relation(self, auth_id, rows, authorization_event, repair)
 
     approval = ceremony_graph_reads.approval
     effect = ceremony_graph_reads.effect

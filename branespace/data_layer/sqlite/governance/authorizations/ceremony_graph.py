@@ -12,6 +12,7 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection impo
 )
 from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
     _GraphReadBatch,
+    authorization_relation,
     invalidate_graph_batch,
     registration_graph_keys,
 )
@@ -22,14 +23,12 @@ from branespace.data_layer.sqlite.substrate.relations.store import (
     relation_from_rows,
 )
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
 )
 from branespace.kernel.services.connections.oauth._operation_records.operations import (
     OAUTH_AUTHORIZATION_RECORD_SCHEMA_ID,
-    OAUTH_AUTHORIZATION_RELATION,
 )
 
 
@@ -83,16 +82,7 @@ class AuthorizationCeremonyGraph:
         ).fetchall()
         if len(rows) != 1 or rows[0]["sequence"] >= authorization_event.sequence:
             raise AuthorizationCeremonyGraphUnavailable
-        self._relation(
-            auth_id,
-            OAUTH_AUTHORIZATION_RELATION,
-            (
-                RelationParticipant("authorization", RelationTargetType.BRANE, auth_id, 1),
-                RelationParticipant("connection", RelationTargetType.EVENT, rows[0]["id"], 2),
-            ),
-            authorization_event,
-            repair,
-        )
+        authorization_relation(self, auth_id, rows, authorization_event, repair)
 
     approval = ceremony_graph_reads.approval
     effect = ceremony_graph_reads.effect
