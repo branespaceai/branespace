@@ -8,6 +8,8 @@ from psycopg.pq import TransactionStatus
 from branespace.data_layer.common.agent_custody.graph_sets.native_tool_checks import (
     _invalid,
     decode_check_receipt,
+    dispatch_record,
+    require_settlement,
     require_supported_model,
 )
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
@@ -16,7 +18,6 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
-from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
@@ -40,9 +41,6 @@ from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
     NATIVE_TOOL_CHECK_SOURCE as _SOURCE,
 )
 from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
-    NATIVE_TOOL_CHECK_TERMINAL_STATES as _TERMINAL_STATES,
-)
-from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
     NativeToolCheckUnavailable as NativeToolCheckUnavailable,
 )
 from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
@@ -63,12 +61,7 @@ class PostgreSQLNativeToolCheckStore:
         """Consume dispatch once; no reservation is replayable after restart."""
         require_correlation_id(operation_id)
         scope = _scope(scope)
-        record = {
-            "operation_id": operation_id,
-            "scope": scope,
-            "scope_digest": scoped_authority_scope_digest(scope),
-            "state": "outcome_unknown",
-        }
+        record = dispatch_record(operation_id, scope)
         with self._mutation(transaction_scope):
             current, _ = self._read(operation_id)
             if current is not None:
@@ -93,10 +86,7 @@ class PostgreSQLNativeToolCheckStore:
             return self._read(operation_id)[0]
 
     def settle(self, operation_id, scope_digest, state, *, transaction_scope=None):
-        require_correlation_id(operation_id)
-        require_digest(scope_digest)
-        if type(state) is not str or state not in _TERMINAL_STATES:
-            raise _invalid()
+        require_settlement(operation_id, scope_digest, state)
         with self._mutation(transaction_scope):
             current, terminal = self._read(operation_id)
             if current is None or current["scope_digest"] != scope_digest:

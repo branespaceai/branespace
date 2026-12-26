@@ -1,12 +1,18 @@
 """Canonical native-tool compatibility receipts shared by the selected storage adapters."""
 
+from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    require_correlation_id,
+    require_digest,
+)
 from branespace.kernel.domain.tools.capabilities.native_tool_checks import (
     NATIVE_TOOL_CHECK_ACTOR_ID,
     NATIVE_TOOL_CHECK_BRANE_TYPE,
     NATIVE_TOOL_CHECK_DISPATCHED_EVENT,
     NATIVE_TOOL_CHECK_SETTLED_EVENT,
     NATIVE_TOOL_CHECK_SOURCE,
+    NATIVE_TOOL_CHECK_TERMINAL_STATES,
     NativeToolCheckUnavailable,
     validate_native_tool_check_record,
 )
@@ -66,4 +72,20 @@ def require_supported_model(current, terminal, route_digest, model_id):
         or current["state"] != "supported"
         or current["scope"]["route_digest"] != route_digest
     ):
+        raise _invalid()
+
+
+def dispatch_record(operation_id, scope):
+    return {
+        "operation_id": operation_id,
+        "scope": scope,
+        "scope_digest": scoped_authority_scope_digest(scope),
+        "state": "outcome_unknown",
+    }
+
+
+def require_settlement(operation_id, scope_digest, state):
+    require_correlation_id(operation_id)
+    require_digest(scope_digest)
+    if type(state) is not str or state not in NATIVE_TOOL_CHECK_TERMINAL_STATES:
         raise _invalid()
