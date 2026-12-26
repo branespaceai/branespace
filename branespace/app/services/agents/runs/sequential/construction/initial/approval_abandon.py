@@ -40,14 +40,13 @@ def _complete_prepared_response_construction_approval_abandon(
             or not _owner_context_is_current(destination)
         ):
             return False
-        if _abandon_is_terminal(source, destination=destination):
-            return _settle_bound_source_abandon(
-                source,
-                destination=destination,
-                source_states={"presenting", "approved_published"},
+        if not _abandon_is_terminal(source, destination=destination):
+            from .approved_session_handoff import (
+                _borrow_prepared_response_construction_approval_source as borrow_cli_source,
             )
-        if not _ensure_cli_source_bound(source, destination=destination):
-            return False
+
+            if borrow_cli_source(source, destination=destination) is None:
+                return False
         return _settle_bound_source_abandon(
             source,
             destination=destination,
@@ -75,14 +74,13 @@ def _complete_prepared_local_http_response_construction_approval_abandon(
             or not _owner_context_is_current(destination)
         ):
             return False
-        if _abandon_is_terminal(source, destination=destination):
-            return _settle_bound_source_abandon(
-                source,
-                destination=destination,
-                source_states={"verifying_approval", "approved_published"},
+        if not _abandon_is_terminal(source, destination=destination):
+            from .approved_session_handoff import (
+                _borrow_prepared_local_http_response_construction_approval_source as borrow_http_source,
             )
-        if not _ensure_http_source_bound(source, destination=destination):
-            return False
+
+            if borrow_http_source(source, destination=destination) is None:
+                return False
         return _settle_bound_source_abandon(
             source,
             destination=destination,
@@ -129,34 +127,6 @@ def _complete_approved_response_construction_destination_abandon(
             return destination._state == "abandoned"
     except BaseException:
         return False
-
-
-def _ensure_cli_source_bound(source: object, *, destination: object) -> bool:
-    from .approved_session_handoff import (
-        _borrow_prepared_response_construction_approval_source,
-    )
-
-    return (
-        _borrow_prepared_response_construction_approval_source(
-            source,
-            destination=destination,
-        )
-        is not None
-    )
-
-
-def _ensure_http_source_bound(source: object, *, destination: object) -> bool:
-    from .approved_session_handoff import (
-        _borrow_prepared_local_http_response_construction_approval_source,
-    )
-
-    return (
-        _borrow_prepared_local_http_response_construction_approval_source(
-            source,
-            destination=destination,
-        )
-        is not None
-    )
 
 
 def _abandon_is_terminal(source: object, *, destination: object) -> bool:
