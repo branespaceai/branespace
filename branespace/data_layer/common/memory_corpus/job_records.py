@@ -162,6 +162,31 @@ def _require_row_identity(
         )
 
 
+def _require_matching_metadata(
+    authorization: MemoryRevectorizeJobAuthorization,
+    metadata: MemoryRevectorizeJobMetadata,
+) -> None:
+    if metadata.digest != authorization.payload["job_metadata_digest"]:
+        raise MemoryRevectorizationValidationError(
+            "Memory revectorization Job metadata does not match authorization."
+        )
+    authorization_payload = authorization.payload
+    metadata_payload = metadata.payload
+    for field_name in (
+        "job_type",
+        "provider",
+        "memory_scope",
+        "target_embedding",
+        "desired_settings_revision",
+        "binding",
+        "authority_scope",
+    ):
+        if authorization_payload[field_name] != metadata_payload[field_name]:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job metadata does not match authorization."
+            )
+
+
 def _require_authorization(value: object) -> MemoryRevectorizeJobAuthorization:
     if type(value) is not MemoryRevectorizeJobAuthorization:
         raise MemoryRevectorizationValidationError(
