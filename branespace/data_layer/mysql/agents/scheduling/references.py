@@ -2,15 +2,13 @@
 
 from branespace.data_layer.common.agent_custody.scheduling.references import (
     require_reference,
+    require_retirement,
     verified_conversation,
+    verify_retained_turn,
 )
 from branespace.data_layer.mysql.database.event_queries import identity_match
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.scheduling.records import Schedule, ScheduleConflict
-from branespace.kernel.domain.agents.scheduling.references import (
-    require_conversation_reference,
-    require_turn_reference,
-)
 
 
 class ScheduledReferences:
@@ -104,32 +102,10 @@ class ScheduledReferences:
             existing = self._row(
                 "SELECT * FROM scheduled_turn_refs WHERE turn_id = %s", (value.turn_id,)
             )
-        require_turn_reference(
-            existing,
-            conversation,
-            accepted=self.events.get_event(existing["accepted_event_id"]),
-            deletion=self.events.get_event(existing["deletion_event_id"])
-            if existing["deletion_event_id"]
-            else None,
-        )
+        verify_retained_turn(self, existing, conversation)
 
     def retire(self, session_id, deletion_event_id):
-        tombstone = self._deletion(session_id)
-        if tombstone is None or tombstone["deletion_event_id"] != deletion_event_id:
-            raise ScheduleConflict("Exact conversation deletion is required.")
-        # Validate the retained facts even for a conversation without schedules.
-        require_conversation_reference(
-            dict(
-                conversation_id=session_id,
-                creation_event_id=tombstone["conversation_event_id"],
-                live_conversation_id=None,
-                deletion_event_id=deletion_event_id,
-            ),
-            creation=self.events.get_event(tombstone["conversation_event_id"]),
-            tombstone=tombstone,
-            ownership=self.events.get_event(tombstone["ownership_event_id"]),
-            deletion=self.events.get_event(deletion_event_id),
-        )
+        require_retirement(self, session_id, deletion_event_id)
         conversation = self._row(
             "SELECT * FROM scheduled_conversation_refs WHERE conversation_id = %s",
             (session_id,),
@@ -140,14 +116,7 @@ class ScheduledReferences:
                 "SELECT * FROM scheduled_turn_refs WHERE conversation_id = %s",
                 (session_id,),
             ):
-                require_turn_reference(
-                    record,
-                    conversation,
-                    accepted=self.events.get_event(record["accepted_event_id"]),
-                    deletion=self.events.get_event(record["deletion_event_id"])
-                    if record["deletion_event_id"]
-                    else None,
-                )
+                verify_retained_turn(self, record, conversation)
         self._execute(
             "UPDATE scheduled_turn_refs SET live_turn_id = NULL, deletion_event_id = %s "
             "WHERE conversation_id = %s",

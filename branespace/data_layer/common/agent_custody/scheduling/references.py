@@ -45,3 +45,33 @@ def require_reference(refs, value, *, turn_query):
                 deletion=refs.events.get_event(record["deletion_event_id"]) if deleted else None,
             )
     return deleted
+
+
+def verify_retained_turn(refs, record, conversation):
+    require_turn_reference(
+        record,
+        conversation,
+        accepted=refs.events.get_event(record["accepted_event_id"]),
+        deletion=refs.events.get_event(record["deletion_event_id"])
+        if record["deletion_event_id"]
+        else None,
+    )
+
+
+def require_retirement(refs, session_id, deletion_event_id):
+    tombstone = refs._deletion(session_id)
+    if tombstone is None or tombstone["deletion_event_id"] != deletion_event_id:
+        raise ScheduleConflict("Exact conversation deletion is required.")
+    # Validate the retained facts even for a conversation without schedules.
+    require_conversation_reference(
+        dict(
+            conversation_id=session_id,
+            creation_event_id=tombstone["conversation_event_id"],
+            live_conversation_id=None,
+            deletion_event_id=deletion_event_id,
+        ),
+        creation=refs.events.get_event(tombstone["conversation_event_id"]),
+        tombstone=tombstone,
+        ownership=refs.events.get_event(tombstone["ownership_event_id"]),
+        deletion=refs.events.get_event(deletion_event_id),
+    )
