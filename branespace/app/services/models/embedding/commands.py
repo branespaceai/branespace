@@ -313,16 +313,25 @@ def _invoke_admitted_model_embedding(
     source_roots,
     vault,
 ):
-    early_state = _admission_failure_state(admission)
-    if early_state is not None:
+    def reject(
+        state: str, *, validation_error: ModelEmbeddingContractValidationError | None = None
+    ) -> CapabilityProviderInvocationResult:
         return _invocation_result(
             app_home=admission.app_home,
             command_origin=decision.origin,
             caller_plugin_id=caller_plugin_id,
             requested_provider_id=provider_id,
-            invocation_state=early_state,
-            invocation_reason=_admission_failure_reason(early_state),
+            invocation_state=state,
+            invocation_reason=(
+                str(validation_error)
+                if validation_error is not None
+                else _admission_failure_reason(state)
+            ),
         )
+
+    early_state = _admission_failure_state(admission)
+    if early_state is not None:
+        return reject(early_state)
 
     runtime = getattr(admission, "runtime_loading_result", None)
     selected_provider_id = admission.selected_provider_id
@@ -331,14 +340,7 @@ def _invoke_admitted_model_embedding(
             raise ValueError
         storage_provider, _history = embedding_storage_binding(admission.app_home, runtime)
     except AttributeError, OSError, RuntimeError, TypeError, ValueError:
-        return _invocation_result(
-            app_home=admission.app_home,
-            command_origin=decision.origin,
-            caller_plugin_id=caller_plugin_id,
-            requested_provider_id=provider_id,
-            invocation_state="unavailable",
-            invocation_reason=MODEL_EMBEDDING_UNAVAILABLE_REASON,
-        )
+        return reject("unavailable")
 
     try:
         binding = resolve_model_embedding_operation_binding(
@@ -352,14 +354,7 @@ def _invoke_admitted_model_embedding(
         )
         scope = _authority_scope_from_binding(binding)
     except OSError, RuntimeError, TypeError, ValueError:
-        return _invocation_result(
-            app_home=admission.app_home,
-            command_origin=decision.origin,
-            caller_plugin_id=caller_plugin_id,
-            requested_provider_id=provider_id,
-            invocation_state="admission_denied",
-            invocation_reason=MODEL_EMBEDDING_ADMISSION_DENIED_REASON,
-        )
+        return reject("admission_denied")
 
     grant_state = _exact_embedding_grant_state(
         runtime_snapshot=runtime,
@@ -368,39 +363,14 @@ def _invoke_admitted_model_embedding(
         scope=scope,
     )
     if grant_state != "matched":
-        return _invocation_result(
-            app_home=admission.app_home,
-            command_origin=decision.origin,
-            caller_plugin_id=caller_plugin_id,
-            requested_provider_id=provider_id,
-            invocation_state=("admission_denied" if grant_state == "missing" else "unavailable"),
-            invocation_reason=(
-                MODEL_EMBEDDING_ADMISSION_DENIED_REASON
-                if grant_state == "missing"
-                else MODEL_EMBEDDING_UNAVAILABLE_REASON
-            ),
-        )
+        return reject("admission_denied" if grant_state == "missing" else "unavailable")
 
     try:
         request = ModelEmbeddingRequest.from_payload(payload)
     except ModelEmbeddingContractValidationError as exc:
-        return _invocation_result(
-            app_home=admission.app_home,
-            command_origin=decision.origin,
-            caller_plugin_id=caller_plugin_id,
-            requested_provider_id=provider_id,
-            invocation_state="payload_invalid",
-            invocation_reason=str(exc),
-        )
+        return reject("payload_invalid", validation_error=exc)
     if request.requested_model_id != binding.model_id:
-        return _invocation_result(
-            app_home=admission.app_home,
-            command_origin=decision.origin,
-            caller_plugin_id=caller_plugin_id,
-            requested_provider_id=provider_id,
-            invocation_state="admission_denied",
-            invocation_reason=MODEL_EMBEDDING_ADMISSION_DENIED_REASON,
-        )
+        return reject("admission_denied")
 
     request_envelope = CapabilityInvocationRequestEnvelope(
         invocation_id=str(uuid4()),
