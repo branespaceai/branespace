@@ -10,6 +10,7 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.extensions.runtime.loading.health import (
     RuntimeFailureDiagnostics,
+    runtime_admission_unavailable_reason,
     runtime_failure_diagnostics,
 )
 from branespace.app.services.models.inference.bindings import (
@@ -107,20 +108,8 @@ def _inspect_loaded_binding(
 ) -> ModelInferenceDownstreamBindingInspectionResult:
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
 
-    if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:
-        return unavailable_result(
-            app_home=app_home,
-            database_error=None,
-            runtime_lifecycle_error=runtime_result.lifecycle_error,
-            runtime_activation_error=runtime_result.activation_error,
-            runtime_failures=runtime_failures,
-            source_error_count=runtime_result.source_error_count,
-            source_conflict_count=runtime_result.source_conflict_count,
-        )
-
     if (
-        runtime_result.lifecycle_error is not None
-        or runtime_result.activation_error is not None
+        runtime_admission_unavailable_reason(runtime_result, caller_plugin_id=None) is not None
         or runtime_failures.has_failures
     ):
         return unavailable_result(
