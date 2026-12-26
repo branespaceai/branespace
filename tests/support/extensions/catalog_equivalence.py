@@ -120,7 +120,7 @@ class SelectedCatalogEquivalenceContract:
         chosen = definition("chosen")
         original, revision = self.observe(definitions=(chosen,))
         with self.reopen().session(readonly=True) as storage:
-            module = import_module(type(storage.catalog_operations).__module__)
+            module = import_module(type(storage.catalog_operations).observe.__module__)
         create = module.catalog_observed_fact
 
         def legacy(*args, **kwargs):

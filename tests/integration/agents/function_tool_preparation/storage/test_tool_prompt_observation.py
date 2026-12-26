@@ -25,6 +25,10 @@ from tests.support.agents.performance.budgets import statement_executions
 from tests.support.agents.performance.timer import StageTimer
 
 
+def _statement_site(method):
+    return f"{method.__module__}:{method.__name__}"
+
+
 class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase):
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
@@ -260,7 +264,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         first = self.count_catalog_reads(generic=generic)
         repeated = self.count_catalog_reads(generic=generic)
         graph = (
-            "branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
+            _statement_site(SQLiteCatalogOperationStore.saved_observation_lineage)
             if generic
             else "branespace.data_layer.common.agent_custody.graph_sets.catalogs:read_public_saved_binding_facts"
         )
@@ -356,7 +360,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
         self.observe_profile(static=True)
         self.count_catalog_reads(generic=True)
         repeated = self.count_catalog_reads(generic=True)
-        graph = "branespace.data_layer.sqlite.governance.connections.remote_catalog:saved_observation_lineage"
+        graph = _statement_site(SQLiteCatalogOperationStore.saved_observation_lineage)
         self.assertEqual(statement_executions(repeated, source_sites=(graph,)), 0)
         with self.provider.session() as storage, storage.transaction() as scope:
             accepted = storage.recipient_acceptance.get(
@@ -376,8 +380,7 @@ class SQLiteToolPromptObservationTests(RemoteExecutionFixture, unittest.TestCase
 
         with patch.object(SQLiteCatalogOperationStore, "saved_binding_guard", unsupported):
             repeated = self.count_catalog_reads()
-        graph = (
-            "branespace.data_layer.sqlite.governance.connections.remote_catalog:"
-            "saved_observation_with_readiness_and_authorization"
+        graph = _statement_site(
+            SQLiteCatalogOperationStore.saved_observation_with_readiness_and_authorization
         )
         self.assertGreater(statement_executions(repeated, source_sites=(graph,)), 0)
