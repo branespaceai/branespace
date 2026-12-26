@@ -274,45 +274,22 @@ def _result(
             AgentRunSequentialCommandDuplicateState.FAILED.value
         ),
     }.get(state)
-    disposition = (
-        AgentRunSequentialDisclosureDisposition.NOT_REPLAYED
-        if state
-        in {
-            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS,
-            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_COMPLETED,
-            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_FAILED,
-            AgentRunSequentialResponseConstructionCommandResultState.ALREADY_RUNNING,
-            AgentRunSequentialResponseConstructionCommandResultState.ALREADY_TERMINAL,
-        }
-        else AgentRunSequentialDisclosureDisposition.NOT_APPLICABLE
-    )
-    reason = {
-        AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE: "unavailable",
-        AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS: (
-            "duplicate_in_progress"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_COMPLETED: (
-            "duplicate_completed"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_FAILED: (
-            "duplicate_failed"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.IDEMPOTENCY_CONFLICT: (
-            "idempotency_conflict"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.ALREADY_RUNNING: (
-            "already_running"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.ALREADY_TERMINAL: (
-            "already_terminal"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.CHALLENGE_EXPIRED: (
-            "challenge_expired"
-        ),
-        AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN: (
-            "outcome_unknown"
-        ),
-    }[state]
+    if duplicate is not None or state in {
+        AgentRunSequentialResponseConstructionCommandResultState.ALREADY_RUNNING,
+        AgentRunSequentialResponseConstructionCommandResultState.ALREADY_TERMINAL,
+    }:
+        disposition = AgentRunSequentialDisclosureDisposition.NOT_REPLAYED
+    elif state in {
+        AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE,
+        AgentRunSequentialResponseConstructionCommandResultState.IDEMPOTENCY_CONFLICT,
+        AgentRunSequentialResponseConstructionCommandResultState.CHALLENGE_EXPIRED,
+        AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
+    }:
+        disposition = AgentRunSequentialDisclosureDisposition.NOT_APPLICABLE
+    else:
+        raise KeyError(state)
+
+    # Every state admitted by this metadata-only projection uses its wire value as the reason.
     return parse_agent_run_sequential_response_construction_command_result(
         {
             "schema_id": (AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID),
@@ -326,7 +303,7 @@ def _result(
             "job_id": evidence.job_id if lifecycle else None,
             "run_id": evidence.run_id if lifecycle else None,
             "delegation_id": evidence.delegation_id if lifecycle else None,
-            "reason_code": reason,
+            "reason_code": state.value,
             "duplicate_state": duplicate,
             "resource_quarantined": evidence.resource_quarantined if lifecycle else False,
             "disclosure_disposition": disposition.value,
