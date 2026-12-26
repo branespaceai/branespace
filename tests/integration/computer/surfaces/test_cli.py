@@ -33,26 +33,17 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     ComputerExecutionResponse,
 )
-from branespace.kernel.domain.computer.resources.execution_limits_policies import (
-    ComputerExecutionLimits,
-)
-from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
-    ComputerResourceDescriptorDeclaration,
-    ComputerResourceShellProfile,
-)
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     inspect_computer_resource,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
-    COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
 )
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_computer_resource_descriptor,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.support.computer.resources.descriptors import _declaration, _limits, _shell_profile
 from tests.support.computer.surfaces.terminals import _Terminal
 
 STORAGE_PROVIDER = object()
@@ -567,49 +558,12 @@ def safe_record(
     *,
     execution_ready: bool = True,
 ):
-    limits = ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=120_000,
-        stdout_bytes=786_432,
-        stderr_bytes=786_432,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
-        command_line_limit=None,
-        command_line_unit="none",
-        concurrency=1,
-    )
-    declaration = ComputerResourceDescriptorDeclaration(
-        schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
+    limits = _limits()
+    declaration = _declaration(
         provider_resource_id=f"local.current_host.{label}",
         provider_principal_revision=f"principal-revision-{label}",
         display_label=label,
-        target_kind="local_current_host",
-        platform_family="macos",
-        platform_release="15.5",
-        platform_build="24F74",
-        architecture="arm64",
-        shell_profiles=(
-            ComputerResourceShellProfile(
-                shell_profile_id="shell.posix.sh.v1",
-                executable="/bin/sh",
-                executable_revision=f"shell-revision-{label}",
-                dialect_id="shell.posix.v1",
-            ),
-        ),
-        principal_class="current_user",
-        trust_class="trusted_host",
-        containment="none",
-        affordances=ComputerResourceAffordances(
-            filesystem="ambient",
-            network="ambient",
-            persistence="ambient",
-            stdin="eof",
-            pty="unsupported",
-            streaming="buffered",
-            background="unsupported",
-            descendant_lifetime="unmanaged",
-        ),
+        shell_profiles=(_shell_profile(executable_revision=f"shell-revision-{label}"),),
         limits=limits,
     )
     descriptor = seal_computer_resource_descriptor(

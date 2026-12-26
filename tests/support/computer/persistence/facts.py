@@ -40,18 +40,15 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     seal_computer_execution_direct_policy,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
-    ComputerResourceDescriptorDeclaration,
     ComputerResourceShellProfile,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
-    COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
 )
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
+from tests.support.computer.resources.descriptors import _declaration, _limits
 
 NOW = "2026-07-22T12:00:00Z"
 
@@ -104,28 +101,11 @@ def _resource_values(
     physical_resource_key: str,
 ) -> tuple[ComputerExecutionLimits, ComputerExecutionDirectPolicy, ComputerExecutionBinding]:
     resource_key = hashlib.sha256(physical_resource_key.encode("utf-8")).hexdigest()[:16]
-    limits = ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=120_000,
-        stdout_bytes=786_432,
-        stderr_bytes=786_432,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
-        command_line_limit=None,
-        command_line_unit="none",
-        concurrency=1,
-    )
-    declaration = ComputerResourceDescriptorDeclaration(
-        schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
+    limits = _limits()
+    declaration = _declaration(
         provider_resource_id=f"local.resource.r{resource_key}",
         provider_principal_revision=f"provider-principal-{resource_key}",
         display_label="Local computer",
-        target_kind="local_current_host",
-        platform_family="macos",
-        platform_release="15.5",
-        platform_build="24F74",
-        architecture="arm64",
         shell_profiles=(
             ComputerResourceShellProfile(
                 shell_profile_id="local.zsh",
@@ -133,19 +113,6 @@ def _resource_values(
                 executable_revision="fixture-shell-v1",
                 dialect_id="posix.shell",
             ),
-        ),
-        principal_class="current_user",
-        trust_class="trusted_host",
-        containment="none",
-        affordances=ComputerResourceAffordances(
-            filesystem="ambient",
-            network="ambient",
-            persistence="ambient",
-            stdin="eof",
-            pty="unsupported",
-            streaming="buffered",
-            background="unsupported",
-            descendant_lifetime="unmanaged",
         ),
         limits=limits,
     )
