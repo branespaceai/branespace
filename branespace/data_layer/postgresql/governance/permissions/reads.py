@@ -5,15 +5,20 @@ from dataclasses import asdict
 
 from psycopg import Error
 
+from branespace.data_layer.common.authorization_journal.resource.permissions import (
+    _FAILED,
+    _TYPES,
+    _limit,
+    canonical_grant_event,
+    checked_grant_record,
+    current_grant_status,
+    require_audit_window,
+)
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot, decode
 from branespace.kernel.domain.governance.permissions import (
-    PERMISSION_EVENT_SOURCE,
-    PERMISSION_GRANTED_EVENT_TYPE,
-    PERMISSION_REVOKED_EVENT_TYPE,
     PermissionGrant,
     PermissionGrantRecord,
     PermissionGrantStatus,
-    parse_permission_grant_audit_payload,
     require_non_empty,
     validate_grant_status,
 )
@@ -23,8 +28,6 @@ from branespace.kernel.ports.governance.permissions import (
     PermissionGrantReadError,
 )
 
-_TYPES = (PERMISSION_GRANTED_EVENT_TYPE, PERMISSION_REVOKED_EVENT_TYPE)
-_FAILED = "Permission grants contradict canonical authority or are unavailable."
 _INVALID_AUDIT = "Permission audit event is invalid."
 _KEYS = ("caller_plugin_id", "capability_name", "risk_class")
 _FIELDS = (*_KEYS, "granted_by", "granted_at", "status", "revoked_by", "revoked_at")
@@ -54,22 +57,9 @@ def _validate_current(record, latest, read_grant, key):
     if record is None or latest is None:
         raise PermissionGrantReadError(_FAILED)
     event = _canonical(latest, key)
-    expected = (
-        PermissionGrantStatus.ACTIVE
-        if event.event_type == PERMISSION_GRANTED_EVENT_TYPE
-        else PermissionGrantStatus.REVOKED
-    )
-    if record.status is not expected:
-        raise PermissionGrantReadError(_FAILED)
+    expected = current_grant_status(record, event)
     grant = event if expected is PermissionGrantStatus.ACTIVE else _canonical(read_grant(), key)
-    if (
-        record.granted_by != grant.actor_id
-        or grant.sequence > event.sequence
-        or expected is PermissionGrantStatus.REVOKED
-        and record.revoked_by != event.actor_id
-    ):
-        raise PermissionGrantReadError(_FAILED)
-    return record
+    return checked_grant_record(record, event, grant, expected)
 
 
 def _latest(store, key, *, grant_only=False):
@@ -174,9 +164,7 @@ def _batch_record(row):
 
 
 def read_audit_after(store, *, after_sequence, limit):
-    _limit(limit)
-    if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
-        raise ValueError("after_sequence must be a nonnegative ledger sequence.")
+    require_audit_window(after_sequence, limit)
     with _snapshot(store):
         rows = store._connection.execute(
             "SELECT * FROM events WHERE event_type = ANY(%s) AND sequence > %s "
@@ -184,11 +172,6 @@ def read_audit_after(store, *, after_sequence, limit):
             (list(_TYPES), after_sequence, limit),
         ).fetchall()
         return tuple(_audit(row) for row in rows)
-
-
-def _limit(value):
-    if type(value) is not int or not 1 <= value <= 100:
-        raise ValueError("limit must be an integer between 1 and 100.")
 
 
 def _canonical(row, key=None):
@@ -203,15 +186,7 @@ def _canonical(row, key=None):
         payload=decode(row["payload_json"]),
         created_at=row["created_at"],
     )
-    payload = parse_permission_grant_audit_payload(event.payload)
-    if (
-        event.source != PERMISSION_EVENT_SOURCE
-        or event.event_type not in _TYPES
-        or key is not None
-        and payload != asdict(key)
-    ):
-        raise PermissionGrantReadError(_FAILED)
-    return event
+    return canonical_grant_event(event, key)
 
 
 def _audit(row):

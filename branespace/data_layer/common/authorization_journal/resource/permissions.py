@@ -5,12 +5,16 @@ decoding. These parts carry raw records, never permission decisions. Excessive
 or malformed exact-scope candidates fail closed instead of returning a prefix.
 """
 
+from dataclasses import asdict
+
 from branespace.kernel.domain.governance.permissions import (
+    PERMISSION_EVENT_SOURCE,
     PERMISSION_GRANTED_EVENT_TYPE,
     PERMISSION_REVOKED_EVENT_TYPE,
     PermissionGrant,
     PermissionGrantRecord,
     PermissionGrantStatus,
+    parse_permission_grant_audit_payload,
     require_non_empty,
 )
 from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
@@ -21,6 +25,7 @@ _EVENTS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json",
 _TYPES = (PERMISSION_GRANTED_EVENT_TYPE, PERMISSION_REVOKED_EVENT_TYPE)
 _PREFIX = "resource_permission_"
 _MAXIMUM = 100
+_FAILED = "Permission grants contradict canonical authority or are unavailable."
 
 
 GRANT_KEY = (
@@ -57,6 +62,49 @@ def scoped_grant_payload(record):
         "authority_scope_digest": record.authority_scope_digest,
         "authority_scope": record.authority_scope,
     }
+
+
+def _limit(value):
+    if type(value) is not int or not 1 <= value <= 100:
+        raise ValueError("limit must be an integer between 1 and 100.")
+
+
+def require_audit_window(after_sequence, limit):
+    _limit(limit)
+    if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
+        raise ValueError("after_sequence must be a nonnegative ledger sequence.")
+
+
+def canonical_grant_event(event, key):
+    payload = parse_permission_grant_audit_payload(event.payload)
+    if (
+        event.source != PERMISSION_EVENT_SOURCE
+        or event.event_type not in _TYPES
+        or (key is not None and payload != asdict(key))
+    ):
+        raise PermissionGrantReadError(_FAILED)
+    return event
+
+
+def current_grant_status(record, event):
+    expected = (
+        PermissionGrantStatus.ACTIVE
+        if event.event_type == PERMISSION_GRANTED_EVENT_TYPE
+        else PermissionGrantStatus.REVOKED
+    )
+    if record.status is not expected:
+        raise PermissionGrantReadError(_FAILED)
+    return expected
+
+
+def checked_grant_record(record, event, grant, expected):
+    if (
+        record.granted_by != grant.actor_id
+        or grant.sequence > event.sequence
+        or (expected is PermissionGrantStatus.REVOKED and record.revoked_by != event.actor_id)
+    ):
+        raise PermissionGrantReadError(_FAILED)
+    return record
 
 
 def _native(dialect):
