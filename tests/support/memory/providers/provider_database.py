@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -63,7 +63,7 @@ class MemoryDatabaseFacetFixture:
     def __init__(self, root: Path, *, storage_provider=None) -> None:
         self.root = root
         self.storage_provider = storage_provider
-        self._mounted = []
+        self._mounted = ExitStack()
         self.app_home = ensure_home(root / ".branespace")
         if storage_provider is None:
             initialize_selected_core(self.app_home)
@@ -108,12 +108,24 @@ class MemoryDatabaseFacetFixture:
             plugin_source_roots=self.source_roots,
             storage_provider=self.storage_provider,
         )
-        self._mounted.append(mounted)
+        return self._track(mounted)
+
+    def remount(self, loading_result):
+        # The original mount owns storage. Stop all borrowed views before it.
+        return self._track(
+            mount_plugin_runtime(
+                home=self.app_home,
+                loading_result=replace(loading_result, _owned_storage=None),
+                source_roots=self.source_roots,
+            )
+        )
+
+    def _track(self, mounted):
+        self._mounted.callback(lambda: asyncio.run(mounted.stop()))
         return mounted
 
     def close(self):
-        while self._mounted:
-            asyncio.run(self._mounted.pop().stop())
+        self._mounted.close()
 
     def __enter__(self):
         return self
@@ -299,11 +311,7 @@ def _remount_with_sidecars(
         ),
         provider_contract_sidecars=sidecars,
     )
-    altered_mounted = mount_plugin_runtime(
-        home=fixture.app_home,
-        loading_result=altered_runtime,
-        source_roots=fixture.source_roots,
-    )
+    altered_mounted = fixture.remount(altered_runtime)
     return altered_mounted, (route[0], route[1], route[2], altered_load_result, route[4])
 
 
