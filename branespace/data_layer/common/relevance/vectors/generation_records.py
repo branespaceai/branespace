@@ -9,6 +9,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind as Kind,
 )
 from branespace.kernel.ports.relevance.projection_generations import (
+    ProjectionBaseInheritance,
     ProjectionGenerationError,
     ProjectionGenerationRecord,
     ProjectionRetirementRecord,
@@ -28,6 +29,32 @@ COLUMNS = (
     "inherited_state_materialized",
     "revision",
 )
+
+
+def inheritance_values(job_id, operation, base, base_membership):
+    receipt = ProjectionBaseInheritance(
+        job_id,
+        operation.operation_id,
+        operation.digest,
+        base.digest,
+        base_membership["member_count"],
+    )
+    expected = (
+        job_id,
+        operation.operation_id,
+        operation.digest,
+        base.digest,
+        receipt.inherited_count,
+    )
+    return receipt, expected
+
+
+def require_inheritance_replay(existing, expected, generation, base_membership):
+    if (
+        tuple(existing.values()) != expected
+        or generation["base_epoch"] != base_membership["published_epoch"]
+    ):
+        raise ProjectionGenerationError("Vector base inheritance conflicts.")
 
 
 def require_change(record, previous, *, parent, journal, base, base_parent):

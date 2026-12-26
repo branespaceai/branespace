@@ -7,15 +7,16 @@ from branespace.data_layer.common.relevance.vectors.artifact_operations import (
 from branespace.data_layer.common.relevance.vectors.commands import projection_write
 from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
+    inheritance_values,
     record_from_row,
     record_values,
     require_change,
+    require_inheritance_replay,
     require_retirement,
 )
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.projection_generations import (
-    ProjectionBaseInheritance,
     ProjectionGenerationError,
     ProjectionGenerationRecord,
     ProjectionRetirementRecord,
@@ -46,29 +47,12 @@ class OracleRelevanceProjectionGenerationStore:
             )
             generation = self._artifacts.ensure(parent)
             base_membership = self._artifacts.generation(base.job_id)
-            receipt = ProjectionBaseInheritance(
-                job_id,
-                operation.operation_id,
-                operation.digest,
-                base.digest,
-                base_membership["member_count"],
-            )
-            expected = (
-                job_id,
-                operation.operation_id,
-                operation.digest,
-                base.digest,
-                receipt.inherited_count,
-            )
+            receipt, expected = inheritance_values(job_id, operation, base, base_membership)
             existing = self._row(
                 "SELECT * FROM relevance_base_inheritances WHERE job_id=:1", (job_id,)
             )
             if existing is not None:
-                if (
-                    tuple(existing.values()) != expected
-                    or generation["base_epoch"] != base_membership["published_epoch"]
-                ):
-                    raise ProjectionGenerationError("Vector base inheritance conflicts.")
+                require_inheritance_replay(existing, expected, generation, base_membership)
                 return receipt
             self._artifacts.retain_generation(job_id, vector_space)
             self._execute(

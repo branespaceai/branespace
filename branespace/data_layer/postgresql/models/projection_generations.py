@@ -9,13 +9,14 @@ from branespace.data_layer.common.relevance.vectors.artifact_operations import (
 from branespace.data_layer.common.relevance.vectors.commands import projection_write
 from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
+    inheritance_values,
     record_from_row,
     record_values,
     require_change,
+    require_inheritance_replay,
     require_retirement,
 )
 from branespace.kernel.ports.relevance.projection_generations import (
-    ProjectionBaseInheritance,
     ProjectionGenerationError,
     ProjectionGenerationRecord,
     ProjectionRetirementRecord,
@@ -53,26 +54,9 @@ class PostgreSQLRelevanceProjectionGenerationStore:
             existing = self._row(
                 "SELECT * FROM relevance_base_inheritances WHERE job_id=%s", (job_id,)
             )
-            receipt = ProjectionBaseInheritance(
-                job_id,
-                operation.operation_id,
-                operation.digest,
-                base.digest,
-                base_membership["member_count"],
-            )
-            expected = (
-                job_id,
-                operation.operation_id,
-                operation.digest,
-                base.digest,
-                receipt.inherited_count,
-            )
+            receipt, expected = inheritance_values(job_id, operation, base, base_membership)
             if existing is not None:
-                if (
-                    tuple(existing.values()) != expected
-                    or generation["base_epoch"] != base_membership["published_epoch"]
-                ):
-                    raise ProjectionGenerationError("Vector base inheritance conflicts.")
+                require_inheritance_replay(existing, expected, generation, base_membership)
                 return receipt
             self._vectors._retain_generation(job_id, vector_space)
             self._execute(
