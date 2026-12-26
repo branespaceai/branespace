@@ -7,9 +7,9 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _positive_revision,
     _ranking_descriptor,
     _revision,
-    _same_settlement,
     _text,
     _timestamp,
+    checkpoint_update,
     operation_to_open,
 )
 from branespace.data_layer.postgresql.relevance.projection_records import (
@@ -18,13 +18,11 @@ from branespace.data_layer.postgresql.relevance.projection_records import (
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-    RelevanceHostProjectionCheckpoint,
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionRankingDescriptor,
-    RelevanceHostProjectionReadinessState,
     RelevanceHostProjectionValidationError,
     validate_relevance_host_projection_coverage_state,
     validate_relevance_host_projection_lifecycle_state,
@@ -321,88 +319,22 @@ def advance_checkpoint(
     exact_receipt = _digest("provider_receipt_digest", provider_receipt_digest)
     exact_now = _timestamp("now", now)
     _require_live_active(connection, current, observed_job=_observed_job)
-    if exact_descriptor != current.ranking_descriptor:
-        raise RelevanceHostProjectionValidationError(
-            "provider ranking descriptor does not match the target generation."
-        )
-
-    operation = current.inflight_operation
-    if operation is None:
-        if _same_settlement(
-            current,
-            expected_acquisition_generation=exact_acquisition,
-            expected_checkpoint_revision=exact_checkpoint,
-            expected_target_revision=exact_target,
-            operation_id=exact_operation_id,
-            operation_kind=exact_kind,
-            batch_digest=exact_batch,
-            indexed_through_revision=exact_indexed,
-            coverage=exact_coverage,
-            ranking_descriptor=exact_descriptor,
-            provider_receipt_digest=exact_receipt,
-        ):
-            return current
-        raise RelevanceHostProjectionValidationError(
-            "host relevance projection operation is not in flight."
-        )
-    if (
-        operation.operation_id != exact_operation_id
-        or operation.operation_kind is not exact_kind
-        or operation.batch_digest != exact_batch
-    ):
-        raise RelevanceHostProjectionValidationError(
-            "host relevance projection receipt does not match the in-flight operation."
-        )
-    if operation.operation_kind is RelevanceHostProjectionOperationKind.SEED:
-        base = current.base_generation
-        if (
-            base is None
-            or exact_indexed != base.indexed_through_revision
-            or exact_indexed != operation.through_revision
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "seed receipt does not match the selected promoted base."
-            )
-    elif operation.operation_kind is RelevanceHostProjectionOperationKind.APPLY:
-        if exact_indexed != operation.through_revision:
-            raise RelevanceHostProjectionValidationError(
-                "apply receipt must settle the entire sealed batch."
-            )
-    elif exact_indexed != current.checkpoint.indexed_through_revision:
-        raise RelevanceHostProjectionValidationError(
-            "finalize receipt must preserve its sealed indexed-through watermark."
-        )
-    expected_coverage = (
-        RelevanceHostProjectionCoverageState.PARTIAL
-        if exact_kind is RelevanceHostProjectionOperationKind.FINALIZE
-        and exact_coverage is RelevanceHostProjectionCoverageState.PARTIAL
-        else (
-            RelevanceHostProjectionCoverageState.COMPLETE
-            if exact_indexed == current.checkpoint.target_corpus_revision
-            else RelevanceHostProjectionCoverageState.LAGGING
-        )
-    )
-    if exact_coverage is not expected_coverage:
-        raise RelevanceHostProjectionValidationError(
-            "projection operation coverage does not match its settled watermark."
-        )
-
-    prospective = RelevanceHostProjectionCheckpoint(
-        revision=exact_checkpoint + 1,
-        target_revision=exact_target,
-        target_corpus_revision=current.checkpoint.target_corpus_revision,
+    update = checkpoint_update(
+        current,
+        expected_acquisition_generation=exact_acquisition,
+        expected_checkpoint_revision=exact_checkpoint,
+        expected_target_revision=exact_target,
+        operation_id=exact_operation_id,
+        operation_kind=exact_kind,
+        batch_digest=exact_batch,
         indexed_through_revision=exact_indexed,
         coverage=exact_coverage,
-        settled_operation_id=operation.operation_id,
-        settled_operation_kind=operation.operation_kind,
-        settled_batch_digest=operation.batch_digest,
+        ranking_descriptor=exact_descriptor,
         provider_receipt_digest=exact_receipt,
     )
-    readiness = (
-        RelevanceHostProjectionReadinessState.DEGRADED
-        if exact_coverage is RelevanceHostProjectionCoverageState.PARTIAL
-        else RelevanceHostProjectionReadinessState.INDEXING
-    )
+    if update is None:
+        return current
+    operation, prospective, readiness = update
     row = connection.execute(
         f"""
         UPDATE relevance_host_projection_coordination

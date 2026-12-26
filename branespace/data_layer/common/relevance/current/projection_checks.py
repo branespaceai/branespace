@@ -203,6 +203,113 @@ def operation_to_open(
     )
 
 
+def checkpoint_update(
+    current: RelevanceHostProjectionCoordinationRecord,
+    *,
+    expected_acquisition_generation: int,
+    expected_checkpoint_revision: int,
+    expected_target_revision: int,
+    operation_id: str,
+    operation_kind: RelevanceHostProjectionOperationKind,
+    batch_digest: str | None,
+    indexed_through_revision: int,
+    coverage: RelevanceHostProjectionCoverageState,
+    ranking_descriptor: RelevanceHostProjectionRankingDescriptor,
+    provider_receipt_digest: str,
+) -> (
+    tuple[
+        RelevanceHostProjectionOperation,
+        RelevanceHostProjectionCheckpoint,
+        RelevanceHostProjectionReadinessState,
+    ]
+    | None
+):
+    """Prepare the fenced checkpoint write, or return None for an exact settlement replay."""
+    if ranking_descriptor != current.ranking_descriptor:
+        raise RelevanceHostProjectionValidationError(
+            "provider ranking descriptor does not match the target generation."
+        )
+
+    operation = current.inflight_operation
+    if operation is None:
+        if _same_settlement(
+            current,
+            expected_acquisition_generation=expected_acquisition_generation,
+            expected_checkpoint_revision=expected_checkpoint_revision,
+            expected_target_revision=expected_target_revision,
+            operation_id=operation_id,
+            operation_kind=operation_kind,
+            batch_digest=batch_digest,
+            indexed_through_revision=indexed_through_revision,
+            coverage=coverage,
+            ranking_descriptor=ranking_descriptor,
+            provider_receipt_digest=provider_receipt_digest,
+        ):
+            return None
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection operation is not in flight."
+        )
+    if (
+        operation.operation_id != operation_id
+        or operation.operation_kind is not operation_kind
+        or operation.batch_digest != batch_digest
+    ):
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection receipt does not match the in-flight operation."
+        )
+    if operation.operation_kind is RelevanceHostProjectionOperationKind.SEED:
+        base = current.base_generation
+        if (
+            base is None
+            or indexed_through_revision != base.indexed_through_revision
+            or indexed_through_revision != operation.through_revision
+        ):
+            raise RelevanceHostProjectionValidationError(
+                "seed receipt does not match the selected promoted base."
+            )
+    elif operation.operation_kind is RelevanceHostProjectionOperationKind.APPLY:
+        if indexed_through_revision != operation.through_revision:
+            raise RelevanceHostProjectionValidationError(
+                "apply receipt must settle the entire sealed batch."
+            )
+    elif indexed_through_revision != current.checkpoint.indexed_through_revision:
+        raise RelevanceHostProjectionValidationError(
+            "finalize receipt must preserve its sealed indexed-through watermark."
+        )
+    expected_coverage = (
+        RelevanceHostProjectionCoverageState.PARTIAL
+        if operation_kind is RelevanceHostProjectionOperationKind.FINALIZE
+        and coverage is RelevanceHostProjectionCoverageState.PARTIAL
+        else (
+            RelevanceHostProjectionCoverageState.COMPLETE
+            if indexed_through_revision == current.checkpoint.target_corpus_revision
+            else RelevanceHostProjectionCoverageState.LAGGING
+        )
+    )
+    if coverage is not expected_coverage:
+        raise RelevanceHostProjectionValidationError(
+            "projection operation coverage does not match its settled watermark."
+        )
+
+    prospective = RelevanceHostProjectionCheckpoint(
+        revision=expected_checkpoint_revision + 1,
+        target_revision=expected_target_revision,
+        target_corpus_revision=current.checkpoint.target_corpus_revision,
+        indexed_through_revision=indexed_through_revision,
+        coverage=coverage,
+        settled_operation_id=operation.operation_id,
+        settled_operation_kind=operation.operation_kind,
+        settled_batch_digest=operation.batch_digest,
+        provider_receipt_digest=provider_receipt_digest,
+    )
+    readiness = (
+        RelevanceHostProjectionReadinessState.DEGRADED
+        if coverage is RelevanceHostProjectionCoverageState.PARTIAL
+        else RelevanceHostProjectionReadinessState.INDEXING
+    )
+    return operation, prospective, readiness
+
+
 def acquisition_fence(
     expected_lifecycle_state: RelevanceHostProjectionLifecycleState,
     expected_acquisition_generation: int,
