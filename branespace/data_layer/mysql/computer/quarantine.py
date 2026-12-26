@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.computer.execution_records impor
     _run_intent_from_event,
     _run_intent_matches_operation,
     _run_terminal_clears_intent,
+    _validate_terminal_evidence,
     recorded_job_actor,
 )
 from branespace.data_layer.common.agent_custody.graph_sets.observations import (
@@ -54,7 +55,6 @@ from branespace.kernel.domain.computer.executions.execution_operations import (
 )
 from branespace.kernel.domain.computer.executions.execution_terminal_facts import (
     parse_computer_execution_terminal_fact,
-    validate_computer_execution_terminal_operation,
 )
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionOperationState,
@@ -487,27 +487,9 @@ class MySQLComputerQuarantineReader:
         evidence = self.canonical_terminal_evidence_for_operation(
             operation=operation, intent=intent
         )
-        if len(evidence) != 1 or evidence[0][0].id != operation.terminal_event_id:
-            raise ComputerExecutionPersistenceError(
-                "terminal operation has ambiguous canonical terminal evidence."
-            )
-        event, fact = evidence[0]
-        if event.sequence <= intent_event.sequence:
-            raise ComputerExecutionPersistenceError(
-                "terminal event does not follow its canonical intent event."
-            )
-        try:
-            validate_computer_execution_terminal_operation(
-                fact,
-                intent=intent,
-                intent_event_id=operation.intent_event_id,
-                operation=operation,
-                terminal_event_id=event.id,
-            )
-        except ComputerExecutionFactValidationError as exc:
-            raise ComputerExecutionPersistenceError(
-                "terminal operation lacks its exact canonical fact."
-            ) from exc
+        _validate_terminal_evidence(
+            evidence, intent_event=intent_event, intent=intent, operation=operation
+        )
 
     def canonical_terminal_evidence_for_operation(
         self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact

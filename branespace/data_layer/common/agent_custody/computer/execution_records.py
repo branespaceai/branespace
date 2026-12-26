@@ -22,10 +22,18 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_jo
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentSessionMetadataValidationError,
 )
+from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
+    ComputerExecutionFactValidationError,
+    ComputerExecutionIntentFact,
+    ComputerExecutionTerminalFact,
+)
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
     parse_computer_execution_operation_record,
     revalidate_computer_execution_operation_record,
+)
+from branespace.kernel.domain.computer.executions.execution_terminal_facts import (
+    validate_computer_execution_terminal_operation,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedAuthority,
@@ -257,6 +265,36 @@ def encode_canonical_json(value, *, ensure_ascii=False):
         ensure_ascii=ensure_ascii,
         allow_nan=False,
     )
+
+
+def _validate_terminal_evidence(
+    evidence: tuple[tuple[Event, ComputerExecutionTerminalFact], ...],
+    *,
+    intent_event: Event,
+    intent: ComputerExecutionIntentFact,
+    operation: ComputerExecutionOperationRecord,
+) -> None:
+    if len(evidence) != 1 or evidence[0][0].id != operation.terminal_event_id:
+        raise ComputerExecutionPersistenceError(
+            "terminal operation has ambiguous canonical terminal evidence."
+        )
+    event, fact = evidence[0]
+    if event.sequence <= intent_event.sequence:
+        raise ComputerExecutionPersistenceError(
+            "terminal event does not follow its canonical intent event."
+        )
+    try:
+        validate_computer_execution_terminal_operation(
+            fact,
+            intent=intent,
+            intent_event_id=operation.intent_event_id,
+            operation=operation,
+            terminal_event_id=event.id,
+        )
+    except ComputerExecutionFactValidationError as exc:
+        raise ComputerExecutionPersistenceError(
+            "terminal operation lacks its exact canonical fact."
+        ) from exc
 
 
 def _run_intent_matches_operation(event, *, intent, operation):
