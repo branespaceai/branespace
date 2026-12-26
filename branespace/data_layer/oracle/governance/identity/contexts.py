@@ -1,7 +1,5 @@
 """Canonical origin-local managed contexts on one Oracle session."""
 
-from dataclasses import replace
-
 from oracledb import Connection
 
 from branespace.data_layer.common.agent_custody.managed.origin_records import (
@@ -9,6 +7,7 @@ from branespace.data_layer.common.agent_custody.managed.origin_records import (
     context_json_values,
     read_context_projection,
     require_context_history,
+    require_context_transition,
 )
 from branespace.data_layer.oracle.database.event_queries import (
     identity_facts,
@@ -167,24 +166,7 @@ class OracleManagedContextStore:
             "SELECT * FROM local_managed_contexts WHERE context_id=:context_id",
             {"context_id": context.context_id},
         )
-        if record is None or type(expected_revision) is not int:
-            raise ManagedContextError("Managed context revision changed.")
-        previous = self._record(record)
-        if (
-            previous.revision != expected_revision
-            or context.revision != expected_revision + 1
-            or previous.state == context.state
-            or (
-                replace(
-                    previous,
-                    state=context.state,
-                    revision=context.revision,
-                    source_event_id=context.source_event_id,
-                )
-                != context
-            )
-        ):
-            raise ManagedContextError("Managed context transition changes immutable facts.")
+        require_context_transition(self, record, context, expected_revision)
         changed = execute(
             self._connection,
             "UPDATE local_managed_contexts SET "

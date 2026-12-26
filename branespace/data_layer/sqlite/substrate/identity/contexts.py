@@ -1,12 +1,12 @@
 """Local context projections validated against complete canonical lifecycle facts."""
 
 import sqlite3
-from dataclasses import replace
 
 from branespace.data_layer.common.agent_custody.managed.origin_records import (
     context_flat_values,
     context_from_flat_row,
     read_context_projection,
+    require_context_transition,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
@@ -140,22 +140,7 @@ class SQLiteManagedContextStore:
         current = self._connection.execute(
             "SELECT * FROM local_managed_contexts WHERE context_id = ?", (context.context_id,)
         ).fetchone()
-        if current is None or type(expected_revision) is not int:
-            raise ManagedContextError("Managed context revision changed.")
-        previous = self._record(current)
-        if (
-            previous.revision != expected_revision
-            or context.revision != expected_revision + 1
-            or previous.state == context.state
-            or replace(
-                previous,
-                state=context.state,
-                revision=context.revision,
-                source_event_id=context.source_event_id,
-            )
-            != context
-        ):
-            raise ManagedContextError("Managed context transition changes immutable facts.")
+        require_context_transition(self, current, context, expected_revision)
         changed = self._connection.execute(
             "UPDATE local_managed_contexts SET state = ?, revision = ?, source_event_id = ? "
             "WHERE context_id = ? AND revision = ?",

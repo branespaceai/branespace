@@ -111,6 +111,25 @@ def read_context_projection(store, row, first, recent, brane, local_principal_id
     return context
 
 
+def require_context_transition(store, row, context, expected_revision):
+    if row is None or type(expected_revision) is not int:
+        raise ManagedContextError("Managed context revision changed.")
+    previous = store._record(row)
+    if (
+        previous.revision != expected_revision
+        or context.revision != expected_revision + 1
+        or previous.state == context.state
+        or replace(
+            previous,
+            state=context.state,
+            revision=context.revision,
+            source_event_id=context.source_event_id,
+        )
+        != context
+    ):
+        raise ManagedContextError("Managed context transition changes immutable facts.")
+
+
 def require_context_history(context, first, recent):
     if (
         first.id != context.joined_event_id

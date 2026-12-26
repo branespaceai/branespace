@@ -1,7 +1,6 @@
 """Canonical origin-local managed contexts on one PostgreSQL session."""
 
 import json
-from dataclasses import replace
 
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
@@ -11,6 +10,7 @@ from branespace.data_layer.common.agent_custody.managed.origin_records import (
     context_from_flat_row,
     read_context_projection,
     require_context_history,
+    require_context_transition,
 )
 from branespace.data_layer.postgresql.governance.identity.local_identity import (
     PostgreSQLLocalIdentityStore,
@@ -138,22 +138,7 @@ class PostgreSQLManagedContextStore:
         row = self._connection.execute(
             "SELECT * FROM local_managed_contexts WHERE context_id = %s", (context.context_id,)
         ).fetchone()
-        if row is None or type(expected_revision) is not int:
-            raise ManagedContextError("Managed context revision changed.")
-        previous = self._record(row)
-        if (
-            previous.revision != expected_revision
-            or context.revision != expected_revision + 1
-            or previous.state == context.state
-            or replace(
-                previous,
-                state=context.state,
-                revision=context.revision,
-                source_event_id=context.source_event_id,
-            )
-            != context
-        ):
-            raise ManagedContextError("Managed context transition changes immutable facts.")
+        require_context_transition(self, row, context, expected_revision)
         changed = self._connection.execute(
             "UPDATE local_managed_contexts SET state = %s, revision = %s, source_event_id = %s "
             "WHERE context_id = %s AND revision = %s",
