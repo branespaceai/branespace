@@ -108,6 +108,7 @@ class InvocationGraphAdapter:
             run_binding,
             store_operations,
         )
+        from branespace.data_layer.common.sequential import challenge_records
         from branespace.data_layer.common.transactions.query_parts import identity as identity_facts
         from branespace.data_layer.common.transactions.query_parts import (
             ownership as ownership_facts,
@@ -124,10 +125,10 @@ class InvocationGraphAdapter:
                 else "governance.identity.current"
             )
         )
-        self.challenges = import_module(
-            "branespace.data_layer.sqlite.agents.challenges.records"
+        self.challenges = (
+            import_module("branespace.data_layer.sqlite.agents.challenges.records")
             if dialect == "sqlite"
-            else "branespace.data_layer.common.sequential.challenge_records"
+            else challenge_records
         )
         modules = {loaded_modules[cls.__module__] for cls in classes}
         modules.update(
@@ -135,6 +136,7 @@ class InvocationGraphAdapter:
                 self.identity,
                 identity_facts,
                 self.challenges,
+                challenge_records,
                 personal_operations,
                 run_binding,
                 store_operations,
