@@ -36,9 +36,9 @@ _CATALOG = "branespace.app.services.governance.connections.catalog."
 
 
 @contextmanager
-def catalog_age(source, expired=None):
-    """Advance only catalog-owned clocks; Run/operation deadlines remain unchanged."""
-    expired = expired or Event()
+def expired_catalog(source, on=None):
+    """Expire only catalog clocks, immediately or at the supplied event."""
+    expired = on or Event()
     clock = SimpleNamespace(
         monotonic_ns=lambda: source._cutoff_ns + 1 if expired.is_set() else time.monotonic_ns(),
         time_ns=lambda: (
@@ -50,7 +50,9 @@ def catalog_age(source, expired=None):
         patch(_CATALOG + "saved_observations.time", clock),
         patch.object(source._catalog, "discover", side_effect=AssertionError("no discovery")),
     ):
-        yield expired
+        if on is None:
+            expired.set()
+        yield
 
 
 class CatalogRunLifetimeWorkerTests(unittest.TestCase):
@@ -60,7 +62,10 @@ class CatalogRunLifetimeWorkerTests(unittest.TestCase):
         self.live.setUp()
         self.f = self.live.f
         self.source = next(iter(self.f.h.admission._remote_tools.values()))
-        self.original = (
+        self.original = self._lease()
+
+    def _lease(self):
+        return (
             self.source._readiness_revision,
             self.source._cutoff_ns,
             self.source._expires_at_epoch_ms,
@@ -72,20 +77,13 @@ class CatalogRunLifetimeWorkerTests(unittest.TestCase):
         self.assertEqual(result.text_outputs, ("Completed the requested check.",))
         self.assertEqual(len(self.f.h.requests()), 2)
         self.assertEqual(len(self.f.h.store.list_moves_for_run(self.f.h.run.id)), 3)
-        self.assertEqual(
-            self.original,
-            (
-                self.source._readiness_revision,
-                self.source._cutoff_ns,
-                self.source._expires_at_epoch_ms,
-                self.f.h.claim.delegation.scope.expires_at,
-            ),
-        )
+        self.assertEqual(self.original, self._lease())
         events = self.f.h.events.list_events_by_type(
             event_types=("kernel.agent_tool.invocation.reserved",)
         )
         self.assertEqual(len(events), 1)
-        record = self.f.journal._store.get(events[0].payload["invocation_id"]).reservation.payload
+        invocation = self.f.h.storage.tool_invocations.get(events[0].payload["invocation_id"])
+        record = invocation.reservation.payload
         self.assertLessEqual(
             (
                 tool_timestamp(record["deadline"]) - tool_timestamp(record["issued_at"])
@@ -95,8 +93,7 @@ class CatalogRunLifetimeWorkerTests(unittest.TestCase):
         self.assertLessEqual(record["deadline"], self.original[-1])
 
     def test_actual_admitted_worker_executes_after_five_minute_catalog_expiry(self):
-        with catalog_age(self.source) as expired:
-            expired.set()
+        with expired_catalog(self.source):
             with self.assertRaises(RemoteFunctionToolUnavailable):
                 self.source.require_current()
             result, _, seen = self.f.execute()
@@ -109,7 +106,7 @@ class CatalogRunLifetimeWorkerTests(unittest.TestCase):
             expired.set()
             return reply(body, {"content": [{"type": "text", "text": "synthetic result"}]})
 
-        with catalog_age(self.source, expired):
+        with expired_catalog(self.source, on=expired):
             result, _, seen = self.f.execute(behavior=response)
         self.assert_completed(result, seen)
 
@@ -124,13 +121,13 @@ class CatalogRunLifetimeWorkerTests(unittest.TestCase):
             return approved
 
         with (
-            catalog_age(self.source, expired),
+            expired_catalog(self.source, on=expired),
             patch.object(self.f.presenter, "present", side_effect=delayed),
         ):
             result, _, seen = self.f.execute()
         self.assert_completed(result, seen)
         self.assertEqual(len(approvals), 1)
-        consumed = self.f.owner._store.get_by_id(approvals[0].payload["approval_id"])
+        consumed = self.f.h.storage.tool_approvals.get_by_id(approvals[0].payload["approval_id"])
         self.assertEqual(consumed.payload["state"], "consumed")
         self.assertEqual(consumed.payload["deadline"], approvals[0].payload["deadline"])
 
@@ -143,10 +140,8 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
         self.source = next(iter(self.f.h.admission._remote_tools.values()))
 
     def test_new_profile_preparation_still_requires_fresh_catalog(self):
-        with catalog_age(self.source) as expired:
-            expired.set()
-            with self.assertRaises(FunctionToolProfileUnavailable):
-                prepare_function_tool_profile(**self.f.base.base.arguments())
+        with expired_catalog(self.source), self.assertRaises(FunctionToolProfileUnavailable):
+            prepare_function_tool_profile(**self.f.base.base.arguments())
         self.f.assert_no_tool_move()
 
     def test_new_admission_cannot_borrow_an_old_successful_requirements_latch(self):
@@ -165,61 +160,57 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
             expected_history=previous._history,
         )
         self.addCleanup(new.close)
-        with catalog_age(self.source) as expired:
-            expired.set()
-            with (
-                self.f.base.journal._transaction() as phase,
-                self.assertRaises(FunctionToolAdmissionError),
-            ):
-                new.derive_requirements(scope=phase.scope, phase=phase)
+        with (
+            expired_catalog(self.source),
+            self.f.base.journal._transaction() as phase,
+            self.assertRaises(FunctionToolAdmissionError),
+        ):
+            new.derive_requirements(scope=phase.scope, phase=phase)
         self.assertIsNone(new._requirements)
         self.f.assert_no_tool_move()
 
-    def test_frozen_observation_and_readiness_identity_still_match_after_expiry(self):
+    def _approve(self):
         review = self.f.owner.prepare(**self.f.command)
-        approved = self.f.owner.decide(self.f.proof(review))
+        return self.f.owner.decide(self.f.proof(review))
+
+    def _assert_stale(self, approved):
+        with (
+            self.f.base.journal._transaction() as phase,
+            self.assertRaises(FunctionToolAdmissionError),
+        ):
+            self.f.h.admission.require_current(phase.scope, approved, phase=phase)
+
+    def test_frozen_observation_and_readiness_identity_still_match_after_expiry(self):
+        approved = self._approve()
         admission = self.f.h.admission
-        with catalog_age(self.source) as expired:
-            expired.set()
+        with expired_catalog(self.source):
             with self.f.base.journal._transaction() as phase:
                 admission.require_current(phase.scope, approved, phase=phase)
             for changes in (
                 {"_operation_id": str(uuid4())},
                 {"_readiness_revision": self.source._readiness_revision + 1},
             ):
-                with self.subTest(changes=changes):
-                    admission._remote_tools[self.source.binding.digest] = replace(
-                        self.source, **changes
-                    )
-                    try:
-                        with (
-                            self.f.base.journal._transaction() as phase,
-                            self.assertRaises(FunctionToolAdmissionError),
-                        ):
-                            admission.require_current(phase.scope, approved, phase=phase)
-                    finally:
-                        admission._remote_tools[self.source.binding.digest] = self.source
+                with (
+                    self.subTest(changes=changes),
+                    patch.dict(
+                        admission._remote_tools,
+                        {self.source.binding.digest: replace(self.source, **changes)},
+                    ),
+                ):
+                    self._assert_stale(approved)
 
     def test_leaf_revocation_still_blocks_an_expired_catalog_admitted_run(self):
-        review = self.f.owner.prepare(**self.f.command)
-        approved = self.f.owner.decide(self.f.proof(review))
+        approved = self._approve()
         self.f.revoke_leaf()
-        with catalog_age(self.source) as expired:
-            expired.set()
-            with (
-                self.f.base.journal._transaction() as phase,
-                self.assertRaises(FunctionToolAdmissionError),
-            ):
-                self.f.h.admission.require_current(phase.scope, approved, phase=phase)
+        with expired_catalog(self.source):
+            self._assert_stale(approved)
         self.f.assert_no_tool_move()
 
     def test_catalog_age_never_extends_the_original_run_deadline(self):
-        review = self.f.owner.prepare(**self.f.command)
-        self.f.owner.decide(self.f.proof(review))
+        self._approve()
         original_deadline = self.f.base.journal._limits.payload["deadline"]
         self.f.h.now = tool_timestamp(original_deadline) + timedelta(seconds=1)
-        with catalog_age(self.source) as expired:
-            expired.set()
+        with expired_catalog(self.source):
             result = self.f.owner.refresh()
         self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
@@ -227,21 +218,15 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
         self.f.assert_no_tool_move()
 
     def test_observed_catalog_change_and_change_back_still_quarantine_admitted_run(self):
-        review = self.f.owner.prepare(**self.f.command)
-        approved = self.f.owner.decide(self.f.proof(review))
+        approved = self._approve()
         base = self.f.base.base
         for definitions in ([tool("changed")], [tool("second")]):
             with fault_server(
                 base.http, lambda body, _, tools=definitions: reply(body, {"tools": tools})
             ):
                 self.assertEqual(base.catalog.discover(**base.command).status, "observed")
-            with catalog_age(self.source) as expired:
-                expired.set()
-                with (
-                    self.f.base.journal._transaction() as phase,
-                    self.assertRaises(FunctionToolAdmissionError),
-                ):
-                    self.f.h.admission.require_current(phase.scope, approved, phase=phase)
+            with expired_catalog(self.source):
+                self._assert_stale(approved)
         self.f.assert_no_tool_move()
 
 
@@ -252,14 +237,13 @@ class CatalogRunLifetimeCredentialTests(unittest.TestCase):
         f.setUp()
         source = next(iter(f.h.admission._remote_tools.values()))
         expired = Event()
-        original_reply = reply
 
         def age_before_reply(*args, **kwargs):
             expired.set()
-            return original_reply(*args, **kwargs)
+            return reply(*args, **kwargs)
 
         with (
-            catalog_age(source, expired),
+            expired_catalog(source, on=expired),
             patch.object(test_static_remote_execution, "reply", side_effect=age_before_reply),
         ):
             f.test_exact_static_profile_dispatches_once_and_admits_result_before_the_next_model_call()
