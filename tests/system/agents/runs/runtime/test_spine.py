@@ -22,6 +22,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
 from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
+from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
+    SequentialAgentRunExecutionResult,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
@@ -119,6 +122,15 @@ _PRIVATE_CONTENT_SENTINELS = (
 )
 
 
+@contextmanager
+def _runtime(source: str, **options):
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        sequential_runtime_fixture(Path(temporary), handler_source=source, **options) as arranged,
+    ):
+        yield arranged
+
+
 class SequentialAgentRuntimeSpineTests(unittest.TestCase):
     def test_zero_callback_real_worker_completes_without_persisting_transient_content(
         self,
@@ -128,14 +140,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                goal_text=_PRIVATE_INPUT,
-            ) as arranged,
-        ):
+        with _runtime(source, goal_text=_PRIVATE_INPUT) as arranged:
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
             self.assertEqual(result.state, "succeeded")
@@ -149,12 +154,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "already claimed"):
                 SequentialAgentRunCoordinator().execute(arranged.custody)
             self._assert_runtime_terminal(
-                arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                job_state=JobState.COMPLETED,
-                run_state=RunState.COMPLETED,
-                move_states=(),
+                arranged.app_home, result, JobState.COMPLETED, RunState.COMPLETED, ()
             )
             self._assert_app_home_absent(arranged.app_home, _PRIVATE_INPUT)
 
@@ -171,13 +171,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             "[{'type': block['type'], 'text': block['text']} "
             "for block in second['output']]}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
-        ):
+        with _runtime(source) as arranged:
             owners, readings, observer_errors = set(), [], []
             runtime = arranged.mounted_runtime.loading_result_for_host(
                 app_home=arranged.app_home, source_roots=(arranged.source_root,)
@@ -239,11 +233,10 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             )
             self._assert_runtime_terminal(
                 arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                job_state=JobState.COMPLETED,
-                run_state=RunState.COMPLETED,
-                move_states=(MoveState.COMPLETED, MoveState.COMPLETED),
+                result,
+                JobState.COMPLETED,
+                RunState.COMPLETED,
+                (MoveState.COMPLETED, MoveState.COMPLETED),
             )
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 moves = SQLiteRuntimeStore(connection).list_moves_for_run(result.run_id)
@@ -278,15 +271,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             "    raise RuntimeError('typed rejection must stop the worker')\n"
         )
 
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-                artifact_inputs=(artifact,),
-                model_request_rejected=True,
-            ) as arranged,
-        ):
+        with _runtime(source, artifact_inputs=(artifact,), model_request_rejected=True) as arranged:
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
             self.assertEqual(
@@ -299,12 +284,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 ["model.infer called"],
             )
             self._assert_runtime_terminal(
-                arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                job_state=JobState.FAILED,
-                run_state=RunState.FAILED,
-                move_states=(MoveState.FAILED,),
+                arranged.app_home, result, JobState.FAILED, RunState.FAILED, (MoveState.FAILED,)
             )
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 facts = SQLiteEventStore(connection).list_events_by_type(
@@ -726,26 +706,14 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             ),
         )
         for label, source, reason_code in cases:
-            with (
-                self.subTest(case=label),
-                tempfile.TemporaryDirectory() as temporary,
-                sequential_runtime_fixture(
-                    Path(temporary),
-                    handler_source=source,
-                ) as arranged,
-            ):
+            with self.subTest(case=label), _runtime(source) as arranged:
                 result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
                 self.assertEqual((result.state, result.reason_code), ("failed", reason_code))
                 self.assertIsNone(result.response)
                 self.assertTrue(arranged.worker.is_closed)
                 self._assert_runtime_terminal(
-                    arranged.app_home,
-                    job_id=result.job_id,
-                    run_id=result.run_id,
-                    job_state=JobState.FAILED,
-                    run_state=RunState.FAILED,
-                    move_states=(),
+                    arranged.app_home, result, JobState.FAILED, RunState.FAILED, ()
                 )
                 self._assert_database_family_absent(
                     arranged.app_home,
@@ -761,13 +729,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': observed['response']['outcome']}]}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
-        ):
+        with _runtime(source) as arranged:
             result = SequentialAgentRunCoordinator().execute(arranged.custody)
 
             self.assertEqual(result.state, "succeeded")
@@ -778,11 +740,10 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             )
             self._assert_runtime_terminal(
                 arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                job_state=JobState.COMPLETED,
-                run_state=RunState.COMPLETED,
-                move_states=(MoveState.COMPLETED,),
+                result,
+                JobState.COMPLETED,
+                RunState.COMPLETED,
+                (MoveState.COMPLETED,),
             )
             with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
                 operation = connection.execute(
@@ -808,13 +769,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
 
     def test_full_composition_drift_precedes_the_worker_failure_code(self) -> None:
         source = f"def handle(request, context):\n    raise RuntimeError({_PRIVATE_FAILURE!r})\n"
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
-        ):
+        with _runtime(source) as arranged:
             disabled = disable_plugin(
                 home=arranged.app_home,
                 plugin_id=AGENT_PLUGIN_ID,
@@ -829,12 +784,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 ("failed", "binding_or_authority_changed"),
             )
             self._assert_runtime_terminal(
-                arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                job_state=JobState.FAILED,
-                run_state=RunState.FAILED,
-                move_states=(),
+                arranged.app_home, result, JobState.FAILED, RunState.FAILED, ()
             )
 
     def test_worker_protocol_corruption_has_the_fixed_terminal_code(self) -> None:
@@ -843,13 +793,7 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             "    context.seal_base_blocks(tuple(request['goal']))\n"
             "    return {'schema_version': 1, 'output': []}\n"
         )
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=source,
-            ) as arranged,
-        ):
+        with _runtime(source) as arranged:
             exact_send = worker_module._send_operation_result
 
             def send_wrong_ordinal(*args: Any, **kwargs: Any) -> None:
@@ -874,24 +818,18 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 ("failed", "worker_protocol_invalid"),
             )
             self._assert_runtime_terminal(
-                arranged.app_home,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                job_state=JobState.FAILED,
-                run_state=RunState.FAILED,
-                move_states=(),
+                arranged.app_home, result, JobState.FAILED, RunState.FAILED, ()
             )
 
     def _assert_runtime_terminal(
         self,
         app_home: Path,
-        *,
-        job_id: str,
-        run_id: str,
+        result: SequentialAgentRunExecutionResult,
         job_state: JobState,
         run_state: RunState,
         move_states: tuple[MoveState, ...],
     ) -> None:
+        job_id, run_id = result.job_id, result.run_id
         with closing(connect_existing_database(database_path(app_home))) as connection:
             runtime = SQLiteRuntimeStore(connection)
             job = runtime.get_job(job_id)
