@@ -185,17 +185,25 @@ class SelectedSequentialIntakeContract:
         self.assertEqual(accepted.status_code, 202, accepted.text)
         claimed = self.service.claim_next_turn(generation_id="00000000-0000-4000-8000-000000000151")
         self.assertIsNotNone(claimed)
-        with self.provider.session() as session:
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
             conversations_type = type(session.conversations)
+            history = session.history.current()
         before = self.events()
         for readonly in (True, False):
             with (
                 self.subTest(readonly=readonly),
-                patch.object(conversations_type, "get_private_session", return_value=None),
-                self.assertRaises(AgentSessionNotFound),
-                sequential_turn_session(self.provider, claimed=claimed, readonly=readonly),
+                patch.object(
+                    conversations_type, "get_private_session", return_value=None
+                ) as lookup,
             ):
-                self.fail("Settlement admitted a conversation without private ownership.")
+                with (
+                    self.assertRaises(AgentSessionNotFound),
+                    sequential_turn_session(
+                        self.provider, claimed=claimed, expected_history=history, readonly=readonly
+                    ),
+                ):
+                    self.fail("Settlement admitted a conversation without private ownership.")
+                lookup.assert_called_once()
         self.assertEqual(self.events(), before)
 
     def test_acceptance_and_replay_preserve_captured_limits_after_reopen(self):
