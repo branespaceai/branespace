@@ -14,6 +14,20 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 
+def three_identity_cases(reserved: str, other: str) -> tuple[tuple[str, str, str], ...]:
+    """Place the reserved name at each of three independent checks in turn."""
+    return ((reserved, other, other), (other, reserved, other), (other, other, reserved))
+
+
+def four_identity_cases(reserved: str, other: str) -> tuple[tuple[str, str, str, str], ...]:
+    return (
+        (reserved, other, other, other),
+        (other, reserved, other, other),
+        (other, other, reserved, other),
+        (other, other, other, reserved),
+    )
+
+
 @dataclass(frozen=True)
 class GenericInvocationFixture:
     invocation_id: str

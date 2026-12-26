@@ -32,7 +32,10 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
-from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
+from tests.support.capabilities.generic_exclusions import (
+    GenericInvocationFixture,
+    three_identity_cases,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
@@ -209,11 +212,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             raw_invoke.assert_not_called()
 
     def test_raw_prepared_sink_denies_every_forged_embedding_identity(self) -> None:
-        cases = (
-            (MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME),
-        )
+        cases = three_identity_cases(MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
         for preparation_name, request_name, selected_name in cases:
             prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_name,
@@ -246,11 +245,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             handler_calls += 1
             return {"unexpected": True}
 
-        cases = (
-            (MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME),
-        )
+        cases = three_identity_cases(MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
         for request_name, selected_name, handler_name in cases:
             prepared = _INVOCATION.prepared(
                 preparation_capability_name=OTHER_CAPABILITY_NAME,

@@ -33,7 +33,10 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
-from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
+from tests.support.capabilities.generic_exclusions import (
+    GenericInvocationFixture,
+    three_identity_cases,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.relevance_consumer"
@@ -146,22 +149,8 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
         trace.assert_not_called()
 
     def test_forged_prepared_or_handler_identity_never_reaches_context_or_callback(self) -> None:
-        identity_cases = (
-            (
-                RELEVANCE_QUERY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                RELEVANCE_QUERY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                RELEVANCE_QUERY_CAPABILITY_NAME,
-            ),
+        identity_cases = three_identity_cases(
+            RELEVANCE_QUERY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
         for preparation_name, request_name, selected_name in identity_cases:
             prepared = _INVOCATION.prepared(

@@ -39,7 +39,11 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
-from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
+from tests.support.capabilities.generic_exclusions import (
+    GenericInvocationFixture,
+    four_identity_cases,
+    three_identity_cases,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.domain_records"
@@ -121,22 +125,8 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
         prepare.assert_not_called()
 
     def test_prepared_and_handler_sinks_reject_forged_generic_identities(self) -> None:
-        identity_cases = (
-            (
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-            ),
+        identity_cases = three_identity_cases(
+            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
         for preparation_name, request_name, selected_name in identity_cases:
             prepared = _INVOCATION.prepared(
@@ -230,31 +220,8 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
         trace.assert_not_called()
 
     def test_trace_sinks_reject_every_forged_nested_identity(self) -> None:
-        identity_cases = (
-            (
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-            ),
+        identity_cases = four_identity_cases(
+            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
         for result_name, preparation_name, request_name, selected_name in identity_cases:
             forged = _INVOCATION.forged_result(
@@ -394,22 +361,8 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
         prepare_http.assert_not_called()
 
     def test_forged_prepared_and_handler_identities_never_cross_a_callback(self) -> None:
-        identity_cases = (
-            (
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-            ),
+        identity_cases = three_identity_cases(
+            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
         for preparation_name, request_name, selected_name in identity_cases:
             prepared = _INVOCATION.prepared(
@@ -473,31 +426,8 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
         handler.assert_not_called()
 
     def test_forged_trace_identities_never_touch_database_or_event_sink(self) -> None:
-        identity_cases = (
-            (
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-            ),
-            (
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                _OTHER_CAPABILITY_NAME,
-                DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-            ),
+        identity_cases = four_identity_cases(
+            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
         for result_name, preparation_name, request_name, selected_name in identity_cases:
             forged = _INVOCATION.forged_result(

@@ -45,7 +45,11 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
 )
-from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
+from tests.support.capabilities.generic_exclusions import (
+    GenericInvocationFixture,
+    four_identity_cases,
+    three_identity_cases,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 TYPED_CAPABILITY_NAMES = (
@@ -198,11 +202,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
 
     def test_forged_prepared_identity_denies_without_raw_execution(self) -> None:
         for capability_name in TYPED_CAPABILITY_NAMES:
-            cases = (
-                (capability_name, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-                (OTHER_CAPABILITY_NAME, capability_name, OTHER_CAPABILITY_NAME),
-                (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, capability_name),
-            )
+            cases = three_identity_cases(capability_name, OTHER_CAPABILITY_NAME)
             for preparation_name, request_name, selected_name in cases:
                 prepared = _INVOCATION.prepared(
                     preparation_capability_name=preparation_name,
@@ -234,11 +234,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
 
     def test_raw_prepared_sink_denies_every_forged_excluded_identity(self) -> None:
         for capability_name in TYPED_CAPABILITY_NAMES:
-            cases = (
-                (capability_name, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-                (OTHER_CAPABILITY_NAME, capability_name, OTHER_CAPABILITY_NAME),
-                (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, capability_name),
-            )
+            cases = three_identity_cases(capability_name, OTHER_CAPABILITY_NAME)
             for preparation_name, request_name, selected_name in cases:
                 prepared = _INVOCATION.prepared(
                     preparation_capability_name=preparation_name,
@@ -276,11 +272,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
             return {"unexpected": True}
 
         for capability_name in TYPED_CAPABILITY_NAMES:
-            cases = (
-                (capability_name, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-                (OTHER_CAPABILITY_NAME, capability_name, OTHER_CAPABILITY_NAME),
-                (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, capability_name),
-            )
+            cases = three_identity_cases(capability_name, OTHER_CAPABILITY_NAME)
             for request_name, selected_name, handler_name in cases:
                 prepared = _INVOCATION.prepared(
                     preparation_capability_name=OTHER_CAPABILITY_NAME,
@@ -358,32 +350,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
 
     def test_trace_wrapper_rejects_forged_excluded_result_before_database_work(self) -> None:
         for capability_name in TYPED_CAPABILITY_NAMES:
-            identity_cases = (
-                (
-                    capability_name,
-                    OTHER_CAPABILITY_NAME,
-                    OTHER_CAPABILITY_NAME,
-                    OTHER_CAPABILITY_NAME,
-                ),
-                (
-                    OTHER_CAPABILITY_NAME,
-                    capability_name,
-                    OTHER_CAPABILITY_NAME,
-                    OTHER_CAPABILITY_NAME,
-                ),
-                (
-                    OTHER_CAPABILITY_NAME,
-                    OTHER_CAPABILITY_NAME,
-                    capability_name,
-                    OTHER_CAPABILITY_NAME,
-                ),
-                (
-                    OTHER_CAPABILITY_NAME,
-                    OTHER_CAPABILITY_NAME,
-                    OTHER_CAPABILITY_NAME,
-                    capability_name,
-                ),
-            )
+            identity_cases = four_identity_cases(capability_name, OTHER_CAPABILITY_NAME)
             for (
                 result_capability_name,
                 preparation_name,

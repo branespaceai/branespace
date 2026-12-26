@@ -40,7 +40,11 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
-from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
+from tests.support.capabilities.generic_exclusions import (
+    GenericInvocationFixture,
+    four_identity_cases,
+    three_identity_cases,
+)
 from tests.support.substrate.home import sqlite_storage_provider
 
 CAPABILITY_NAME = AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME
@@ -172,11 +176,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
         load_runtime.assert_not_called()
 
     def test_prepared_and_raw_sinks_deny_every_forged_identity(self) -> None:
-        identity_cases = (
-            (CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, CAPABILITY_NAME),
-        )
+        identity_cases = three_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
         for preparation_name, request_name, selected_name in identity_cases:
             prepared = _INVOCATION.prepared(
                 preparation_capability_name=preparation_name,
@@ -211,11 +211,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             handler_calls += 1
             return {"unexpected": True}
 
-        identity_cases = (
-            (CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, CAPABILITY_NAME),
-        )
+        identity_cases = three_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
         for request_name, selected_name, handler_name in identity_cases:
             prepared = _INVOCATION.prepared(
                 preparation_capability_name=OTHER_CAPABILITY_NAME,
@@ -279,12 +275,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
         trace.assert_not_called()
 
     def test_trace_sinks_reject_every_forged_identity_before_database_work(self) -> None:
-        identity_cases = (
-            (CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
-            (OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME, CAPABILITY_NAME),
-        )
+        identity_cases = four_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
         for result_name, preparation_name, request_name, selected_name in identity_cases:
             forged = _INVOCATION.forged_result(
                 result_capability_name=result_name,
