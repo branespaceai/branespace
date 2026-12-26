@@ -147,6 +147,10 @@ class ContextGraphAdapter:
                 import_module("branespace.data_layer.common.agent_custody.currentness.profiles"),
             )
         )
+        if profile_modules and dialect != "sqlite":
+            profile_modules += (
+                import_module("branespace.data_layer.common.sequential.preset_records"),
+            )
         self.profile_native = profile_modules[1] if profile_modules else None
         self.profile_functions = ImplementationBindings(
             binding

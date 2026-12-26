@@ -15,6 +15,7 @@ from branespace.data_layer.common.sequential.preset_fields import (
     preset_record,
     replacement_parameters,
 )
+from branespace.data_layer.common.sequential.preset_records import document_types
 from branespace.data_layer.oracle.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
@@ -22,16 +23,7 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-    SequentialAgentRunCompositionPresetDocument,
-    SequentialAgentRunCompositionPresetDocumentV2,
-    SequentialAgentRunCompositionPresetDocumentV3,
-    SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
@@ -49,14 +41,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import parse_bounde
 _TABLE = "agent_run_sequential_composition_presets"
 _DEFAULT = "agent_run_sequential_composition_preset_default"
 _BINDINGS = "agent_run_function_tool_preset_bindings"
-_DOCUMENT_TYPES = {
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY: SequentialAgentRunCompositionPresetDocument,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V2: SequentialAgentRunCompositionPresetDocumentV2,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3: SequentialAgentRunCompositionPresetDocumentV3,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4: SequentialAgentRunCompositionPresetDocumentV4,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5: SequentialAgentRunCompositionPresetDocumentV5,
-    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY: SequentialAgentRunFunctionToolPresetDocument,
-}
+_DOCUMENT_TYPES = document_types()
 
 
 class OracleSequentialAgentRunCompositionPresetStore:
