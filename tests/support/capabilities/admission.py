@@ -65,6 +65,25 @@ def activate_probe(app_home: Path) -> Path:
     return app_home
 
 
+def high_risk_inputs(app_home: Path, *, second_provider: bool = False):
+    source = app_home.parent / "plugins"
+    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
+    if second_provider:
+        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
+    for plugin_id, provider_id in providers:
+        write_provider_fixture(source, plugin_id, provider_id)
+    write_caller_fixture(source)
+    for plugin_id, _ in providers:
+        install_enable_activate_plugin(app_home, plugin_id, source)
+    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, source)
+    return dict(
+        home=app_home,
+        caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+        capability_name=HIGH_CAPABILITY_NAME,
+        plugin_source_roots=(source,),
+    )
+
+
 def initialized_permission_gate_home(root: str | Path) -> Path:
     app_home = initialized_home(Path(root))
     install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)

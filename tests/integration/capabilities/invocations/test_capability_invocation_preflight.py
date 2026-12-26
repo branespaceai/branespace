@@ -31,7 +31,6 @@ from tests.support.capabilities.admission import (
     HIGH_CALLER_PLUGIN_ID,
     HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
-    HIGH_PROVIDER_PLUGIN_ID,
     HIGH_RISK_REASON,
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
@@ -47,17 +46,15 @@ from tests.support.capabilities.admission import (
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
-    SECOND_HIGH_PROVIDER_PLUGIN_ID,
     activate_probe,
     event_types,
     grant_keys,
+    high_risk_inputs,
     lifecycle_states,
     remove_canonical_grant_projection,
     write_broken_runtime_fixture,
-    write_caller_fixture,
     write_low_risk_handlerless_caller_fixture,
     write_low_risk_handlerless_provider_fixture,
-    write_provider_fixture,
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
 )
@@ -86,26 +83,6 @@ def _inspect(
     if runtime is not None and runtime is not options.get("runtime_loading_result"):
         runtime.close()
     return result
-
-
-def _high_risk_inputs(root: Path, *, second_provider: bool = False):
-    app_home = initialized_home(root)
-    plugin_source_root = root / "plugins"
-    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
-    if second_provider:
-        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
-    for plugin_id, provider_id in providers:
-        write_provider_fixture(plugin_source_root, plugin_id, provider_id)
-    write_caller_fixture(plugin_source_root)
-    for plugin_id, _ in providers:
-        install_enable_activate_plugin(app_home, plugin_id, plugin_source_root)
-    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
-    return {
-        "home": app_home,
-        "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
-        "capability_name": HIGH_CAPABILITY_NAME,
-        "plugin_source_roots": (plugin_source_root,),
-    }
 
 
 class CapabilityInvocationPreflightTests(unittest.TestCase):
@@ -358,7 +335,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_multiple_providers_without_explicit_provider_are_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
 
             result = _inspect(**inputs, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
 
@@ -377,7 +354,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
             grant_permission(
                 home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
@@ -419,7 +396,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_unknown_explicit_provider_id_is_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir))
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
 
             result = _inspect(
                 **inputs,
@@ -439,7 +416,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir))
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
 
             denied = _inspect(
                 **inputs, command_origin=LOCAL_CLI_COMMAND_ORIGIN, provider_id=HIGH_PROVIDER_ID

@@ -59,6 +59,7 @@ from tests.support.capabilities.admission import (
     grant_and_revoke_permission_gate,
     grant_keys,
     grant_permission_gate,
+    high_risk_inputs,
     initialized_permission_gate_home,
     lifecycle_states,
     many_provider_plugin_id,
@@ -90,26 +91,6 @@ def _inspect(home: Path, **changes):
     if result.runtime_loading_result is not None:
         result.runtime_loading_result.close()
     return result
-
-
-def _high_risk_inputs(root: Path, *, second_provider: bool = False):
-    app_home = initialized_home(root)
-    source = root / "plugins"
-    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
-    if second_provider:
-        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
-    for plugin_id, provider_id in providers:
-        write_provider_fixture(source, plugin_id, provider_id)
-    write_caller_fixture(source)
-    for plugin_id, _ in providers:
-        install_enable_activate_plugin(app_home, plugin_id, source)
-    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, source)
-    return dict(
-        home=app_home,
-        caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-        capability_name=HIGH_CAPABILITY_NAME,
-        plugin_source_roots=(source,),
-    )
 
 
 class CapabilityAdmissionInspectionTests(unittest.TestCase):
@@ -339,7 +320,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_multiple_providers_without_explicit_provider_are_not_routed_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
 
             result = _inspect(**inputs)
 
@@ -366,7 +347,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir), second_provider=True)
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
 
             denied = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
 
@@ -403,7 +384,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_unknown_provider_id_is_not_routed_invalid_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = _high_risk_inputs(Path(tmpdir))
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
 
             result = _inspect(**inputs, provider_id="ai.branespace.fixture.missing.default")
 

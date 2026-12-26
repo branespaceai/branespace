@@ -45,15 +45,12 @@ from tests.support.capabilities.admission import (
     PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
-    SECOND_HIGH_PROVIDER_ID,
-    SECOND_HIGH_PROVIDER_PLUGIN_ID,
     activate_probe,
     event_types,
     grant_and_revoke_permission_gate,
+    high_risk_inputs,
     lifecycle_states,
     write_broken_runtime_fixture,
-    write_caller_fixture,
-    write_provider_fixture,
 )
 from tests.support.plugins.lifecycle import (
     initialized_home,
@@ -74,26 +71,6 @@ def inspect_probe(home: Path, **changes):
         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
     )
     return inspect_permission_decision(**(inputs | changes))
-
-
-def high_risk_inputs(root: Path, *, second_provider: bool = False):
-    app_home = initialized_home(root)
-    source = root / "plugins"
-    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
-    if second_provider:
-        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
-    for plugin_id, provider_id in providers:
-        write_provider_fixture(source, plugin_id, provider_id)
-    write_caller_fixture(source)
-    for plugin_id, _ in providers:
-        install_enable_activate_plugin(app_home, plugin_id, source)
-    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, source)
-    return dict(
-        home=app_home,
-        caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-        capability_name=HIGH_CAPABILITY_NAME,
-        plugin_source_roots=(source,),
-    )
 
 
 class PermissionDecisionInspectionTests(unittest.TestCase):
@@ -235,7 +212,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_high_risk_fixture_denies_without_grant_then_allows_after_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(Path(tmpdir))
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
 
             denied = inspect_permission_decision(**inputs)
 
@@ -293,7 +270,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(Path(tmpdir))
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
             db_path = database_path(inputs["home"])
             remove_sqlite_journal_sidecars(db_path)
 
@@ -322,7 +299,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_wrong_risk_grant_does_not_allow_high_risk_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(Path(tmpdir))
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
             grant_permission(
                 home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
@@ -340,7 +317,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_two_high_risk_providers_deny_as_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(Path(tmpdir), second_provider=True)
+            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
             result = inspect_permission_decision(**inputs)
 
             self.assertTrue(result.decision_available)
