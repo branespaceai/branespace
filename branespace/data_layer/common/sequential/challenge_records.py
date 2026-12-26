@@ -27,6 +27,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.ports.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES,
     SequentialRunChallengePersistenceError,
     SequentialRunDurableSupervisedChallenge,
 )
@@ -96,6 +97,40 @@ CHALLENGE_COLUMNS = (
 CHALLENGE_COLUMNS_INLINE = ", ".join(CHALLENGE_COLUMNS)
 CHALLENGE_COLUMNS_SQL = ",\n                ".join(CHALLENGE_COLUMNS)
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def require_identity_coordinates(authority_scope, physical_resource_lock_id) -> None:
+    if any(
+        type(value) is not str or not value
+        for value in (authority_scope, physical_resource_lock_id)
+    ):
+        raise SequentialRunChallengePersistenceError("Shared challenge identity input is invalid.")
+
+
+def active_challenge_identity(rows) -> tuple[str, str] | None:
+    if len(rows) > 1:
+        raise SequentialRunChallengePersistenceError(
+            "Shared active challenge identity is ambiguous."
+        )
+    if not rows:
+        return None
+    profile, challenge_id = rows[0]["profile"], rows[0]["challenge_id"]
+    if profile not in {"direct", "sequential"}:
+        raise SequentialRunChallengePersistenceError("Shared active challenge profile is invalid.")
+    return profile, require_uuid("challenge_id", challenge_id)
+
+
+def active_challenge_count(row) -> int:
+    if row is None or type(row["active_count"]) is not int:
+        raise SequentialRunChallengePersistenceError(
+            "active supervised challenge cardinality is unavailable."
+        )
+    count = row["active_count"]
+    if not 0 <= count <= SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+        raise SequentialRunChallengePersistenceError(
+            "active supervised challenge cardinality exceeds its limit."
+        )
+    return count
 
 
 def challenge_from_required_row(

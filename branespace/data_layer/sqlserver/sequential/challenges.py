@@ -15,7 +15,10 @@ from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_records import (
     CHALLENGE_COLUMNS_INLINE,
     _challenge_from_row_or_none,
+    active_challenge_count,
+    active_challenge_identity,
     payload_values,
+    require_identity_coordinates,
     require_timestamp,
     require_uuid,
 )
@@ -55,13 +58,7 @@ class SQLServerSequentialRunChallengeStore:
         self._transactions = transactions
 
     def active_identity_for_tuple(self, *, authority_scope, physical_resource_lock_id):
-        if any(
-            type(value) is not str or not value
-            for value in (authority_scope, physical_resource_lock_id)
-        ):
-            raise SequentialRunChallengePersistenceError(
-                "Shared challenge identity input is invalid."
-            )
+        require_identity_coordinates(authority_scope, physical_resource_lock_id)
         try:
             rows = native_rows(
                 self._connection,
@@ -85,18 +82,7 @@ class SQLServerSequentialRunChallengeStore:
                     physical_resource_lock_id,
                 ),
             )
-            if len(rows) > 1:
-                raise SequentialRunChallengePersistenceError(
-                    "Shared active challenge identity is ambiguous."
-                )
-            if not rows:
-                return None
-            profile, challenge_id = (rows[0]["profile"], rows[0]["challenge_id"])
-            if profile not in {"direct", "sequential"}:
-                raise SequentialRunChallengePersistenceError(
-                    "Shared active challenge profile is invalid."
-                )
-            return (profile, require_uuid("challenge_id", challenge_id))
+            return active_challenge_identity(rows)
         except (Error, ValueError) as exc:
             raise SequentialRunChallengePersistenceError(
                 "Shared active challenge identity is unavailable."
@@ -261,16 +247,7 @@ class SQLServerSequentialRunChallengeStore:
             ),
             None,
         )
-        if row is None or type(row["active_count"]) is not int:
-            raise SequentialRunChallengePersistenceError(
-                "active supervised challenge cardinality is unavailable."
-            )
-        count = row["active_count"]
-        if not 0 <= count <= SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
-            raise SequentialRunChallengePersistenceError(
-                "active supervised challenge cardinality exceeds its limit."
-            )
-        return count
+        return active_challenge_count(row)
 
     def _insert(
         self, challenge: SequentialRunDurableSupervisedChallenge

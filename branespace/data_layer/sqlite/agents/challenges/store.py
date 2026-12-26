@@ -10,6 +10,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     prepare_unopposed,
 )
 from branespace.data_layer.common.sequential import challenge_transitions
+from branespace.data_layer.common.sequential.challenge_records import active_challenge_count
 from branespace.data_layer.common.sequential.challenge_transitions import (
     MUTABLE_COLUMNS as _MUTABLE_COLUMNS,
 )
@@ -272,16 +273,7 @@ class SQLiteSequentialRunChallengeStore:
                     WHERE state IN ('prepared', 'approved')) AS active_count
             """
         ).fetchone()
-        if row is None or type(row["active_count"]) is not int:
-            raise SequentialRunChallengePersistenceError(
-                "active supervised challenge cardinality is unavailable."
-            )
-        count = row["active_count"]
-        if not 0 <= count <= SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
-            raise SequentialRunChallengePersistenceError(
-                "active supervised challenge cardinality exceeds its limit."
-            )
-        return count
+        return active_challenge_count(row)
 
     def _insert(
         self,
