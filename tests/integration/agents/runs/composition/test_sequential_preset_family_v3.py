@@ -58,7 +58,7 @@ ACTOR_ID = "local.node.operator"
 class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
     def test_nondefault_v2_cannot_transition_to_v3(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
                 original = _seed_preset(
@@ -70,33 +70,13 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                     revision="rev_33333333333333333333333333333333",
                     timestamp="2026-08-30T08:00:00.000Z",
                 )
-                events = SQLiteEventStore(connection)
-                before_events = events.list_events()
-                service = SequentialAgentRunCompositionPresetService(
-                    presets=store,
-                    events=events,
-                    transactions=SQLiteUnitOfWork(connection),
+                self.assert_v3_transition_rejected(
+                    connection, store, original, timestamp="2026-08-30T08:01:00.000Z"
                 )
-                with self.assertRaisesRegex(
-                    SequentialAgentRunCompositionPresetRevisionConflict,
-                    "requires an exact successor",
-                ):
-                    service.replace_family(
-                        preset_id=PRESET_ID,
-                        expected_revision=original.revision,
-                        document=SequentialAgentRunCompositionPresetDocumentV3(
-                            **_document_values("Forbidden v3")
-                        ),
-                        timestamp="2026-08-30T08:01:00.000Z",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        actor_id=ACTOR_ID,
-                    )
-                self.assertEqual(store.get(PRESET_ID), original)
-                self.assertEqual(events.list_events(), before_events)
 
     def test_v1_cannot_transition_to_v3(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
                 original = _seed_preset(
@@ -112,33 +92,38 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
                     revision="rev_33333333333333333333333333333333",
                     timestamp="2026-08-30T09:00:00.000Z",
                 )
-                events = SQLiteEventStore(connection)
-                before_events = events.list_events()
-                service = SequentialAgentRunCompositionPresetService(
-                    presets=store,
-                    events=events,
-                    transactions=SQLiteUnitOfWork(connection),
+                self.assert_v3_transition_rejected(
+                    connection, store, original, timestamp="2026-08-30T09:01:00.000Z"
                 )
-                with self.assertRaisesRegex(
-                    SequentialAgentRunCompositionPresetRevisionConflict,
-                    "requires an exact successor",
-                ):
-                    service.replace_family(
-                        preset_id=PRESET_ID,
-                        expected_revision=original.revision,
-                        document=SequentialAgentRunCompositionPresetDocumentV3(
-                            **_document_values("Forbidden v3")
-                        ),
-                        timestamp="2026-08-30T09:01:00.000Z",
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        actor_id=ACTOR_ID,
-                    )
-                self.assertEqual(store.get(PRESET_ID), original)
-                self.assertEqual(events.list_events(), before_events)
+
+    def assert_v3_transition_rejected(self, connection, store, original, *, timestamp: str) -> None:
+        events = SQLiteEventStore(connection)
+        before_events = events.list_events()
+        service = SequentialAgentRunCompositionPresetService(
+            presets=store,
+            events=events,
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        with self.assertRaisesRegex(
+            SequentialAgentRunCompositionPresetRevisionConflict,
+            "requires an exact successor",
+        ):
+            service.replace_family(
+                preset_id=PRESET_ID,
+                expected_revision=original.revision,
+                document=SequentialAgentRunCompositionPresetDocumentV3(
+                    **_document_values("Forbidden v3")
+                ),
+                timestamp=timestamp,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id=ACTOR_ID,
+            )
+        self.assertEqual(store.get(PRESET_ID), original)
+        self.assertEqual(events.list_events(), before_events)
 
     def test_v2_default_cannot_transition_to_historical_v3(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             created, original_default = _seed_historical_v2_default(
                 app_home,
                 revision="rev_33333333333333333333333333333333",
@@ -193,7 +178,7 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
 
     def test_v3_default_cannot_transition_to_historical_v4(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
                 created = _seed_preset(
@@ -244,7 +229,7 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
 
     def test_v5_default_replace_refresh_failure_rolls_back_projection_and_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
                 original = _seed_preset(
@@ -287,7 +272,7 @@ class SequentialAgentRunCompositionPresetFamilyV3Tests(unittest.TestCase):
 
     def test_v5_exact_no_op_rejects_a_stale_same_profile_default_pointer(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
                 original = _seed_preset(
@@ -363,10 +348,6 @@ class _FailingDefaultStore(SQLiteSequentialAgentRunCompositionPresetStore):
     ) -> AgentRunCompositionPresetDefault:
         del preset_id, preset_revision, timestamp
         raise RuntimeError("injected default failure")
-
-
-def _initialized_home(root: Path) -> Path:
-    return initialized_home(root)
 
 
 def _seed_historical_v2_default(
