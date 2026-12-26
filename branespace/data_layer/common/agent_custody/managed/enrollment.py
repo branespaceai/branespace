@@ -2,11 +2,15 @@
 
 from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
+    ATTEMPT_AUTHORITY_BRANE_TYPE,
+    ATTEMPT_NODE_RELATION,
     NODE_BRANE_TYPE,
     NODE_OWNERSHIP_RELATION,
     EnrolledNodeError,
     NodeAuthorityScope,
     NodeEnrollment,
+    PriorAttemptAuthority,
+    PriorAttemptBinding,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 
@@ -124,3 +128,55 @@ def checked_node(store, row, created, latest) -> NodeEnrollment | None:
     )
     store._credential_fact(node.credential_id, node.verifier_digest, node.node_id, "new_work")
     return node
+
+
+def checked_attempt(store, row, created, latest, *, scope) -> PriorAttemptAuthority | None:
+    if row is None and created is None and latest is None:
+        return None
+    if row is None or created is None or latest is None:
+        raise EnrolledNodeError("Prior attempt projection needs repair.")
+    binding = PriorAttemptBinding(
+        store._scope(row),
+        row["node_id"],
+        row["operation_id"],
+        row["attempt_id"],
+        row["origin_generation"],
+        row["evidence_contract"],
+    )
+    authority = PriorAttemptAuthority(
+        row["authority_id"],
+        row["node_relation_id"],
+        binding,
+        row["credential_id"],
+        row["verifier_digest"],
+        row["intake_state"],
+        row["custody_state"],
+        row["revision"],
+        row["retained_event_id"],
+        row["source_event_id"],
+    )
+    store._current_fact(authority.payload(), authority.source_event_id, latest)
+    if attempt_origin_mismatch(binding, authority, created, latest, IDENTITY_EVENT_SOURCE):
+        raise EnrolledNodeError("Prior attempt authority contradicts retained history.")
+    # Enrollment revocation does not erase already-dispatched attempt custody.
+    node = store.get_node(binding.node_id, scope=scope)
+    if node is None or node.authority_scope != binding.authority_scope:
+        raise EnrolledNodeError("Prior attempt has inconsistent origin identity.")
+    store._graph(
+        authority.authority_id,
+        ATTEMPT_AUTHORITY_BRANE_TYPE,
+        authority.node_relation_id,
+        ATTEMPT_NODE_RELATION,
+        (
+            RelationParticipant("node", RelationTargetType.BRANE, binding.node_id, 1),
+            RelationParticipant("authority", RelationTargetType.BRANE, authority.authority_id, 2),
+        ),
+        created.sequence,
+    )
+    store._credential_fact(
+        authority.credential_id,
+        authority.verifier_digest,
+        binding.node_id,
+        "prior_attempt_evidence",
+    )
+    return authority

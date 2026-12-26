@@ -3,9 +3,9 @@
 from psycopg import Connection, IntegrityError
 
 from branespace.data_layer.common.agent_custody.managed.enrollment import (
-    attempt_origin_mismatch,
     attempt_projection_values,
     authority_scope,
+    checked_attempt,
     checked_node,
     credential_mismatch,
     node_projection_values,
@@ -23,10 +23,8 @@ from branespace.data_layer.postgresql.substrate.graph import (
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE
 from branespace.kernel.domain.governance.managed_identity import (
-    ATTEMPT_AUTHORITY_BRANE_TYPE,
     ATTEMPT_AUTHORITY_CHANGED,
     ATTEMPT_AUTHORITY_RETAINED,
-    ATTEMPT_NODE_RELATION,
     NODE_CHANGED,
     NODE_ENROLLED,
     EnrolledNodeDenied,
@@ -36,10 +34,8 @@ from branespace.kernel.domain.governance.managed_identity import (
     NodeAuthorityScope,
     NodeEnrollment,
     PriorAttemptAuthority,
-    PriorAttemptBinding,
     _node_uuid,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -178,57 +174,7 @@ class PostgreSQLEnrolledNodeStore:
         created, latest = self._history(
             ATTEMPT_AUTHORITY_RETAINED, ATTEMPT_AUTHORITY_CHANGED, "authority_id", authority_id
         )
-        if row is None and created is None and latest is None:
-            return None
-        if row is None or created is None or latest is None:
-            raise EnrolledNodeError("Prior attempt projection needs repair.")
-        binding = PriorAttemptBinding(
-            self._scope(row),
-            row["node_id"],
-            row["operation_id"],
-            row["attempt_id"],
-            row["origin_generation"],
-            row["evidence_contract"],
-        )
-        authority = PriorAttemptAuthority(
-            row["authority_id"],
-            row["node_relation_id"],
-            binding,
-            row["credential_id"],
-            row["verifier_digest"],
-            row["intake_state"],
-            row["custody_state"],
-            row["revision"],
-            row["retained_event_id"],
-            row["source_event_id"],
-        )
-        self._current_fact(authority.payload(), authority.source_event_id, latest)
-        if attempt_origin_mismatch(binding, authority, created, latest, IDENTITY_EVENT_SOURCE):
-            raise EnrolledNodeError("Prior attempt authority contradicts retained history.")
-        # Enrollment revocation does not erase already-dispatched attempt custody.
-        node = self.get_node(binding.node_id, scope=scope)
-        if node is None or node.authority_scope != binding.authority_scope:
-            raise EnrolledNodeError("Prior attempt has inconsistent origin identity.")
-        self._graph(
-            authority.authority_id,
-            ATTEMPT_AUTHORITY_BRANE_TYPE,
-            authority.node_relation_id,
-            ATTEMPT_NODE_RELATION,
-            (
-                RelationParticipant("node", RelationTargetType.BRANE, binding.node_id, 1),
-                RelationParticipant(
-                    "authority", RelationTargetType.BRANE, authority.authority_id, 2
-                ),
-            ),
-            created.sequence,
-        )
-        self._credential_fact(
-            authority.credential_id,
-            authority.verifier_digest,
-            binding.node_id,
-            "prior_attempt_evidence",
-        )
-        return authority
+        return checked_attempt(self, row, created, latest, scope=scope)
 
     def list_attempts_for_operation(self, operation_id, *, scope):
         self._active(scope)
