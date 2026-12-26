@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 from branespace.kernel.domain.substrate.connections import (
@@ -26,16 +27,23 @@ class FakeEventAppender(RecordingEventAppender):
     created_at = "2026-07-02T00:00:00.000Z"
 
 
+def _lifecycle_fixture(
+    store: FakeConnectionStore,
+) -> tuple[ConnectionLifecycleService, FakeEventAppender, FakeTransactionManager]:
+    events = FakeEventAppender()
+    transactions = FakeTransactionManager()
+    service = ConnectionLifecycleService(
+        connections=store,
+        events=events,
+        transactions=transactions,
+    )
+    return service, events, transactions
+
+
 class ConnectionLifecycleServiceTests(unittest.TestCase):
     def test_create_persists_projection_and_appends_created_event(self) -> None:
         store = FakeConnectionStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         record = service.create(
             connection_id=CONNECTION_ID,
@@ -63,13 +71,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
     def test_update_replaces_settings_and_refs_and_rejects_deleted(self) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         updated = service.update(
             connection_id=CONNECTION_ID,
@@ -86,7 +88,11 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
         self.assertEqual(updated.display_name, "OpenAI team")
         self.assertEqual(updated.settings, {"base_url": "https://api.openai.com/v1"})
+        self.assertEqual(updated.secret_refs, {"api_key": "os:openai.team"})
         self.assertEqual(events.appended[-1]["event_type"], CONNECTION_UPDATED_EVENT_TYPE)
+        self.assertEqual(
+            events.appended[-1]["payload"]["secret_refs"], {"api_key": "os:openai.team"}
+        )
         self.assertEqual(len(events.appended), 1)
         with self.assertRaisesRegex(ConnectionValidationError, "connection is deleted"):
             service.update(
@@ -105,13 +111,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
     def test_update_rejects_connection_type_rebinding_without_event(self) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         with self.assertRaisesRegex(ConnectionValidationError, "connection type mismatch"):
             service.update(
@@ -132,13 +132,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
     def test_update_rejects_declaring_plugin_rebinding_without_event(self) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         with self.assertRaisesRegex(ConnectionValidationError, "declaring plugin mismatch"):
             service.update(
@@ -159,12 +153,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
     def test_disable_and_delete_are_noop_when_already_in_target_terminal_state(self) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=FakeTransactionManager(),
-        )
+        service, events, _ = _lifecycle_fixture(store)
 
         first_disable = service.disable(connection_id=CONNECTION_ID, origin=ORIGIN, actor_id="user")
         second_disable = service.disable(
@@ -184,13 +173,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
     def test_set_global_default_requires_active_matching_connection(self) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         default = service.set_global_default(
             connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -216,13 +199,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
         self,
     ) -> None:
         store = FakeConnectionStore()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         with transactions.transaction():
             record = service.create_in_current_transaction(
@@ -250,13 +227,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
         self,
     ) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         with transactions.transaction():
             default = service.set_global_default_in_current_transaction(
@@ -277,13 +248,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
         self,
     ) -> None:
         store = FakeConnectionStore.with_active_openai()
-        events = FakeEventAppender()
-        transactions = FakeTransactionManager()
-        service = ConnectionLifecycleService(
-            connections=store,
-            events=events,
-            transactions=transactions,
-        )
+        service, events, transactions = _lifecycle_fixture(store)
 
         with transactions.transaction():
             first_delete = service.delete_in_current_transaction(
@@ -328,17 +293,11 @@ def active_record() -> ConnectionRecord:
 
 
 def deleted_record(record: ConnectionRecord) -> ConnectionRecord:
-    return ConnectionRecord(
-        connection_id=record.connection_id,
-        display_name=record.display_name,
-        connection_type_id=record.connection_type_id,
-        declaring_plugin_id=record.declaring_plugin_id,
-        connection_type_digest=record.connection_type_digest,
+    return replace(
+        record,
         status=ConnectionStatus.DELETED,
-        settings=record.settings,
-        secret_refs=record.secret_refs,
-        created_at=record.created_at,
         updated_at="2026-07-02T00:00:02.000Z",
+        disabled_at=None,
         deleted_at="2026-07-02T00:00:02.000Z",
     )
 
@@ -386,16 +345,9 @@ class FakeConnectionStore:
 
     def mark_disabled(self, *, connection_id: str) -> ConnectionRecord:
         existing = self.records[connection_id]
-        record = ConnectionRecord(
-            connection_id=existing.connection_id,
-            display_name=existing.display_name,
-            connection_type_id=existing.connection_type_id,
-            declaring_plugin_id=existing.declaring_plugin_id,
-            connection_type_digest=existing.connection_type_digest,
+        record = replace(
+            existing,
             status=ConnectionStatus.DISABLED,
-            settings=existing.settings,
-            secret_refs=existing.secret_refs,
-            created_at=existing.created_at,
             updated_at=self.next_timestamp(),
             disabled_at=self.clock[self.clock_index - 1],
             deleted_at=None,
@@ -406,18 +358,10 @@ class FakeConnectionStore:
     def mark_deleted(self, *, connection_id: str) -> ConnectionRecord:
         existing = self.records[connection_id]
         timestamp = self.next_timestamp()
-        record = ConnectionRecord(
-            connection_id=existing.connection_id,
-            display_name=existing.display_name,
-            connection_type_id=existing.connection_type_id,
-            declaring_plugin_id=existing.declaring_plugin_id,
-            connection_type_digest=existing.connection_type_digest,
+        record = replace(
+            existing,
             status=ConnectionStatus.DELETED,
-            settings=existing.settings,
-            secret_refs=existing.secret_refs,
-            created_at=existing.created_at,
             updated_at=timestamp,
-            disabled_at=existing.disabled_at,
             deleted_at=timestamp,
         )
         self.records[connection_id] = record
