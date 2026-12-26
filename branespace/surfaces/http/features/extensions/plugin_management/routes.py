@@ -3,21 +3,18 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from typing import Annotated, NoReturn
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsValidationError as DomainPluginSettingsValidationError,
 )
 from branespace.kernel.domain.extensions.plugin_settings import validate_plugin_settings_plugin_id
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
-from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.application.dependencies import get_http_services, require_authority
 from branespace.surfaces.http.application.runtime_reconciliation import (
     arm_record_preparation_after_response,
     arm_runtime_rollover_after_response,
@@ -58,6 +55,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.settings_sch
     PluginSettingsResponse,
     PluginSettingsSchemaCatalogResponse,
 )
+from branespace.surfaces.http.transport.no_store import no_store_model, raise_http_error
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     parse_json_body,
@@ -197,34 +195,6 @@ def require_plugin_settings_service(services: HttpServices) -> PluginSettingsEnd
     return service
 
 
-def require_authority(services: HttpServices, authorization: list[str] | None) -> str:
-    verifier = services.local_http_command_authority_verifier
-    if verifier is None:
-        raise_http_error(
-            503,
-            "Local HTTP command authority verifier was not configured.",
-        )
-    if type(authorization) is not list or len(authorization) != 1:
-        raise_http_error(401, "Exactly one Authorization header is required.")
-    authorization_header = authorization[0]
-    if type(authorization_header) is not str:
-        raise_http_error(401, "Exactly one Authorization header is required.")
-    try:
-        authority = verifier.verify(authorization_header=authorization_header)
-        if type(authority) is not LocalHttpCommandAuthorityDecision:
-            raise TypeError
-    except Exception:
-        raise_http_error(503, "Local HTTP command authority verifier is unavailable.")
-    if not authority.allowed:
-        raise_http_error(401, authority.reason)
-    if authority.authority_scope is None:
-        raise_http_error(
-            503,
-            "Local HTTP command authority scope was not configured.",
-        )
-    return authority.authority_scope
-
-
 def require_plugin_id(value: str) -> str:
     try:
         return validate_plugin_settings_plugin_id(value)
@@ -272,14 +242,6 @@ def no_store_json(
 ) -> JSONResponse:
     return JSONResponse(
         content=response.model_dump(mode="json"),
-        headers=NO_STORE_HEADERS,
-    )
-
-
-def raise_http_error(status_code: int, detail: str) -> NoReturn:
-    raise HTTPException(
-        status_code=status_code,
-        detail=detail,
         headers=NO_STORE_HEADERS,
     )
 
@@ -718,10 +680,3 @@ def plugin_lifecycle_identity_arguments(
         "expected_lifecycle_version": identity.expected_lifecycle_version,
         "expected_lifecycle_state": identity.expected_lifecycle_state,
     }
-
-
-def no_store_model(response: BaseModel) -> JSONResponse:
-    return JSONResponse(
-        content=response.model_dump(mode="json"),
-        headers=NO_STORE_HEADERS,
-    )
