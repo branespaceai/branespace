@@ -8,9 +8,12 @@ from psycopg import Error
 
 from branespace.data_layer.common.agent_custody.computer import execution_records
 from branespace.data_layer.common.agent_custody.computer.execution_records import (
+    _exact_run_exclusion,
+    _locks_with_reservations,
     _quarantine_locks_before_reservations,
     _require_exact_run_intent,
-    _reservation_matches_operation,
+    _require_exact_run_projection,
+    _require_exact_run_reservation,
     _run_projection_locks,
     recorded_job_actor,
 )
@@ -24,7 +27,6 @@ from branespace.data_layer.common.transactions.observations import graph_reader_
 from branespace.data_layer.postgresql.computer.records import (
     _EVENT_COLUMNS_SQL,
     _OPERATION_COLUMNS_SQL,
-    _RUN_OPERATION_COLUMNS,
     _RUN_OPERATION_COLUMNS_SQL,
     _canonical_event_from_row,
     _operation_from_row,
@@ -33,7 +35,6 @@ from branespace.data_layer.postgresql.governance.composition.reads import author
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerExecutionIntent,
     SequentialRunComputerOperationRecord,
-    SequentialRunComputerOperationState,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerExecutionValidationError as SequentialRunComputerExecutionValidationError,
@@ -88,17 +89,7 @@ class PostgreSQLComputerQuarantineReader:
     ) -> tuple[str, ...]:
         """Prove the exact active ledger/projection/reservation triple first."""
         try:
-            if (
-                type(operation) is not SequentialRunComputerOperationRecord
-                or self._transactions._connection is not self._connection
-            ):
-                raise ValueError
-            exact = SequentialRunComputerOperationRecord(operation.payload)
-            if (
-                exact != operation
-                or exact.state is not SequentialRunComputerOperationState.INTENT_RECORDED
-            ):
-                raise ValueError
+            exact = _exact_run_exclusion(self, operation)
             with authority_snapshot(self._connection, self._transactions):
                 self._require_exact_run_operation_exclusion_evidence(exact)
                 return self._read_locks(excluded_operation=exact)
@@ -113,14 +104,7 @@ class PostgreSQLComputerQuarantineReader:
             "SELECT physical_resource_lock_id, operation_schema_id, operation_id, reserved_at "
             "FROM computer_execution_physical_resource_reservations ORDER BY reserved_at, operation_id"
         ).fetchall()
-        locks.extend(
-            row["physical_resource_lock_id"]
-            for row in rows
-            if excluded_operation is None
-            or not _reservation_matches_operation(row, operation=excluded_operation)
-        )
-        # The application also validates these opaque identities before disclosure.
-        return tuple(dict.fromkeys(locks))
+        return _locks_with_reservations(locks, rows, excluded_operation=excluded_operation)
 
     _canonical_intent_evidence = execution_records._canonical_intent_evidence
     _canonical_run_quarantining_locks = execution_records._canonical_run_quarantining_locks
@@ -164,28 +148,14 @@ class PostgreSQLComputerQuarantineReader:
             "WHERE operation_id = %s",
             (operation.operation_id,),
         ).fetchall()
-        if (
-            len(rows) != 1
-            or SequentialRunComputerOperationRecord(
-                {column: rows[0][column] for column in _RUN_OPERATION_COLUMNS}
-            )
-            != operation
-        ):
-            raise ComputerExecutionPersistenceError(
-                "excluded run-delegated computer projection does not match."
-            )
+        _require_exact_run_projection(rows, operation)
         reservations = self._connection.execute(
             "SELECT physical_resource_lock_id, operation_schema_id, operation_id, reserved_at "
             "FROM computer_execution_physical_resource_reservations "
             "WHERE physical_resource_lock_id = %s",
             (operation.payload["physical_resource_lock_id"],),
         ).fetchall()
-        if len(reservations) != 1 or not _reservation_matches_operation(
-            reservations[0], operation=operation
-        ):
-            raise ComputerExecutionPersistenceError(
-                "excluded run-delegated computer operation lacks its exact reservation."
-            )
+        _require_exact_run_reservation(reservations, operation)
 
     def _run_intent_actor_from_job(
         self,

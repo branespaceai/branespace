@@ -434,6 +434,29 @@ def _quarantine_locks_before_reservations(reader, *, excluded_operation) -> list
     return locks
 
 
+def _locks_with_reservations(locks, rows, *, excluded_operation) -> tuple[str, ...]:
+    locks.extend(
+        row["physical_resource_lock_id"]
+        for row in rows
+        if excluded_operation is None
+        or not _reservation_matches_operation(row, operation=excluded_operation)
+    )
+    # The application also validates these opaque identities before disclosure.
+    return tuple(dict.fromkeys(locks))
+
+
+def _exact_run_exclusion(reader, operation) -> SequentialRunComputerOperationRecord:
+    if (
+        type(operation) is not SequentialRunComputerOperationRecord
+        or reader._transactions._connection is not reader._connection
+    ):
+        raise ValueError
+    exact = SequentialRunComputerOperationRecord(operation.payload)
+    if exact != operation or exact.state is not SequentialRunComputerOperationState.INTENT_RECORDED:
+        raise ValueError
+    return exact
+
+
 def _require_exact_run_intent(reader, operation) -> None:
     matches = []
     for event in reader._canonical_events_in_fixed_pages(
@@ -467,6 +490,28 @@ def _require_active_run_intent(reader, operation, *, event, intent) -> None:
     ):
         raise ComputerExecutionPersistenceError(
             "excluded run-delegated computer intent lineage is not active and exact."
+        )
+
+
+def _require_exact_run_projection(rows, operation) -> None:
+    if (
+        len(rows) != 1
+        or SequentialRunComputerOperationRecord(
+            {column: rows[0][column] for column in _RUN_OPERATION_COLUMNS}
+        )
+        != operation
+    ):
+        raise ComputerExecutionPersistenceError(
+            "excluded run-delegated computer projection does not match."
+        )
+
+
+def _require_exact_run_reservation(reservations, operation) -> None:
+    if len(reservations) != 1 or not _reservation_matches_operation(
+        reservations[0], operation=operation
+    ):
+        raise ComputerExecutionPersistenceError(
+            "excluded run-delegated computer operation lacks its exact reservation."
         )
 
 
