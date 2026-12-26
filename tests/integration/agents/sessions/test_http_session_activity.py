@@ -62,9 +62,13 @@ from tests.integration.agents.sessions.http_session_fixtures import (
     PATH,
     _CorpusRevisionDisconnectRequest,
     _CorpusRevisionEndpoint,
+    _create_session,
     _DisconnectAfterChecksRequest,
     _DisconnectAfterSnapshotRequest,
+    _headers,
+    _http_service,
     _NeverDisconnectedRequest,
+    _text_turn,
     _Verifier,
     append_test_event,
     route_app,
@@ -149,32 +153,15 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 try:
                     await worker.start()
                     with closing(TestClient(app)) as first_client:
-                        created = first_client.post(
-                            PATH,
-                            headers={
-                                **AUTHORIZATION,
-                                "Idempotency-Key": "disconnect-create",
-                            },
-                            json={},
-                        )
+                        created = _create_session(first_client, "disconnect-create")
                         session_id = created.json()["session"]["session_id"]
                         submitted = first_client.post(
                             f"{PATH}/{session_id}/turns",
-                            headers={
-                                **AUTHORIZATION,
-                                "Idempotency-Key": "disconnect-submit",
-                            },
-                            json={
-                                "preset_id": preset_id,
-                                "preset_revision": preset_revision,
-                                "model_id": None,
-                                "goal": [
-                                    {
-                                        "type": "text",
-                                        "text": "Finish after this browser is gone.",
-                                    }
-                                ],
-                            },
+                            headers=_headers("disconnect-submit"),
+                            json=_text_turn(
+                                {"preset_id": preset_id, "preset_revision": preset_revision},
+                                "Finish after this browser is gone.",
+                            ),
                         )
                         turn_id = submitted.json()["turn"]["turn_id"]
 
@@ -263,38 +250,29 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         )
 
     def test_metadata_cancellation_and_lifecycle_stream_share_the_same_projection(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
+        with _http_service() as (service, preset, open_client):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            client = TestClient(route_app(endpoint))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-metadata-create"},
-                json={},
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "http-metadata-create")
             session_id = created.json()["session"]["session_id"]
             renamed = client.patch(
                 f"{PATH}/{session_id}",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-metadata-rename"},
+                headers=_headers("http-metadata-rename"),
                 json={"title": "Durable HTTP session"},
             )
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-cancel-submit"},
-                json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Do not dispatch this turn."}],
-                },
+                headers=_headers("http-cancel-submit"),
+                json=_text_turn(preset, "Do not dispatch this turn."),
             )
             turn_id = submitted.json()["turn"]["turn_id"]
             cancelled = client.post(
                 f"{PATH}/{session_id}/turns/{turn_id}/cancel",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-cancel-command"},
+                headers=_headers("http-cancel-command"),
             )
             archived = client.delete(
                 f"{PATH}/{session_id}",
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-metadata-archive"},
+                headers=_headers("http-metadata-archive"),
             )
             hidden = client.get(PATH, headers=AUTHORIZATION)
             retained = client.get(f"{PATH}?include_archived=true", headers=AUTHORIZATION)
@@ -316,29 +294,20 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertIn('"state":"cancelled"', streamed)
 
     def test_lifecycle_stream_multiplexes_exact_sanitized_live_activity(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
+        with _http_service() as (service, preset, open_client):
             activity_hub = AgentSessionActivityHub()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
                 worker=None,
                 activity_hub=activity_hub,
             )
-            client = TestClient(route_app(endpoint))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "activity-create"},
-                json={},
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "activity-create")
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
-                headers={**AUTHORIZATION, "Idempotency-Key": "activity-submit"},
-                json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
-                    "model_id": None,
-                    "goal": [{"type": "text", "text": "Stream the real response."}],
-                },
+                headers=_headers("activity-submit"),
+                json=_text_turn(preset, "Stream the real response."),
             )
             turn_id = submitted.json()["turn"]["turn_id"]
             activity_hub.publish(
@@ -555,13 +524,16 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(len(set(provider_revisions)), len(provider_revisions))
         self.assertGreater(provider_revisions[0], after_completion)
 
+    def _corpus_client(self, endpoint, *, verifier=None):
+        return self.enterContext(closing(TestClient(route_app(endpoint, verifier=verifier))))
+
     def test_corpus_revision_http_wait_is_authorized_bounded_and_metadata_only(
         self,
     ) -> None:
         endpoint = _CorpusRevisionEndpoint([7, 7, 8])
-        client = TestClient(route_app(endpoint))
+        client = self._corpus_client(endpoint)
         denied_endpoint = _CorpusRevisionEndpoint([7])
-        denied = TestClient(route_app(denied_endpoint, verifier=_Verifier(False)))
+        denied = self._corpus_client(denied_endpoint, verifier=_Verifier(False))
         with patch(
             "branespace.surfaces.http.features.agents.agent_sessions.routes.CORPUS_REVISION_POLL_SECONDS",
             0.001,
@@ -570,7 +542,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 f"{PATH}/corpus-revision?after_revision=7&wait_ms=100",
                 headers=AUTHORIZATION,
             )
-        timed_out = TestClient(route_app(_CorpusRevisionEndpoint([8]))).get(
+        timed_out = self._corpus_client(_CorpusRevisionEndpoint([8])).get(
             f"{PATH}/corpus-revision?after_revision=8&wait_ms=0",
             headers=AUTHORIZATION,
         )
@@ -597,7 +569,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_corpus_revision_http_read_failure_is_sanitized_unavailable(self) -> None:
-        response = TestClient(route_app(_CorpusRevisionEndpoint(error=True))).get(
+        response = self._corpus_client(_CorpusRevisionEndpoint(error=True)).get(
             f"{PATH}/corpus-revision?after_revision=0&wait_ms=0",
             headers=AUTHORIZATION,
         )
@@ -864,12 +836,13 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
         return read_agent_session_corpus_revision(app_home=self.home)
 
     def observation(self, after: int) -> dict:
-        response = TestClient(self.app).get(
-            f"{PATH}/corpus-revision?after_revision={after}&wait_ms=0",
-            headers=AUTHORIZATION,
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
+        with closing(TestClient(self.app)) as client:
+            response = client.get(
+                f"{PATH}/corpus-revision?after_revision={after}&wait_ms=0",
+                headers=AUTHORIZATION,
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
 
     def test_feedback_only_is_relative_to_the_requested_interval(self) -> None:
         first = self.record_feedback()
