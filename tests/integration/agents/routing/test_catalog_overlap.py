@@ -30,11 +30,29 @@ def slow_refresh_clock(wait_started):
     return clock
 
 
+def catalog_reply(body, changed):
+    names = ("changed",) if changed else ("first", "second")
+    return reply(body, {"tools": [tool(name) for name in names]})
+
+
 class RoutedCatalogOverlapTests(unittest.TestCase):
-    def test_changed_selected_plugin_stops_before_reading_or_refreshing_an_mcp_catalog(self):
+    def _remote(self, **options):
         remote = remote_fixture.RemoteFunctionToolPreparationTests()
-        self.addCleanup(remote.doCleanups)
-        remote.setUp()
+        remote.addCleanup = self.addCleanup
+        remote.setUp(**options)
+        return remote
+
+    def _assert_settlement(self, refresh, readiness, *, changed, cancel=False):
+        self.assertEqual(refresh.result(timeout=5).status, "observed")
+        if changed:
+            with self.assertRaises(RoutingCatalogPreflightFailed) as caught:
+                readiness.result(timeout=5)
+            self.assertEqual(caught.exception.reason_code, "routing_catalog_tools_changed")
+        elif not cancel:
+            self.assertIsNone(readiness.result(timeout=5))
+
+    def test_changed_selected_plugin_stops_before_reading_or_refreshing_an_mcp_catalog(self):
+        remote = self._remote()
         profile = remote.harness.preset
         saved = profile.document.function_tool_bindings
         tool, *others = saved.bindings
@@ -68,9 +86,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
     def test_expired_catalog_review_uses_the_routing_read_and_waits_for_cleanup(self):
         from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
-        remote = remote_fixture.RemoteFunctionToolPreparationTests()
-        remote.setUp(remote_only=True)
-        self.addCleanup(remote.doCleanups)
+        remote = self._remote(remote_only=True)
         catalog, provider = remote.catalog, remote.catalog._provider
         bindings = tuple(remote.harness.preset.document.function_tool_bindings.bindings)
         reviews = catalog._authority._requirements
@@ -108,9 +124,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         from branespace.app.services.governance.connections import disable_connection
         from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
-        remote = remote_fixture.RemoteFunctionToolPreparationTests()
-        remote.setUp(remote_only=True)
-        self.addCleanup(remote.doCleanups)
+        remote = self._remote(remote_only=True)
         provider = remote.catalog._provider
         stages = []
 
@@ -126,19 +140,22 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         def independent_read():
             raise AssertionError("Warm metadata repeated the parent's read")
 
+        def refresh(attempt_id):
+            refresh_routed_catalogs(
+                remote.catalog,
+                profile=remote.harness.preset,
+                attempt_id=attempt_id,
+                deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=independent_read,
+                read_stage=read_stage,
+            )
+
         counter = StorageVisitCounter()
         with (
             counter.capture(),
             patch("socket.getaddrinfo", side_effect=AssertionError("Warm readiness made DNS")),
         ):
-            refresh_routed_catalogs(
-                remote.catalog,
-                profile=remote.harness.preset,
-                attempt_id="ready-stage",
-                deadline_ns=time.monotonic_ns() + 30_000_000_000,
-                require_current=independent_read,
-                read_stage=read_stage,
-            )
+            refresh("ready-stage")
         self.assertEqual(counter.snapshot()["visits"], 1)
         self.assertEqual(len(stages), 1)
         disable_connection(
@@ -151,20 +168,11 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("Changed binding made DNS")),
             self.assertRaises(RoutingCatalogPreflightFailed),
         ):
-            refresh_routed_catalogs(
-                remote.catalog,
-                profile=remote.harness.preset,
-                attempt_id="changed-stage",
-                deadline_ns=time.monotonic_ns() + 30_000_000_000,
-                require_current=independent_read,
-                read_stage=read_stage,
-            )
+            refresh("changed-stage")
         self.assertEqual(len(stages), 2)
 
     def test_ready_catalog_cannot_escape_failed_stage_cleanup(self):
-        remote = remote_fixture.RemoteFunctionToolPreparationTests()
-        remote.setUp(remote_only=True)
-        self.addCleanup(remote.doCleanups)
+        remote = self._remote(remote_only=True)
 
         @contextmanager
         def read_stage():
@@ -202,9 +210,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         self.exercise_preparation_overlap(cancel=True)
 
     def exercise_preparation_overlap(self, *, changed=False, cancel=False, staged=False):
-        remote = remote_fixture.RemoteFunctionToolPreparationTests()
-        remote.setUp(remote_only=True)
-        self.addCleanup(remote.doCleanups)
+        remote = self._remote(remote_only=True)
         preparing, release, busy_seen = Event(), Event(), Event()
         profile = remote.harness.preset
         selected = profile.document.function_tool_bindings.bindings
@@ -253,18 +259,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             patch.object(RemoteCatalogDiscoveryBusy, "wait_for_owner", wait_for_owner),
             patch.object(catalog_readiness, "time", slow_refresh_clock(busy_seen)),
             patch.object(catalog_readiness, "_fresh", side_effect=fresh),
-            fault_server(
-                remote.http,
-                lambda body, _: reply(
-                    body,
-                    {
-                        "tools": [
-                            tool(name)
-                            for name in (("changed",) if changed else ("first", "second"))
-                        ]
-                    },
-                ),
-            ) as requests,
+            fault_server(remote.http, lambda body, _: catalog_reply(body, changed)) as requests,
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
             refresh = pool.submit(remote.catalog.discover, **remote.command)
@@ -289,13 +284,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
                     self.assertEqual(caught.exception.reason_code, "routing_catalog_cancelled")
                     self.assertFalse(refresh.done())
                 release.set()
-                self.assertEqual(refresh.result(timeout=5).status, "observed")
-                if changed:
-                    with self.assertRaises(RoutingCatalogPreflightFailed) as caught:
-                        readiness.result(timeout=5)
-                    self.assertEqual(caught.exception.reason_code, "routing_catalog_tools_changed")
-                elif not cancel:
-                    self.assertIsNone(readiness.result(timeout=5))
+                self._assert_settlement(refresh, readiness, changed=changed, cancel=cancel)
                 self.assertEqual(len(requests), 1)
                 self.assertEqual(remote.harness.preset, profile)
             finally:
@@ -308,9 +297,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         self.exercise_overlap(changed=True)
 
     def exercise_overlap(self, *, changed):
-        remote = remote_fixture.RemoteFunctionToolPreparationTests()
-        remote.setUp(remote_only=True)
-        self.addCleanup(remote.doCleanups)
+        remote = self._remote(remote_only=True)
         requested, release, pending_seen = Event(), Event(), Event()
         profile = remote.harness.preset
         inspect = remote.catalog.inspect_latest
@@ -319,8 +306,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             requested.set()
             if not release.wait(5):
                 raise AssertionError("The test did not release its catalog response.")
-            names = ("changed",) if changed else ("first", "second")
-            return reply(body, {"tools": [tool(name) for name in names]})
+            return catalog_reply(body, changed)
 
         def inspect_latest(**arguments):
             result = inspect(**arguments)
@@ -348,13 +334,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
                 self.assertTrue(pending_seen.wait(5))
                 self.assertFalse(readiness.done())
                 release.set()
-                self.assertEqual(refresh.result(timeout=5).status, "observed")
-                if changed:
-                    with self.assertRaises(RoutingCatalogPreflightFailed) as caught:
-                        readiness.result(timeout=5)
-                    self.assertEqual(caught.exception.reason_code, "routing_catalog_tools_changed")
-                else:
-                    self.assertIsNone(readiness.result(timeout=5))
+                self._assert_settlement(refresh, readiness, changed=changed)
                 self.assertEqual(len(requests), 1)
                 self.assertEqual(remote.harness.preset, profile)
             finally:
