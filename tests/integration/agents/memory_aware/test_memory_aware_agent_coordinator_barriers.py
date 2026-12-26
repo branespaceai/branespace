@@ -38,6 +38,7 @@ from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
     _request,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _memory_events,
@@ -57,24 +58,25 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 observe_count=1,
                 agent_runtime_source=_catch_recall_then_attempt_model_source(),
             )
-            invocation_id = str(uuid4())
-            mismatched = _MemoryRecallFanoutResult(
-                fanout_state="failed",
-                fanout_reason="Memory recall fan-out failed.",
-                lanes=(
-                    _MemoryRecallFanoutLaneResult(
-                        provider_id="ai.example.foreign_memory.recall",
-                        provider_plugin_id="ai.example.foreign_memory",
-                        participant_ordinal=0,
-                        participant_required=True,
-                        lane_state="failed",
-                        invocation_state="provider_failed",
-                        lane_operation_id=str(uuid4()),
-                        item_count=0,
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                mismatched = _MemoryRecallFanoutResult(
+                    fanout_state="failed",
+                    fanout_reason="Memory recall fan-out failed.",
+                    lanes=(
+                        _MemoryRecallFanoutLaneResult(
+                            provider_id="ai.example.foreign_memory.recall",
+                            provider_plugin_id="ai.example.foreign_memory",
+                            participant_ordinal=0,
+                            participant_required=True,
+                            lane_state="failed",
+                            invocation_state="provider_failed",
+                            lane_operation_id=str(uuid4()),
+                            item_count=0,
+                        ),
                     ),
-                ),
-                items=(),
-            )
+                    items=(),
+                )
 
             with (
                 _prepared_execution(joined) as prepared,
@@ -116,27 +118,28 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 observe_count=1,
                 agent_runtime_source=_catch_recall_then_attempt_model_source(),
             )
-            invocation_id = str(uuid4())
-            entry = joined.binding.payload["memory_recall_providers"][0]["binding"]
-            provider = entry["provider"]
-            participant = entry["participant"]
-            unknown = _MemoryRecallFanoutResult(
-                fanout_state="outcome_unknown",
-                fanout_reason="Memory recall fan-out outcome is unknown.",
-                lanes=(
-                    _MemoryRecallFanoutLaneResult(
-                        provider_id=provider["provider_id"],
-                        provider_plugin_id=provider["provider_plugin_id"],
-                        participant_ordinal=0,
-                        participant_required=participant["required"],
-                        lane_state="failed",
-                        invocation_state="outcome_unknown",
-                        lane_operation_id=str(uuid4()),
-                        item_count=0,
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                entry = joined.binding.payload["memory_recall_providers"][0]["binding"]
+                provider = entry["provider"]
+                participant = entry["participant"]
+                unknown = _MemoryRecallFanoutResult(
+                    fanout_state="outcome_unknown",
+                    fanout_reason="Memory recall fan-out outcome is unknown.",
+                    lanes=(
+                        _MemoryRecallFanoutLaneResult(
+                            provider_id=provider["provider_id"],
+                            provider_plugin_id=provider["provider_plugin_id"],
+                            participant_ordinal=0,
+                            participant_required=participant["required"],
+                            lane_state="failed",
+                            invocation_state="outcome_unknown",
+                            lane_operation_id=str(uuid4()),
+                            item_count=0,
+                        ),
                     ),
-                ),
-                items=(),
-            )
+                    items=(),
+                )
 
             with (
                 _prepared_execution(joined) as prepared,
@@ -185,7 +188,8 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 observe_count=1,
                 agent_runtime_source=_catch_model_then_return_source(),
             )
-            invocation_id = str(uuid4())
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
 
             with (
                 _prepared_execution(joined) as prepared,
@@ -224,8 +228,9 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 observe_count=1,
                 agent_runtime_source=_catch_model_then_return_source(),
             )
-            invocation_id = str(uuid4())
-            child_invocation_id = str(uuid4())
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                child_invocation_id = str(uuid4())
 
             with (
                 _prepared_execution(joined) as prepared,
@@ -265,10 +270,11 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                     observe_count=1,
                     agent_runtime_source=_catch_model_then_return_source(),
                 )
-                invocation_id = str(uuid4())
-                original_prepare = (
-                    memory_aware_coordinator.prepare_model_inference_provider_invocation
-                )
+                with mount_handoff(joined.fixture.mounted_runtime):
+                    invocation_id = str(uuid4())
+                    original_prepare = (
+                        memory_aware_coordinator.prepare_model_inference_provider_invocation
+                    )
 
                 def prepare_tampered_child(
                     *,
@@ -353,7 +359,8 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                         observe_count=1,
                         agent_runtime_source=_invalid_agent_source(),
                     )
-                invocation_id = str(uuid4())
+                with mount_handoff(joined.fixture.mounted_runtime):
+                    invocation_id = str(uuid4())
                 with (
                     _prepared_execution(joined) as prepared,
                     lose_terminal_commit_acknowledgement(),
@@ -394,9 +401,10 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 observe_count=1,
                 agent_runtime_source=_successful_model_agent_source(),
             )
-            invocation_id = str(uuid4())
-            fatal = _CoordinatorFatal()
-            observed_inputs: list[tuple[str, ...]] = []
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                fatal = _CoordinatorFatal()
+                observed_inputs: list[tuple[str, ...]] = []
 
             def raise_observe_fatal(**arguments):
                 observed_inputs.append(arguments["envelope"].request.text_inputs)
@@ -438,10 +446,11 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 observe_count=1,
                 agent_runtime_source=_successful_model_agent_source(),
             )
-            invocation_id = str(uuid4())
-            fatal = _CoordinatorFatal()
-            release_states: list[str] = []
-            original_release = _AgentRunMemoryAwareOuterInvocationCustody._release
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                fatal = _CoordinatorFatal()
+                release_states: list[str] = []
+                original_release = _AgentRunMemoryAwareOuterInvocationCustody._release
 
             def fail_final_release(custody):
                 state = object.__getattribute__(
