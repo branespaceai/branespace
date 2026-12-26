@@ -230,10 +230,9 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
             self.assertFalse(home.exists())
 
     def test_current_legacy_turn_uses_an_empty_receipt_page(self):
-        from tests.support.agents.runs.session_service import configured_service
+        from tests.support.agents.runs.session_service import managed_session_service
 
-        with TemporaryDirectory() as directory:
-            service, preset_id, preset_revision = configured_service(Path(directory))
+        with managed_session_service() as (service, preset_id, preset_revision):
             created = service.create_session(
                 command_origin="local.cli",
                 authority_scope="fixture:inspection",

@@ -74,7 +74,7 @@ ACTOR = "local.node.operator"
 class FunctionToolTurnInspectionTests(unittest.TestCase):
     def setUp(self):
         self.f = remote_launch.SQLiteRemoteLaunchTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
 
     def launch_turn(self, **options):
@@ -358,6 +358,19 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                     self.read_receipts(home=home, storage_provider=provider)
 
 
+def _provider_fields(binding):
+    return {
+        key: binding[key]
+        for key in (
+            "agent_provider_id",
+            "agent_provider_plugin_id",
+            "model_provider_id",
+            "model_provider_plugin_id",
+            "model_id",
+        )
+    }
+
+
 def queued_and_running_turn(
     home, binding, *, selection=None, text_blocks=None, conversation_id=None
 ):
@@ -365,15 +378,16 @@ def queued_and_running_turn(
     # writers before the fixture's outer Run admission. It is not public Profile
     # submission or a production conversation coordinator.
     if conversation_id is None:
-        conversation_id = create_session(
-            app_home=home,
-            storage_provider=select_core_storage(home).conversation_storage(),
-            clock=lambda: datetime.now(UTC),
-            origin="local.cli",
-            actor_id=ACTOR,
-            authority_scope=f"app_home:{home}",
-            idempotency_key=str(uuid4()),
-        ).session.session_id
+        with select_core_storage(home) as selected:
+            conversation_id = create_session(
+                app_home=home,
+                storage_provider=selected.conversation_storage(),
+                clock=lambda: datetime.now(UTC),
+                origin="local.cli",
+                actor_id=ACTOR,
+                authority_scope=f"app_home:{home}",
+                idempotency_key=str(uuid4()),
+            ).session.session_id
     content = None if text_blocks is None else prepare_text_blocks_content(text_blocks)
     content_id = "0" * 64 if content is None else content.object_id.value
     with closing(connect_existing_database(database_path(home))) as connection:
@@ -436,16 +450,7 @@ def queued_and_running_turn(
                 preset_id="preset_" + "1" * 32,
                 preset_revision="rev_" + "2" * 32,
                 preset_display_name="Disposable tool profile",
-                **{
-                    key: binding[key]
-                    for key in (
-                        "agent_provider_id",
-                        "agent_provider_plugin_id",
-                        "model_provider_id",
-                        "model_provider_plugin_id",
-                        "model_id",
-                    )
-                },
+                **_provider_fields(binding),
             )
             accepted = events.append(
                 event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -460,16 +465,7 @@ def queued_and_running_turn(
                         "execution_profile": binding["execution_profile"],
                         "preset_id": selection.preset_id,
                         "preset_revision": selection.preset_revision,
-                        **{
-                            key: binding[key]
-                            for key in (
-                                "agent_provider_id",
-                                "agent_provider_plugin_id",
-                                "model_provider_id",
-                                "model_provider_plugin_id",
-                                "model_id",
-                            )
-                        },
+                        **_provider_fields(binding),
                         "conversation_authority_agent_provider_id": selection.agent_provider_id,
                         "conversation_authority_agent_provider_plugin_id": selection.agent_provider_plugin_id,
                         "web_presenter_session_id": None,

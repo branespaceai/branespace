@@ -53,7 +53,7 @@ def copied_run_database(h, directory):
 class FunctionToolRunInspectionTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolTerminalizationTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
 
     def read(self, **values):

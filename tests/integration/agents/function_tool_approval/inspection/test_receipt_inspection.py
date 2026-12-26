@@ -33,7 +33,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 class FunctionToolReceiptInspectionTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.FunctionToolTerminalizationTests()
-        self.addCleanup(self.f.doCleanups)
+        self.f.addCleanup = self.addCleanup
         self.f.setUp()
 
     def read(self, **values):
