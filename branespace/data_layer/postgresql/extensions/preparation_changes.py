@@ -10,7 +10,10 @@ from branespace.data_layer.common.transactions.admission_rows import (
     preparation,
     read_current_preparation_frontier,
 )
-from branespace.data_layer.common.transactions.admission_rows.preparation import _head
+from branespace.data_layer.common.transactions.admission_rows.preparation import (
+    _head,
+    require_logical_read,
+)
 from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
@@ -251,14 +254,7 @@ class PostgreSQLProfilePreparationChangeReader:
             try:
                 if self._closed:
                     raise ValueError
-                if (
-                    type(max_events) is not int
-                    or not 1 <= max_events <= 4096
-                    or type(runtime_only) is not bool
-                    or cursor is not None
-                    and type(cursor) is not ProfilePreparationChangeCursor
-                ):
-                    raise ValueError
+                require_logical_read(cursor, max_events, runtime_only)
                 if (
                     cursor is None
                     and self._connection_owner is not None

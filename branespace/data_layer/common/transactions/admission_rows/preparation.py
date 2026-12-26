@@ -4,9 +4,17 @@ Bind matching methods directly so each reader still captures its own dispatch.
 Connections, snapshots and provider-specific cleanup stay in the adapters.
 """
 
+import json
+
 from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
     ProfilePreparationChangesUnavailable,
+    preparation_change_keys,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+    to_json_compatible,
 )
 
 
@@ -70,6 +78,35 @@ def read(self, *, cursor=None, max_events=512, runtime_only=False):
     )
 
 
+def require_session_read(reader, cursor, max_events, runtime_only, scope):
+    if scope is None:
+        if not reader._is_snapshot_active():
+            raise ValueError
+    else:
+        if reader._is_snapshot_active() or reader._transactions is None:
+            raise ValueError
+        reader._transactions.require_active_for_connection(scope, connection=reader._connection)
+    if (
+        reader._transactions is None
+        or (cursor is not None and type(cursor) is not ProfilePreparationChangeCursor)
+        or type(max_events) is not int
+        or (not 1 <= max_events <= 4096)
+        or (type(runtime_only) is not bool)
+    ):
+        raise ValueError
+
+
+def require_logical_read(cursor, max_events, runtime_only):
+    if (
+        type(max_events) is not int
+        or not 1 <= max_events <= 4096
+        or type(runtime_only) is not bool
+        or cursor is not None
+        and type(cursor) is not ProfilePreparationChangeCursor
+    ):
+        raise ValueError
+
+
 def _head(row):
     if row is None:
         return (0, None, None, None)
@@ -81,3 +118,36 @@ def _head(row):
     ):
         raise ValueError
     return values
+
+
+def character_payload_changes(current, rows, payload_rows, *, byte_limit):
+    """Character counts bound the native query. Check actual UTF-8 bytes before decoding."""
+
+    def reset(reason):
+        return ProfilePreparationChanges(current, frozenset(), True, reason)
+
+    if len(payload_rows) != len(rows) or any(
+        type(payload_row["sequence"]) is not int or payload_row["sequence"] != row["sequence"]
+        for row, payload_row in zip(rows, payload_rows, strict=True)
+    ):
+        return reset("configuration_invalid")
+    changed = set()
+    payload_bytes = 0
+    for row, payload_row in zip(rows, payload_rows, strict=True):
+        _head(row)
+        try:
+            if payload_row is None or type(payload_row["payload_json"]) is not str:
+                raise ValueError
+            payload_bytes += len(payload_row["payload_json"].encode("utf-8"))
+            if payload_bytes > byte_limit:
+                return reset("configuration_batch_overflow")
+            payload = to_json_compatible(
+                json.loads(
+                    payload_row["payload_json"],
+                    object_pairs_hook=json_object_without_duplicate_keys,
+                )
+            )
+            changed.update(preparation_change_keys(row["event_type"], row["source"], payload))
+        except ValueError, TypeError, KeyError:
+            return reset("configuration_invalid")
+    return ProfilePreparationChanges(current, frozenset(changed), False, None)

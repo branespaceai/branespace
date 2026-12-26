@@ -8,7 +8,12 @@ from branespace.data_layer.common.transactions.admission_rows import (
     preparation,
     read_current_preparation_frontier,
 )
-from branespace.data_layer.common.transactions.admission_rows.preparation import _head
+from branespace.data_layer.common.transactions.admission_rows.preparation import (
+    _head,
+    character_payload_changes,
+    require_logical_read,
+    require_session_read,
+)
 from branespace.data_layer.common.transactions.phase import (
     observed_preparation_cursor,
     read_observed_record,
@@ -30,12 +35,7 @@ from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
     ProfilePreparationChanges,
     ProfilePreparationChangesUnavailable,
-    preparation_change_keys,
     preparation_event_filter,
-)
-from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
-    to_json_compatible,
 )
 
 _HEAD_COLUMNS = "sequence, id, event_type, source"
@@ -47,21 +47,7 @@ class SQLServerProfilePreparationSessionReader:
 
     def read(self, *, cursor=None, max_events=512, runtime_only=False, scope=None):
         try:
-            if scope is None:
-                if not self._is_snapshot_active():
-                    raise ValueError
-            else:
-                if self._is_snapshot_active() or self._transactions is None:
-                    raise ValueError
-                self._transactions.require_active_for_connection(scope, connection=self._connection)
-            if (
-                self._transactions is None
-                or (cursor is not None and type(cursor) is not ProfilePreparationChangeCursor)
-                or type(max_events) is not int
-                or (not 1 <= max_events <= 4096)
-                or (type(runtime_only) is not bool)
-            ):
-                raise ValueError
+            require_session_read(self, cursor, max_events, runtime_only, scope)
             observation = observed_preparation_cursor(self)
             if cursor is not None and (
                 scope is not None or observation is not None and observation.cursor != cursor
@@ -268,14 +254,7 @@ class SQLServerProfilePreparationChangeReader:
             try:
                 if self._closed or self._oauth_confirmation_only or self._current_admission_only:
                     raise ValueError
-                if (
-                    type(max_events) is not int
-                    or not 1 <= max_events <= 4096
-                    or type(runtime_only) is not bool
-                    or cursor is not None
-                    and type(cursor) is not ProfilePreparationChangeCursor
-                ):
-                    raise ValueError
+                require_logical_read(cursor, max_events, runtime_only)
                 if (
                     cursor is None
                     and self._connections is not None
@@ -450,31 +429,9 @@ def _read(
         "SELECT sequence, payload_json " + suffix,
         parameters,
     )
-    if len(payload_rows) != len(rows) or any(
-        type(payload_row["sequence"]) is not int or payload_row["sequence"] != row["sequence"]
-        for row, payload_row in zip(rows, payload_rows, strict=True)
-    ):
-        return reset("configuration_invalid")
-    changed = set()
-    payload_bytes = 0
-    for row, payload_row in zip(rows, payload_rows, strict=True):
-        _head(row)
-        try:
-            if payload_row is None or type(payload_row["payload_json"]) is not str:
-                raise ValueError
-            payload_bytes += len(payload_row["payload_json"].encode("utf-8"))
-            if payload_bytes > MAX_PREPARATION_PAYLOAD_BYTES:
-                return reset("configuration_batch_overflow")
-            payload = to_json_compatible(
-                json.loads(
-                    payload_row["payload_json"],
-                    object_pairs_hook=json_object_without_duplicate_keys,
-                )
-            )
-            changed.update(preparation_change_keys(row["event_type"], row["source"], payload))
-        except ValueError, TypeError, KeyError:
-            return reset("configuration_invalid")
-    return ProfilePreparationChanges(current, frozenset(changed), False, None)
+    return character_payload_changes(
+        current, rows, payload_rows, byte_limit=MAX_PREPARATION_PAYLOAD_BYTES
+    )
 
 
 def _cursor_head(connection, sequence):
