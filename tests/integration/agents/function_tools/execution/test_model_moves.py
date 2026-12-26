@@ -11,7 +11,7 @@ import json
 import shutil
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -116,6 +116,15 @@ WORKER_SOURCE = (
 )
 
 
+def _assistant_response():
+    return {
+        "schema_version": 1,
+        "response_kind": "assistant",
+        "assistant_text": PRIVATE_OUTPUT,
+        "stop_reason": "complete",
+    }
+
+
 class FunctionToolModelMoveTests(unittest.TestCase):
     def setUp(
         self,
@@ -151,14 +160,7 @@ def handle(request, context):
     return value
 """
         fixture.FunctionToolOptionsTests.setUp(self)
-        self.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "assistant",
-                "assistant_text": PRIVATE_OUTPUT,
-                "stop_reason": "complete",
-            }
-        )
+        self.set_response(_assistant_response())
         self.profile, self.artifacts = profile, artifacts
         requirement = AgentRunSequentialRuntimeRequirementDescriptor(
             provider_id=AGENT_PROVIDER, provider_plugin_id=AGENT_PLUGIN, execution_profile=profile
@@ -406,6 +408,9 @@ def register(context):
                 else {}
             ),
         )
+        # Moves own custody once constructed. Until then, setup owns it.
+        pending = self.enterContext(ExitStack())
+        pending.callback(self.custody.close)
         self.identity = SequentialAgentModelCallbackIdentity(
             invocation_id=self.claim.job.payload["invocation_id"] if self.claim else str(uuid4()),
             job_id=job.id,
@@ -441,7 +446,8 @@ def register(context):
                 utc_now=lambda: self.now,
                 model_policy=model_policy,
             )
-        self.addCleanup(self.moves.close)
+            self.addCleanup(self.moves.close)
+            pending.pop_all()
 
     def current_boundary(self, scope, selected, *, phase):
         self.run_storage.require_phase(phase, scope=scope)
@@ -544,6 +550,23 @@ def register(context):
         finally:
             self.assertEqual(lost, [True])
 
+    def assert_completed_with_closed_custody(self):
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.COMPLETED)
+        with self.assertRaises(ToolCustodyError):
+            self.custody.transcript_handle()
+
+    def assert_replay_refused(self):
+        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
+            self.invoke()
+        self.assertEqual(len(self.requests()), 1)
+
+    def assert_running_without_retry(self):
+        self.assertEqual(len(self.requests()), 1)
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
+        self.assertEqual(self.store.get_run(self.run.id), self.run)
+        self.assert_replay_refused()
+
     def test_lost_intent_ack_preserves_running_prefix_without_provider_call(self):
         with (
             self.lost_commit_ack("model_start_writer"),
@@ -559,13 +582,8 @@ def register(context):
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
-        self.assertEqual(len(self.requests()), 1)
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.COMPLETED)
-        with self.assertRaises(ToolCustodyError):
-            self.custody.transcript_handle()
-        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
-            self.invoke()
-        self.assertEqual(len(self.requests()), 1)
+        self.assert_completed_with_closed_custody()
+        self.assert_replay_refused()
 
     def test_failed_live_receipt_capture_after_t1_keeps_running_move_and_no_effect(self):
         with (
@@ -590,18 +608,14 @@ def register(context):
                 tool_scopes=self.admission.agent_use_scopes,
                 expires_at=self.deadline,
             )
-            with self.assertRaises(ToolCustodyError):
+            with closing(custody), self.assertRaises(ToolCustodyError):
                 _BoundFunctionToolModel(**(self.bound_arguments() | {"custody": custody}))
-            custody.close()
         self.assertEqual(self.requests(), [])
 
     def test_mixed_response_is_invalid_and_persists_no_private_provider_fields(self):
         self.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "assistant",
-                "assistant_text": PRIVATE_OUTPUT,
-                "stop_reason": "complete",
+            _assistant_response()
+            | {
                 "proposal": {
                     "tool_alias": "tool_0001",
                     "arguments_json": "private malformed argument",
@@ -651,10 +665,7 @@ def register(context):
         self.outer.delivery = False
         with self.assertRaises(SequentialAgentModelCallbackUnavailable):
             self.invoke()
-        self.assertEqual(len(self.requests()), 1)
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.COMPLETED)
-        with self.assertRaises(ToolCustodyError):
-            self.custody.transcript_handle()
+        self.assert_completed_with_closed_custody()
 
     def test_real_mounted_model_completes_two_serial_moves_before_releasing_private_response(self):
         for ordinal in (1, 2):
@@ -788,14 +799,7 @@ def register(context):
         )
 
         self.execute_proposed_tool()
-        self.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "assistant",
-                "assistant_text": PRIVATE_OUTPUT,
-                "stop_reason": "complete",
-            }
-        )
+        self.set_response(_assistant_response())
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
         with meter.enabled(), meter.measure("next_model"):
             result = self.invoke()
@@ -882,12 +886,7 @@ def register(context):
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
-        self.assertEqual(len(self.requests()), 1)
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
-        self.assertEqual(self.store.get_run(self.run.id), self.run)
-        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
-            self.invoke()
-        self.assertEqual(len(self.requests()), 1)
+        self.assert_running_without_retry()
         self.assert_failure_log(
             logs,
             phase="provider_handler",
@@ -934,12 +933,7 @@ def register(context):
         ):
             self.invoke()
         cleanup.assert_called_once()
-        self.assertEqual(len(self.requests()), 1)
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
-        self.assertEqual(self.store.get_run(self.run.id), self.run)
-        with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
-            self.invoke()
-        self.assertEqual(len(self.requests()), 1)
+        self.assert_running_without_retry()
         self.assert_failure_log(
             logs, phase="context_cleanup", outcome="outcome_unknown", private=private
         )
