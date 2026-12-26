@@ -320,3 +320,48 @@ def required(self, turn_id):
     if record is None:
         raise AgentSessionTurnValidationError("session turn was not persisted.")
     return record
+
+
+def latest_for_history(store, conversation_id, history, accepted, projected):
+    if accepted is None:
+        if projected is not None:
+            raise AgentSessionTurnValidationError("Canonical latest turn is unavailable.")
+        return None
+    record, cohort = store._canonical_latest(accepted, conversation_id, history)
+    if cohort != history.history_id or projected is None or projected["turn_id"] != record.turn_id:
+        raise AgentSessionTurnValidationError("Canonical latest turn is unavailable.")
+    return record
+
+
+def validate_turn_page(conversation_id, after_sequence, limit):
+    conversation_id = validate_uuid("conversation_id", conversation_id)
+    if type(limit) is not int or not 1 <= limit <= 101:
+        raise AgentSessionTurnValidationError("turn limit must be between 1 and 101.")
+    if after_sequence is not None and (type(after_sequence) is not int or after_sequence < 0):
+        raise AgentSessionTurnValidationError("turn cursor is invalid.")
+    return conversation_id
+
+
+def validate_history_page(conversation_id, before_sequence, limit):
+    from branespace.kernel.domain.agents.sessions.history_contracts import (
+        CONVERSATION_HISTORY_PAGE_SIZE,
+    )
+
+    conversation_id = validate_uuid("conversation_id", conversation_id)
+    if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
+        raise AgentSessionTurnValidationError("history candidate limit is invalid.")
+    if before_sequence is not None and (type(before_sequence) is not int or before_sequence < 1):
+        raise AgentSessionTurnValidationError("history cursor is invalid.")
+    return conversation_id
+
+
+def require_history_projections(rows):
+    for row in rows:
+        if (
+            row["turn_id"] is None
+            or row["accepted_event_id"] != row["canonical_accepted_id"]
+            or row["accepted_event_sequence"] != row["canonical_accepted_sequence"]
+            or row["latest_event_id"] != row["canonical_latest_id"]
+            or row["latest_event_sequence"] != row["canonical_latest_sequence"]
+        ):
+            raise AgentSessionTurnValidationError("Canonical history projection is unavailable.")

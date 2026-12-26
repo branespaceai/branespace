@@ -10,7 +10,13 @@ from branespace.data_layer.common.agent_custody.turns.records import (
     SELECTION_FIELDS,
     TURN_FIELDS,
 )
-from branespace.data_layer.common.agent_custody.turns.store_operations import require_initial_turn
+from branespace.data_layer.common.agent_custody.turns.store_operations import (
+    latest_for_history,
+    require_history_projections,
+    require_initial_turn,
+    validate_history_page,
+    validate_turn_page,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.agents.conversations.attachments import (
     insert_attachments,
@@ -269,18 +275,7 @@ class OracleAgentSessionTurnStore:
                 "AND history_id=:current_history ORDER BY accepted_event_sequence DESC FETCH FIRST 1 ROW ONLY",
                 {"conversation_id": conversation_id, "current_history": history.history_id},
             )
-            if accepted is None:
-                if projected is not None:
-                    raise AgentSessionTurnValidationError("Canonical latest turn is unavailable.")
-                return None
-            record, cohort = self._canonical_latest(accepted, conversation_id, history)
-            if (
-                cohort != history.history_id
-                or projected is None
-                or projected["turn_id"] != record.turn_id
-            ):
-                raise AgentSessionTurnValidationError("Canonical latest turn is unavailable.")
-            return record
+            return latest_for_history(self, conversation_id, history, accepted, projected)
 
     def _canonical_latest(self, accepted, conversation_id, history, *, unique_turn=None):
         try:
@@ -340,11 +335,7 @@ class OracleAgentSessionTurnStore:
     _accepted_history = store_operations.accepted_history
 
     def list_for_conversation(self, *, conversation_id, limit, after_sequence=None):
-        conversation_id = validate_uuid("conversation_id", conversation_id)
-        if type(limit) is not int or not 1 <= limit <= 101:
-            raise AgentSessionTurnValidationError("turn limit must be between 1 and 101.")
-        if after_sequence is not None and (type(after_sequence) is not int or after_sequence < 0):
-            raise AgentSessionTurnValidationError("turn cursor is invalid.")
+        conversation_id = validate_turn_page(conversation_id, after_sequence, limit)
         with self._snapshot():
             values = _rows(
                 self._connection,
@@ -362,17 +353,7 @@ class OracleAgentSessionTurnStore:
     get_session = store_operations.get_session
 
     def history_before(self, *, conversation_id, before_sequence, limit):
-        from branespace.kernel.domain.agents.sessions.history_contracts import (
-            CONVERSATION_HISTORY_PAGE_SIZE,
-        )
-
-        conversation_id = validate_uuid("conversation_id", conversation_id)
-        if type(limit) is not int or not 1 <= limit <= CONVERSATION_HISTORY_PAGE_SIZE:
-            raise AgentSessionTurnValidationError("history candidate limit is invalid.")
-        if before_sequence is not None and (
-            type(before_sequence) is not int or before_sequence < 1
-        ):
-            raise AgentSessionTurnValidationError("history cursor is invalid.")
+        conversation_id = validate_history_page(conversation_id, before_sequence, limit)
         with self._snapshot():
             values = _rows(
                 self._connection,
@@ -400,17 +381,7 @@ class OracleAgentSessionTurnStore:
                     "limit": limit,
                 },
             )
-            for value in values:
-                if (
-                    value["turn_id"] is None
-                    or value["accepted_event_id"] != value["canonical_accepted_id"]
-                    or value["accepted_event_sequence"] != value["canonical_accepted_sequence"]
-                    or value["latest_event_id"] != value["canonical_latest_id"]
-                    or value["latest_event_sequence"] != value["canonical_latest_sequence"]
-                ):
-                    raise AgentSessionTurnValidationError(
-                        "Canonical history projection is unavailable."
-                    )
+            require_history_projections(values)
             return tuple(self.get(value["turn_id"]) for value in values)
 
     _required = store_operations.required
