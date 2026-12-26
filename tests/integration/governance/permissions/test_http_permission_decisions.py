@@ -31,7 +31,7 @@ from tests.support.capabilities.admission import (
     RAISING_HANDLER_PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
-    active_probe_home,
+    activate_probe,
     event_ids,
     event_types,
     grant_permission_gate,
@@ -57,7 +57,7 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
         return self.client(create_server_app(app_home=home, plugin_source_roots=(source,)))
 
     def test_app_server_permission_decision_reader_projects_query_result(self) -> None:
-        app_home = active_probe_home(self.new_root())
+        app_home = activate_probe(initialized_home(self.new_root()))
 
         result = AppPermissionDecisionReader(
             app_home=app_home,
@@ -90,7 +90,7 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
         self.assertTrue(result.caller_declares_capability)
 
     def test_permission_decision_endpoint_returns_allowed_low_risk_response(self) -> None:
-        app_home = active_probe_home(self.new_root())
+        app_home = activate_probe(initialized_home(self.new_root()))
 
         response = self._client(app_home).get(DECISION_PATH, params=PROBE_PARAMS)
 
@@ -288,7 +288,7 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
     def test_permission_decision_endpoint_ignores_source_and_provider_query_parameters(
         self,
     ) -> None:
-        app_home = active_probe_home(self.new_root())
+        app_home = activate_probe(initialized_home(self.new_root()))
         before_event_ids = event_ids(app_home)
         client = self._client(app_home)
 

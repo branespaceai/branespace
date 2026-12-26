@@ -16,7 +16,6 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
-from tests.support.plugins.lifecycle import initialized_home as initialized_plugin_home
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
@@ -60,8 +59,7 @@ RAISING_HANDLER_CAPABILITY_NAME = "fixture.raising.observe"
 RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.default"
 
 
-def active_probe_home(root: Path | str) -> Path:
-    app_home = initialized_plugin_home(Path(root))
+def activate_probe(app_home: Path) -> Path:
     install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
     install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
     return app_home

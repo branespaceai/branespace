@@ -25,7 +25,7 @@ from tests.support.capabilities.admission import (
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_ID,
     PLUGIN_SOURCE_ROOT,
-    PROVIDER_PLUGIN_ID,
+    activate_probe,
     grant_and_revoke_permission_gate,
     grant_permission_gate,
     initialized_permission_gate_home,
@@ -57,13 +57,6 @@ EXPIRES_AT_TEXT = "2026-06-25T10:00:00Z"
 
 def fixed_clock() -> datetime:
     return NOW
-
-
-def probe_home(root: str) -> Path:
-    home = initialized_home(Path(root))
-    install_enable_activate_plugin(home, PROVIDER_PLUGIN_ID)
-    install_enable_activate_plugin(home, CALLER_PLUGIN_ID)
-    return home
 
 
 def invoke_gate(home: Path, payload: dict[str, str]):
@@ -136,7 +129,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_unpinned_initialized_storage_cannot_reserve_or_invoke(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = probe_home(tmpdir)
+            home = activate_probe(initialized_home(Path(tmpdir)))
             arguments = invocation_kwargs(home, payload={"client": "http"})
             arguments["storage_provider"] = sqlite_storage_provider(home)
             result = invoke_capability_from_local_http(**arguments)
@@ -149,7 +142,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_ready_first_attempt_invokes_once_traces_and_completes_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             result = invoke_capability_from_local_http(
                 **invocation_kwargs(app_home, payload={"client": "http"})
@@ -174,7 +167,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_stale_completion_never_returns_the_provider_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             with (
                 patch(
@@ -252,7 +245,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_duplicate_completed_returns_metadata_without_response_replay(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             kwargs = invocation_kwargs(app_home, payload={"client": "http"})
 
             first = invoke_capability_from_local_http(**kwargs)
@@ -265,7 +258,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_same_key_different_payload_conflicts_without_reinvoking(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             first = invoke_capability_from_local_http(
                 **invocation_kwargs(app_home, payload={"value": 1})
@@ -282,7 +275,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 
     def test_invalid_payload_and_unavailable_preflight_do_not_reserve_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             invalid = invoke_capability_from_local_http(
                 **invocation_kwargs(app_home, payload=["not-object"])

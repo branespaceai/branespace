@@ -47,7 +47,7 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
-    active_probe_home,
+    activate_probe,
     event_types,
     grant_and_revoke_permission_gate,
     lifecycle_states,
@@ -184,7 +184,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_provider_and_caller_active_allow_low_risk_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = active_probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             result = inspect_probe(app_home)
 
@@ -201,7 +201,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = active_probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             runtime_snapshot = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
@@ -378,7 +378,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = active_probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
@@ -389,7 +389,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_inspection_preserves_default_rollback_sqlite_file_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = active_probe_home(tmpdir)
+            app_home = activate_probe(initialized_home(Path(tmpdir)))
             db_path = database_path(app_home)
             remove_sqlite_journal_sidecars(db_path)
             before_stat = db_stat_snapshot(db_path)

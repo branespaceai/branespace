@@ -32,7 +32,7 @@ from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
-    PROVIDER_PLUGIN_ID,
+    activate_probe,
     grant_and_revoke_permission_gate,
     grant_permission_gate,
     initialized_permission_gate_home,
@@ -102,12 +102,6 @@ def post_invocation(client, body):
 
 
 class HttpCapabilityInvocationTests(LocalHttpTestCase):
-    def _probe_home(self):
-        app_home = initialized_home(self.new_root())
-        install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-        install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
-        return app_home
-
     def _mounted_client(
         self, app_home, source_root=PLUGIN_SOURCE_ROOT, *, raise_server_exceptions=True
     ):
@@ -164,7 +158,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
     def test_post_rejects_body_spoofed_command_origin_and_idempotency_fields(
         self,
     ) -> None:
-        app_home = self._probe_home()
+        app_home = activate_probe(initialized_home(self.new_root()))
 
         response = post_invocation(
             self._mounted_client(app_home),
@@ -187,7 +181,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
     def test_post_ready_first_attempt_invokes_and_returns_response_envelope(
         self,
     ) -> None:
-        app_home = self._probe_home()
+        app_home = activate_probe(initialized_home(self.new_root()))
 
         response = post_invocation(
             self._mounted_client(app_home),
@@ -420,7 +414,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
     def test_post_duplicate_completed_returns_metadata_without_response_envelope(
         self,
     ) -> None:
-        app_home = self._probe_home()
+        app_home = activate_probe(initialized_home(self.new_root()))
         client = self._mounted_client(app_home)
         request_body = valid_request_body(payload={"client": "http"})
 
@@ -436,7 +430,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
 
     def test_post_same_key_different_payload_returns_conflict(self) -> None:
-        app_home = self._probe_home()
+        app_home = activate_probe(initialized_home(self.new_root()))
         client = self._mounted_client(app_home)
 
         first = post_invocation(client, valid_request_body(payload={"value": 1}))
@@ -479,7 +473,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         )
         for field_name, value in cases:
             with self.subTest(field_name=field_name, value=value):
-                app_home = self._probe_home()
+                app_home = activate_probe(initialized_home(self.new_root()))
                 body = valid_request_body(payload={})
                 body[field_name] = value
 
@@ -490,7 +484,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
                 self._assert_invalid(response, app_home)
 
     def test_post_missing_payload_rejects_before_side_effects(self) -> None:
-        app_home = self._probe_home()
+        app_home = activate_probe(initialized_home(self.new_root()))
 
         response = post_invocation(
             self._mounted_client(app_home, raise_server_exceptions=False),
@@ -503,7 +497,7 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self._assert_invalid(response, app_home)
 
     def test_post_too_long_idempotency_key_rejects_before_side_effects(self) -> None:
-        app_home = self._probe_home()
+        app_home = activate_probe(initialized_home(self.new_root()))
         headers = {
             **AUTHORIZATION,
             "Idempotency-Key": "x" * (MAX_IDEMPOTENCY_KEY_LENGTH + 1),
