@@ -210,8 +210,11 @@ class PostgreSQLMigrationResourceTests(unittest.TestCase):
         for fault in ("root", "unknown", "nested", "missing", "duplicate"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                (root / "baseline").mkdir()
+                for name in migrations._MIGRATION_GROUPS:
+                    (root / name).mkdir()
                 (root / "baseline/0001_example.sql").write_text("SELECT 1;")
+                with patch.object(migrations.resources, "files", return_value=root):
+                    self.assertEqual(len(migrations.load_migrations()), 1)
                 if fault == "missing":
                     (root / "baseline/0001_example.sql").unlink()
                     (root / "baseline").rmdir()

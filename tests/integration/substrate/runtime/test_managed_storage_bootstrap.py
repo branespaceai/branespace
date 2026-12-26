@@ -25,19 +25,8 @@ from branespace.kernel.ports.agents.conversation_storage import ConversationStor
 
 class PackagedPostgreSQLMigrationTests(unittest.TestCase):
     def package(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
-        for name in (
-            "computer",
-            "conversations",
-            "extensions",
-            "governance",
-            "profiles",
-            "scheduling",
-            "substrate",
-            "tools",
-        ):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in migrations._MIGRATION_GROUPS:
             (root / name).mkdir()
         target = root / "substrate" / "0001_example.sql"
         target.write_text("SELECT 1;")
