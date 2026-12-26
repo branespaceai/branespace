@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
@@ -32,29 +30,25 @@ from tests.integration.governance.permissions.grant_fixture import (
     revoke_chat_write,
     seed_filter_grants,
 )
+from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase, event_ids
 from tests.support.substrate.home import initialized_home
 
 
-class HttpPermissionGrantSurfaceTests(unittest.TestCase):
+class HttpPermissionGrantSurfaceTests(PermissionHttpTestCase):
     def setUp(self) -> None:
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.new_root()
 
     def _client(self, home: Path, *, raise_server_exceptions: bool = True) -> TestClient:
         from branespace.app.server.application.main import create_server_app
 
-        app = create_server_app(app_home=home)
-        # Release the mounted storage without starting background services.
-        lifespan = app.state.services.lifespan_startup_service
-        self.addCleanup(lambda: asyncio.run(lifespan.stop()))
-        return self.enterContext(
-            closing(TestClient(app, raise_server_exceptions=raise_server_exceptions))
+        return self.client(
+            create_server_app(app_home=home), raise_server_exceptions=raise_server_exceptions
         )
 
     def _inspection_client(self, home: Path) -> TestClient:
         from tests.support.http.local_server import create_permission_inspection_app
 
-        app = create_permission_inspection_app(app_home=home)
-        return self.enterContext(closing(TestClient(app)))
+        return self.client(create_permission_inspection_app(app_home=home))
 
     def test_permission_grants_endpoint_returns_bounded_filtered_grants(self) -> None:
         app_home = initialized_home(self.root)
@@ -390,11 +384,6 @@ def append_invalid_permission_grant_audit_event(app_home: Path):
                 "note": "never-print-this",
             },
         )
-
-
-def event_ids(app_home: Path) -> tuple[str, ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
 
 
 def grant_response(grant: PermissionGrantRecord) -> dict[str, object]:
