@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -55,10 +57,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             _report_pin_read_failure(ValueError(private))
 
     def test_current_provider_evidence_seals_exact_read_only_preflight_binding(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_binding")
-            mounted = fixture.mount()
+        with _mounted_provider("pin_binding") as (fixture, mounted, provider):
             prepared = _prepare_pin(fixture, mounted, provider)
             ordinary = fixture.prepare(mounted, provider).binding
             binding = prepared.binding
@@ -85,14 +84,11 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
             self.assertEqual(binding.migrations, ordinary.migrations)
             self.assertIs(binding.mode, MemoryProviderDatabaseMode.READ)
             self.assertEqual(binding.operation_nonce, _OPERATION_NONCE)
-            self.assertNotIn(tmpdir, repr(prepared))
+            self.assertNotIn(str(fixture.root), repr(prepared))
             self.assertNotIn(_OPERATION_NONCE, repr(prepared))
 
     def test_one_host_owned_known_read_revokes_facade_and_controller_before_return(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_once")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _pin_reader("pin_once") as read_pin:
             retained_database: Any = None
             retained_controller: SelectedMemoryCorpusController | None = None
             transaction_calls = 0
@@ -136,12 +132,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 "with_transaction",
                 new=tracked_transaction,
             ):
-                result = _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=read,
-                    revalidate=lambda: None,
-                )
+                result = read_pin(work=read, revalidate=lambda: None)
 
             self.assertEqual(result, {"rows": None})
             self.assertEqual(transaction_calls, 1)
@@ -154,10 +145,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 retained_controller.with_transaction(lambda _database: None)
 
     def test_callback_failure_or_async_shape_is_never_retried_and_is_sanitized(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_failure")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _pin_reader("pin_failure") as read_pin:
             calls = 0
 
             def fail(_database: Any) -> None:
@@ -169,12 +157,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 MemoryActiveGenerationPinDatabaseReadUnavailable,
                 f"^{MEMORY_ACTIVE_GENERATION_PIN_DATABASE_READ_UNAVAILABLE_REASON}$",
             ) as captured:
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=fail,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=fail, revalidate=lambda: None)
             self.assertEqual(calls, 1)
             self.assertNotIn("private resolver detail", str(captured.exception))
 
@@ -182,19 +165,11 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 raise AssertionError
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=asynchronous,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=asynchronous, revalidate=lambda: None)
             self.assertEqual(calls, 1)
 
     def test_required_host_revalidation_runs_before_read_and_must_return_none(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_revalidate")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _pin_reader("pin_revalidate") as read_pin:
             order: list[str] = []
 
             def revalidate() -> None:
@@ -205,12 +180,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 return database.snapshot().generation
 
             self.assertEqual(
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=read,
-                    revalidate=revalidate,
-                ),
+                read_pin(work=read, revalidate=revalidate),
                 None,
             )
             self.assertGreater(order.count("revalidate"), 0)
@@ -227,9 +197,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 callback_called = True
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
+                read_pin(
                     work=forbidden_read,
                     revalidate=invalid_revalidation,  # type: ignore[arg-type]
                 )
@@ -244,12 +212,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                     raise RuntimeError("caller activation drifted")
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=forbidden_read,
-                    revalidate=drift_before_transaction,
-                )
+                read_pin(work=forbidden_read, revalidate=drift_before_transaction)
             self.assertGreaterEqual(revalidation_calls, 2)
             self.assertFalse(callback_called)
 
@@ -260,19 +223,11 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 return eventual_revalidation()
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=forbidden_read,
-                    revalidate=invalid_async_result,
-                )
+                read_pin(work=forbidden_read, revalidate=invalid_async_result)
             self.assertFalse(callback_called)
 
     def test_awaitable_result_fails_closed_after_one_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_awaitable")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _pin_reader("pin_awaitable") as read_pin:
             calls = 0
 
             async def eventual() -> None:
@@ -284,12 +239,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 return eventual()
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=return_awaitable,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=return_awaitable, revalidate=lambda: None)
             self.assertEqual(calls, 1)
 
             def streaming_callback(_database: Any):
@@ -298,12 +248,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 yield "invalid"
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=streaming_callback,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=streaming_callback, revalidate=lambda: None)
             self.assertEqual(calls, 1)
 
             def return_stream(_database: Any):
@@ -312,24 +257,14 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 return (value for value in ("invalid",))
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=return_stream,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=return_stream, revalidate=lambda: None)
             self.assertEqual(calls, 2)
 
             async def return_async_stream(_database: Any):
                 yield "invalid"
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=return_async_stream,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=return_async_stream, revalidate=lambda: None)
             self.assertEqual(calls, 2)
 
             def return_async_stream_value(_database: Any):
@@ -338,19 +273,11 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 return return_async_stream(_database)
 
             with self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
-                    work=return_async_stream_value,
-                    revalidate=lambda: None,
-                )
+                read_pin(work=return_async_stream_value, revalidate=lambda: None)
             self.assertEqual(calls, 3)
 
     def test_base_exception_propagates_only_after_controller_is_revoked(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_control_flow")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _pin_reader("pin_control_flow") as read_pin:
             retained_controller: SelectedMemoryCorpusController | None = None
             original = SelectedMemoryCorpusController.with_transaction
 
@@ -370,9 +297,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 ),
                 self.assertRaises(_StopRead),
             ):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
+                read_pin(
                     work=lambda _database: (_ for _ in ()).throw(_StopRead()),
                     revalidate=lambda: None,
                 )
@@ -383,10 +308,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 retained_controller.with_transaction(lambda _database: None)
 
     def test_malformed_frozen_snapshot_never_releases_raw_output(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_snapshot")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _pin_reader("pin_snapshot") as read_pin:
             original = SelectedMemoryCorpusController.freeze_and_revoke
             retained_controller: SelectedMemoryCorpusController | None = None
 
@@ -404,9 +326,7 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 ),
                 self.assertRaises(MemoryActiveGenerationPinDatabaseReadUnavailable),
             ):
-                _read_prepared_memory_active_generation_pin_database(
-                    prepared=prepared,
-                    memory_scope_id="fixture.memory.scope.v1",
+                read_pin(
                     work=lambda _database: "must not escape",
                     revalidate=lambda: None,
                 )
@@ -416,10 +336,8 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                 retained_controller.with_transaction(lambda _database: None)
 
     def test_provider_lifecycle_drift_fails_before_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = self.enterContext(MemoryDatabaseFacetFixture(Path(tmpdir)))
-            provider = fixture.add_provider("pin_lifecycle")
-            prepared = _prepare_pin(fixture, fixture.mount(), provider)
+        with _mounted_provider("pin_lifecycle") as (fixture, mounted, provider):
+            prepared = _prepare_pin(fixture, mounted, provider)
             disable_plugin(
                 home=fixture.app_home,
                 plugin_id=provider.plugin_id,
@@ -439,6 +357,26 @@ class MemoryActiveGenerationPinDatabaseCustodyTests(unittest.TestCase):
                     revalidate=lambda: None,
                 )
             self.assertFalse(callback_called)
+
+
+@contextmanager
+def _mounted_provider(suffix: str):
+    with (
+        tempfile.TemporaryDirectory() as tmpdir,
+        MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
+    ):
+        provider = fixture.add_provider(suffix)
+        yield fixture, fixture.mount(), provider
+
+
+@contextmanager
+def _pin_reader(suffix: str):
+    with _mounted_provider(suffix) as (fixture, mounted, provider):
+        yield partial(
+            _read_prepared_memory_active_generation_pin_database,
+            prepared=_prepare_pin(fixture, mounted, provider),
+            memory_scope_id="fixture.memory.scope.v1",
+        )
 
 
 def _prepare_pin(
