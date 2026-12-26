@@ -56,6 +56,7 @@ from .currentness import (
     SequentialAgentExecutionCurrentnessUnavailable,
     _canonical_source_roots,
     _exact_external_result,
+    _inspect_memory_currentness,
     _runtime_scope_belongs_to_mounted_runtime,
 )
 from .durable import (
@@ -253,7 +254,7 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                     storage_session=storage_phase.session,
                     transaction_scope=storage_phase.scope,
                 ),
-                self._inspect_memory_currentness(run_id=run.id, storage_phase=storage_phase),
+                _inspect_memory_currentness(self, run_id=run.id, storage_phase=storage_phase),
                 self._inspect_computer_currentness(
                     delegation=delegation,
                     run_id=run.id,
@@ -282,34 +283,6 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         if type(result) is not SequentialExecutionCurrentnessResult:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
         return result
-
-    def _inspect_memory_currentness(
-        self,
-        *,
-        run_id: str,
-        storage_phase,
-    ) -> SequentialExecutionCurrentnessResult:
-        owner = self._memory_currentness
-        if owner is None:
-            return (
-                SEQUENTIAL_EXECUTION_CURRENT
-                if self._binding.payload["memory_mode"] == "disabled"
-                else SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-            )
-        if self._binding.payload["memory_mode"] != "bound":
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        try:
-            result = owner.inspect_bound_memory_pair_currentness(
-                binding=self._binding,
-                authority_scope=self._authority_scope,
-                run_id=run_id,
-                host_generation_id=self._host_generation_id,
-                storage_session=storage_phase.session,
-                transaction_scope=storage_phase.scope,
-            )
-        except Exception:
-            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
-        return _exact_external_result(result)
 
     def _inspect_computer_currentness(
         self,
