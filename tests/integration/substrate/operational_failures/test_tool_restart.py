@@ -76,6 +76,26 @@ class ToolOperationalRestartTests(unittest.TestCase):
             tuple(original_events),
         )
 
+    def test_remote_and_run_pages_read_receipts_in_the_selecting_snapshot(self):
+        fixture = self.fixture
+        dispatched = fixture.journal.mark_dispatch_started(fixture.reserve())
+        store = SQLiteToolInvocationStore(fixture.connection, transactions=fixture.transactions)
+        for read, arguments in (
+            (store.list_remote_dispatches, ()),
+            (store.list_for_run, (fixture.parents["run_id"],)),
+        ):
+            with self.subTest(page=read.__name__):
+                trace = []
+                fixture.connection.set_trace_callback(trace.append)
+                try:
+                    self.assertEqual(read(*arguments), (dispatched,))
+                finally:
+                    fixture.connection.set_trace_callback(None)
+                self.assertEqual(trace[0], "BEGIN")
+                self.assertEqual(trace[-1], "ROLLBACK")
+                self.assertEqual(trace.count("BEGIN"), 1)
+                self.assertEqual(trace.count("ROLLBACK"), 1)
+
     def assert_restart_ignores_journal(self):
         fixture = self.fixture
         fixture.journal.close()
