@@ -28,6 +28,25 @@ def register_conversation_parsers(
         dest="conversations_command",
         required=True,
     )
+
+    def add_group(name: str, *, dest: str, help_text: str) -> Any:
+        parser = conversation_subcommands.add_parser(name, help=help_text)
+        return parser.add_subparsers(dest=dest, required=True)
+
+    def add_inspection(
+        commands: Any,
+        name: str,
+        *,
+        help_text: str,
+        id_name: str,
+        id_help: str,
+        handler: Callable[..., int],
+    ) -> None:
+        parser = commands.add_parser(name, help=help_text)
+        parser.add_argument(id_name, help=id_help)
+        add_home_argument(parser)
+        parser.set_defaults(func=handler)
+
     conversations_list_parser = conversation_subcommands.add_parser(
         "list",
         help="List trusted local conversation graph metadata.",
@@ -40,24 +59,19 @@ def register_conversation_parsers(
     )
     conversations_list_parser.set_defaults(func=conversations.run_conversations_list)
 
-    conversations_inspect_parser = conversation_subcommands.add_parser(
+    add_inspection(
+        conversation_subcommands,
         "inspect",
-        help="Inspect one trusted local conversation graph entry.",
+        help_text="Inspect one trusted local conversation graph entry.",
+        id_name="conversation_id",
+        id_help="Conversation brane id to inspect.",
+        handler=conversations.run_conversations_inspect,
     )
-    conversations_inspect_parser.add_argument(
-        "conversation_id",
-        help="Conversation brane id to inspect.",
-    )
-    add_home_argument(conversations_inspect_parser)
-    conversations_inspect_parser.set_defaults(func=conversations.run_conversations_inspect)
 
-    conversations_messages_parser = conversation_subcommands.add_parser(
+    conversation_message_subcommands = add_group(
         "messages",
-        help="Inspect trusted local conversation message graph entries.",
-    )
-    conversation_message_subcommands = conversations_messages_parser.add_subparsers(
         dest="conversations_messages_command",
-        required=True,
+        help_text="Inspect trusted local conversation message graph entries.",
     )
     conversations_messages_inspect_parser = conversation_message_subcommands.add_parser(
         "inspect",
@@ -68,118 +82,75 @@ def register_conversation_parsers(
         help="Message brane id to inspect.",
     )
     add_home_argument(conversations_messages_inspect_parser)
-    conversations_messages_inspect_parser.add_argument(
-        "--include-content",
-        action="store_true",
-        help="Reveal valid text blocks from referenced message content objects.",
-    )
+    _add_include_content(conversations_messages_inspect_parser)
     conversations_messages_inspect_parser.set_defaults(
         func=conversations.run_conversations_message_inspect
     )
 
-    conversations_provenance_parser = conversation_subcommands.add_parser(
+    conversations_provenance_subcommands = add_group(
         "provenance",
-        help="Inspect trusted local conversation model-turn provenance metadata.",
-    )
-    conversations_provenance_subcommands = conversations_provenance_parser.add_subparsers(
         dest="conversations_provenance_command",
-        required=True,
+        help_text="Inspect trusted local conversation model-turn provenance metadata.",
     )
-    conversations_provenance_message_parser = conversations_provenance_subcommands.add_parser(
+    add_inspection(
+        conversations_provenance_subcommands,
         "message",
-        help="Inspect model invocation provenance for one message brane.",
+        help_text="Inspect model invocation provenance for one message brane.",
+        id_name="message_id",
+        id_help="Message brane id to inspect.",
+        handler=conversations.run_conversations_provenance_message,
     )
-    conversations_provenance_message_parser.add_argument(
-        "message_id",
-        help="Message brane id to inspect.",
-    )
-    add_home_argument(conversations_provenance_message_parser)
-    conversations_provenance_message_parser.set_defaults(
-        func=conversations.run_conversations_provenance_message
-    )
-    conversations_provenance_invocation_parser = conversations_provenance_subcommands.add_parser(
+    add_inspection(
+        conversations_provenance_subcommands,
         "invocation",
-        help="Inspect linked messages for one terminal model invocation event.",
+        help_text="Inspect linked messages for one terminal model invocation event.",
+        id_name="terminal_event_id",
+        id_help="Terminal model invocation event id to inspect.",
+        handler=conversations.run_conversations_provenance_invocation,
     )
-    conversations_provenance_invocation_parser.add_argument(
-        "terminal_event_id",
-        help="Terminal model invocation event id to inspect.",
+    add_inspection(
+        conversations_provenance_subcommands,
+        "capability-result-message",
+        help_text="Inspect capability result provenance for one message brane.",
+        id_name="message_id",
+        id_help="Capability result message brane id to inspect.",
+        handler=conversations.run_conversations_provenance_capability_result_message,
     )
-    add_home_argument(conversations_provenance_invocation_parser)
-    conversations_provenance_invocation_parser.set_defaults(
-        func=conversations.run_conversations_provenance_invocation
-    )
-    conversations_provenance_capability_message_parser = (
-        conversations_provenance_subcommands.add_parser(
-            "capability-result-message",
-            help="Inspect capability result provenance for one message brane.",
-        )
-    )
-    conversations_provenance_capability_message_parser.add_argument(
-        "message_id",
-        help="Capability result message brane id to inspect.",
-    )
-    add_home_argument(conversations_provenance_capability_message_parser)
-    conversations_provenance_capability_message_parser.set_defaults(
-        func=conversations.run_conversations_provenance_capability_result_message
-    )
-    conversations_provenance_capability_invocation_parser = (
-        conversations_provenance_subcommands.add_parser(
-            "capability-invocation",
-            help="Inspect linked messages for one capability invocation trace event.",
-        )
-    )
-    conversations_provenance_capability_invocation_parser.add_argument(
-        "trace_event_id",
-        help="Capability invocation trace event id to inspect.",
-    )
-    add_home_argument(conversations_provenance_capability_invocation_parser)
-    conversations_provenance_capability_invocation_parser.set_defaults(
-        func=conversations.run_conversations_provenance_capability_invocation
+    add_inspection(
+        conversations_provenance_subcommands,
+        "capability-invocation",
+        help_text="Inspect linked messages for one capability invocation trace event.",
+        id_name="trace_event_id",
+        id_help="Capability invocation trace event id to inspect.",
+        handler=conversations.run_conversations_provenance_capability_invocation,
     )
 
-    conversations_causality_parser = conversation_subcommands.add_parser(
+    conversations_causality_subcommands = add_group(
         "causality",
-        help="Inspect trusted local conversation causality metadata.",
-    )
-    conversations_causality_subcommands = conversations_causality_parser.add_subparsers(
         dest="conversations_causality_command",
-        required=True,
+        help_text="Inspect trusted local conversation causality metadata.",
     )
-    conversations_causality_model_request_parser = conversations_causality_subcommands.add_parser(
+    add_inspection(
+        conversations_causality_subcommands,
         "model-request",
-        help="Inspect capabilities requested by one terminal model invocation event.",
+        help_text="Inspect capabilities requested by one terminal model invocation event.",
+        id_name="model_invocation_event_id",
+        id_help="Terminal model invocation event id to inspect.",
+        handler=conversations.run_conversations_causality_model_request,
     )
-    conversations_causality_model_request_parser.add_argument(
-        "model_invocation_event_id",
-        help="Terminal model invocation event id to inspect.",
-    )
-    add_home_argument(conversations_causality_model_request_parser)
-    conversations_causality_model_request_parser.set_defaults(
-        func=conversations.run_conversations_causality_model_request
-    )
-    conversations_causality_capability_request_parser = (
-        conversations_causality_subcommands.add_parser(
-            "capability-request",
-            help="Inspect model invocations that requested one capability invocation.",
-        )
-    )
-    conversations_causality_capability_request_parser.add_argument(
-        "capability_invocation_trace_event_id",
-        help="Capability invocation trace event id to inspect.",
-    )
-    add_home_argument(conversations_causality_capability_request_parser)
-    conversations_causality_capability_request_parser.set_defaults(
-        func=conversations.run_conversations_causality_capability_request
+    add_inspection(
+        conversations_causality_subcommands,
+        "capability-request",
+        help_text="Inspect model invocations that requested one capability invocation.",
+        id_name="capability_invocation_trace_event_id",
+        id_help="Capability invocation trace event id to inspect.",
+        handler=conversations.run_conversations_causality_capability_request,
     )
 
-    conversations_turn_step_parser = conversation_subcommands.add_parser(
+    conversations_turn_step_subcommands = add_group(
         "turn-step",
-        help="Inspect trusted local turn-step chain metadata.",
-    )
-    conversations_turn_step_subcommands = conversations_turn_step_parser.add_subparsers(
         dest="conversations_turn_step_command",
-        required=True,
+        help_text="Inspect trusted local turn-step chain metadata.",
     )
     conversations_turn_step_inspect_parser = conversations_turn_step_subcommands.add_parser(
         "inspect",
@@ -210,13 +181,10 @@ def register_conversation_parsers(
         func=conversations.run_conversations_turn_step_inspect
     )
 
-    conversations_main_parser = conversation_subcommands.add_parser(
+    conversations_main_subcommands = add_group(
         "main",
-        help="Ensure and inspect the trusted local main conversation.",
-    )
-    conversations_main_subcommands = conversations_main_parser.add_subparsers(
         dest="conversations_main_command",
-        required=True,
+        help_text="Ensure and inspect the trusted local main conversation.",
     )
     conversations_main_ensure_parser = conversations_main_subcommands.add_parser(
         "ensure",
@@ -260,20 +228,13 @@ def register_conversation_parsers(
         default="50",
         help="Maximum messages to return. Defaults to 50.",
     )
-    conversations_main_window_parser.add_argument(
-        "--include-content",
-        action="store_true",
-        help="Reveal valid text blocks from referenced message content objects.",
-    )
+    _add_include_content(conversations_main_window_parser)
     conversations_main_window_parser.set_defaults(func=conversations.run_conversations_main_window)
 
-    conversations_context_parser = conversation_subcommands.add_parser(
+    conversations_context_subcommands = add_group(
         "context",
-        help="Preview bounded trusted local conversation context.",
-    )
-    conversations_context_subcommands = conversations_context_parser.add_subparsers(
         dest="conversations_context_command",
-        required=True,
+        help_text="Preview bounded trusted local conversation context.",
     )
     conversations_context_preview_parser = conversations_context_subcommands.add_parser(
         "preview",
@@ -414,36 +375,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_model_turn_parser)
     add_plugin_source_roots_argument(conversations_model_turn_parser)
-    conversations_model_turn_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting trusted local model inference.",
-    )
-    conversations_model_turn_parser.add_argument(
-        "--provider-id",
-        required=True,
-        help="Explicit model provider id for the trusted local turn.",
-    )
-    conversations_model_turn_parser.add_argument(
-        "--model-id",
-        required=True,
-        help="Explicit model id for the trusted local turn.",
-    )
-    conversations_model_turn_parser.add_argument(
-        "--text",
-        default=None,
-        help="Text content to submit. If omitted, stdin is read.",
-    )
-    conversations_model_turn_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who submitted the input message.",
-    )
-    conversations_model_turn_parser.add_argument(
-        "--reveal-output",
-        action="store_true",
-        help="Reveal model output text blocks in trusted local CLI JSON.",
-    )
+    _add_model_turn_arguments(conversations_model_turn_parser, with_context=False)
     conversations_model_turn_parser.set_defaults(func=conversations.run_conversations_model_turn)
 
     conversations_context_model_turn_parser = conversation_subcommands.add_parser(
@@ -456,46 +388,7 @@ def register_conversation_parsers(
     )
     add_home_argument(conversations_context_model_turn_parser)
     add_plugin_source_roots_argument(conversations_context_model_turn_parser)
-    conversations_context_model_turn_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting trusted local model inference.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--provider-id",
-        required=True,
-        help="Explicit model provider id for the trusted local turn.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--model-id",
-        required=True,
-        help="Explicit model id for the trusted local turn.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--message-limit",
-        default=str(DEFAULT_CONTEXT_MESSAGE_LIMIT),
-        help="Maximum prior messages to consider for context.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--text-character-budget",
-        default=str(DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET),
-        help="Maximum prior context text characters to include.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--text",
-        default=None,
-        help="Text content to submit. If omitted, stdin is read.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who submitted the input message.",
-    )
-    conversations_context_model_turn_parser.add_argument(
-        "--reveal-output",
-        action="store_true",
-        help="Reveal model output text blocks in trusted local CLI JSON.",
-    )
+    _add_model_turn_arguments(conversations_context_model_turn_parser, with_context=True)
     conversations_context_model_turn_parser.set_defaults(
         func=conversations.run_conversations_context_model_turn
     )
@@ -519,9 +412,57 @@ def register_conversation_parsers(
         default=None,
         help="Return messages after this relation source event sequence.",
     )
-    conversations_window_parser.add_argument(
+    _add_include_content(conversations_window_parser)
+    conversations_window_parser.set_defaults(func=conversations.run_conversations_window)
+
+
+def _add_include_content(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
         "--include-content",
         action="store_true",
         help="Reveal valid text blocks from referenced message content objects.",
     )
-    conversations_window_parser.set_defaults(func=conversations.run_conversations_window)
+
+
+def _add_model_turn_arguments(parser: argparse.ArgumentParser, *, with_context: bool) -> None:
+    parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting trusted local model inference.",
+    )
+    parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Explicit model provider id for the trusted local turn.",
+    )
+    parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Explicit model id for the trusted local turn.",
+    )
+    if with_context:
+        parser.add_argument(
+            "--message-limit",
+            default=str(DEFAULT_CONTEXT_MESSAGE_LIMIT),
+            help="Maximum prior messages to consider for context.",
+        )
+        parser.add_argument(
+            "--text-character-budget",
+            default=str(DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET),
+            help="Maximum prior context text characters to include.",
+        )
+    parser.add_argument(
+        "--text",
+        default=None,
+        help="Text content to submit. If omitted, stdin is read.",
+    )
+    parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who submitted the input message.",
+    )
+    parser.add_argument(
+        "--reveal-output",
+        action="store_true",
+        help="Reveal model output text blocks in trusted local CLI JSON.",
+    )
