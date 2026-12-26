@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
-from typing import NoReturn
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -15,7 +14,6 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryRecallParticipantCallerSeal,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
-    MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
     _CertifiedUnpinnedMemoryObserveParticipant,
     _CertifiedUnpinnedMemoryRecallParticipant,
     _MaterializedMemoryObserveParticipant,
@@ -32,6 +30,7 @@ from .admission import (
     _MEMORY_PROFILE_PLAN_COORDINATION_CAPSULE_GUARD,
     _AdmittedMemoryObserveLane,
     _AdmittedMemoryRecallLane,
+    _MemoryProfileCopyGuardMixin,
     _MemoryProfileLaneAdmission,
     _MemoryProfilePreparedCoordinationOwner,
     _MemoryProfileProviderDatabaseCustody,
@@ -51,6 +50,7 @@ class _MemoryProfileLaneExecutionCustody(
     _MemoryProfileLaneClaimsMixin,
     _MemoryProfileLaneDatabaseMixin,
     _MemoryProfileLaneStateMixin,
+    _MemoryProfileCopyGuardMixin,
 ):
     """One-shot lane owner minted from exact profile-admission custody."""
 
@@ -109,18 +109,6 @@ class _MemoryProfileLaneExecutionCustody(
     def _is_exact_memory_profile_plan_coordination_capsule(value: object) -> bool:
         return type(value) is _VolatileMemoryProfilePlanCoordinationCapsule
 
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
     def __repr__(self) -> str:
         return "<Memory profile lane-execution custody>"
 
@@ -174,6 +162,7 @@ class _VolatileMemoryProfilePlanCoordinationCapsule(
     _MemoryProfileDatabaseAdmissionMixin,
     _MemoryProfileDatabaseCleanupMixin,
     _MemoryProfileValidationMixin,
+    _MemoryProfileCopyGuardMixin,
 ):
     """One-shot custody transfer for one exact profile-admitted Memory plan."""
 
@@ -264,23 +253,11 @@ class _VolatileMemoryProfilePlanCoordinationCapsule(
     def _is_exact_admitted_memory_observe_profile_plan(value: object) -> bool:
         return type(value) is _AdmittedMemoryObserveProfilePlan
 
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
     def __repr__(self) -> str:
         return "<volatile Memory profile plan-coordination capsule>"
 
 
-class _VolatileMemoryProfilePlanAdmissionClaim:
+class _VolatileMemoryProfilePlanAdmissionClaim(_MemoryProfileCopyGuardMixin):
     """Exact owner of one profile plan and its coordination capsule."""
 
     __slots__ = ("__capsule", "__lock", "__owner", "__state")
@@ -398,24 +375,12 @@ class _VolatileMemoryProfilePlanAdmissionClaim:
                 raise _pin_unavailable() from None
             self.__state = "revoked"
 
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
     def __repr__(self) -> str:
         return "<volatile Memory profile plan-admission claim>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class _AdmittedMemoryRecallProfilePlan:
+class _AdmittedMemoryRecallProfilePlan(_MemoryProfileCopyGuardMixin):
     plan: PreparedMemoryRecallPlan
     lanes: tuple[_AdmittedMemoryRecallLane, ...]
     _claim: _VolatileMemoryProfilePlanAdmissionClaim
@@ -474,24 +439,12 @@ class _AdmittedMemoryRecallProfilePlan:
     def _revoke_for_sequential_response_construction_cleanup(self) -> None:
         self._claim._revoke_for_sequential_response_construction_cleanup()
 
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
     def __repr__(self) -> str:
         return "<admitted Memory Recall profile plan>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class _AdmittedMemoryObserveProfilePlan:
+class _AdmittedMemoryObserveProfilePlan(_MemoryProfileCopyGuardMixin):
     plan: PreparedMemoryObservePlan
     lanes: tuple[_AdmittedMemoryObserveLane, ...]
     _claim: _VolatileMemoryProfilePlanAdmissionClaim
@@ -549,18 +502,6 @@ class _AdmittedMemoryObserveProfilePlan:
 
     def _revoke_for_sequential_response_construction_cleanup(self) -> None:
         self._claim._revoke_for_sequential_response_construction_cleanup()
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
 
     def __repr__(self) -> str:
         return "<admitted Memory Observe profile plan>"
