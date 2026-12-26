@@ -5,7 +5,7 @@ import copy
 import shutil
 import tempfile
 import unittest
-from contextlib import closing, contextmanager, suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -64,8 +64,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     install_plugin,
 )
 from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
+    load_and_mount_plugin_runtime,
 )
 from branespace.app.services.models.inference.bound_invocations import (
     _preseal_model_inference_child,
@@ -118,6 +117,8 @@ from branespace.kernel.domain.construction_flows.primitives import (
 )
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
+    RESPONSE_CONSTRUCTION_PLUGIN_ID,
+    RESPONSE_CONSTRUCTION_PROVIDER_ID,
     _binding,
     sequential_runtime_fixture,
 )
@@ -125,8 +126,6 @@ from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_PROVIDER_PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
-_PROVIDER_ID = "ai.branespace.provider.public_text_link_filter.default"
 _SOURCE = (
     "def handle(request, context):\n"
     "    return {'schema_version': 1, 'output': "
@@ -439,19 +438,21 @@ def _arranged(root: Path):
             destination,
         )
         _activate_provider(base.app_home, base.source_root)
-        runtime = load_plugin_runtime_providers(
-            home=base.app_home,
-            plugin_source_roots=(base.source_root,),
-        )
-        mounted = mount_plugin_runtime(
-            home=base.app_home,
-            loading_result=runtime,
-            source_roots=(base.source_root,),
-        )
-        runtime_scope = mounted.open_operation_scope()
-        currentness = None
-        prepared = None
-        try:
+        # The production fence stops this host while the v1 fixture is still live.
+        with ExitStack() as cleanup:
+            mounted = load_and_mount_plugin_runtime(
+                home=base.app_home,
+                plugin_source_roots=(base.source_root,),
+            )
+            cleanup.callback(lambda: asyncio.run(mounted.stop()))
+            runtime = mounted.loading_result
+            runtime_scope = mounted.open_operation_scope()
+
+            @cleanup.callback
+            def revoke_scope():
+                with suppress(Exception):
+                    runtime_scope.revoke()
+
             child = _preseal_model_inference_child(
                 caller_activation=base.model_child.caller_activation,
                 provider=base.model_child.provider,
@@ -481,7 +482,7 @@ def _arranged(root: Path):
                 {
                     "schema_id": contract.AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
                     "schema_version": 1,
-                    "operator_provider_ids": [_PROVIDER_ID],
+                    "operator_provider_ids": [RESPONSE_CONSTRUCTION_PROVIDER_ID],
                 }
             )
             discovery = discover_source_plugins((base.source_root,))
@@ -542,6 +543,7 @@ def _arranged(root: Path):
                 computer=computer,
                 model=model,
             )
+            cleanup.callback(challenge_service._revoke_currentness, currentness)
             preparation = _mint_prepared_sequential_run_response_construction_composition(
                 app_home=base.app_home,
                 surface=_LOCAL_CLI_SURFACE,
@@ -569,6 +571,12 @@ def _arranged(root: Path):
             if type(owner) is not PreparedLocalCliSequentialResponseConstructionRun:
                 raise AssertionError("selected-v2 challenge did not prepare")
             prepared = owner._prepared_challenge
+            if prepared is not None and prepared.challenge is not None:
+                cleanup.callback(
+                    challenge_service._revoke_registered,
+                    app_home=base.app_home,
+                    registered=prepared.challenge,
+                )
             yield _Arrangement(
                 base=base,
                 mounted=mounted,
@@ -585,40 +593,18 @@ def _arranged(root: Path):
                 approved_at=approved,
                 postapproval_at=postapproval,
             )
-        finally:
-            if prepared is not None and prepared.challenge is not None:
-                challenge_service._revoke_registered(
-                    app_home=base.app_home,
-                    registered=prepared.challenge,
-                )
-            if currentness is not None:
-                challenge_service._revoke_currentness(currentness)
-            with suppress(Exception):
-                runtime_scope.revoke()
-            asyncio.run(mounted.stop())
 
 
 def _activate_provider(app_home: Path, source_root: Path) -> None:
-    install_plugin(
+    arguments = dict(
         home=app_home,
-        plugin_id=_PROVIDER_PLUGIN_ID,
-        plugin_source_roots=(source_root,),
+        plugin_id=RESPONSE_CONSTRUCTION_PLUGIN_ID,
         command_origin="local.cli",
         actor_id="test-user",
     )
-    enable_plugin(
-        home=app_home,
-        plugin_id=_PROVIDER_PLUGIN_ID,
-        command_origin="local.cli",
-        actor_id="test-user",
-    )
-    activation = activate_plugin(
-        home=app_home,
-        plugin_id=_PROVIDER_PLUGIN_ID,
-        plugin_source_roots=(source_root,),
-        command_origin="local.cli",
-        actor_id="test-user",
-    )
+    install_plugin(**arguments, plugin_source_roots=(source_root,))
+    enable_plugin(**arguments)
+    activation = activate_plugin(**arguments, plugin_source_roots=(source_root,))
     if not activation.activated:
         raise AssertionError("selected-v2 provider activation failed")
 
