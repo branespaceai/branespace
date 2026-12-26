@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
+from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -12,7 +13,6 @@ from branespace.app.services.agents.sessions.projections.activity import AgentSe
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.objects import ObjectId
@@ -171,9 +171,10 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
         self.assertEqual(terminal.state.value, "completed", terminal.reason_code)
         self.assertEqual(len(seen), 1)
         home = scenario.f.prepared.profile.home
-        stored = LocalObjectStore(root=home / "objects").get(
-            ObjectId(terminal.output_content_object_id)
-        )
+        with sqlite_storage_provider(home).session(readonly=True) as reader, reader.read_snapshot():
+            stored = MessageContentReader(
+                reader.structured_content, terminal.output_message_id
+            ).get(ObjectId(terminal.output_content_object_id))
         self.assertIn(b"Before [link removed] after", stored)
         self.assertNotIn(original.encode(), stored)
         with closing(connect_readonly_database(database_path(home))) as connection:
