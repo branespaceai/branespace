@@ -1,10 +1,11 @@
 """Prompt history reuse cannot conceal local or independent-process mutations."""
 
+import json
 import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 from unittest.mock import patch
 
@@ -46,6 +47,32 @@ from tests.integration.models.embedding.test_model_embedding_invocation_events i
     expected_started_payload,
     terminal_payload_arguments,
 )
+
+
+def write_in_other_process(case, path, sql, parameters=()):
+    # A fresh process has neither this owner's invalidation channel nor its
+    # cached values. Only the protected DB clock can detect the commit.
+    script = """
+import json, sqlite3, sys
+from contextlib import closing
+
+with closing(sqlite3.connect(sys.argv[1])) as database:
+    database.execute(sys.argv[2], json.loads(sys.argv[3]))
+    database.commit()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(path), sql, json.dumps(parameters)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    case.assertEqual(result.returncode, 0, result.stderr)
+
+
+def _create_prompt_job(session, scope):
+    session.runtime_commands.create_job_in_current_transaction(
+        scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None
+    )
 
 
 class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
@@ -98,25 +125,7 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
 
     def mutate(self, sql, parameters, *, external):
         if external:
-            # A fresh process has neither this owner's invalidation channel nor
-            # any of its cached values. Only the protected DB clock can detect it.
-            import json
-
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sqlite3,sys,json; c=sqlite3.connect(sys.argv[1]); "
-                    "c.execute(sys.argv[2],json.loads(sys.argv[3])); c.commit(); c.close()",
-                    str(database_path(self.home)),
-                    sql,
-                    json.dumps(parameters),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
+            write_in_other_process(self, database_path(self.home), sql, parameters)
         else:
             with self.observed.provider.session() as session, session.transaction():
                 session._connection.execute(sql, parameters)
@@ -252,12 +261,7 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
             owner.transaction() as (session, scope),
         ):
             self.history_read(session)
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope,
-                job_type="fixture.prompt.proof",
-                payload={},
-                actor_id=None,
-            )
+            _create_prompt_job(session, scope)
             self.history_read(session)
         self.history_read()
         self.assertEqual(self.reads.call_count, 1)
@@ -273,12 +277,7 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
             owner.transaction() as (session, scope),
         ):
             self.history_read(session)
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope,
-                job_type="fixture.prompt.proof",
-                payload={},
-                actor_id=None,
-            )
+            _create_prompt_job(session, scope)
             raise RuntimeError("rollback")
         self.assertEqual(self.observed._prompt_answers, {})
         self.history_read()
@@ -301,12 +300,7 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
                 "WHERE object_id=?",
                 (identity,),
             )
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope,
-                job_type="fixture.prompt.proof",
-                payload={},
-                actor_id=None,
-            )
+            _create_prompt_job(session, scope)
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(self.consent)
         self.assertFalse(self.source.requests())
@@ -371,6 +365,15 @@ def consume_with_prompt_history(case, warm):
     case.assertFalse(case.source.requests())
 
 
+@contextmanager
+def _prompt_writer(provider):
+    with (
+        provider.phase_session() as owner,
+        owner.admitted_transaction() as (session, scope, _),
+    ):
+        yield session, scope
+
+
 class SQLitePromptDomainTests(unittest.TestCase):
     """Real SQL readers share only explicitly classified local writer cuts."""
 
@@ -425,13 +428,8 @@ class SQLitePromptDomainTests(unittest.TestCase):
 
     def test_known_job_writer_keeps_one_sql_read_per_domain(self):
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None
-            )
+        with _prompt_writer(self.provider) as (session, scope):
+            _create_prompt_job(session, scope)
             self.read(session)
         self.read()
         self.assertEqual(self.sql_reads, {"catalog": 1, "authorization": 1})
@@ -445,19 +443,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
 
     def test_other_process_mutation_forces_both_readers_to_current_rows(self):
         self.read()
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); "
-                "c.execute(\"UPDATE connections SET display_name='0'\"); c.commit(); c.close()",
-                str(self.provider.path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        write_in_other_process(self, self.provider.path, "UPDATE connections SET display_name='0'")
         self.assertEqual(self.read(), {"catalog": 0, "authorization": 0})
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
@@ -488,13 +474,10 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
     def test_raw_callback_mutation_cannot_publish_or_be_explained_by_known_job(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
         self.read()
         with (
             self.assertRaises(TransactionScopeError),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
+            _prompt_writer(self.provider) as (session, scope),
         ):
 
             def mutation():
@@ -503,9 +486,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
 
             self.observed.read_in_session(session, "callback", mutation, dependency="catalog")
             self.assertNotIn("callback", self.observed._prompt_answers)
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope, job_type="fixture.prompt.proof", payload={}, actor_id=None
-            )
+            _create_prompt_job(session, scope)
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
         self.assertEqual(self.sql_reads, {"catalog": 2, "authorization": 2})
 
@@ -546,8 +527,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.read()
         with (
             self.assertRaises(TransactionScopeError),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, _, __),
+            _prompt_writer(self.provider) as (session, _),
         ):
 
             def mutate():
@@ -566,8 +546,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.read()
         with (
             self.assertRaises(TransactionScopeError),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, _, __),
+            _prompt_writer(self.provider) as (session, _),
         ):
 
             def retain(_result):
@@ -588,8 +567,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
         retain = Mock(return_value=True)
         with (
             self.assertRaises(TransactionScopeError),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, _, __),
+            _prompt_writer(self.provider) as (session, _),
         ):
 
             def mutate():
@@ -608,8 +586,7 @@ class SQLitePromptDomainTests(unittest.TestCase):
         self.read()
         with (
             self.assertRaises(TransactionScopeError),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, _, __),
+            _prompt_writer(self.provider) as (session, _),
         ):
             transactions = session.transactions
 
@@ -631,10 +608,7 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
     def setUp(self):
         SQLitePromptDomainTests.setUp(self)
         self.sql_reads["history"] = 0
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        with _prompt_writer(self.provider) as (session, scope):
             job = session.runtime_commands.create_job_in_current_transaction(
                 scope=scope, job_type="fixture.memory", payload={}, actor_id=None
             )
@@ -719,19 +693,13 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
             ),
             2,
         ):
-            with (
-                self.provider.phase_session() as owner,
-                owner.admitted_transaction() as (session, scope, _),
-            ):
+            with _prompt_writer(self.provider) as (session, scope):
                 self.append(session, scope, kind, embedding.MODEL_EMBEDDING_EVENT_SOURCE, payload)
             self.assert_reads(1, 1, index)
 
     def test_recall_t1_and_t2_writes_keep_catalog_and_authorization(self):
         self.assert_reads(1, 1, 1)
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        with _prompt_writer(self.provider) as (session, scope):
             move = session.runtime_commands.create_move_in_current_transaction(
                 scope=scope,
                 run_id=self.run.id,
@@ -744,10 +712,7 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
             )
             intent = self.intent(session, scope)
         self.assert_reads(1, 1, 2)
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        with _prompt_writer(self.provider) as (session, scope):
             outcome = self.outcome(session, scope)
             self.relation(session, scope, move=move.id, intent=intent.id, outcome=outcome.id)
             session.runtime_commands.transition_move_in_current_transaction(
@@ -759,8 +724,7 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
         self.assert_reads(1, 1, 1)
         with (
             self.assertRaises(TransactionScopeError),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
+            _prompt_writer(self.provider) as (session, scope),
         ):
             session._connection.execute("UPDATE connections SET display_name='0'")
             self.intent(session, scope)
@@ -769,40 +733,19 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
 
     def test_foreign_write_is_not_explained_by_next_memory_intent(self):
         self.assert_reads(1, 1, 1)
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); "
-                "c.execute(\"UPDATE connections SET display_name='0'\"); c.commit(); c.close()",
-                str(self.provider.path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        write_in_other_process(self, self.provider.path, "UPDATE connections SET display_name='0'")
+        with _prompt_writer(self.provider) as (session, scope):
             self.intent(session, scope)
         self.assertEqual(self.read(), dict(catalog=0, authorization=0, history=0))
         self.assertEqual(self.sql_reads, dict(catalog=2, authorization=2, history=2))
 
     def test_memory_relation_with_brane_anchor_cannot_keep_prompt_facts(self):
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        with _prompt_writer(self.provider) as (session, scope):
             anchor = session.brane_commands.create_brane_in_current_transaction(
                 scope=scope, brane_type="fixture.authority", actor_id=None
             )
         self.assert_reads(1, 1, 1)
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        with _prompt_writer(self.provider) as (session, scope):
             session.brane_commands.create_relation_in_current_transaction(
                 scope=scope,
                 relation_type="core.move.attempted_memory_recall",
@@ -821,10 +764,7 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
 
     def test_substituted_relation_program_cannot_keep_prompt_facts(self):
         self.assert_reads(1, 1, 1)
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
+        with _prompt_writer(self.provider) as (session, scope):
             service = session.brane_commands._service
             with patch.object(
                 service,
@@ -838,8 +778,7 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
         self.assert_reads(1, 1, 1)
         with (
             self.assertRaisesRegex(RuntimeError, "fixture rollback"),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
+            _prompt_writer(self.provider) as (session, scope),
         ):
             self.intent(session, scope)
             raise RuntimeError("fixture rollback")
@@ -853,8 +792,7 @@ class SQLiteMemoryPromptDomainTests(unittest.TestCase):
                 "parse_model_embedding_started_payload",
                 wraps=embedding.parse_model_embedding_started_payload,
             ),
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
+            _prompt_writer(self.provider) as (session, scope),
         ):
             self.append(
                 session,
