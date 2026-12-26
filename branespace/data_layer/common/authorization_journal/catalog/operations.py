@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections import defaultdict
 
 from branespace.data_layer.common.transactions.observations import read_graph_observation
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
@@ -454,6 +456,30 @@ def saved_observation_with_readiness_and_authorization(
         if readiness_mismatch(original, value, readiness, selected_definitions):
             raise CatalogPersistenceUnavailable("catalog_observation_changed")
         return original, readiness_revision, readiness, authorization
+
+
+def require_catalog_authority(
+    value, authority, connection, connection_revision, grant, grant_revision
+):
+    if (
+        connection_revision != value["connection_revision"]
+        or connection_binding_digest(connection) != authority["connection_binding_digest"]
+        or grant is None
+        or grant_revision != value["grant_event_revision"]
+        or grant.status is not ScopedPermissionGrantStatus.ACTIVE
+        or grant.authority_scope != authority
+    ):
+        raise CatalogPersistenceUnavailable("catalog_operation_authority_stale")
+
+
+def require_catalog_source(value, authority, source):
+    if (
+        source is None
+        or source.state != "active"
+        or source.connection_id != value["connection_id"]
+        or source.binding.digest != authority["remote_source_binding_digest"]
+    ):
+        raise CatalogPersistenceUnavailable("catalog_operation_source_stale")
 
 
 def require_static_recipient(store, record, authority):

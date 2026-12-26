@@ -34,6 +34,8 @@ from branespace.data_layer.common.authorization_journal.catalog.operations impor
     observation_conflict,
     read_server_batch,
     replay_lineage,
+    require_catalog_authority,
+    require_catalog_source,
     require_static_recipient,
     validate_server_batch,
 )
@@ -59,13 +61,7 @@ from branespace.data_layer.sqlserver.tools.remote_client_selections import (
 )
 from branespace.data_layer.sqlserver.tools.remote_sources import SQLServerRemoteSourceStore
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
-from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrantStatus,
-)
 from branespace.kernel.domain.substrate.branes import Brane
-from branespace.kernel.domain.substrate.connections import (
-    connection_binding_digest,
-)
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
@@ -418,15 +414,9 @@ class SQLServerCatalogOperationStore:
             ).get_current_with_event_revision(**asdict(record.grant))
         else:
             (connection, connection_revision), (grant, grant_revision) = facts
-        if (
-            connection_revision != value["connection_revision"]
-            or connection_binding_digest(connection) != authority["connection_binding_digest"]
-            or grant is None
-            or (grant_revision != value["grant_event_revision"])
-            or (grant.status is not ScopedPermissionGrantStatus.ACTIVE)
-            or (grant.authority_scope != authority)
-        ):
-            raise CatalogPersistenceUnavailable("catalog_operation_authority_stale")
+        require_catalog_authority(
+            value, authority, connection, connection_revision, grant, grant_revision
+        )
         try:
             require_correlation_id(authority["remote_source_id"])
         except ValueError:
@@ -434,13 +424,7 @@ class SQLServerCatalogOperationStore:
         source = SQLServerRemoteSourceStore(self._connection, transactions=self._transactions).get(
             authority["remote_source_id"]
         )
-        if (
-            source is None
-            or source.state != "active"
-            or source.connection_id != value["connection_id"]
-            or (source.binding.digest != authority["remote_source_binding_digest"])
-        ):
-            raise CatalogPersistenceUnavailable("catalog_operation_source_stale")
+        require_catalog_source(value, authority, source)
         return authorization
 
     def _require_recipient(self, record, *, observation=False):
