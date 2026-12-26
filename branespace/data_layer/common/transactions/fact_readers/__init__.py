@@ -209,6 +209,7 @@ class FactComponents:
             cursor_records,
         )
         from branespace.data_layer.common.authorization_journal.resource import permissions
+        from branespace.data_layer.common.runtime import history as history_facts
         from branespace.data_layer.common.transactions import admission, query_parts
         from branespace.data_layer.common.transactions.admission import evidence
         from branespace.data_layer.common.transactions.canonical_commands import (
@@ -219,6 +220,7 @@ class FactComponents:
             binding
             for module in (
                 history,
+                history_facts,
                 identity,
                 heads,
                 grants,

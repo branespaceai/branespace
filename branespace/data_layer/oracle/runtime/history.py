@@ -3,6 +3,11 @@
 from functools import lru_cache
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.runtime.history import (
+    _parse,
+    _participants,
+    _require_history_admission,
+)
 from branespace.data_layer.common.transactions import admission_rows
 from branespace.data_layer.common.transactions.admission import require_physical_schema
 from branespace.data_layer.common.transactions.phase import observed_current_history
@@ -27,8 +32,6 @@ from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     BRANE_EVENT_SOURCE,
     Brane,
-    RelationParticipant,
-    RelationTargetType,
 )
 from branespace.kernel.domain.substrate.storage import (
     CORE_ANCHOR_BRANE_TYPE,
@@ -43,7 +46,6 @@ from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
     CoreHistoryTransition,
     CoreStorageUnavailable,
-    CoreStoreIdentity,
     storage_payload_digest,
 )
 
@@ -56,35 +58,8 @@ def _inspection_record(record, prefix):
     }
 
 
-def _parse(event, kind):
-    try:
-        values = dict(event.payload)
-        values["identity"] = CoreStoreIdentity(**values["identity"])
-        result = (
-            CoreHistoryTransition.from_payload(event.payload)
-            if kind is CoreHistoryTransition
-            else kind(**values)
-        )
-        if (
-            event.source != CORE_STORE_EVENT_SOURCE
-            or event.actor_id != "local.node.operator"
-            or result.to_payload() != event.payload
-        ):
-            raise ValueError
-        return result
-    except ValueError, TypeError, KeyError:
-        raise CoreStorageUnavailable("Core history contradicts canonical provenance.") from None
-
-
 def _relation_id(receipt_id):
     return str(uuid5(UUID(receipt_id), "branespace.core-storage-receipt-owner.v1"))
-
-
-def _participants(identity, receipt_id):
-    return (
-        RelationParticipant("store", RelationTargetType.BRANE, identity.store_id, 1),
-        RelationParticipant("receipt", RelationTargetType.BRANE, receipt_id, 2),
-    )
 
 
 class OracleHistoryReader:
@@ -142,14 +117,6 @@ class OracleHistoryReader:
         current = self.current(scope=scope)
         _require_history_admission(current, expected_history)
         return current
-
-
-def _require_history_admission(current, expected_history):
-    if expected_history is None:
-        if current.anchor_id is not None:
-            raise CoreStorageUnavailable("Enrolled storage requires exact history admission.")
-    elif type(expected_history) is not CoreHistoryAdmission or current != expected_history:
-        raise CoreStorageUnavailable("Core history differs from its admitted history.")
 
 
 def inspect_current_history(
