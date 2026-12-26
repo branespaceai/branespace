@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from threading import Event
+from threading import Event, current_thread
 from time import monotonic
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -584,11 +584,13 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
             relation = _relation(focus_record, candidate)
             release = Event()
             provider_started = Event()
+            provider_threads = []
             provider_calls: list[object] = []
             successful_provider = _provider_returning(relation)
 
             def blocked_provider(**kwargs: object) -> CapabilityProviderInvocationResult:
                 provider_calls.append(kwargs)
+                provider_threads.append(current_thread())
                 provider_started.set()
                 release.wait(5.0)
                 return successful_provider(**kwargs)
@@ -610,6 +612,9 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 elapsed = monotonic() - started_at
             finally:
                 release.set()
+                for worker in provider_threads:
+                    worker.join(timeout=5.0)
+            self.assertFalse(any(worker.is_alive() for worker in provider_threads))
 
         self.assertTrue(provider_started.is_set())
         self.assertLess(elapsed, 0.5)
