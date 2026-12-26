@@ -43,6 +43,22 @@ AGENT_SCOPE_DIGEST = "sha256:" + ("2" * 64)
 MODEL_SCOPE_DIGEST = "sha256:" + ("3" * 64)
 
 
+def _initialize(app_home: Path, *, selected_model_id: str):
+    return initialize_agent_run_lifecycle(
+        app_home=app_home,
+        agent_run_invocation_id="agent-invocation-1",
+        caller_plugin_id="ai.example.caller",
+        agent_provider_id="ai.example.agent.default",
+        agent_provider_plugin_id="ai.example.agent",
+        model_provider_id="ai.example.model.default",
+        model_provider_plugin_id="ai.example.model",
+        selected_model_id=selected_model_id,
+        binding_digest=BINDING_DIGEST,
+        agent_authority_scope_digest=AGENT_SCOPE_DIGEST,
+        model_authority_scope_digest=MODEL_SCOPE_DIGEST,
+    )
+
+
 class AgentRunLifecycleTests(unittest.TestCase):
     def test_invalid_metadata_returns_unavailable_without_persisting(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -50,19 +66,7 @@ class AgentRunLifecycleTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as baseline_connection:
                 baseline = SQLiteEventStore(baseline_connection).list_events()
 
-            invalid_public = initialize_agent_run_lifecycle(
-                app_home=app_home,
-                agent_run_invocation_id="agent-invocation-1",
-                caller_plugin_id="ai.example.caller",
-                agent_provider_id="ai.example.agent.default",
-                agent_provider_plugin_id="ai.example.agent",
-                model_provider_id="ai.example.model.default",
-                model_provider_plugin_id="ai.example.model",
-                selected_model_id="",
-                binding_digest=BINDING_DIGEST,
-                agent_authority_scope_digest=AGENT_SCOPE_DIGEST,
-                model_authority_scope_digest=MODEL_SCOPE_DIGEST,
-            )
+            invalid_public = _initialize(app_home, selected_model_id="")
             invalid_internal = _initialize_agent_run_lifecycle_with_payloads(
                 app_home=app_home,
                 job_payload={"arbitrary": "payload"},
@@ -80,19 +84,7 @@ class AgentRunLifecycleTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as baseline_connection:
                 baseline = SQLiteEventStore(baseline_connection).list_events()
 
-            result = initialize_agent_run_lifecycle(
-                app_home=app_home,
-                agent_run_invocation_id="agent-invocation-1",
-                caller_plugin_id="ai.example.caller",
-                agent_provider_id="ai.example.agent.default",
-                agent_provider_plugin_id="ai.example.agent",
-                model_provider_id="ai.example.model.default",
-                model_provider_plugin_id="ai.example.model",
-                selected_model_id="example-model-1",
-                binding_digest=BINDING_DIGEST,
-                agent_authority_scope_digest=AGENT_SCOPE_DIGEST,
-                model_authority_scope_digest=MODEL_SCOPE_DIGEST,
-            )
+            result = _initialize(app_home, selected_model_id="example-model-1")
 
             self.assertEqual(result.state, "initialized")
             assert result.lifecycle is not None
@@ -145,19 +137,7 @@ class AgentRunLifecycleTests(unittest.TestCase):
     def test_terminal_suffix_transitions_move_run_job_in_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            initialized = initialize_agent_run_lifecycle(
-                app_home=app_home,
-                agent_run_invocation_id="agent-invocation-1",
-                caller_plugin_id="ai.example.caller",
-                agent_provider_id="ai.example.agent.default",
-                agent_provider_plugin_id="ai.example.agent",
-                model_provider_id="ai.example.model.default",
-                model_provider_plugin_id="ai.example.model",
-                selected_model_id="example-model-1",
-                binding_digest=BINDING_DIGEST,
-                agent_authority_scope_digest=AGENT_SCOPE_DIGEST,
-                model_authority_scope_digest=MODEL_SCOPE_DIGEST,
-            )
+            initialized = _initialize(app_home, selected_model_id="example-model-1")
             assert initialized.lifecycle is not None
 
             with closing(connect_database(database_path(app_home))) as connection:
