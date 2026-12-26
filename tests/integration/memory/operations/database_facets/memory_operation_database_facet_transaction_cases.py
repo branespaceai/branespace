@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import tempfile
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
@@ -43,17 +45,40 @@ from .memory_operation_database_facet_support import (
 )
 
 
+@contextmanager
+def _mounted_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = _build_database_fixture(Path(tmpdir))
+        mounted = None
+        try:
+            mounted = _mount(fixture)
+            yield fixture, mounted
+        finally:
+            if mounted is None:
+                fixture.runtime.close()
+            else:
+                asyncio.run(mounted.stop())
+
+
+@contextmanager
+def _observe_facet():
+    with _mounted_fixture() as (fixture, mounted):
+        yield fixture, _prepare_observe_facet(fixture, mounted, _observe_participant(fixture))
+
+
 class _MemoryOperationDatabaseFacetTransactionCases:
+    def _assert_failed_close_revoked(self, operation, context):
+        _assert_bridge_unavailable(self, lambda: operation.snapshot)
+        _assert_bridge_unavailable(self, lambda: operation.provider_context)
+        _assert_bridge_unavailable(self, lambda: operation.participant)
+        _assert_bridge_unavailable(
+            self,
+            lambda: context.with_transaction(lambda _database: None),
+        )
+
     def test_caller_drift_before_transaction_revokes_without_running_work(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_selected_facet(
-                _prepare_observe_facet(
-                    fixture,
-                    _mount(fixture),
-                    _observe_participant(fixture),
-                )
-            )
+        with _observe_facet() as (fixture, prepared):
+            operation = _open_selected_facet(prepared)
             callback_called = False
 
             with operation:
@@ -84,15 +109,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_transaction_revalidation_base_exception_revokes_and_reraises(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_selected_facet(
-                _prepare_observe_facet(
-                    fixture,
-                    _mount(fixture),
-                    _observe_participant(fixture),
-                )
-            )
+        with _observe_facet() as (fixture, prepared):
+            operation = _open_selected_facet(prepared)
             callback_called = False
             operation.__enter__()
             context = operation.provider_context
@@ -121,15 +139,9 @@ class _MemoryOperationDatabaseFacetTransactionCases:
     def test_task_7_transaction_exception_is_translated_to_fixed_bridge_failure(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_selected_facet(
-                _prepare_observe_facet(
-                    fixture,
-                    _mount(fixture),
-                    _observe_participant(fixture),
-                )
-            )
+        with _observe_facet() as (fixture, prepared):
+            operation = _open_selected_facet(prepared)
+            tmpdir = str(fixture.source_root.parent)
             operation.__enter__()
             context = operation.provider_context
             private_detail = f"PRIVATE {tmpdir} SELECT secret"
@@ -158,15 +170,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_task_7_transaction_base_exception_revokes_and_reraises(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_selected_facet(
-                _prepare_observe_facet(
-                    fixture,
-                    _mount(fixture),
-                    _observe_participant(fixture),
-                )
-            )
+        with _observe_facet() as (fixture, prepared):
+            operation = _open_selected_facet(prepared)
             operation.__enter__()
             context = operation.provider_context
 
@@ -187,13 +192,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_revalidation_failure_is_fixed_sanitized_and_has_no_exposed_cause(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            prepared = _prepare_observe_facet(
-                fixture,
-                _mount(fixture),
-                _observe_participant(fixture),
-            )
+        with _observe_facet() as (fixture, prepared):
+            tmpdir = str(fixture.source_root.parent)
             private_detail = f"PRIVATE {tmpdir} SELECT secret"
             operation = _open_selected_facet(prepared)
 
@@ -218,15 +218,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_interrupt_and_freeze_preserve_snapshot_and_revoke_the_wrapper(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_selected_facet(
-                _prepare_observe_facet(
-                    fixture,
-                    _mount(fixture),
-                    _observe_participant(fixture),
-                )
-            )
+        with _observe_facet() as (fixture, prepared):
+            operation = _open_selected_facet(prepared)
             operation.__enter__()
             context = operation.provider_context
             participant = operation.participant
@@ -248,15 +241,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_wrapper_rejects_a_non_exact_task_7_operation_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            operation = _open_selected_facet(
-                _prepare_observe_facet(
-                    fixture,
-                    _mount(fixture),
-                    _observe_participant(fixture),
-                )
-            )
+        with _observe_facet() as (fixture, prepared):
+            operation = _open_selected_facet(prepared)
             operation.__enter__()
             context = operation.provider_context
 
@@ -267,29 +253,16 @@ class _MemoryOperationDatabaseFacetTransactionCases:
             ):
                 _assert_bridge_unavailable(self, operation.freeze_and_revoke)
 
-            _assert_bridge_unavailable(self, lambda: operation.snapshot)
-            _assert_bridge_unavailable(self, lambda: operation.provider_context)
-            _assert_bridge_unavailable(self, lambda: operation.participant)
-            _assert_bridge_unavailable(
-                self,
-                lambda: context.with_transaction(lambda _database: None),
-            )
+            self._assert_failed_close_revoked(operation, context)
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_wrapper_rejects_none_from_each_entered_task_7_close_path(self) -> None:
         for close_method_name in ("freeze_and_revoke", "interrupt_and_revoke"):
             with (
                 self.subTest(close_method=close_method_name),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _observe_facet() as (fixture, prepared),
             ):
-                fixture = _build_database_fixture(Path(tmpdir))
-                operation = _open_selected_facet(
-                    _prepare_observe_facet(
-                        fixture,
-                        _mount(fixture),
-                        _observe_participant(fixture),
-                    )
-                )
+                operation = _open_selected_facet(prepared)
                 operation.__enter__()
                 context = operation.provider_context
 
@@ -303,22 +276,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                         getattr(operation, close_method_name),
                     )
 
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.snapshot,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.provider_context,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.participant,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda context=context: context.with_transaction(lambda _database: None),
-                )
+                self._assert_failed_close_revoked(operation, context)
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_each_task_7_close_exception_is_fixed_sanitized_and_has_no_cause(
@@ -327,16 +285,10 @@ class _MemoryOperationDatabaseFacetTransactionCases:
         for close_method_name in ("freeze_and_revoke", "interrupt_and_revoke"):
             with (
                 self.subTest(close_method=close_method_name),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _observe_facet() as (fixture, prepared),
             ):
-                fixture = _build_database_fixture(Path(tmpdir))
-                operation = _open_selected_facet(
-                    _prepare_observe_facet(
-                        fixture,
-                        _mount(fixture),
-                        _observe_participant(fixture),
-                    )
-                )
+                operation = _open_selected_facet(prepared)
+                tmpdir = str(fixture.source_root.parent)
                 operation.__enter__()
                 context = operation.provider_context
                 private_detail = f"PRIVATE CLOSE {tmpdir} SELECT secret"
@@ -359,38 +311,16 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 self.assertNotIn(tmpdir, repr(raised.exception))
                 self.assertIsNone(raised.exception.__cause__)
                 self.assertTrue(raised.exception.__suppress_context__)
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.snapshot,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.provider_context,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.participant,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda context=context: context.with_transaction(lambda _database: None),
-                )
+                self._assert_failed_close_revoked(operation, context)
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_each_task_7_close_base_exception_revokes_and_reraises(self) -> None:
         for close_method_name in ("freeze_and_revoke", "interrupt_and_revoke"):
             with (
                 self.subTest(close_method=close_method_name),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _observe_facet() as (fixture, prepared),
             ):
-                fixture = _build_database_fixture(Path(tmpdir))
-                operation = _open_selected_facet(
-                    _prepare_observe_facet(
-                        fixture,
-                        _mount(fixture),
-                        _observe_participant(fixture),
-                    )
-                )
+                operation = _open_selected_facet(prepared)
                 operation.__enter__()
                 context = operation.provider_context
 
@@ -405,34 +335,12 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                     getattr(operation, close_method_name)()
 
                 self.assertEqual(raised.exception.code, 41)
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.snapshot,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.provider_context,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda operation=operation: operation.participant,
-                )
-                _assert_bridge_unavailable(
-                    self,
-                    lambda context=context: context.with_transaction(lambda _database: None),
-                )
+                self._assert_failed_close_revoked(operation, context)
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_open_rejects_lifecycle_and_artifact_drift_and_ignores_undeclared_sql(self) -> None:
         for drift_name in ("lifecycle", "artifact", "migration"):
-            with self.subTest(drift=drift_name), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _build_database_fixture(Path(tmpdir))
-                mounted = _mount(fixture)
-                prepared = _prepare_observe_facet(
-                    fixture,
-                    mounted,
-                    _observe_participant(fixture),
-                )
+            with self.subTest(drift=drift_name), _observe_facet() as (fixture, prepared):
                 if drift_name == "lifecycle":
                     disable_plugin(
                         home=fixture.app_home,
@@ -474,9 +382,7 @@ class _MemoryOperationDatabaseFacetTransactionCases:
                 self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_database_identity_is_a_one_way_child_of_the_memory_binding(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            mounted = _mount(fixture)
+        with _mounted_fixture() as (fixture, mounted):
             selection = plan_fixtures._observe_selection(
                 fixture,
                 provider_number=1,
@@ -596,13 +502,8 @@ class _MemoryOperationDatabaseFacetTransactionCases:
         ):
             self.assertEqual(set(inspect.signature(function).parameters) & forbidden, set())
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_database_fixture(Path(tmpdir))
-            prepared = _prepare_observe_facet(
-                fixture,
-                _mount(fixture),
-                _observe_participant(fixture),
-            )
+        with _observe_facet() as (fixture, prepared):
+            tmpdir = str(fixture.source_root.parent)
             representation = repr(prepared)
             self.assertEqual(representation, "<prepared Memory operation database facet>")
             self.assertNotIn(tmpdir, representation)
