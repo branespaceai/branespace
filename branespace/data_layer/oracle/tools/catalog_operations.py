@@ -248,7 +248,12 @@ class OracleCatalogOperationStore:
     def can_read_saved_binding_guard(self):
         return binding_guard_ready(self, dialect="oracle", implementations=_SAVED_READERS)
 
-    def acquire_client_selection(self, source_id, connection_id, *, include_saved=True):
+    acquire_client_selection = operations.acquire_client_selection
+    acquire_client_selection_for_grant = operations.acquire_client_selection_for_grant
+    acquire_saved_binding_inputs = operations.acquire_saved_binding_inputs
+    select_oauth_source_plugins = operations.select_oauth_source_plugins
+
+    def _acquire_client_selection(self, source_id, connection_id, **options):
         from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
             acquire_client_selection,
         )
@@ -259,43 +264,8 @@ class OracleCatalogOperationStore:
             connection_id,
             dialect="oracle",
             implementations=_SAVED_READERS,
-            include_saved=include_saved,
+            **options,
         )
-
-    def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
-        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
-            acquire_client_selection,
-        )
-
-        return acquire_client_selection(
-            self,
-            source_id,
-            connection_id,
-            dialect="oracle",
-            implementations=_SAVED_READERS,
-            grant=grant,
-        )
-
-    def acquire_saved_binding_inputs(self, source_id, connection_id):
-        from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
-            acquire_client_selection,
-        )
-
-        return acquire_client_selection(
-            self,
-            source_id,
-            connection_id,
-            dialect="oracle",
-            implementations=_SAVED_READERS,
-            include_binding=True,
-        )
-
-    def select_oauth_source_plugins(self, plugin_ids):
-        from branespace.data_layer.common.authorization_journal.source.provenance import (
-            catalog_activation_selectors,
-        )
-
-        return catalog_activation_selectors(self, plugin_ids)
 
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="oracle", implementations=_SAVED_READERS)

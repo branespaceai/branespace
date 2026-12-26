@@ -341,3 +341,23 @@ def validate_server_batch(
             related=related[identity],
         )
     return tuple(result[identity] for identity in identities)
+
+
+def acquire_client_selection(self, source_id, connection_id, *, include_saved=True):
+    return self._acquire_client_selection(source_id, connection_id, include_saved=include_saved)
+
+
+def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
+    return self._acquire_client_selection(source_id, connection_id, grant=grant)
+
+
+def acquire_saved_binding_inputs(self, source_id, connection_id):
+    return self._acquire_client_selection(source_id, connection_id, include_binding=True)
+
+
+def select_oauth_source_plugins(self, plugin_ids):
+    from branespace.data_layer.common.authorization_journal.source.provenance import (
+        catalog_activation_selectors,
+    )
+
+    return catalog_activation_selectors(self, plugin_ids)
