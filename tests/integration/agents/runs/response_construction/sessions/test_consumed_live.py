@@ -498,13 +498,16 @@ class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase)
             arranged.currentness,
             arranged.prepared,
         )
+        inspected = False
         traceback = error.__traceback__
         while traceback is not None:
-            if "/branespace/branespace/" in traceback.tb_frame.f_code.co_filename:
+            if traceback.tb_frame.f_globals.get("__name__", "").startswith("branespace."):
+                inspected = True
                 values = tuple(traceback.tb_frame.f_locals.values())
                 self.assertFalse(any(value is secret for value in values for secret in forbidden))
                 self.assertNotIn(str(arranged.base.app_home), repr(values))
             traceback = traceback.tb_next
+        self.assertTrue(inspected)
 
     def _assert_token_free_owned_graph(
         self,
