@@ -16,69 +16,22 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts i
     revalidate_agent_run_sequential_command_result,
     serialize_agent_run_sequential_command_result,
 )
+from tests.unit.agents.run_contracts._sequential_command_result_fixtures import (
+    _COMMON_FIELDS,
+    _COMMON_REASONS,
+    _LIFECYCLE_EITHER,
+    _LIFECYCLE_FALSE,
+    _command_fields,
+    _id,
+)
 
-_COMMAND_FIELDS = frozenset(
-    {
-        "schema_id",
-        "schema_version",
-        "state",
-        "lifecycle_present",
-        "challenge_id",
-        "invocation_id",
-        "job_id",
-        "run_id",
-        "delegation_id",
-        "reason_code",
-        "duplicate_state",
-        "resource_quarantined",
-        "response",
-        "observation_lane_state",
-    }
-)
-_LIFECYCLE_FALSE = frozenset(
-    {
-        "command_denied",
-        "challenge_required",
-        "challenge_expired",
-        "approval_denied",
-        "duplicate_failed",
-        "idempotency_conflict",
-    }
-)
-_LIFECYCLE_EITHER = frozenset({"unavailable", "duplicate_in_progress", "outcome_unknown"})
-_START_PRE_LIFECYCLE_PAIR = frozenset(
-    {
-        "challenge_required",
-        "challenge_expired",
-        "approval_denied",
-        "duplicate_in_progress",
-    }
-)
+_COMMAND_FIELDS = _COMMON_FIELDS | {"response"}
 _MODE_LANE_STATES = frozenset({"already_running", "cancellation_in_progress", "revision_conflict"})
 _TERMINAL_LANE_STATES = frozenset({"duplicate_completed", "cancelled", "failed", "succeeded"})
 _REASONS = {
-    "command_denied": "authority_denied",
-    "unavailable": "unavailable",
-    "challenge_required": "approval_required",
-    "challenge_expired": "challenge_expired",
-    "approval_denied": "approval_denied",
-    "duplicate_in_progress": "duplicate_in_progress",
-    "duplicate_completed": "duplicate_completed",
-    "duplicate_failed": "duplicate_failed",
-    "idempotency_conflict": "idempotency_conflict",
-    "already_running": "already_running",
+    **_COMMON_REASONS,
     "cancellation_in_progress": "cancellation_in_progress",
     "revision_conflict": "delegation_revision_changed",
-    "already_terminal": "already_terminal",
-    "cancelled": "operator_cancelled",
-    "failed": "worker_failed",
-    "outcome_unknown": "outcome_unknown",
-    "succeeded": None,
-}
-_DUPLICATES = {
-    "duplicate_in_progress": "in_progress",
-    "duplicate_completed": "completed",
-    "duplicate_failed": "failed",
 }
 _CANCELLATION_STATES = frozenset(
     {
@@ -118,10 +71,6 @@ _CANCELLATION_REASONS = frozenset(
 )
 
 
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
 def _response(*, output: str = "complete") -> dict[str, Any]:
     return {
         "schema_id": AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
@@ -141,40 +90,20 @@ def _payload(
     lifecycle_present: bool | None = None,
     lane: str | None = None,
 ) -> dict[str, Any]:
-    if lifecycle_present is None:
-        lifecycle_present = state not in _LIFECYCLE_FALSE | _LIFECYCLE_EITHER
-    if lifecycle_present:
-        challenge_id = _id(1) if namespace is AgentRunSequentialCommandNamespace.START else None
-        invocation_id, job_id, run_id, delegation_id = (
-            _id(2),
-            _id(3),
-            _id(4),
-            _id(5),
-        )
-        if lane is None:
-            lane = "not_recorded" if state in _MODE_LANE_STATES else "succeeded"
-    else:
-        pair_present = (
-            namespace is AgentRunSequentialCommandNamespace.START
-            and state in _START_PRE_LIFECYCLE_PAIR
-        )
-        challenge_id = _id(1) if pair_present else None
-        invocation_id = _id(2) if pair_present else None
-        job_id = run_id = delegation_id = None
+    fields = _command_fields(
+        state,
+        start=namespace is AgentRunSequentialCommandNamespace.START,
+        lifecycle_present=lifecycle_present,
+        reason_code=_REASONS[state],
+    )
+    if not fields["lifecycle_present"]:
         lane = None
+    elif lane is None:
+        lane = "not_recorded" if state in _MODE_LANE_STATES else "succeeded"
     return {
         "schema_id": AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
         "schema_version": 1,
-        "state": state,
-        "lifecycle_present": lifecycle_present,
-        "challenge_id": challenge_id,
-        "invocation_id": invocation_id,
-        "job_id": job_id,
-        "run_id": run_id,
-        "delegation_id": delegation_id,
-        "reason_code": _REASONS[state],
-        "duplicate_state": _DUPLICATES.get(state),
-        "resource_quarantined": False,
+        **fields,
         "response": _response() if state == "succeeded" else None,
         "observation_lane_state": lane,
     }
