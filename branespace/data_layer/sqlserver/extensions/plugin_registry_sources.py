@@ -2,6 +2,7 @@ from contextlib import closing, contextmanager
 
 from pyodbc import Connection, IntegrityError
 
+from branespace.data_layer.common.runtime import plugin_registry_sources as registry
 from branespace.data_layer.sqlserver.database.statements import execute as native_execute
 from branespace.data_layer.sqlserver.database.statements import iter_rows
 from branespace.data_layer.sqlserver.database.statements import numbered_bindings as native_bindings
@@ -43,12 +44,7 @@ class SQLServerPluginRegistrySourceStore:
     def create(self, *, record: PluginRegistrySourceRecord) -> PluginRegistrySourceRecord:
         self._require_write()
         with self._transactions.savepoint():
-            if record.status is not PluginRegistrySourceStatus.ACTIVE:
-                raise PluginRegistrySourceProjectionError("created registry source must be active.")
-            if record.created_at != record.updated_at:
-                raise PluginRegistrySourceProjectionError(
-                    "created registry source timestamps must be equal."
-                )
+            registry.require_creation(record)
             self._require_pending(record, None)
             try:
                 native_execute(
@@ -79,27 +75,7 @@ class SQLServerPluginRegistrySourceStore:
         self._require_write()
         with self._transactions.savepoint():
             expected_revision = validate_plugin_registry_source_revision(expected_revision)
-            if record.status is not PluginRegistrySourceStatus.ACTIVE:
-                raise PluginRegistrySourceProjectionError(
-                    "replacement registry source must be active."
-                )
-            current = self._required_projection(record.source_id)
-            if (
-                current.status is not PluginRegistrySourceStatus.ACTIVE
-                or current.revision != expected_revision
-            ):
-                raise PluginRegistrySourceStoreRevisionConflict(
-                    "registry source projection revision changed."
-                )
-            if (
-                current.created_at != record.created_at
-                or current.document.immutable_identity() != record.document.immutable_identity()
-                or record.revision == expected_revision
-                or (record.updated_at < current.updated_at)
-            ):
-                raise PluginRegistrySourceProjectionError(
-                    "registry source replacement changed immutable durable identity."
-                )
+            current = registry.prior_for_replacement(self, record, expected_revision)
             self._require_pending(record, current)
             cursor = native_execute(
                 self._connection,
@@ -133,25 +109,7 @@ class SQLServerPluginRegistrySourceStore:
         self._require_write()
         with self._transactions.savepoint():
             expected_revision = validate_plugin_registry_source_revision(expected_revision)
-            if record.status is not PluginRegistrySourceStatus.DELETED:
-                raise PluginRegistrySourceProjectionError("registry source tombstone is required.")
-            current = self._required_projection(record.source_id)
-            if (
-                current.status is not PluginRegistrySourceStatus.ACTIVE
-                or current.revision != expected_revision
-            ):
-                raise PluginRegistrySourceStoreRevisionConflict(
-                    "registry source projection revision changed."
-                )
-            if (
-                current.document != record.document
-                or current.created_at != record.created_at
-                or record.revision == expected_revision
-                or (record.updated_at < current.updated_at)
-            ):
-                raise PluginRegistrySourceProjectionError(
-                    "registry source tombstone changed its retained document."
-                )
+            current = registry.prior_for_tombstone(self, record, expected_revision)
             self._require_pending(record, current)
             cursor = native_execute(
                 self._connection,

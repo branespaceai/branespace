@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from psycopg import Connection, IntegrityError
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.common.runtime import plugin_registry_sources as registry
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
@@ -44,12 +45,7 @@ class PostgreSQLPluginRegistrySourceStore:
 
     def create(self, *, record: PluginRegistrySourceRecord) -> PluginRegistrySourceRecord:
         self._require_write()
-        if record.status is not PluginRegistrySourceStatus.ACTIVE:
-            raise PluginRegistrySourceProjectionError("created registry source must be active.")
-        if record.created_at != record.updated_at:
-            raise PluginRegistrySourceProjectionError(
-                "created registry source timestamps must be equal."
-            )
+        registry.require_creation(record)
         self._require_pending(record, None)
         try:
             self._connection.execute(
@@ -79,25 +75,7 @@ class PostgreSQLPluginRegistrySourceStore:
     ) -> PluginRegistrySourceRecord:
         self._require_write()
         expected_revision = validate_plugin_registry_source_revision(expected_revision)
-        if record.status is not PluginRegistrySourceStatus.ACTIVE:
-            raise PluginRegistrySourceProjectionError("replacement registry source must be active.")
-        current = self._required_projection(record.source_id)
-        if (
-            current.status is not PluginRegistrySourceStatus.ACTIVE
-            or current.revision != expected_revision
-        ):
-            raise PluginRegistrySourceStoreRevisionConflict(
-                "registry source projection revision changed."
-            )
-        if (
-            current.created_at != record.created_at
-            or current.document.immutable_identity() != record.document.immutable_identity()
-            or record.revision == expected_revision
-            or record.updated_at < current.updated_at
-        ):
-            raise PluginRegistrySourceProjectionError(
-                "registry source replacement changed immutable durable identity."
-            )
+        current = registry.prior_for_replacement(self, record, expected_revision)
         self._require_pending(record, current)
         cursor = self._connection.execute(
             """
@@ -129,25 +107,7 @@ class PostgreSQLPluginRegistrySourceStore:
     ) -> PluginRegistrySourceRecord:
         self._require_write()
         expected_revision = validate_plugin_registry_source_revision(expected_revision)
-        if record.status is not PluginRegistrySourceStatus.DELETED:
-            raise PluginRegistrySourceProjectionError("registry source tombstone is required.")
-        current = self._required_projection(record.source_id)
-        if (
-            current.status is not PluginRegistrySourceStatus.ACTIVE
-            or current.revision != expected_revision
-        ):
-            raise PluginRegistrySourceStoreRevisionConflict(
-                "registry source projection revision changed."
-            )
-        if (
-            current.document != record.document
-            or current.created_at != record.created_at
-            or record.revision == expected_revision
-            or record.updated_at < current.updated_at
-        ):
-            raise PluginRegistrySourceProjectionError(
-                "registry source tombstone changed its retained document."
-            )
+        current = registry.prior_for_tombstone(self, record, expected_revision)
         self._require_pending(record, current)
         cursor = self._connection.execute(
             """
