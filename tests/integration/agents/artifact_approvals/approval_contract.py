@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -626,10 +627,14 @@ class ArtifactApprovalTests:
                         },
                     )
                     self.assertEqual(remembered.status_code, 422, remembered.text)
+                    deadline = time.monotonic() + body["wait_ms"] / 1000
                     response = client.post(path, headers=signed_headers, json=body)
                     self.assertEqual(response.status_code, 200, response.text)
                     receipt = response.json()
-                    if stage == "disclose":
+                    self.assertEqual(receipt["approval_id"], snapshot.approval_id)
+                    if receipt["state"] == "pending":
+                        self.assertGreaterEqual(time.monotonic(), deadline)
+                    if stage == "disclose" or receipt["state"] == "pending":
                         self.assertIn(receipt["state"], {"pending", "approved"})
                         observed = client.get(
                             f"/api/v1/agent-runs/{self.job_id}/computer-artifact-approval",
@@ -650,8 +655,7 @@ class ArtifactApprovalTests:
                             "state": status["state"],
                             "approval_revision": status["approval_revision"],
                         }
-                    else:
-                        self.assertEqual(receipt["state"], "approved")
+                    self.assertEqual(receipt["state"], "approved")
                     repeated = client.post(
                         path, headers=signed_headers, json=body | {"wait_ms": 2000}
                     )
