@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.graph_sets.challenge_preparation
     prepare_unopposed,
 )
 from branespace.data_layer.common.sequential import challenge_records as _preparation_records
+from branespace.data_layer.common.sequential import challenge_transitions
 from branespace.data_layer.common.sequential.challenge_records import (
     CHALLENGE_COLUMNS,
     CHALLENGE_COLUMNS_SQL,
@@ -44,7 +45,6 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES,
     SequentialRunChallengeCompareAndSetError,
     SequentialRunChallengePersistenceError,
-    SequentialRunChallengePreparationResult,
     SequentialRunDurableSupervisedChallenge,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
@@ -117,33 +117,7 @@ class PostgreSQLSequentialRunChallengeStore:
                 "Shared active challenge identity is unavailable."
             ) from exc
 
-    def prepare(
-        self,
-        *,
-        scope: TransactionScope,
-        challenge: SequentialRunDurableSupervisedChallenge,
-        now: str,
-    ) -> SequentialRunChallengePreparationResult:
-        self._require_write_scope(scope)
-        exact = revalidate_challenge(challenge)
-        if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
-            raise SequentialRunChallengePersistenceError(
-                "only a prepared initial Run challenge can be inserted."
-            )
-        now_value = require_timestamp("now", now)
-        if not (
-            require_timestamp("issued_at", exact.payload["issued_at"])
-            <= now_value
-            < require_timestamp("expires_at", exact.payload["expires_at"])
-        ):
-            raise SequentialRunChallengePersistenceError(
-                "new initial Run challenge is not active at preparation."
-            )
-
-        with repository_write(
-            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
-        ):
-            return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
+    prepare = challenge_transitions.prepare
 
     def _prepare_current(self, *, scope, exact, now, now_value):
         result = prepare_unopposed(
@@ -496,11 +470,7 @@ class PostgreSQLSequentialRunChallengeStore:
                 "initial Run challenge transition time regressed."
             )
 
-    def _require_write_scope(self, scope: TransactionScope) -> None:
-        self._transactions.require_active_for_connection(
-            scope,
-            connection=self._connection,
-        )
+    _require_write_scope = challenge_transitions._require_write_scope
 
 
 _PREPARATION_PROGRAM = preparation_program(

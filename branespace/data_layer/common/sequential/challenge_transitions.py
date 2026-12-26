@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from branespace.data_layer.common.sequential.challenge_records import (
+    require_timestamp,
+    revalidate_challenge,
+)
+from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
@@ -29,6 +34,7 @@ from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
     SequentialRunDurableSupervisedChallenge,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 MUTABLE_COLUMNS = (
     "state",
@@ -165,3 +171,36 @@ def prepare_after_expiry(self, direct, scope, exact, now):
     return SequentialRunChallengePreparationResult(
         state=SequentialRunChallengePreparationState.PREPARED, challenge=persisted
     )
+
+
+def prepare(
+    self,
+    *,
+    scope: TransactionScope,
+    challenge: SequentialRunDurableSupervisedChallenge,
+    now: str,
+) -> SequentialRunChallengePreparationResult:
+    self._require_write_scope(scope)
+    exact = revalidate_challenge(challenge)
+    if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
+        raise SequentialRunChallengePersistenceError(
+            "only a prepared initial Run challenge can be inserted."
+        )
+    now_value = require_timestamp("now", now)
+    if (
+        not require_timestamp("issued_at", exact.payload["issued_at"])
+        <= now_value
+        < require_timestamp("expires_at", exact.payload["expires_at"])
+    ):
+        raise SequentialRunChallengePersistenceError(
+            "new initial Run challenge is not active at preparation."
+        )
+
+    with repository_write(
+        self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+    ):
+        return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
+
+
+def _require_write_scope(self, scope: TransactionScope) -> None:
+    self._transactions.require_active_for_connection(scope, connection=self._connection)
