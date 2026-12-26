@@ -4,16 +4,21 @@ The stores supply their own snapshots, candidate queries, native reads and mutat
 Direct bindings keep shared methods visible to the native reader checks.
 """
 
-from branespace.data_layer.common.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
-from branespace.data_layer.common.transactions.phase import read_observed_record
+from branespace.data_layer.common.agent_custody.turns.personal_reads import (
+    PersonalTurnReadAdapter,
+    acknowledge_personal_write,
+)
+from branespace.data_layer.common.transactions.phase import read_observed_record, repository_write
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     LOCAL_TURN_ORIGINS,
     require_terminal_turn_event_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnState,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
@@ -414,3 +419,48 @@ def append_transition(
         allowed_profiles=allowed_profiles,
         scope=scope,
     )
+
+
+def insert_server_queued(
+    self, record, *, principal_scope, allowed_profiles, scope, attachment_relation_ids=()
+):
+    self._transactions.require_active_for_connection(scope, connection=self._connection)
+    with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+        self._require_selected(record, allowed_profiles)
+        reader = self._read_adapter
+        if type(reader) is not PersonalTurnReadAdapter or not reader.require_new_acceptance(
+            self,
+            record,
+            principal_scope,
+            current,
+        ):
+            self._validate(record, self._facts(record.turn_id), principal_scope, current)
+        with repository_write(self, scope, prompt_unchanged=("catalog", "authorization")):
+            return self._turns.insert_queued(
+                record, attachment_relation_ids=attachment_relation_ids
+            )
+
+
+def mutate_server_turn(self, method, *, principal_scope, allowed_profiles, scope, **values):
+    states = {key: value for key, value in values.items() if type(value) is AgentSessionTurnState}
+    values = to_json_compatible(values)
+    values.update(states)
+    self._transactions.require_active_for_connection(scope, connection=self._connection)
+    with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+        previous = self._read(
+            values["turn_id"],
+            principal_scope,
+            current,
+            before_sequence=values["event_sequence"],
+        )
+        self._require_selected(previous, allowed_profiles)
+        with (
+            repository_write(
+                self,
+                scope,
+                prompt_unchanged=("catalog", "authorization"),
+            ),
+            self._atomic_projection(),
+        ):
+            result = getattr(self._turns, method)(**values)
+            return acknowledge_personal_write(self, result, principal_scope, current)

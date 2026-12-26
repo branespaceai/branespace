@@ -11,12 +11,9 @@ from branespace.data_layer.common.agent_custody.turns.personal_operations import
     select_worker_turns,
 )
 from branespace.data_layer.common.agent_custody.turns.personal_reads import (
-    PersonalTurnReadAdapter,
-    acknowledge_personal_write,
     read_complete_history,
 )
 from branespace.data_layer.common.agent_custody.turns.private_owner import require_turn_ownership
-from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.oracle.agents.conversations import personal_queries
 from branespace.data_layer.oracle.agents.conversations.attachments import (
     first_appearance_attachment_versions,
@@ -31,12 +28,10 @@ from branespace.kernel.domain.agents.sessions.personal_turns import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     TERMINAL_AGENT_SESSION_TURN_STATES,
-    AgentSessionTurnState,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
@@ -307,24 +302,7 @@ class OraclePersonalTurnStore:
     append_queued_acceptance = personal_operations.append_queued_acceptance
     append_transition = personal_operations.append_transition
 
-    def insert_queued(
-        self, record, *, principal_scope, allowed_profiles, scope, attachment_relation_ids=()
-    ):
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            self._require_selected(record, allowed_profiles)
-            reader = self._read_adapter
-            if type(reader) is not PersonalTurnReadAdapter or not reader.require_new_acceptance(
-                self,
-                record,
-                principal_scope,
-                current,
-            ):
-                self._validate(record, self._facts(record.turn_id), principal_scope, current)
-            with repository_write(self, scope, prompt_unchanged=("catalog", "authorization")):
-                return self._turns.insert_queued(
-                    record, attachment_relation_ids=attachment_relation_ids
-                )
+    insert_queued = personal_operations.insert_server_queued
 
     def first_appearance_attachment_versions(
         self, record, *, principal_scope, allowed_profiles, scope=None
@@ -342,31 +320,7 @@ class OraclePersonalTurnStore:
         with self._transactions.savepoint():
             yield
 
-    def _mutate(self, method, *, principal_scope, allowed_profiles, scope, **values):
-        states = {
-            key: value for key, value in values.items() if type(value) is AgentSessionTurnState
-        }
-        values = to_json_compatible(values)
-        values.update(states)
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
-        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            previous = self._read(
-                values["turn_id"],
-                principal_scope,
-                current,
-                before_sequence=values["event_sequence"],
-            )
-            self._require_selected(previous, allowed_profiles)
-            with (
-                repository_write(
-                    self,
-                    scope,
-                    prompt_unchanged=("catalog", "authorization"),
-                ),
-                self._atomic_projection(),
-            ):
-                result = getattr(self._turns, method)(**values)
-                return acknowledge_personal_write(self, result, principal_scope, current)
+    _mutate = personal_operations.mutate_server_turn
 
     def mark_running(
         self,
