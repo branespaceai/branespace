@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
@@ -44,6 +44,7 @@ from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,
+    _patched_target,
     _queue_active_generation,
     _revoke_target_grant,
     _settings_document,
@@ -238,7 +239,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
         _revoke_target_grant(self.fixture)
 
         with (
-            self._patched_cutover_target(),
+            _patched_target(self.fixture, module=checkpoints),
             patch.object(
                 SQLiteMemoryRevectorizeJobAuthorizationStore,
                 "reserve_cutover",
@@ -265,7 +266,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
             )
 
         with (
-            self._patched_cutover_target(),
+            _patched_target(self.fixture, module=checkpoints),
             patch.object(
                 checkpoints,
                 "_require_active_child_grant",
@@ -341,7 +342,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
         )
 
         with (
-            self._patched_cutover_target(),
+            _patched_target(self.fixture, module=checkpoints),
             patch.object(
                 SQLiteMemoryRevectorizeJobAuthorizationStore,
                 "reserve_cutover",
@@ -394,7 +395,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
             _MemoryRevectorizationJobAcquisitionResultState.ACQUIRED,
         )
         assert type(result.acquisition) is _MemoryRevectorizationJobAcquisition
-        with self._patched_reacquisition_target():
+        with _patched_target(self.fixture, module=reacquisition):
             return _reacquire_memory_revectorization_provider_attempt(
                 app_home=self.fixture.app_home,
                 plugin_source_roots=(self.fixture.source_root,),
@@ -472,41 +473,6 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
             "^Memory revectorization checkpoint unavailable\\.$",
         ):
             self._reserve(attempt)
-
-    @contextmanager
-    def _patched_reacquisition_target(self):
-        with (
-            patch.object(
-                reacquisition,
-                "_inspect_memory_revectorization_target_eligibility",
-                return_value=self.fixture.eligibility,
-            ),
-            patch.object(
-                reacquisition,
-                "resolve_model_embedding_operation_binding",
-                return_value=self.fixture.target_binding,
-            ),
-        ):
-            yield
-
-    @contextmanager
-    def _patched_cutover_target(self):
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch.object(
-                    checkpoints,
-                    "_inspect_memory_revectorization_target_eligibility",
-                    return_value=self.fixture.eligibility,
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    checkpoints,
-                    "resolve_model_embedding_operation_binding",
-                    return_value=self.fixture.target_binding,
-                )
-            )
-            yield
 
     def _replace_settings(self) -> None:
         replace_plugin_settings(

@@ -488,37 +488,23 @@ def _revoke_target_grant(fixture: _Fixture) -> None:
         )
 
 
-def _patched_target(fixture: _Fixture):
-    return _TargetPatch(fixture)
-
-
-class _TargetPatch:
-    def __init__(self, fixture: _Fixture) -> None:
-        self._fixture = fixture
-        self._stack: Any = None
-
-    def __enter__(self) -> None:
-        from contextlib import ExitStack
-
-        self._stack = ExitStack()
-        self._stack.enter_context(
-            patch.object(
-                start_commands,
-                "_inspect_memory_revectorization_target_eligibility",
-                return_value=self._fixture.eligibility,
-            )
-        )
-        self._stack.enter_context(
-            patch.object(
-                start_commands,
-                "resolve_model_embedding_operation_binding",
-                return_value=self._fixture.target_binding,
-            )
-        )
-
-    def __exit__(self, *exc_info: object) -> Any:
-        assert self._stack is not None
-        return self._stack.__exit__(*exc_info)
+@contextmanager
+def _patched_target(
+    fixture: _Fixture, *, module=start_commands, eligibility=None, target_binding=None
+):
+    with (
+        patch.object(
+            module,
+            "_inspect_memory_revectorization_target_eligibility",
+            return_value=fixture.eligibility if eligibility is None else eligibility,
+        ),
+        patch.object(
+            module,
+            "resolve_model_embedding_operation_binding",
+            return_value=fixture.target_binding if target_binding is None else target_binding,
+        ),
+    ):
+        yield
 
 
 def _cli_start(

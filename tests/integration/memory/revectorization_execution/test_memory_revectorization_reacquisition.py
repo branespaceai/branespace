@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import struct
 import unittest
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from threading import Barrier, Event, Thread
 from typing import Any
@@ -737,31 +737,13 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
             return 0
         return len(self.fixture.memory_handler_log.read_text(encoding="utf-8").splitlines())
 
-    @contextmanager
-    def _patched_current_target(
-        self,
-        *,
-        eligibility: Any = None,
-        target_binding: Any = None,
-    ):
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch.object(
-                    reacquisition,
-                    "_inspect_memory_revectorization_target_eligibility",
-                    return_value=(self.fixture.eligibility if eligibility is None else eligibility),
-                )
-            )
-            stack.enter_context(
-                patch.object(
-                    reacquisition,
-                    "resolve_model_embedding_operation_binding",
-                    return_value=(
-                        self.fixture.target_binding if target_binding is None else target_binding
-                    ),
-                )
-            )
-            yield
+    def _patched_current_target(self, *, eligibility=None, target_binding=None):
+        return _patched_target(
+            self.fixture,
+            module=reacquisition,
+            eligibility=eligibility,
+            target_binding=target_binding,
+        )
 
     def _set_active_generation(self, *, target=False, foreign=False):
         if target == foreign:
