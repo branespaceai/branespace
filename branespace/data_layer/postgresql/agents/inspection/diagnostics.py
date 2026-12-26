@@ -4,6 +4,8 @@ from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.common.sequential.diagnostics import (
+    invocation_events,
+    model_events,
     observation_memory_ids,
     prior_recall_id,
     require_lifecycle_root,
@@ -75,36 +77,8 @@ class PostgreSQLSequentialDiagnosticReader:
         tail = _model_tail_rows(
             connection, self._transactions, move=tail_move, vocabulary=vocabulary
         )
-        success = _events_for_json_identity(
-            connection,
-            event_types=(vocabulary.invocation_trace_event_type,),
-            json_field="invocation_id",
-            value=delegation.scope.invocation_id,
-            limit=2,
-        )
-        closures = _events_for_json_identity(
-            connection,
-            event_types=(
-                vocabulary.failure_closure_event_type,
-                vocabulary.cancellation_closure_event_type,
-            ),
-            json_field="invocation_id",
-            value=delegation.scope.invocation_id,
-            limit=2,
-        )
-        claims = _events_for_json_identity(
-            connection,
-            event_types=(vocabulary.observation_claim_event_type,),
-            json_field="invocation_id",
-            value=delegation.scope.invocation_id,
-            limit=2,
-        )
-        observation_terminals = _events_for_json_identity(
-            connection,
-            event_types=(vocabulary.observation_terminal_event_type,),
-            json_field="invocation_id",
-            value=delegation.scope.invocation_id,
-            limit=2,
+        success, closures, claims, observation_terminals = invocation_events(
+            _events_for_json_identity, connection, delegation=delegation, vocabulary=vocabulary
         )
         observation_memory = _referenced_observation_memory_events(
             connection,
@@ -177,33 +151,8 @@ def _model_tail_rows(connection, transactions, *, move, vocabulary):
         sequence=move.sequence,
         computer_move_type=vocabulary.computer_move_type,
     )
-    outer = _events_for_json_identity(
-        connection,
-        event_types=(vocabulary.model_selection_event_type, vocabulary.model_intent_event_type),
-        json_field="move_id",
-        value=move.id,
-        limit=3,
-    )
-    children = {
-        event.payload.get("child_model_invocation_id")
-        for event in outer
-        if event.event_type == vocabulary.model_intent_event_type
-        and type(event.payload.get("child_model_invocation_id")) is str
-    }
-    child_facts = tuple(
-        event
-        for child in children
-        for event in _events_for_json_identity(
-            connection,
-            event_types=(
-                vocabulary.model_started_event_type,
-                *vocabulary.model_terminal_event_types,
-                vocabulary.invocation_trace_event_type,
-            ),
-            json_field="invocation_id",
-            value=child,
-            limit=4,
-        )
+    outer, child_facts = model_events(
+        _events_for_json_identity, connection, move=move, vocabulary=vocabulary
     )
     relations = PostgreSQLRelationStore(
         connection, transactions

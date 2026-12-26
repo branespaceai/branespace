@@ -46,3 +46,53 @@ def prior_recall_id(outer):
         return None
     recall_id = next(iter(ids))
     return recall_id if type(recall_id) is str else None
+
+
+def model_events(read, connection, *, move, vocabulary):
+    outer = read(
+        connection,
+        event_types=(vocabulary.model_selection_event_type, vocabulary.model_intent_event_type),
+        json_field="move_id",
+        value=move.id,
+        limit=3,
+    )
+    children = {
+        event.payload.get("child_model_invocation_id")
+        for event in outer
+        if event.event_type == vocabulary.model_intent_event_type
+        and type(event.payload.get("child_model_invocation_id")) is str
+    }
+    child_facts = tuple(
+        event
+        for child in children
+        for event in read(
+            connection,
+            event_types=(
+                vocabulary.model_started_event_type,
+                *vocabulary.model_terminal_event_types,
+                vocabulary.invocation_trace_event_type,
+            ),
+            json_field="invocation_id",
+            value=child,
+            limit=4,
+        )
+    )
+    return outer, child_facts
+
+
+def invocation_events(read, connection, *, delegation, vocabulary):
+    def events(*event_types):
+        return read(
+            connection,
+            event_types=event_types,
+            json_field="invocation_id",
+            value=delegation.scope.invocation_id,
+            limit=2,
+        )
+
+    return (
+        events(vocabulary.invocation_trace_event_type),
+        events(vocabulary.failure_closure_event_type, vocabulary.cancellation_closure_event_type),
+        events(vocabulary.observation_claim_event_type),
+        events(vocabulary.observation_terminal_event_type),
+    )
