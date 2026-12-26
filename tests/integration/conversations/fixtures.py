@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.models.scoped_authority import grant_scoped_model_infer, scoped_fixture
+from tests.support.substrate.home import initialized_home
 
 
 def seed_sqlite_text(home: Path, text: str):
@@ -27,6 +28,16 @@ def seed_sqlite_text(home: Path, text: str):
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         storage_provider=SQLiteConversationStorageProvider(database_path(home)),
     )
+
+
+@contextmanager
+def seeded_conversation(text: str, *following: str):
+    with tempfile.TemporaryDirectory() as root:
+        home = initialized_home(root)
+        first = seed_sqlite_text(home, text)
+        for message in following:
+            append_sqlite_text(home, first.conversation_id, message)
+        yield home, first
 
 
 def append_sqlite_text(home: Path, conversation_id: str, text: str):

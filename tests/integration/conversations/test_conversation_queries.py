@@ -20,11 +20,22 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from tests.integration.conversations.fixtures import (
     append_sqlite_text,
     seed_sqlite_text,
+    seeded_conversation,
 )
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+
+
+def _list_conversations(home: Path):
+    return list_conversations(home=home, storage_provider=sqlite_storage_provider(home))
+
+
+def _inspect_conversation(home: Path, conversation_id: str):
+    return inspect_conversation(
+        home=home, conversation_id=conversation_id, storage_provider=sqlite_storage_provider(home)
+    )
 
 
 def _inspect_message(home: Path, message_id: str, *, include_content: bool):
@@ -58,10 +69,7 @@ class ConversationQueryTests(unittest.TestCase):
                 storage_provider=sqlite_storage_provider(app_home),
             )
 
-            result = list_conversations(
-                home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
+            result = _list_conversations(app_home)
 
         self.assertIsNone(result.database_error)
         self.assertEqual(result.returned_count, 1)
@@ -70,15 +78,8 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("list query secret text", str(result))
 
     def test_inspect_conversation_returns_membership_relation_and_message_id(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "conversation inspect text")
-
-            result = inspect_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
+        with seeded_conversation("conversation inspect text") as (app_home, created):
+            result = _inspect_conversation(app_home, created.conversation_id)
 
         self.assertIsNone(result.database_error)
         self.assertTrue(result.found)
@@ -93,9 +94,7 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("conversation inspect text", str(result))
 
     def test_inspect_conversation_marks_wrong_anchor_relation_invalid(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "wrong conversation anchor text")
+        with seeded_conversation("wrong conversation anchor text") as (app_home, created):
             other = seed_sqlite_text(app_home, "other conversation anchor text")
             replace_relation_participant_target(
                 app_home,
@@ -112,11 +111,7 @@ class ConversationQueryTests(unittest.TestCase):
                 target_id=created.conversation_id,
             )
 
-            result = inspect_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
+            result = _inspect_conversation(app_home, created.conversation_id)
 
         self.assertEqual(result.message_count, 1)
         self.assertIsNone(result.messages[0].message_id)
@@ -126,9 +121,7 @@ class ConversationQueryTests(unittest.TestCase):
     def test_inspect_conversation_contains_malformed_membership_beside_valid_relation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            first = seed_sqlite_text(app_home, "malformed legacy membership text")
+        with seeded_conversation("malformed legacy membership text") as (app_home, first):
             second = append_sqlite_text(
                 app_home, first.conversation_id, "valid legacy membership text"
             )
@@ -138,11 +131,7 @@ class ConversationQueryTests(unittest.TestCase):
                 role="message",
             )
 
-            result = inspect_conversation(
-                home=app_home,
-                conversation_id=first.conversation_id,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
+            result = _inspect_conversation(app_home, first.conversation_id)
 
         messages_by_relation = {message.relation_id: message for message in result.messages}
         self.assertIsNone(result.database_error)
@@ -161,10 +150,7 @@ class ConversationQueryTests(unittest.TestCase):
         )
 
     def test_inspect_message_metadata_does_not_decode_or_echo_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "metadata should not echo")
-
+        with seeded_conversation("metadata should not echo") as (app_home, created):
             result = _inspect_message(app_home, created.message_id, include_content=False)
 
         self.assertIsNone(result.database_error)
@@ -179,10 +165,7 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("metadata should not echo", str(result))
 
     def test_inspect_message_with_content_reveals_valid_text_blocks(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "explicit reveal text")
-
+        with seeded_conversation("explicit reveal text") as (app_home, created):
             result = _inspect_message(app_home, created.message_id, include_content=True)
 
         self.assertTrue(result.include_content)
@@ -192,9 +175,7 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(content.text_blocks, ("explicit reveal text",))
 
     def test_inspect_message_contains_malformed_content_beside_valid_relation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            first = seed_sqlite_text(app_home, "valid legacy content text")
+        with seeded_conversation("valid legacy content text") as (app_home, first):
             malformed = seed_sqlite_text(app_home, "malformed legacy content text")
             replace_relation_participant_target(
                 app_home,
@@ -225,9 +206,7 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(invalid.text_blocks, ())
 
     def test_window_conversation_messages_pages_by_strict_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            first = seed_sqlite_text(app_home, "first window text")
+        with seeded_conversation("first window text") as (app_home, first):
             second = append_sqlite_text(app_home, first.conversation_id, "second window text")
             third = append_sqlite_text(app_home, first.conversation_id, "third window text")
 
@@ -259,9 +238,7 @@ class ConversationQueryTests(unittest.TestCase):
     def test_window_conversation_messages_handles_long_conversation_bounded_page(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "message 0")
+        with seeded_conversation("message 0") as (app_home, created):
             for message_number in range(1, 150):
                 append_sqlite_text(app_home, created.conversation_id, f"message {message_number}")
 
@@ -272,10 +249,7 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("message 149", repr(result))
 
     def test_window_conversation_messages_reveals_content_only_when_requested(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "explicit window reveal text")
-
+        with seeded_conversation("explicit window reveal text") as (app_home, created):
             metadata_only = _window(app_home, created.conversation_id, include_content=False)
             with_content = _window(app_home, created.conversation_id, include_content=True)
 
@@ -288,9 +262,7 @@ class ConversationQueryTests(unittest.TestCase):
     def test_window_conversation_messages_rejects_stale_adjacency_peer_content(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "window source text")
+        with seeded_conversation("window source text") as (app_home, created):
             other = seed_sqlite_text(app_home, "other message must not leak")
             replace_relation_adjacency_peer_target(
                 app_home,
@@ -309,9 +281,7 @@ class ConversationQueryTests(unittest.TestCase):
     def test_window_conversation_messages_bounds_malformed_membership_relation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "malformed membership text")
+        with seeded_conversation("malformed membership text") as (app_home, created):
             delete_relation_participant(
                 app_home,
                 created.conversation_message_relation_id,
@@ -328,9 +298,7 @@ class ConversationQueryTests(unittest.TestCase):
     def test_window_conversation_messages_bounds_malformed_content_relation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "malformed content text")
+        with seeded_conversation("malformed content text") as (app_home, created):
             delete_relation_participant(
                 app_home,
                 created.message_content_relation_id,
@@ -349,19 +317,14 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("malformed content text", repr(result))
 
     def test_window_conversation_messages_rejects_invalid_limit_and_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "invalid window cursor text")
-
+        with seeded_conversation("invalid window cursor text") as (app_home, created):
             with self.assertRaisesRegex(ValueError, "limit must be positive."):
                 _window(app_home, created.conversation_id, limit=0)
             with self.assertRaisesRegex(ValueError, "after_cursor must not be negative."):
                 _window(app_home, created.conversation_id, after_cursor=-1)
 
     def test_inspect_message_does_not_reveal_content_for_wrong_anchor_relation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "wrong message anchor text")
+        with seeded_conversation("wrong message anchor text") as (app_home, created):
             replace_relation_participant_target(
                 app_home,
                 created.message_content_relation_id,
@@ -386,20 +349,11 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("wrong message anchor text", str(result))
 
     def test_reads_append_no_events(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "read only text")
+        with seeded_conversation("read only text") as (app_home, created):
             before = read_events_after(database_path(app_home), after_sequence=0, limit=20)
 
-            list_conversations(
-                home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
-            inspect_conversation(
-                home=app_home,
-                conversation_id=created.conversation_id,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
+            _list_conversations(app_home)
+            _inspect_conversation(app_home, created.conversation_id)
             _inspect_message(app_home, created.message_id, include_content=True)
             _window(app_home, created.conversation_id, include_content=True)
             after = read_events_after(database_path(app_home), after_sequence=0, limit=20)
@@ -410,20 +364,14 @@ class ConversationQueryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            result = list_conversations(
-                home=app_home,
-                storage_provider=sqlite_storage_provider(app_home),
-            )
+            result = _list_conversations(app_home)
 
             self.assertFalse(app_home.exists())
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
 
     def test_missing_content_object_reports_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "missing object text")
-
+        with seeded_conversation("missing object text") as (app_home, created):
             # An identical legacy file cannot repair a missing database reference.
             from branespace.kernel.domain.substrate.message_content import (
                 message_content_bytes_from_text,
@@ -448,9 +396,7 @@ class ConversationQueryTests(unittest.TestCase):
 
     def test_invalid_content_bytes_do_not_echo_raw_bytes(self) -> None:
         invalid_bytes = b'{"wrong_schema":"not-json-content"}'
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = seed_sqlite_text(app_home, "old valid text")
+        with seeded_conversation("old valid text") as (app_home, created):
             invalid_object = LocalObjectStore(root=app_home / "objects").put(invalid_bytes)
             from branespace.app.services.agents.conversations.messages.message_graph import (
                 _record_message_graph_in_current_transaction,
