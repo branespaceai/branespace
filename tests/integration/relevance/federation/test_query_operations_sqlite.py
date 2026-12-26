@@ -596,19 +596,7 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         )
 
 
-class QueryWriteAdmissionTests(unittest.TestCase):
-    # Reuse real service/SQLite fixture setup without inheriting its other tests.
-    setUpClass = classmethod(fixture.StaleQueryAdmissionTests.setUpClass.__func__)
-    tearDownClass = classmethod(fixture.StaleQueryAdmissionTests.tearDownClass.__func__)
-    setUp = fixture.StaleQueryAdmissionTests.setUp
-    event = fixture.StaleQueryAdmissionTests.event
-    message = fixture.StaleQueryAdmissionTests.message
-    discover = fixture.StaleQueryAdmissionTests.discover
-    prepare = fixture.StaleQueryAdmissionTests.prepare
-
-    _create = fixture.StaleQueryAdmissionTests._create
-    _scope = fixture.StaleQueryAdmissionTests._scope
-
+class QueryWriteAdmissionTests(fixture._QueryAdmissionFixture):
     def _before_later_writer(self, callback, *, statement_prefix):
         db_path = database_path(self.home)
         key = str(db_path.resolve())
