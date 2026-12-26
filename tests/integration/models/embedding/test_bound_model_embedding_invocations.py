@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -53,6 +53,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
+from tests.integration.models.embedding.test_model_embedding_invocation import embedding_case
 from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     _child,
@@ -68,6 +69,19 @@ from tests.support.models.embedding_provider import (
     ModelEmbeddingProviderFixture,
     build_model_embedding_fixture,
 )
+
+
+@contextmanager
+def _granted_embedding(*, behavior="valid"):
+    with embedding_case(behavior=behavior) as fixture:
+        grant_embedding_authority(fixture)
+        yield fixture
+
+
+@contextmanager
+def _granted_query():
+    with _granted_embedding() as fixture:
+        yield fixture, _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
 
 
 def _invoke_with_origins(fixture, child, *, prepared_origin, expected_origin):
@@ -93,11 +107,27 @@ def _invoke_with_origins(fixture, child, *, prepared_origin, expected_origin):
 
 
 class BoundModelEmbeddingInvocationTests(unittest.TestCase):
+    def assert_failed_events(self, fixture):
+        self.assertEqual(
+            embedding_event_types(fixture),
+            (MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_FAILED_EVENT_TYPE),
+        )
+
+    def assert_revalidation_failure(self, fixture):
+        terminal = tuple(
+            event
+            for event in all_events(fixture)
+            if event.event_type == MODEL_EMBEDDING_FAILED_EVENT_TYPE
+        )[-1]
+        self.assertEqual(
+            terminal.payload["terminal_reason"],
+            MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+        )
+        self.assertIsNone(terminal.payload["provider_error_type"])
+        self.assertIsNone(terminal.payload["provider_error_reason"])
+
     def test_preflight_diagnostic_names_boundary_without_disclosing_exception_or_input(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
             with (
                 patch.object(
                     bound_invocations,
@@ -181,9 +211,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     prepared_origin=prepared_origin,
                     expected_origin=expected_origin,
                 ),
-                tempfile.TemporaryDirectory() as tmpdir,
+                embedding_case() as fixture,
             ):
-                fixture = build_model_embedding_fixture(Path(tmpdir))
                 child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
                 result = _invoke_with_origins(
                     fixture, child, prepared_origin=prepared_origin, expected_origin=expected_origin
@@ -201,11 +230,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
         ):
             with (
                 self.subTest(command_origin=command_origin),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _granted_query() as (fixture, child),
             ):
-                fixture = build_model_embedding_fixture(Path(tmpdir))
-                grant_embedding_authority(fixture)
-                child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
                 checkpoints: list[tuple[tuple[str, ...], int]] = []
 
                 def revalidate(
@@ -307,11 +333,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
         for command_origin, purpose in cases:
             with (
                 self.subTest(command_origin=command_origin),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _granted_embedding() as fixture,
             ):
-                fixture = build_model_embedding_fixture(Path(tmpdir))
-                grant_embedding_authority(fixture)
-
                 result = _invoke(
                     fixture,
                     child=_child(fixture, purpose=purpose),
@@ -336,9 +359,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
     def test_document_child_injects_its_exact_purpose_without_plugin_override(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
+        with _granted_embedding() as fixture:
             child = _child(fixture, purpose=MODEL_EMBED_DOCUMENT_PURPOSE)
 
             result = _invoke(
@@ -352,9 +373,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.response.float_vectors, ((1.0, 8.0, 2.0, 1.0),))
 
     def test_generic_trace_failure_does_not_suppress_valid_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
+        with _granted_embedding() as fixture:
             with patch.object(
                 bound_invocations,
                 "record_bound_embedding_trace",
@@ -378,8 +397,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             )
 
     def test_missing_exact_grant_denies_before_request_validation_or_disclosure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
             with patch.object(ModelEmbeddingRequest, "from_payload") as validate_request:
                 result = _invoke(
@@ -399,11 +417,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_invalid_host_input_or_origin_never_starts_or_invokes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
-
+        with _granted_query() as (fixture, child):
             invalid_request = _invoke(
                 fixture,
                 child=child,
@@ -430,10 +444,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_pre_provider_denial_records_failure_without_invoking(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
 
             def revoke() -> str:
                 self.assertEqual(
@@ -454,19 +465,10 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "authority_denied")
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
+            self.assert_failed_events(fixture)
 
     def test_child_revocation_inside_successful_outer_checkpoint_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
 
             def revoke_without_reporting_outer_failure() -> None:
                 self.assertEqual(
@@ -487,19 +489,10 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "authority_denied")
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
+            self.assert_failed_events(fixture)
 
     def test_outer_revalidation_is_retained_by_the_typed_provider_membrane(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
             current = [True]
             guard_results: list[bool] = []
 
@@ -536,10 +529,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_typed_provider_guard_rechecks_retained_child_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
             guard_results: list[bool] = []
 
             def typed_sink(
@@ -575,10 +565,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
 
     def test_runtime_drift_after_started_fails_before_callback_or_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
             runtime = load_plugin_runtime_providers(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
@@ -600,19 +587,10 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(result.response)
             callback.assert_not_called()
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
+            self.assert_failed_events(fixture)
 
     def test_malformed_stored_scope_fails_closed_before_request_or_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
             with closing(connect_database(database_path(fixture.app_home))) as connection:
                 connection.execute(
                     """
@@ -640,10 +618,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
 
     def test_wrong_fingerprint_and_malformed_response_are_never_released(self) -> None:
         for behavior in ("wrong_fingerprint", "malformed_response"):
-            with self.subTest(behavior=behavior), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = build_model_embedding_fixture(Path(tmpdir), behavior=behavior)
-                grant_embedding_authority(fixture)
-
+            with self.subTest(behavior=behavior), _granted_embedding(behavior=behavior) as fixture:
                 result = _invoke(
                     fixture,
                     child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
@@ -666,10 +641,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
     def test_provider_exception_is_outcome_unknown_and_is_not_retried(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir), behavior="raises")
-            grant_embedding_authority(fixture)
-
+        with _granted_embedding(behavior="raises") as fixture:
             result = _invoke(
                 fixture,
                 child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
@@ -683,13 +655,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             )
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 1)
-            self.assertEqual(
-                embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
+            self.assert_failed_events(fixture)
             trace = tuple(
                 event
                 for event in all_events(fixture)
@@ -702,9 +668,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             )
 
     def test_unexpected_typed_sink_exception_is_sanitized_outcome_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
+        with _granted_embedding() as fixture:
             with patch.object(
                 bound_invocations,
                 "_invoke_typed_model_embedding_provider",
@@ -723,13 +687,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             )
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
+            self.assert_failed_events(fixture)
             self.assertFalse(
                 any(
                     event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
@@ -738,10 +696,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             )
 
     def test_typed_sink_pre_effect_denial_is_not_labeled_provider_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
-            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+        with _granted_query() as (fixture, child):
             denied = _invoke_with_origins(
                 fixture,
                 child,
@@ -764,24 +719,8 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_reason, _BOUND_EMBEDDING_UNAVAILABLE_REASON)
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
-            terminal = tuple(
-                event
-                for event in all_events(fixture)
-                if event.event_type == MODEL_EMBEDDING_FAILED_EVENT_TYPE
-            )[-1]
-            self.assertEqual(
-                terminal.payload["terminal_reason"],
-                MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
-            )
-            self.assertIsNone(terminal.payload["provider_error_type"])
-            self.assertIsNone(terminal.payload["provider_error_reason"])
+            self.assert_failed_events(fixture)
+            self.assert_revalidation_failure(fixture)
             trace = tuple(
                 event
                 for event in all_events(fixture)
@@ -792,9 +731,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(trace.payload["provider_error_reason"])
 
     def test_typed_sink_contract_anomaly_is_not_labeled_provider_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
+        with _granted_embedding() as fixture:
             with patch.object(
                 bound_invocations,
                 "_invoke_typed_model_embedding_provider",
@@ -809,17 +746,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "unavailable")
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
-            terminal = tuple(
-                event
-                for event in all_events(fixture)
-                if event.event_type == MODEL_EMBEDDING_FAILED_EVENT_TYPE
-            )[-1]
-            self.assertEqual(
-                terminal.payload["terminal_reason"],
-                MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
-            )
-            self.assertIsNone(terminal.payload["provider_error_type"])
-            self.assertIsNone(terminal.payload["provider_error_reason"])
+            self.assert_revalidation_failure(fixture)
 
     def _invoke_query(self, tmpdir: str, *patches):
         from contextlib import ExitStack
@@ -947,9 +874,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
         class _InjectedCancellation(BaseException):
             pass
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            grant_embedding_authority(fixture)
+        with _granted_embedding() as fixture:
             with (
                 patch.object(
                     bound_invocations,
@@ -967,8 +892,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), (MODEL_EMBEDDING_STARTED_EVENT_TYPE,))
 
     def test_carrier_rejects_scope_or_purpose_substitution(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
+        with embedding_case() as fixture:
             child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
             nearby_scope = ModelEmbeddingAuthorityScope.from_parts(
                 provider_id=child.binding.provider_id,
