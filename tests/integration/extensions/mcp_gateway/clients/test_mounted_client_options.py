@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -18,6 +18,7 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness
 from branespace.app.services.governance.connections import create_connection
 from branespace.app.services.governance.connections.catalog import client_options as options_owner
+from branespace.app.services.governance.connections.catalog import runtime_observation
 from branespace.app.services.governance.connections.catalog.sources import (
     create_custom_remote_source,
 )
@@ -44,30 +45,64 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
     def tearDownClass(cls):
         fixture.RemoteClientOptionsTests.tearDownClass.__func__(cls)
 
-    setUp = fixture.RemoteClientOptionsTests.setUp
     create = fixture.RemoteClientOptionsTests.create
     select = fixture.RemoteClientOptionsTests.select
     new_catalog = fixture.RemoteClientOptionsTests.new_catalog
 
+    def setUp(self):
+        self.enterContext(
+            patch("socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS"))
+        )
+        fixture.RemoteClientOptionsTests.setUp(self)
+
+    def full_capture(self, catalog, identity, query):
+        with (
+            closing(
+                runtime_observation._CatalogRuntimeObservation(
+                    home=catalog._home, roots=catalog._roots, mounted=catalog._mounted
+                )
+            ) as observation,
+            patch.object(
+                runtime_observation,
+                "load_plugin_runtime_providers",
+                wraps=load_plugin_runtime_providers,
+            ) as loaded,
+        ):
+            result = catalog._capture(identity, **query, _runtime_observation=observation)
+            observation.require_current()
+        loaded.assert_called_once_with(
+            home=catalog._home,
+            plugin_source_roots=catalog._roots,
+            storage_provider=catalog._mounted.loading_result._publication_metadata.storage_provider,
+        )
+        return result
+
     def test_repeated_captures_revalidate_without_registration_and_match_full_loading(self):
         identity = str(uuid4())
         before = last_event_sequence(self.home)
+        previous = self.full_capture(self.catalog, identity, self.query)
+        publication = self.runtime._publication_metadata
+        borrow = options_owner._borrow_published_runtime_sources
+        phases = []
+
+        @contextmanager
+        def observe(**kwargs):
+            session = kwargs["storage_session"]
+            reader = session.preparation_changes
+            with (
+                patch.object(reader, "read", wraps=reader.read) as read,
+                borrow(**kwargs) as inputs,
+            ):
+                phases.append((session.admitted_history, read, inputs[0]))
+                yield inputs
+
         with (
-            patch("socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS")),
-            _legacy_loading_result(self.mounted.loading_result),
+            patch.object(options_owner, "_borrow_published_runtime_sources", observe),
             patch.object(
                 options_owner,
-                "_require_mounted_runtime_current",
-                side_effect=options_owner._MountedRuntimeNamespaceChanged,
-            ),
-        ):
-            previous = self.catalog._capture(identity, **self.query)
-        check = options_owner._require_mounted_runtime_current
-        discover = options_owner.discover_source_plugins
-        with (
-            patch("socket.getaddrinfo", side_effect=AssertionError("metadata performed DNS")),
-            patch.object(options_owner, "_require_mounted_runtime_current", wraps=check) as current,
-            patch.object(options_owner, "discover_source_plugins", wraps=discover) as discovered,
+                "discover_source_plugins",
+                wraps=options_owner.discover_source_plugins,
+            ) as discovered,
             patch.object(
                 connection_contracts,
                 "discover_source_plugins",
@@ -89,14 +124,15 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
             snapshot = self.catalog.issue(**self.query)
             selected = self.select(snapshot)
             self.assertEqual(selected.client_binding, captured[1][0].client_binding)
-        self.assertEqual(current.call_count, 3)
         discovered.assert_not_called()
-        self.assertEqual(
-            len({id(call.kwargs["_source_discovery"]) for call in current.call_args_list}), 1
-        )
-        for call in current.call_args_list:
-            self.assertTrue(call.kwargs["require_unchanged_activation_namespace"])
-            self.assertEqual(set(call.kwargs["selected_plugin_ids"]), {fixture.OWNER, PLUGIN})
+        self.assertEqual(selected.source_binding.payload["owner_plugin_id"], fixture.OWNER)
+        self.assertEqual(selected.client_binding.payload["provider_plugin_id"], PLUGIN)
+        self.assertEqual(len(phases), 3)
+        self.assertIsNotNone(phases[0][2])
+        for history, read, discovery in phases:
+            self.assertEqual(history, publication.history)
+            read.assert_called_once_with(cursor=publication.cursor, runtime_only=True, scope=None)
+            self.assertIs(discovery, phases[0][2])
         self.assertEqual(last_event_sequence(self.home), before)
 
     def test_published_capture_ignores_raw_source_error_but_legacy_observation_rejects_it(self):
