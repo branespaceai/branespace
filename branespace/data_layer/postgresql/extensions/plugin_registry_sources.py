@@ -218,17 +218,7 @@ class PostgreSQLPluginRegistrySourceStore:
                 )
                 VALUES (%s, %s, %s, %s, %s, %s)
                 """,
-                (
-                    (
-                        record.source_id,
-                        key.key_id,
-                        key.algorithm,
-                        key.public_key,
-                        key.fingerprint,
-                        key.status.value,
-                    )
-                    for key in record.document.trusted_keys
-                ),
+                (registry.trusted_key_values(record, key) for key in record.document.trusted_keys),
             )
 
     def _record_from_row(self, row) -> PluginRegistrySourceRecord:

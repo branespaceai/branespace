@@ -195,14 +195,7 @@ class OraclePluginRegistrySourceStore:
                     "(source_id,key_id,algorithm,public_key,fingerprint,status) VALUES "
                     "(:source_id,:key_id,:algorithm,:public_key,:fingerprint,:status)"
                 ),
-                {
-                    "source_id": record.source_id,
-                    "key_id": key.key_id,
-                    "algorithm": key.algorithm,
-                    "public_key": key.public_key,
-                    "fingerprint": key.fingerprint,
-                    "status": key.status.value,
-                },
+                registry.trusted_key_bindings(record, key),
             )
 
     def _record_from_row(self, row) -> PluginRegistrySourceRecord:

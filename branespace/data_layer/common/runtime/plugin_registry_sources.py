@@ -226,3 +226,29 @@ def tombstone_values(
         record.source_id,
         expected_revision,
     )
+
+
+def trusted_key_bindings(
+    record: PluginRegistrySourceRecord, key: PluginRegistryTrustedKey
+) -> dict[str, str]:
+    return {
+        "source_id": record.source_id,
+        "key_id": key.key_id,
+        "algorithm": key.algorithm,
+        "public_key": key.public_key,
+        "fingerprint": key.fingerprint,
+        "status": key.status.value,
+    }
+
+
+def trusted_key_values(
+    record: PluginRegistrySourceRecord, key: PluginRegistryTrustedKey
+) -> tuple[str, ...]:
+    return (
+        record.source_id,
+        key.key_id,
+        key.algorithm,
+        key.public_key,
+        key.fingerprint,
+        key.status.value,
+    )
