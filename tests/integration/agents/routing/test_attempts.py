@@ -1,10 +1,8 @@
 """Canonical route receipts share ordinary conversation admission's writer fence."""
 
-import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.services.agents.sessions import AgentSessionBusy
@@ -23,14 +21,12 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
+from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, managed_session_service
 
 
 class RoutingAttemptTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.service, self.preset_id, self.revision = configured_service(Path(temporary.name))
+        self.service, self.preset_id, self.revision = self.enterContext(managed_session_service())
         self.session = self.service.create_session(
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
