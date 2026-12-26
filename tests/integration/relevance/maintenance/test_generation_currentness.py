@@ -134,12 +134,16 @@ class _BlockedExecutionHarness(_MaintenanceHarness):
 class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
-        self.home = Path(self.temporary_directory.name)
-        initialize_selected_core(self.home)
-        self.storage = RelevanceProjectionStorage(
-            self.home,
-            storage_provider=sqlite_storage_provider(self.home),
-        )
+        try:
+            self.home = Path(self.temporary_directory.name)
+            initialize_selected_core(self.home)
+            self.storage = RelevanceProjectionStorage(
+                self.home,
+                storage_provider=sqlite_storage_provider(self.home),
+            )
+        except BaseException:
+            self.temporary_directory.cleanup()
+            raise
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -201,16 +205,18 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         thread = threading.Thread(target=run_first)
         thread.start()
-        self.assertTrue(entered.wait(timeout=10))
-        opened = self._record(created.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        try:
+            self.assertTrue(entered.wait(timeout=10))
+            opened = self._record(created.job_id)
+            operation = opened.inflight_operation
+            assert operation is not None
 
-        recovery = _MaintenanceHarness(home=self.home, current_revision=1)
-        recovery.unknown_on_recovery = True
-        recovered = recovery.run_once()
-        release.set()
-        thread.join(timeout=10)
+            recovery = _MaintenanceHarness(home=self.home, current_revision=1)
+            recovery.unknown_on_recovery = True
+            recovered = recovery.run_once()
+        finally:
+            release.set()
+            thread.join(timeout=10)
 
         self.assertFalse(thread.is_alive())
         self.assertEqual(first_error, [])
