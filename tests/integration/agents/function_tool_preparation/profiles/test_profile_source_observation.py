@@ -39,6 +39,18 @@ class ProfileSourceObservationTests(unittest.TestCase):
             harness.home, (harness.root,), harness.mounted, harness.document, role, capability
         )
 
+    def assert_no_calls(self, harness):
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def prepared_computer(self):
+        harness = self.harness()
+        prepared = profile.prepare_function_tool_profile(
+            **fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
+        )
+        computer = fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+        return harness, prepared, computer
+
     def test_native_roles_discover_once_after_each_options_callback(self):
         harness = self.harness(native=True)
         before = harness.events.list_events()
@@ -76,8 +88,7 @@ class ProfileSourceObservationTests(unittest.TestCase):
                 self.assertIsNotNone(self.native(harness, role, capability))
         self.assertEqual(steps, ["options", "discovery"] * 3)
         self.assertEqual(harness.events.list_events(), before)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_calls(harness)
 
     def test_native_source_change_inside_options_callback_is_rejected(self):
         harness = self.harness(native=True)
@@ -105,15 +116,10 @@ class ProfileSourceObservationTests(unittest.TestCase):
             manifest.write_bytes(original_bytes)
         self.assertEqual(mutations, ["ai.fixture.native.image_generate"])
         self.assertIsNotNone(self.native(harness))
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_calls(harness)
 
     def test_computer_checks_reuse_published_release_and_next_check_sees_disable(self):
-        harness = self.harness()
-        prepared = profile.prepare_function_tool_profile(
-            **fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
-        )
-        computer = fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+        harness, prepared, computer = self.prepared_computer()
         before = harness.events.list_events()
         with (
             patch.object(profile, "discover_source_plugins", wraps=discover_source_plugins) as read,
@@ -148,15 +154,10 @@ class ProfileSourceObservationTests(unittest.TestCase):
         ):
             profile._require_computer_source(prepared, computer)
         self.assertEqual(read.call_count, 0)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_calls(harness)
 
     def test_retained_binding_check_avoids_reconstruction_and_distinguishes_json_types(self):
-        harness = self.harness()
-        prepared = profile.prepare_function_tool_profile(
-            **fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
-        )
-        computer = fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+        harness, prepared, computer = self.prepared_computer()
         binding = prepared.bind(computer=computer)
         original = binding.payload
         with patch.object(
@@ -184,8 +185,7 @@ class ProfileSourceObservationTests(unittest.TestCase):
         computer._revoke_initial_challenge_preparation()
         with self.assertRaises(RuntimeError):
             prepared.require_binding_current(binding, computer=computer)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_calls(harness)
 
     def test_supplied_source_evidence_rejects_malformed_observation(self):
         for discovery in (
@@ -207,11 +207,7 @@ class ProfileSourceObservationTests(unittest.TestCase):
     def test_computer_retained_binding_rejects_changed_sidecar_and_recipe(self):
         for member in ("_contract_sidecar", "_runtime_artifact_revision"):
             with self.subTest(member=member):
-                harness = self.harness()
-                prepared = profile.prepare_function_tool_profile(
-                    **fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
-                )
-                computer = fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+                harness, prepared, computer = self.prepared_computer()
                 facet = prepared.agent.generation.computer_provider_runtime_facets[0]
                 target = facet if member == "_contract_sidecar" else facet.supervisor_launch_recipe
                 original = getattr(target, member)
@@ -228,15 +224,10 @@ class ProfileSourceObservationTests(unittest.TestCase):
                     object.__setattr__(target, member, original)
                 with self.assertRaises(RuntimeError):
                     profile._require_computer_source(prepared, computer)
-                self.assertEqual(harness.requests(), [])
-                self.assertFalse(harness.computer_calls.exists())
+                self.assert_no_calls(harness)
 
     def test_computer_replacement_facet_must_match_retained_catalog_facet(self):
-        harness = self.harness()
-        prepared = profile.prepare_function_tool_profile(
-            **fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
-        )
-        computer = fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+        harness, prepared, computer = self.prepared_computer()
         runtime = prepared.agent.generation
         original = runtime.computer_provider_runtime_facets
         facet = original[0]
@@ -255,5 +246,4 @@ class ProfileSourceObservationTests(unittest.TestCase):
         finally:
             object.__setattr__(runtime, "computer_provider_runtime_facets", original)
         profile._require_computer_source(prepared, computer)
-        self.assertEqual(harness.requests(), [])
-        self.assertFalse(harness.computer_calls.exists())
+        self.assert_no_calls(harness)

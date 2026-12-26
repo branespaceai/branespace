@@ -26,7 +26,7 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 class FunctionToolProfileConfigurationTests(unittest.TestCase):
     def arranged(self, *, native=True, initialize_model_session=False):
         case = fixture.FunctionToolProfilePreparationTests()
-        self.addCleanup(case.doCleanups)
+        case.addCleanup = self.addCleanup
         return case, case.harness(native=native, initialize_model_session=initialize_model_session)
 
     def test_foreign_thread_may_inspect_metadata_but_cannot_use_live_profile(self):
@@ -382,7 +382,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
-    def test_oversize_metadata_keeps_consumer_witness_without_global_retention(self):
+    def uncached_configuration(self):
         case, harness = self.arranged(native=False)
         arguments = case.arguments(harness)
         with patch.object(
@@ -392,6 +392,10 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         ):
             config = warm_function_tool_profile_configuration(**arguments)
         self.assertFalse(config.cacheable)
+        return harness, arguments, config
+
+    def test_oversize_metadata_keeps_consumer_witness_without_global_retention(self):
+        harness, arguments, _ = self.uncached_configuration()
         before = harness.events.list_events()
         with patch.object(
             preparation, "_configuration_values", wraps=preparation._configuration_values
@@ -413,15 +417,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
 
     def test_uncached_profile_observation_never_reenters_preparation_inside_storage(self):
-        case, harness = self.arranged(native=False)
-        arguments = case.arguments(harness)
-        with patch.object(
-            preparation,
-            "capture_profile_metadata",
-            side_effect=preparation._ProfileMetadataCacheIneligible,
-        ):
-            configuration = warm_function_tool_profile_configuration(**arguments)
-        self.assertFalse(configuration.cacheable)
+        _, arguments, configuration = self.uncached_configuration()
         profile = prepare_function_tool_profile(**arguments)
         publication = profile.agent.generation._publication_metadata
         with (
@@ -476,7 +472,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                 deadline=harness.deadline,
                 utc_now=lambda: harness.now,
             )
-        self.addCleanup(harness.moves.close)
+            self.addCleanup(harness.moves.close)
         return case, harness, profile, arguments
 
     def test_bound_model_reuses_profile_metadata_through_two_actual_model_moves(self):
@@ -505,6 +501,12 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                 _BoundFunctionToolModel(**(arguments | changed))
         self.assertEqual(harness.requests(), [])
 
+    def assert_refused_before_move(self, harness):
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            harness.invoke()
+        self.assertEqual(harness.requests(), [])
+        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+
     def test_bound_model_rejects_mutated_handler_and_profile_before_any_move(self):
         _, harness, profile, _ = self.bound_model()
         handler = profile.agent.model.handler
@@ -532,20 +534,14 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
                 with harness.run_storage.read("fixture_model_currentness") as phase:
                     harness.bound.require_current(phase)
         object.__setattr__(profile.agent.model, "handler", replace(handler))
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        self.assert_refused_before_move(harness)
 
     def test_bound_model_does_not_resurrect_after_committed_profile_change_back(self):
         case, harness, profile, _ = self.bound_model()
         original_name = profile.record.document.display_name
         case.replace_profile(harness, display_name="temporary")
         case.replace_profile(harness, display_name=original_name)
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        self.assert_refused_before_move(harness)
 
     def test_bound_model_rejects_replaced_mounted_route_before_any_move(self):
         _, harness, profile, _ = self.bound_model()
@@ -559,10 +555,7 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
             ),
         )
         self.addCleanup(lambda: object.__setattr__(generation, "provider_handlers", handlers))
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        self.assert_refused_before_move(harness)
 
     def test_bound_model_rechecks_grants_after_private_transcript_release(self):
         _, harness, _, _ = self.bound_model()
@@ -584,7 +577,4 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
     def test_bound_model_rejects_closed_runtime_before_creating_a_move(self):
         _, harness, _, _ = self.bound_model()
         asyncio.run(harness.mounted.stop())
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke()
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        self.assert_refused_before_move(harness)
