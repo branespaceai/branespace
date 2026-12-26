@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import UUID
 
+from branespace.app.runtime.web_shell import core_child
 from branespace.app.runtime.web_shell.control import (
     WebShellControlRequest,
     WebShellCoreControlRequest,
@@ -82,6 +83,15 @@ TRUSTED_URL = (
 )
 
 
+def _restart_session() -> WebShellSession:
+    session = object.__new__(WebShellSession)
+    session._update_shutdown = None
+    session._shutdown_requested = threading.Event()
+    session._lock = threading.Lock()
+    session._closed = False
+    return session
+
+
 class WebShellSupervisorTests(unittest.TestCase):
     def test_stable_listener_reclaims_closed_connections_but_refuses_live_owner(self) -> None:
         listener = self.enterContext(_reserve_different_loopback_listener(1))
@@ -107,26 +117,6 @@ class WebShellSupervisorTests(unittest.TestCase):
                 _reserve_loopback_listener(port, reuse_address=True)
 
     def test_supervised_core_returns_private_rollover_exit_code_after_request(self) -> None:
-        temporary = self.enterContext(tempfile.TemporaryDirectory())
-        args = SimpleNamespace(
-            home=ensure_home(Path(temporary).resolve() / "home"),
-            listen_fd=10,
-            ready_fd=11,
-            parent_death_fd=12,
-            shell_port=49152,
-            installation_id="10000000-0000-4000-8000-000000000001",
-            supervisor_lifetime_id=SUPERVISOR_LIFETIME_ID,
-            control_fd=13,
-            record_preparation_fd=None,
-            issue_initial_pairing=False,
-            development_foundation=False,
-            listener_already_active=False,
-            plugin_source_root=[],
-        )
-        listener = Mock()
-        listener.getsockname.return_value = ("127.0.0.1", 49153)
-        control = Mock()
-        control_thread = Mock()
         app = SimpleNamespace(
             state=SimpleNamespace(begin_request_drain=Mock(), update_preparation=Mock())
         )
@@ -149,45 +139,36 @@ class WebShellSupervisorTests(unittest.TestCase):
             self.assertTrue(kwargs["runtime_rollover_requested"]())
             return True
 
-        with (
-            patch(
-                "branespace.app.runtime.web_shell.core_child._parse_core_child_args",
-                return_value=args,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._adopt_bound_loopback_listener",
-                return_value=listener,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._adopt_core_control_socket",
-                return_value=control,
-            ),
-            patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
-            patch("branespace.app.runtime.web_shell.core_child._close_quietly") as close_ready,
-            patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
-            patch(
-                "branespace.app.server.application.main.create_server_app",
-                side_effect=create_app,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._start_core_control_server",
-                return_value=control_thread,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._serve_core_child",
-                side_effect=serve_core,
-            ),
-        ):
-            result = _core_child_main([])
-
-        self.assertEqual(result, _CORE_RUNTIME_ROLLOVER_EXIT_CODE)
-        listener.close.assert_called_once_with()
-        control.close.assert_called_once_with()
-        control_thread.join.assert_called_once_with(timeout=1.0)
-        close_ready.assert_called_once_with(11)
+        self._assert_supervised_core_exit(
+            create_app=create_app,
+            serve_core=serve_core,
+            expected_exit_code=_CORE_RUNTIME_ROLLOVER_EXIT_CODE,
+        )
 
     def test_supervised_core_does_not_classify_armed_external_shutdown_as_rollover(
         self,
+    ) -> None:
+        app = SimpleNamespace(
+            state=SimpleNamespace(begin_request_drain=Mock(), update_preparation=Mock())
+        )
+        request_runtime_rollover = None
+
+        def create_app(**kwargs):
+            nonlocal request_runtime_rollover
+            request_runtime_rollover = kwargs["request_runtime_rollover"]
+            return app
+
+        def serve_core(**_kwargs):
+            assert request_runtime_rollover is not None
+            self.assertTrue(request_runtime_rollover())
+            return False
+
+        self._assert_supervised_core_exit(
+            create_app=create_app, serve_core=serve_core, expected_exit_code=0
+        )
+
+    def _assert_supervised_core_exit(
+        self, *, create_app, serve_core, expected_exit_code: int
     ) -> None:
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         args = SimpleNamespace(
@@ -209,53 +190,24 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.getsockname.return_value = ("127.0.0.1", 49153)
         control = Mock()
         control_thread = Mock()
-        app = SimpleNamespace(
-            state=SimpleNamespace(begin_request_drain=Mock(), update_preparation=Mock())
-        )
-        request_runtime_rollover = None
-
-        def create_app(**kwargs):
-            nonlocal request_runtime_rollover
-            request_runtime_rollover = kwargs["request_runtime_rollover"]
-            return app
-
-        def serve_core(**_kwargs):
-            assert request_runtime_rollover is not None
-            self.assertTrue(request_runtime_rollover())
-            return False
 
         with (
-            patch(
-                "branespace.app.runtime.web_shell.core_child._parse_core_child_args",
-                return_value=args,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._adopt_bound_loopback_listener",
-                return_value=listener,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._adopt_core_control_socket",
-                return_value=control,
-            ),
-            patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
-            patch("branespace.app.runtime.web_shell.core_child._close_quietly") as close_ready,
-            patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
+            patch.object(core_child, "_parse_core_child_args", return_value=args),
+            patch.object(core_child, "_adopt_bound_loopback_listener", return_value=listener),
+            patch.object(core_child, "_adopt_core_control_socket", return_value=control),
+            patch.object(core_child, "_require_supervision_pipe"),
+            patch.object(core_child, "_close_quietly") as close_ready,
+            patch.object(core_child, "start_parent_death_watcher"),
             patch(
                 "branespace.app.server.application.main.create_server_app",
                 side_effect=create_app,
             ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._start_core_control_server",
-                return_value=control_thread,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.core_child._serve_core_child",
-                side_effect=serve_core,
-            ),
+            patch.object(core_child, "_start_core_control_server", return_value=control_thread),
+            patch.object(core_child, "_serve_core_child", side_effect=serve_core),
         ):
             result = _core_child_main([])
 
-        self.assertEqual(result, 0)
+        self.assertEqual(result, expected_exit_code)
         listener.close.assert_called_once_with()
         control.close.assert_called_once_with()
         control_thread.join.assert_called_once_with(timeout=1.0)
@@ -726,11 +678,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         )
         for role, status, expected_exemption in cases:
             with self.subTest(role=role, status=status):
-                session = object.__new__(WebShellSession)
-                session._update_shutdown = None
-                session._shutdown_requested = threading.Event()
-                session._lock = threading.Lock()
-                session._closed = False
+                session = _restart_session()
                 session._supervisor_lifetime_id = "old-lifetime"
                 child = Mock(role=role)
                 child.process.poll.return_value = status
@@ -763,11 +711,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 )
 
     def test_failed_planned_restart_uses_ordinary_budget_after_free_attempt(self) -> None:
-        session = object.__new__(WebShellSession)
-        session._update_shutdown = None
-        session._shutdown_requested = threading.Event()
-        session._lock = threading.Lock()
-        session._closed = False
+        session = _restart_session()
         session._restart_history = deque()
         attempts: list[bool] = []
 
@@ -794,11 +738,7 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_failed_planned_restart_stops_after_free_attempt_and_full_crash_budget(
         self,
     ) -> None:
-        session = object.__new__(WebShellSession)
-        session._update_shutdown = None
-        session._shutdown_requested = threading.Event()
-        session._lock = threading.Lock()
-        session._closed = False
+        session = _restart_session()
         session._restart_history = deque()
         attempts: list[bool] = []
 
@@ -826,11 +766,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         )
 
     def test_failed_child_replacements_use_the_full_bounded_retry_budget(self) -> None:
-        session = object.__new__(WebShellSession)
-        session._update_shutdown = None
-        session._shutdown_requested = threading.Event()
-        session._lock = threading.Lock()
-        session._closed = False
+        session = _restart_session()
         session._restart_history = deque()
         attempts = 0
 
@@ -851,11 +787,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         self.assertEqual(attempts, 3)
 
     def test_failed_child_replacements_stop_at_the_bounded_retry_limit(self) -> None:
-        session = object.__new__(WebShellSession)
-        session._update_shutdown = None
-        session._shutdown_requested = threading.Event()
-        session._lock = threading.Lock()
-        session._closed = False
+        session = _restart_session()
         session._restart_history = deque()
         attempts = 0
 
