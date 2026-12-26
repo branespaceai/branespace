@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import tempfile
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,7 +31,6 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointUnavailable,
 )
 from tests.support.agents.runs.session_facts import begin_canonical_agent_run
-from tests.support.agents.runs.session_service import configured_service
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/agent-sessions"
@@ -45,14 +43,6 @@ PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000a48"
 
 
 SHELL_ORIGIN = "http://127.0.0.1:5173"
-
-
-@contextmanager
-def managed_session_service():
-    with tempfile.TemporaryDirectory() as directory:
-        service, preset_id, revision = configured_service(Path(directory))
-        with closing(service):
-            yield service, preset_id, revision
 
 
 def submit_historical_artifact_turn(client, path, *, headers, json):

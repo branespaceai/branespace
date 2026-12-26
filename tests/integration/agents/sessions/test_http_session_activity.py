@@ -4,7 +4,7 @@ import asyncio
 import tempfile
 import unittest
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,17 +73,8 @@ from tests.integration.agents.sessions.http_session_fixtures import (
 from tests.support.agents.runs.session_service import (
     _BlockingSuccessfulAgentRunCommand,
     configured_service,
+    managed_session_service,
 )
-
-
-@contextmanager
-def _temporary_configured_service():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        service, preset_id, preset_revision = configured_service(Path(tmpdir))
-        try:
-            yield service, preset_id, preset_revision
-        finally:
-            service.close()
 
 
 def _collect_stream(
@@ -124,7 +115,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_browser_projection_can_disconnect_while_core_finishes_and_a_fresh_client_reopens(
         self,
     ) -> None:
-        with _temporary_configured_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             command = _BlockingSuccessfulAgentRunCommand(
                 app_home=service.app_home,
             )
@@ -212,7 +203,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_lifecycle_snapshot_includes_the_latest_turn_beyond_its_bounded_first_page(
         self,
     ) -> None:
-        with _temporary_configured_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope="test:agent-sessions",
@@ -255,7 +246,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         )
 
     def test_metadata_cancellation_and_lifecycle_stream_share_the_same_projection(self) -> None:
-        with _temporary_configured_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             client = TestClient(route_app(endpoint))
             created = client.post(
@@ -308,7 +299,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertIn('"state":"cancelled"', streamed)
 
     def test_lifecycle_stream_multiplexes_exact_sanitized_live_activity(self) -> None:
-        with _temporary_configured_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             activity_hub = AgentSessionActivityHub()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
@@ -365,7 +356,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_lifecycle_stream_does_not_reread_the_durable_projection_at_activity_rate(
         self,
     ) -> None:
-        with _temporary_configured_service() as (service, _, _):
+        with managed_session_service() as (service, _, _):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope="test:agent-sessions",
@@ -389,7 +380,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(projection_reads, 0)
 
     def test_idle_lifecycle_stream_flushes_retained_activity_then_closes(self) -> None:
-        with _temporary_configured_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             activity_hub = AgentSessionActivityHub()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
@@ -436,7 +427,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_active_lifecycle_stream_closes_after_delivering_terminal_snapshot(
         self,
     ) -> None:
-        with _temporary_configured_service() as (service, preset_id, preset_revision):
+        with managed_session_service() as (service, preset_id, preset_revision):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             created = endpoint.create(
                 authority_scope="test:agent-sessions",
@@ -487,7 +478,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_corpus_revision_tracks_session_and_runtime_lifecycle_facts_only(
         self,
     ) -> None:
-        with _temporary_configured_service() as (service, _, _):
+        with managed_session_service() as (service, _, _):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
             initial = read_agent_session_corpus_revision(app_home=service.app_home)
             created = endpoint.create(

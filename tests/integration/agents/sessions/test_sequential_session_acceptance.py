@@ -48,13 +48,13 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
-from tests.integration.agents.sessions.http_session_fixtures import managed_session_service
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     CORE_PLUGIN_SOURCE_ROOT,
     TEST_COMPUTER_SELECTION_ID,
     WEB_PRESENTER_SESSION_ID,
     _create_qwen_sequential_preset,
+    managed_session_service,
 )
 
 

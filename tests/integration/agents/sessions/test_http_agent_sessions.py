@@ -26,7 +26,6 @@ from tests.integration.agents.sessions.http_session_fixtures import (
     _SequentialControl,
     _Verifier,
     begin_historical_artifact_run,
-    managed_session_service,
     route_app,
     submit_historical_artifact_turn,
 )
@@ -36,6 +35,7 @@ from tests.support.agents.runs.session_facts import (
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     TEST_COMPUTER_SELECTION_ID,
+    managed_session_service,
 )
 
 

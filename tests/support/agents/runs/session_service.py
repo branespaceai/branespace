@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import tempfile
 import threading
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -100,6 +101,14 @@ def configured_service(root: Path) -> tuple[AgentSessionService, str, str]:
         created.preset.preset_id,
         created.preset.revision,
     )
+
+
+@contextmanager
+def managed_session_service():
+    with tempfile.TemporaryDirectory() as directory:
+        service, preset_id, revision = configured_service(Path(directory))
+        with closing(service):
+            yield service, preset_id, revision
 
 
 def _create_qwen_sequential_preset(

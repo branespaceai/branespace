@@ -43,10 +43,9 @@ from tests.integration.agents.runs.sequential.execution.test_terminalization imp
 from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,
     PATH,
-    managed_session_service,
     route_app,
 )
-from tests.support.agents.runs.session_service import create_and_submit
+from tests.support.agents.runs.session_service import create_and_submit, managed_session_service
 from tests.support.agents.sequential.terminalization import (
     _CancellationOwner,
     _NoopCancellationFence,
