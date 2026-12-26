@@ -5,7 +5,7 @@ import pickle
 import tempfile
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -336,9 +336,9 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
                 approved._memory_owner.prepare_result.plan.payload["memory_mode"],
                 "bound",
             )
-            with suppress(BaseException):
-                approved._currentness._revoke_for_live_challenge_registry()
-            approved._memory_owner.revoke()
+        self.assertEqual(approved._state, "abandoned")
+        self.assertIsNone(approved._source)
+        self.assertIsNone(approved._memory_owner)
 
 
 @contextmanager
@@ -391,7 +391,11 @@ def _arranged_bound_response_construction() -> Iterator[_BoundApprovalArrangemen
             )
         if result.state is not SequentialRunResponseConstructionInitialChallengeState.APPROVED:
             raise AssertionError("bound selected-v2 challenge was not approved")
-        yield _BoundApprovalArrangement(fixture=fixture, approved=destination)
+        try:
+            yield _BoundApprovalArrangement(fixture=fixture, approved=destination)
+        finally:
+            if destination._state == "published":
+                prepared._complete_approval_abandon(destination)
 
 
 class _BoundApprovalArrangement:
