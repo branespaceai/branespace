@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Annotated
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
@@ -71,6 +73,24 @@ async def get_model_embedding_target_presets(
     return no_store_model(ModelEmbeddingTargetPresetListResponse.from_projection(projection))
 
 
+@contextmanager
+def _mutation_errors(
+    operation: Literal["default", "create", "replace", "delete"],
+) -> Iterator[None]:
+    subject = "Embedding preset default" if operation == "default" else "Embedding preset"
+    try:
+        yield
+    except ModelEmbeddingTargetPresetEndpointConflict:
+        conflict = "identity" if operation == "create" else "revision"
+        raise_http_error(409, f"{subject} {conflict} conflict.")
+    except ModelEmbeddingTargetPresetEndpointRejected:
+        raise_http_error(422, f"{subject} command was rejected.")
+    except ModelEmbeddingTargetPresetEndpointOutcomeUnknown:
+        raise_http_error(503, f"{subject} outcome is unknown; refetch before another command.")
+    except ModelEmbeddingTargetPresetEndpointUnavailable:
+        raise_http_error(503, "Embedding preset service is temporarily unavailable.")
+
+
 @router.put(
     "/default",
     response_model=ModelEmbeddingTargetPresetDefaultMutationResponse,
@@ -84,23 +104,12 @@ async def put_model_embedding_target_preset_default(
     require_no_idempotency_key(request)
     body = await parse_request(request, ModelEmbeddingTargetPresetDefaultSetRequest)
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("default"):
         projection = await run_in_threadpool(
             endpoint.set_default,
             preset_id=body.preset_id,
             expected_revision=body.expected_revision,
         )
-    except ModelEmbeddingTargetPresetEndpointConflict:
-        raise_http_error(409, "Embedding preset default revision conflict.")
-    except ModelEmbeddingTargetPresetEndpointRejected:
-        raise_http_error(422, "Embedding preset default command was rejected.")
-    except ModelEmbeddingTargetPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Embedding preset default outcome is unknown; refetch before another command.",
-        )
-    except ModelEmbeddingTargetPresetEndpointUnavailable:
-        raise_http_error(503, "Embedding preset service is temporarily unavailable.")
     return no_store_model(
         ModelEmbeddingTargetPresetDefaultMutationResponse.from_projection(projection)
     )
@@ -121,23 +130,12 @@ async def delete_model_embedding_target_preset_default(
     if (body.expected_preset_id is None) != (body.expected_preset_revision is None):
         raise_http_error(422, "Default embedding preset identity must be supplied together.")
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("default"):
         projection = await run_in_threadpool(
             endpoint.clear_default,
             expected_preset_id=body.expected_preset_id,
             expected_preset_revision=body.expected_preset_revision,
         )
-    except ModelEmbeddingTargetPresetEndpointConflict:
-        raise_http_error(409, "Embedding preset default revision conflict.")
-    except ModelEmbeddingTargetPresetEndpointRejected:
-        raise_http_error(422, "Embedding preset default command was rejected.")
-    except ModelEmbeddingTargetPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Embedding preset default outcome is unknown; refetch before another command.",
-        )
-    except ModelEmbeddingTargetPresetEndpointUnavailable:
-        raise_http_error(503, "Embedding preset service is temporarily unavailable.")
     return no_store_model(
         ModelEmbeddingTargetPresetDefaultMutationResponse.from_projection(projection)
     )
@@ -153,19 +151,8 @@ async def post_model_embedding_target_preset(
     require_no_idempotency_key(request)
     body = await parse_request(request, ModelEmbeddingTargetPresetDocumentRequest)
     endpoint = require_endpoint(services)
-    try:
+    with _mutation_errors("create"):
         projection = await run_in_threadpool(endpoint.create_preset, **body.model_dump())
-    except ModelEmbeddingTargetPresetEndpointConflict:
-        raise_http_error(409, "Embedding preset identity conflict.")
-    except ModelEmbeddingTargetPresetEndpointRejected:
-        raise_http_error(422, "Embedding preset command was rejected.")
-    except ModelEmbeddingTargetPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Embedding preset outcome is unknown; refetch before another command.",
-        )
-    except ModelEmbeddingTargetPresetEndpointUnavailable:
-        raise_http_error(503, "Embedding preset service is temporarily unavailable.")
     return no_store_model(ModelEmbeddingTargetPresetMutationResponse.from_projection(projection))
 
 
@@ -198,23 +185,12 @@ async def put_model_embedding_target_preset(
     require_no_idempotency_key(request)
     preset_id = require_preset_id(preset_id)
     body = await parse_request(request, ModelEmbeddingTargetPresetReplaceRequest)
-    try:
+    with _mutation_errors("replace"):
         projection = await run_in_threadpool(
             require_endpoint(services).replace_preset,
             preset_id=preset_id,
             **body.model_dump(),
         )
-    except ModelEmbeddingTargetPresetEndpointConflict:
-        raise_http_error(409, "Embedding preset revision conflict.")
-    except ModelEmbeddingTargetPresetEndpointRejected:
-        raise_http_error(422, "Embedding preset command was rejected.")
-    except ModelEmbeddingTargetPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Embedding preset outcome is unknown; refetch before another command.",
-        )
-    except ModelEmbeddingTargetPresetEndpointUnavailable:
-        raise_http_error(503, "Embedding preset service is temporarily unavailable.")
     return no_store_model(ModelEmbeddingTargetPresetMutationResponse.from_projection(projection))
 
 
@@ -229,23 +205,12 @@ async def delete_model_embedding_target_preset(
     require_no_idempotency_key(request)
     preset_id = require_preset_id(preset_id)
     body = await parse_request(request, ModelEmbeddingTargetPresetDeleteRequest)
-    try:
+    with _mutation_errors("delete"):
         projection = await run_in_threadpool(
             require_endpoint(services).delete_preset,
             preset_id=preset_id,
             expected_revision=body.expected_revision,
         )
-    except ModelEmbeddingTargetPresetEndpointConflict:
-        raise_http_error(409, "Embedding preset revision conflict.")
-    except ModelEmbeddingTargetPresetEndpointRejected:
-        raise_http_error(422, "Embedding preset command was rejected.")
-    except ModelEmbeddingTargetPresetEndpointOutcomeUnknown:
-        raise_http_error(
-            503,
-            "Embedding preset outcome is unknown; refetch before another command.",
-        )
-    except ModelEmbeddingTargetPresetEndpointUnavailable:
-        raise_http_error(503, "Embedding preset service is temporarily unavailable.")
     return no_store_model(ModelEmbeddingTargetPresetMutationResponse.from_projection(projection))
 
 
