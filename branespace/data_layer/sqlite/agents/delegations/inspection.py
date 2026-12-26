@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.common.agent_custody.move_aggregate import move_aggregate_error
 from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
@@ -623,41 +624,8 @@ def _move_aggregate(
 
 
 def _require_move_aggregate(aggregate: dict[str, Any], *, prefix: Any) -> None:
-    total = aggregate["total"]
-    if (
-        type(total) is not int
-        or total != prefix.move_count
-        or aggregate["distinct_sequences"] != total
-        or aggregate["bad_prefix"] != 0
-        or aggregate["bad_tail"] != 0
-        or aggregate["foreign_moves"] != 0
-        or aggregate["memory_moves"] > 1
-        or aggregate["failed_computer_moves"] != 0
-    ):
-        raise SQLiteSequentialInspectionStructuralError("Move prefix shape is invalid.")
-    if total == 0:
-        if any(
-            value is not None
-            for value in (
-                aggregate["minimum_sequence"],
-                aggregate["maximum_sequence"],
-                aggregate["tail_id"],
-                aggregate["tail_state"],
-                prefix.last_move_id,
-                prefix.last_move_state,
-            )
-        ):
-            raise SQLiteSequentialInspectionStructuralError("empty Move prefix has a tail.")
-        return
-    if (
-        aggregate["minimum_sequence"] != 1
-        or aggregate["maximum_sequence"] != total
-        or aggregate["tail_count"] != 1
-        or aggregate["tail_id"] != prefix.last_move_id
-        or aggregate["tail_state"] != prefix.last_move_state.value
-        or aggregate["completed"] not in {total, total - 1}
-    ):
-        raise SQLiteSequentialInspectionStructuralError("Move prefix projection is invalid.")
+    if (error := move_aggregate_error(aggregate, prefix=prefix)) is not None:
+        raise SQLiteSequentialInspectionStructuralError(error)
 
 
 def _page_moves(

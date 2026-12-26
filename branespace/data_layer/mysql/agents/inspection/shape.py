@@ -4,6 +4,7 @@ from typing import Any
 
 from pymysql import Connection
 
+from branespace.data_layer.common.agent_custody.move_aggregate import move_aggregate_error
 from branespace.data_layer.mysql.database.statements import numbered_bindings as native_bindings
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
@@ -98,41 +99,8 @@ def _move_aggregate(
 
 
 def _require_move_aggregate(aggregate: dict[str, Any], *, prefix: Any) -> None:
-    total = aggregate["total"]
-    if (
-        type(total) is not int
-        or total != prefix.move_count
-        or aggregate["distinct_sequences"] != total
-        or (aggregate["bad_prefix"] != 0)
-        or (aggregate["bad_tail"] != 0)
-        or (aggregate["foreign_moves"] != 0)
-        or (aggregate["memory_moves"] > 1)
-        or (aggregate["failed_computer_moves"] != 0)
-    ):
-        raise ValueError("Move prefix shape is invalid.")
-    if total == 0:
-        if any(
-            value is not None
-            for value in (
-                aggregate["minimum_sequence"],
-                aggregate["maximum_sequence"],
-                aggregate["tail_id"],
-                aggregate["tail_state"],
-                prefix.last_move_id,
-                prefix.last_move_state,
-            )
-        ):
-            raise ValueError("empty Move prefix has a tail.")
-        return
-    if (
-        aggregate["minimum_sequence"] != 1
-        or aggregate["maximum_sequence"] != total
-        or aggregate["tail_count"] != 1
-        or (aggregate["tail_id"] != prefix.last_move_id)
-        or (aggregate["tail_state"] != prefix.last_move_state.value)
-        or (aggregate["completed"] not in {total, total - 1})
-    ):
-        raise ValueError("Move prefix projection is invalid.")
+    if (error := move_aggregate_error(aggregate, prefix=prefix)) is not None:
+        raise ValueError(error)
 
 
 def _outer_shape_is_valid(
