@@ -58,6 +58,37 @@ INDEXED_GRANT_COLUMNS = (
 )
 
 
+_GRANT_EVENT_COLUMNS = ("sequence", "event_type", "source", "payload_json")
+
+
+def scoped_grant_parameters(grant):
+    return {
+        "operation_grant_" + name: grant.risk_class.value
+        if name == "risk_class"
+        else getattr(grant, name)
+        for name in GRANT_KEY
+    }
+
+
+def scoped_grant_columns(columns):
+    selected = ["operation_grant." + name + " AS operation_grant_" + name for name in columns]
+    selected.extend(
+        "operation_grant_event." + name + " AS operation_grant_" + name
+        for name in _GRANT_EVENT_COLUMNS
+    )
+    return selected
+
+
+def scoped_grant_row(source, columns):
+    names = (*columns, *_GRANT_EVENT_COLUMNS)
+    row = {name: source["operation_grant_" + name] for name in names}
+    if row["caller_plugin_id"] is None and row["sequence"] is None:
+        return None
+    if row["caller_plugin_id"] is None or row["sequence"] is None:
+        raise ValueError("Scoped permission canonical evidence is incomplete.")
+    return row
+
+
 def scoped_grant_payload(record):
     return {
         "caller_plugin_id": record.caller_plugin_id,

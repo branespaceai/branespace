@@ -6,8 +6,11 @@ import pymysql
 
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     GRANT_KEY,
+    scoped_grant_columns,
     scoped_grant_evidence,
     scoped_grant_fields,
+    scoped_grant_parameters,
+    scoped_grant_row,
 )
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     INDEXED_GRANT_COLUMNS as GRANT_COLUMNS,
@@ -293,12 +296,7 @@ def current_grant_query_parts(grant, *, known_head=None):
         or any(type(value) is not int or value < -1 for value in known_head)
     ):
         raise ValueError("Known scoped permission heads are invalid.")
-    parameters = {
-        "operation_grant_" + name: grant.risk_class.value
-        if name == "risk_class"
-        else getattr(grant, name)
-        for name in GRANT_KEY
-    }
+    parameters = scoped_grant_parameters(grant)
     parameters.update(
         operation_granted=SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         operation_revoked=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
@@ -330,11 +328,7 @@ def current_grant_query_parts(grant, *, known_head=None):
         "SELECT 'operation_grant','1',NULL"
         + (" WHERE " + condition if condition is not None else "")
     ]
-    columns = ["operation_grant." + name + " AS operation_grant_" + name for name in GRANT_COLUMNS]
-    columns.extend(
-        "operation_grant_event." + name + " AS operation_grant_" + name
-        for name in ("sequence", "event_type", "source", "payload_json")
-    )
+    columns = scoped_grant_columns(GRANT_COLUMNS)
     joins = [
         "LEFT JOIN scoped_permission_grants operation_grant ON k.record_role='operation_grant' "
         "AND operation_grant.coordinate_key=%(operation_projection_key)s"
@@ -355,12 +349,9 @@ def decode_current_grant_records(records, grant):
         or source["record_position"] is not None
     ):
         raise ValueError("Scoped permission evidence has an unexpected role.")
-    names = (*GRANT_COLUMNS, "sequence", "event_type", "source", "payload_json")
-    row = {name: source["operation_grant_" + name] for name in names}
-    if row["caller_plugin_id"] is None and row["sequence"] is None:
+    row = scoped_grant_row(source, GRANT_COLUMNS)
+    if row is None:
         return None, None
-    if row["caller_plugin_id"] is None or row["sequence"] is None:
-        raise ValueError("Scoped permission canonical evidence is incomplete.")
     PermissionRows(None, None, scoped=True).validate(
         row, {name: getattr(grant, name) for name in GRANT_KEY}
     )

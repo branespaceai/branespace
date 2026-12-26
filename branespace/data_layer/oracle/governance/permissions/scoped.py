@@ -6,8 +6,11 @@ import oracledb
 
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     GRANT_KEY,
+    scoped_grant_columns,
     scoped_grant_evidence,
     scoped_grant_fields,
+    scoped_grant_parameters,
+    scoped_grant_row,
 )
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     INDEXED_GRANT_COLUMNS as GRANT_COLUMNS,
@@ -307,15 +310,8 @@ def current_grant_query_parts(grant, *, known_head=None):
         if known_head is not None
         else None
     )
-    ctes, keys, columns, joins = [], [], [], []
-    parameters.update(
-        {
-            "operation_grant_" + name: (
-                grant.risk_class.value if name == "risk_class" else getattr(grant, name)
-            )
-            for name in GRANT_KEY
-        }
-    )
+    ctes, keys, joins = [], [], []
+    parameters.update(scoped_grant_parameters(grant))
     parameters.update(
         operation_granted=SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         operation_revoked=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
@@ -336,13 +332,7 @@ def current_grant_query_parts(grant, *, known_head=None):
         + " ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY)"
     )
     keys.append("SELECT 'operation_grant','1',NULL FROM dual" + (" WHERE " + cold if cold else ""))
-    columns.extend(
-        "operation_grant." + name + " AS operation_grant_" + name for name in GRANT_COLUMNS
-    )
-    columns.extend(
-        "operation_grant_event." + name + " AS operation_grant_" + name
-        for name in ("sequence", "event_type", "source", "payload_json")
-    )
+    columns = scoped_grant_columns(GRANT_COLUMNS)
     joins.extend(
         (
             "LEFT JOIN scoped_permission_grants operation_grant ON k.record_role='operation_grant' "
@@ -361,12 +351,9 @@ def decode_current_grant_records(records, grant):
     row = records[0]
     if row["record_role"] != "operation_grant" or row["record_key"] != "1":
         raise ValueError("Scoped permission facts have an unexpected selector.")
-    names = (*GRANT_COLUMNS, "sequence", "event_type", "source", "payload_json")
-    stored = {name: row["operation_grant_" + name] for name in names}
-    if stored["caller_plugin_id"] is None and stored["sequence"] is None:
+    stored = scoped_grant_row(row, GRANT_COLUMNS)
+    if stored is None:
         return None, None
-    if stored["caller_plugin_id"] is None or stored["sequence"] is None:
-        raise ValueError("Scoped permission canonical evidence is incomplete.")
     PermissionRows(None, None, scoped=True).validate(stored, asdict(grant))
     record = _record_from_row(stored)
     _require_canonical_record(record, stored)

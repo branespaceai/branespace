@@ -7,8 +7,11 @@ import psycopg
 from branespace.data_layer.common.authorization_journal.resource.permissions import (
     GRANT_COLUMNS,
     GRANT_KEY,
+    scoped_grant_columns,
     scoped_grant_evidence,
     scoped_grant_fields,
+    scoped_grant_parameters,
+    scoped_grant_row,
 )
 from branespace.data_layer.postgresql.governance.composition.reads import (
     UTC_NOW,
@@ -321,15 +324,8 @@ def _parameters(key):
 
 
 def current_grant_query_parts(grant, *, known_head=None):
-    ctes, keys, columns, joins, parameters = [], [], [], [], {}
-    parameters.update(
-        {
-            "operation_grant_" + name: (
-                grant.risk_class.value if name == "risk_class" else getattr(grant, name)
-            )
-            for name in GRANT_KEY
-        }
-    )
+    ctes, keys, joins = [], [], []
+    parameters = scoped_grant_parameters(grant)
     parameters.update(
         operation_granted=SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
         operation_revoked=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
@@ -347,13 +343,7 @@ def current_grant_query_parts(grant, *, known_head=None):
         "SELECT 'operation_grant' AS record_role,'1' AS record_key,"
         "CAST(NULL AS bigint) AS record_position"
     )
-    columns.extend(
-        "operation_grant." + name + " AS operation_grant_" + name for name in GRANT_COLUMNS
-    )
-    columns.extend(
-        "operation_grant_event." + name + " AS operation_grant_" + name
-        for name in ("sequence", "event_type", "source", "payload_json")
-    )
+    columns = scoped_grant_columns(GRANT_COLUMNS)
     joins.extend(
         (
             "LEFT JOIN scoped_permission_grants operation_grant ON k.record_role='operation_grant' "
@@ -392,14 +382,9 @@ def decode_current_grant_records(records, grant):
     source = records[0]
     if source["record_key"] != "1" or source["record_position"] is not None:
         raise ValueError("Scoped permission evidence has an invalid key.")
-    row = {
-        name: source["operation_grant_" + name]
-        for name in (*GRANT_COLUMNS, "sequence", "event_type", "source", "payload_json")
-    }
-    if row["caller_plugin_id"] is None and row["sequence"] is None:
+    row = scoped_grant_row(source, GRANT_COLUMNS)
+    if row is None:
         return None, None
-    if row["caller_plugin_id"] is None or row["sequence"] is None:
-        raise ValueError("Scoped permission canonical evidence is incomplete.")
     record = _record_from_row(row)
     _require_canonical_record(record, row)
     if (
