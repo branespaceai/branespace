@@ -17,6 +17,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_authority.caller_operations import (
     _begin_memory_observe_profile_caller_construction,
     _begin_memory_recall_profile_caller_construction,
@@ -55,6 +56,7 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_PROVIDER_PLUGIN_ID,
@@ -165,31 +167,33 @@ def _build_profile_pin_fixture(
         home=pin.app_home,
         plugin_source_roots=(pin.source_root,),
     )
-    mounted_runtime = mount_plugin_runtime(
-        home=pin.app_home,
-        loading_result=runtime,
-        source_roots=(pin.source_root,),
-    )
-    outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
-        home=pin.app_home,
-        plugin_source_roots=(pin.source_root,),
-        mounted_runtime=mounted_runtime,
-        agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
-        model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
-        model_id=profile_fixtures._MODEL_ID,
-    )
-    agent_activation = next(
-        activation
-        for activation in runtime.activated_manifest_digests
-        if activation.plugin_id == profile_fixtures._AGENT_PLUGIN_ID
-    )
-    return _ProfilePinFixture(
-        pin=pin,
-        runtime=runtime,
-        mounted_runtime=mounted_runtime,
-        outer_prebinding=outer_prebinding,
-        agent_activation=agent_activation,
-    )
+    with runtime_result_handoff(runtime, owned=True):
+        mounted_runtime = mount_plugin_runtime(
+            home=pin.app_home,
+            loading_result=runtime,
+            source_roots=(pin.source_root,),
+        )
+    with mount_handoff(mounted_runtime):
+        outer_prebinding = _prepare_agent_run_memory_aware_outer_prebinding(
+            home=pin.app_home,
+            plugin_source_roots=(pin.source_root,),
+            mounted_runtime=mounted_runtime,
+            agent_provider_id=profile_fixtures._AGENT_PROVIDER_ID,
+            model_provider_id=profile_fixtures._MODEL_PROVIDER_ID,
+            model_id=profile_fixtures._MODEL_ID,
+        )
+        agent_activation = next(
+            activation
+            for activation in runtime.activated_manifest_digests
+            if activation.plugin_id == profile_fixtures._AGENT_PLUGIN_ID
+        )
+        return _ProfilePinFixture(
+            pin=pin,
+            runtime=runtime,
+            mounted_runtime=mounted_runtime,
+            outer_prebinding=outer_prebinding,
+            agent_activation=agent_activation,
+        )
 
 
 def _add_unrelated_recall_contract(source_root: Path) -> None:

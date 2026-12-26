@@ -21,6 +21,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID,
     _MemoryObservePrebindingSelection,
@@ -59,6 +60,7 @@ from branespace.kernel.ports.memory.corpus import (
     MemoryObservationIdentity,
     MemoryRetainedItem,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.models import embedding_provider as embedding_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
@@ -228,59 +230,61 @@ def _build_fixture(root: Path) -> _Fixture:
         home=app_home,
         plugin_source_roots=(source_root,),
     )
-    activated_plugin_ids = {
-        activation.plugin_id for activation in runtime.activated_manifest_digests
-    }
-    if activated_plugin_ids & {
-        MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
-        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
-    }:
-        raise AssertionError("source-only contract steward acquired lifecycle authority")
-    if (
-        not {EMBEDDING_PROVIDER_PLUGIN_ID, MEMORY_PLUGIN_ID, CALLER_PLUGIN_ID}
-        <= activated_plugin_ids
-    ):
-        raise AssertionError("Memory pin fixture did not activate its exact providers")
-    if (app_home / "data" / "plugins").exists():
-        raise AssertionError("Memory pin fixture created private storage")
-    settings_snapshot = replace_plugin_settings(
-        storage_provider=sqlite_storage_provider(app_home),
-        home=app_home,
-        plugin_source_roots=(source_root,),
-        plugin_id=MEMORY_PLUGIN_ID,
-        settings={
-            "embedding_target": {
-                "provider_id": EMBEDDING_PROVIDER_ID,
-                "model_id": EMBEDDING_MODEL_ID,
-            }
-        },
-        expected_revision=None,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        runtime_snapshot=runtime,
-    )
-    mounted_runtime = mount_plugin_runtime(
-        home=app_home,
-        loading_result=runtime,
-        source_roots=(source_root,),
-    )
-    embedding_binding = resolve_model_embedding_operation_binding(
-        home=app_home,
-        plugin_source_roots=(source_root,),
-        runtime_snapshot=runtime,
-        caller_plugin_id=MEMORY_PLUGIN_ID,
-        provider_id=EMBEDDING_PROVIDER_ID,
-        model_id=EMBEDDING_MODEL_ID,
-    )
-    return _Fixture(
-        app_home=app_home,
-        source_root=source_root,
-        runtime=runtime,
-        mounted_runtime=mounted_runtime,
-        embedding_binding=embedding_binding,
-        settings_revision=settings_snapshot.revision,
-        memory_handler_log=memory_handler_log,
-        model_handler_log=model_handler_log,
-    )
+    with runtime_result_handoff(runtime, owned=True):
+        activated_plugin_ids = {
+            activation.plugin_id for activation in runtime.activated_manifest_digests
+        }
+        if activated_plugin_ids & {
+            MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+            MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+        }:
+            raise AssertionError("source-only contract steward acquired lifecycle authority")
+        if (
+            not {EMBEDDING_PROVIDER_PLUGIN_ID, MEMORY_PLUGIN_ID, CALLER_PLUGIN_ID}
+            <= activated_plugin_ids
+        ):
+            raise AssertionError("Memory pin fixture did not activate its exact providers")
+        if (app_home / "data" / "plugins").exists():
+            raise AssertionError("Memory pin fixture created private storage")
+        settings_snapshot = replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(app_home),
+            home=app_home,
+            plugin_source_roots=(source_root,),
+            plugin_id=MEMORY_PLUGIN_ID,
+            settings={
+                "embedding_target": {
+                    "provider_id": EMBEDDING_PROVIDER_ID,
+                    "model_id": EMBEDDING_MODEL_ID,
+                }
+            },
+            expected_revision=None,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            runtime_snapshot=runtime,
+        )
+        mounted_runtime = mount_plugin_runtime(
+            home=app_home,
+            loading_result=runtime,
+            source_roots=(source_root,),
+        )
+    with mount_handoff(mounted_runtime):
+        embedding_binding = resolve_model_embedding_operation_binding(
+            home=app_home,
+            plugin_source_roots=(source_root,),
+            runtime_snapshot=runtime,
+            caller_plugin_id=MEMORY_PLUGIN_ID,
+            provider_id=EMBEDDING_PROVIDER_ID,
+            model_id=EMBEDDING_MODEL_ID,
+        )
+        return _Fixture(
+            app_home=app_home,
+            source_root=source_root,
+            runtime=runtime,
+            mounted_runtime=mounted_runtime,
+            embedding_binding=embedding_binding,
+            settings_revision=settings_snapshot.revision,
+            memory_handler_log=memory_handler_log,
+            model_handler_log=model_handler_log,
+        )
 
 
 def _write_memory_provider(source_root: Path, *, handler_log: Path) -> None:
