@@ -65,6 +65,43 @@ UNDECLARED_CALLER_REASON = "caller plugin did not declare required capability."
 AMBIGUOUS_PROVIDER_REASON = "capability has multiple registered providers."
 
 
+def active_probe_home(tmpdir: str) -> Path:
+    app_home = initialized_home(Path(tmpdir))
+    install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+    install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+    return app_home
+
+
+def inspect_probe(home: Path, **changes):
+    inputs = dict(
+        home=home,
+        caller_plugin_id=CALLER_PLUGIN_ID,
+        capability_name=CAPABILITY_NAME,
+        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+    )
+    return inspect_permission_decision(**(inputs | changes))
+
+
+def high_risk_inputs(root: Path, *, second_provider: bool = False):
+    app_home = initialized_home(root)
+    source = root / "plugins"
+    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
+    if second_provider:
+        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
+    for plugin_id, provider_id in providers:
+        write_provider_fixture(source, plugin_id, provider_id)
+    write_caller_fixture(source)
+    for plugin_id, _ in providers:
+        install_enable_activate_plugin(app_home, plugin_id, source)
+    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, source)
+    return dict(
+        home=app_home,
+        caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+        capability_name=HIGH_CAPABILITY_NAME,
+        plugin_source_roots=(source,),
+    )
+
+
 class PermissionDecisionInspectionTests(unittest.TestCase):
     def test_invalid_caller_plugin_id_rejects_before_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -74,12 +111,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                 PermissionValidationError,
                 "caller_plugin_id must not be empty or padded.",
             ):
-                inspect_permission_decision(
-                    home=app_home,
-                    caller_plugin_id=" padded ",
-                    capability_name=CAPABILITY_NAME,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
+                inspect_probe(app_home, caller_plugin_id=" padded ")
 
             self.assertFalse(app_home.exists())
 
@@ -91,12 +123,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                 PermissionValidationError,
                 "capability_name must not be empty or padded.",
             ):
-                inspect_permission_decision(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=" padded ",
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
+                inspect_probe(app_home, capability_name=" padded ")
 
             self.assertFalse(app_home.exists())
 
@@ -104,12 +131,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_probe(app_home)
 
             self.assertEqual(result.app_home, app_home.resolve())
             self.assertEqual(result.database_error, "Permission persistence is unavailable.")
@@ -135,12 +157,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_probe(app_home)
 
             self.assertTrue(result.decision_available)
             self.assertFalse(result.allowed)
@@ -158,12 +175,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_probe(app_home)
 
             self.assertTrue(result.decision_available)
             self.assertFalse(result.allowed)
@@ -178,16 +190,9 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_provider_and_caller_active_allow_low_risk_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = active_probe_home(tmpdir)
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_probe(app_home)
 
             self.assertTrue(result.decision_available)
             self.assertTrue(result.allowed)
@@ -202,9 +207,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = active_probe_home(tmpdir)
             runtime_snapshot = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
@@ -218,13 +221,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                     side_effect=AssertionError("runtime loader must not be called"),
                 ),
             ):
-                result = inspect_permission_decision(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    runtime_loading_result=runtime_snapshot,
-                )
+                result = inspect_probe(app_home, runtime_loading_result=runtime_snapshot)
 
         self.assertTrue(result.allowed)
         self.assertEqual(result.provider_id, PROVIDER_ID)
@@ -234,12 +231,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=PROVIDER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_probe(app_home, caller_plugin_id=PROVIDER_PLUGIN_ID)
 
             self.assertTrue(result.decision_available)
             self.assertFalse(result.allowed)
@@ -249,20 +241,9 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_high_risk_fixture_denies_without_grant_then_allows_after_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = high_risk_inputs(Path(tmpdir))
 
-            denied = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            denied = inspect_permission_decision(**inputs)
 
             self.assertTrue(denied.decision_available)
             self.assertFalse(denied.allowed)
@@ -276,19 +257,14 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertTrue(denied.caller_declares_capability)
 
             grant_permission(
-                home=app_home,
+                home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
                 risk_class="high",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            allowed = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            allowed = inspect_permission_decision(**inputs)
 
             self.assertTrue(allowed.decision_available)
             self.assertTrue(allowed.allowed)
@@ -323,14 +299,8 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
-            db_path = database_path(app_home)
+            inputs = high_risk_inputs(Path(tmpdir))
+            db_path = database_path(inputs["home"])
             remove_sqlite_journal_sidecars(db_path)
 
             with closing(connect_database(db_path)) as connection:
@@ -350,12 +320,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                 self.assertEqual(journal_mode.lower(), "delete")
                 self.assertFalse(any(exists for _, exists, _ in before_sidecars))
 
-                result = inspect_permission_decision(
-                    home=app_home,
-                    caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                    capability_name=HIGH_CAPABILITY_NAME,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+                result = inspect_permission_decision(**inputs)
 
                 self.assertTrue(result.allowed)
                 self.assertEqual(result.reason, GRANT_MATCHED_REASON)
@@ -363,27 +328,16 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_wrong_risk_grant_does_not_allow_high_risk_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            inputs = high_risk_inputs(Path(tmpdir))
             grant_permission(
-                home=app_home,
+                home=inputs["home"],
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
                 risk_class="low",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = inspect_permission_decision(**inputs)
 
             self.assertTrue(result.decision_available)
             self.assertFalse(result.allowed)
@@ -392,30 +346,8 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_two_high_risk_providers_deny_as_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                SECOND_HIGH_PROVIDER_ID,
-            )
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
-
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            inputs = high_risk_inputs(Path(tmpdir), second_provider=True)
+            result = inspect_permission_decision(**inputs)
 
             self.assertTrue(result.decision_available)
             self.assertFalse(result.allowed)
@@ -438,12 +370,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            result = inspect_probe(app_home, plugin_source_roots=(plugin_source_root,))
 
             self.assertFalse(result.decision_available)
             self.assertIsNone(result.allowed)
@@ -457,38 +384,24 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = active_probe_home(tmpdir)
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
-            inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            inspect_probe(app_home)
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
     def test_inspection_preserves_default_rollback_sqlite_file_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            app_home = active_probe_home(tmpdir)
             db_path = database_path(app_home)
             remove_sqlite_journal_sidecars(db_path)
             before_stat = db_stat_snapshot(db_path)
             before_sidecars = sqlite_journal_sidecar_snapshot(db_path)
 
-            result = inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_probe(app_home)
 
             self.assertTrue(result.allowed)
             self.assertEqual(db_stat_snapshot(db_path), before_stat)
@@ -499,12 +412,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
-            inspect_permission_decision(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            inspect_probe(app_home)
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 

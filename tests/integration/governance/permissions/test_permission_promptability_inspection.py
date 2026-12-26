@@ -9,10 +9,8 @@ from branespace.app.services.extensions.runtime import load_plugin_runtime_provi
 from branespace.app.services.governance.permissions import (
     inspect_system_permission_gate_promptability,
 )
-from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     HIGH_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -21,6 +19,8 @@ from tests.support.capabilities.admission import (
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     grant_and_revoke_permission_gate,
+    grant_permission_gate,
+    initialized_permission_gate_home,
     permission_grant_rows,
     plugin_lifecycle_rows,
     remove_canonical_grant_projection,
@@ -31,24 +31,24 @@ from tests.support.capabilities.local_http import (
     command_idempotency_rows,
     event_types,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
+
+
+def inspect_gate(home: Path, **options):
+    return inspect_system_permission_gate_promptability(
+        home=home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,), **options
+    )
 
 
 class PermissionPromptabilityInspectionTests(unittest.TestCase):
     def test_permission_gate_before_grant_is_promptable_without_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             before_event_types = event_types(app_home)
             before_grant_rows = permission_grant_rows(app_home)
             before_lifecycle_rows = plugin_lifecycle_rows(app_home)
 
-            result = inspect_system_permission_gate_promptability(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_gate(app_home)
 
             self.assertEqual(result.app_home, app_home.resolve())
             self.assertEqual(result.source_surface, "local_http")
@@ -94,9 +94,7 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
 
     def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             runtime_snapshot = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
@@ -107,35 +105,20 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
                 "load_plugin_runtime_providers",
                 side_effect=AssertionError("runtime loader must not be called"),
             ):
-                result = inspect_system_permission_gate_promptability(
-                    home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    runtime_loading_result=runtime_snapshot,
-                )
+                result = inspect_gate(app_home, runtime_loading_result=runtime_snapshot)
 
         self.assertEqual(result.promptability, "promptable")
         self.assertEqual(result.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
 
     def test_permission_gate_after_grant_is_not_promptable_active(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            app_home = initialized_permission_gate_home(tmpdir)
+            grant_permission_gate(app_home)
             before_event_types = event_types(app_home)
             before_grant_rows = permission_grant_rows(app_home)
             before_lifecycle_rows = plugin_lifecycle_rows(app_home)
 
-            result = inspect_system_permission_gate_promptability(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_gate(app_home)
 
             self.assertEqual(result.effective_grant_state, "active")
             self.assertEqual(result.promptability, "not_promptable")
@@ -150,18 +133,13 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
 
     def test_permission_gate_after_revoke_is_promptable_revoked(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             grant_and_revoke_permission_gate(app_home)
             before_event_types = event_types(app_home)
             before_grant_rows = permission_grant_rows(app_home)
             before_lifecycle_rows = plugin_lifecycle_rows(app_home)
 
-            result = inspect_system_permission_gate_promptability(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_gate(app_home)
 
             self.assertEqual(result.effective_grant_state, "revoked")
             self.assertEqual(result.promptability, "promptable")
@@ -177,10 +155,7 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            result = inspect_system_permission_gate_promptability(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_gate(app_home)
 
             self.assertEqual(result.app_home, app_home.resolve())
             self.assertEqual(result.promptability, "not_promptable")
@@ -191,16 +166,11 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
 
     def test_permission_grant_read_error_is_diagnostic_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             remove_canonical_grant_projection(app_home)
             before_event_types = event_types(app_home)
 
-            result = inspect_system_permission_gate_promptability(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_gate(app_home)
 
             self.assertEqual(result.promptability, "not_promptable")
             self.assertEqual(result.promptability_reason, "diagnostic unavailable")
@@ -222,10 +192,7 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
             before_grant_rows = permission_grant_rows(app_home)
             before_lifecycle_rows = plugin_lifecycle_rows(app_home)
 
-            result = inspect_system_permission_gate_promptability(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = inspect_gate(app_home)
 
             self.assertEqual(result.promptability, "not_promptable")
             self.assertEqual(result.promptability_reason, "selected provider metadata unavailable")
