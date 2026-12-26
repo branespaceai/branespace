@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -74,7 +75,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
 
     def setUp(self):
         self.fixture = custody_fixture.RunArtifactCustodyTests()
-        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.addCleanup = self.enterContext(ExitStack()).callback
         self.fixture.setUp()
         self.home = self.fixture.home
         self.connection = self.fixture.connection
@@ -128,6 +129,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             ),
         )
         self.service = AgentSessionService(app_home=self.home, plugin_source_roots=())
+        self.addCleanup(self.service.close)
 
     def receipt(self, content):
         metadata = _metadata() | {
@@ -223,6 +225,13 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             record=self.record,
         )
 
+    def read_content(self, version_id):
+        return self.service.read_artifact_content(
+            session_id=self.record.conversation_id,
+            turn_id=self.record.turn_id,
+            artifact_version_id=version_id,
+        )
+
     def turn_view(self):
         with self.context.session.read_snapshot():
             return queries._turn_view(self.home, self.record, context=self.context)
@@ -254,18 +263,10 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
                 with (
                     patch.object(personal_artifacts, "_private_turn", return_value=self.record),
                 ):
-                    selected = self.service.read_artifact_content(
-                        session_id=self.record.conversation_id,
-                        turn_id=self.record.turn_id,
-                        artifact_version_id=artifact.artifact_version_id,
-                    )
+                    selected = self.read_content(artifact.artifact_version_id)
                     self.assertEqual(selected.content, content)
                     with self.assertRaises(AgentSessionNotFound):
-                        self.service.read_artifact_content(
-                            session_id=self.record.conversation_id,
-                            turn_id=self.record.turn_id,
-                            artifact_version_id=str(uuid4()),
-                        )
+                        self.read_content(str(uuid4()))
 
     def test_denied_read_and_known_read_without_committed_import_project_nothing(self):
         custody = self.fixture.custody()
@@ -340,11 +341,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             patch.object(personal_artifacts, "_private_turn", return_value=self.record),
             self.assertRaises(AgentSessionUnavailable),
         ):
-            self.service.read_artifact_content(
-                session_id=self.record.conversation_id,
-                turn_id=self.record.turn_id,
-                artifact_version_id=artifact.artifact_version_id,
-            )
+            self.read_content(artifact.artifact_version_id)
 
     def test_later_explicit_attachment_uses_old_bytes_after_source_path_changes(self):
         source = self.home / "source.png"

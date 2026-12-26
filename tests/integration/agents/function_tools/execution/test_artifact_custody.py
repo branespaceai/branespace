@@ -6,7 +6,7 @@ import base64
 import copy
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Thread
@@ -66,9 +66,7 @@ def _block(content=b"initial"):
 
 class RunArtifactCustodyTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = initialized_home(Path(temporary.name))
+        self.home = initialized_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
@@ -283,19 +281,22 @@ class RunArtifactCustodyTests(unittest.TestCase):
         self.assertEqual(disclosure[0].payload["model_scope_digest"], DIGEST)
         self.assertNotIn("data", disclosure[0].payload["artifact"])
 
-    def test_unproved_read_does_not_publish_and_cannot_be_repeated(self):
-        custody = self.custody()
-        operation_id = str(uuid4())
+    def assert_unproved_acquisition(self, custody, operation_id, content):
         before = len(self.events.list_events())
         with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "acquisition_unproved"):
             custody.admit_acquired(
-                content=b"x",
+                content=content,
                 display_name="x.png",
                 media_type="image/png",
                 acquisition_operation_id=operation_id,
                 source_binding_digest=DIGEST,
             )
         self.assertEqual(len(self.events.list_events()), before)
+
+    def test_unproved_read_does_not_publish_and_cannot_be_repeated(self):
+        custody = self.custody()
+        operation_id = str(uuid4())
+        self.assert_unproved_acquisition(custody, operation_id, b"x")
         with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "already_observed"):
             self.acquire(custody, operation_id=operation_id)
 
@@ -323,16 +324,7 @@ class RunArtifactCustodyTests(unittest.TestCase):
                 self.reads.add(
                     (operation_id, DIGEST, ObjectId.from_bytes(expected).value, len(expected))
                 )
-                before = len(self.events.list_events())
-                with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "acquisition_unproved"):
-                    custody.admit_acquired(
-                        content=content,
-                        display_name="x.png",
-                        media_type="image/png",
-                        acquisition_operation_id=operation_id,
-                        source_binding_digest=DIGEST,
-                    )
-                self.assertEqual(len(self.events.list_events()), before)
+                self.assert_unproved_acquisition(custody, operation_id, content)
         self.assertEqual(self.materialize(custody), ())
 
     def test_turn_revocation_and_cross_run_selection_fail_closed(self):
@@ -391,20 +383,25 @@ class RunArtifactCustodyTests(unittest.TestCase):
         with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "graph_unavailable"):
             self.materialize(custody)
 
-    def test_lost_publication_acknowledgement_poison_custody_and_preserves_evidence(self):
-        custody = self.custody()
+    @contextmanager
+    def lost_acknowledgement(self, message):
         transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
         def lost_ack(manager, **options):
             with transaction(manager, **options) as scope:
                 yield scope
-            raise TransactionCommitOutcomeUnknownError("injected")
+            raise TransactionCommitOutcomeUnknownError(message)
 
         with (
             patch.object(SQLiteUnitOfWork, "transaction", lost_ack),
             self.assertRaises(TransactionCommitOutcomeUnknownError),
         ):
+            yield
+
+    def test_lost_publication_acknowledgement_poison_custody_and_preserves_evidence(self):
+        custody = self.custody()
+        with self.lost_acknowledgement("injected"):
             self.acquire(custody)
         events = self.events.list_events_by_type(event_types=(ARTIFACT_ACQUIRED_EVENT,))
         self.assertEqual(len(events), 1)
@@ -420,18 +417,7 @@ class RunArtifactCustodyTests(unittest.TestCase):
     def test_lost_disclosure_acknowledgement_preserves_fact_but_never_releases(self):
         custody = self.custody()
         artifact = self.acquire(custody)
-        transaction = SQLiteUnitOfWork.transaction
-
-        @contextmanager
-        def lost_ack(manager, **options):
-            with transaction(manager, **options) as scope:
-                yield scope
-            raise TransactionCommitOutcomeUnknownError("injected disclosure acknowledgement loss")
-
-        with (
-            patch.object(SQLiteUnitOfWork, "transaction", lost_ack),
-            self.assertRaises(TransactionCommitOutcomeUnknownError),
-        ):
+        with self.lost_acknowledgement("injected disclosure acknowledgement loss"):
             self.disclose(custody, artifact)
         events = self.events.list_events_by_type(event_types=(ARTIFACT_DISCLOSURE_ADMITTED_EVENT,))
         self.assertEqual(len(events), 1)
@@ -460,6 +446,25 @@ class RunArtifactCustodyTests(unittest.TestCase):
 
 
 class DynamicArtifactModelTests(unittest.TestCase):
+    def start_harness(self, harness):
+        # Revocation can reopen storage later. Keep those closes grouped
+        # behind the artifact custody that we bind after setup.
+        harness.addCleanup = self.enterContext(ExitStack()).callback
+        harness.setUp()
+        return harness
+
+    def artifact_identity(self, harness, identity, turn_id):
+        return RunArtifactCustodyIdentity(
+            turn_id=turn_id,
+            job_id=identity.job_id,
+            run_id=identity.run_id,
+            worker_generation_id=identity.worker_generation_id,
+            binding_digest=identity.binding_digest,
+            model_scope_schema_id=harness.admission.model_scope.schema_id,
+            model_scope_digest=harness.admission.model_scope.digest,
+            actor_id=identity.agent_provider_plugin_id,
+        )
+
     def empty_worker(self):
         from tests.integration.agents.function_tool_preparation.storage import test_profile
         from tests.integration.agents.function_tools.native_storage.test_contextual import (
@@ -482,22 +487,11 @@ class DynamicArtifactModelTests(unittest.TestCase):
                 )
                 self.arrange()
 
-        harness = ArtifactWorkerFixture()
-        self.addCleanup(harness.doCleanups)
-        harness.setUp()
+        harness = self.start_harness(ArtifactWorkerFixture())
         identity = harness.identity
         custody = RunArtifactCustody(
             home=harness.home,
-            identity=RunArtifactCustodyIdentity(
-                turn_id=harness.turn.turn_id,
-                job_id=identity.job_id,
-                run_id=identity.run_id,
-                worker_generation_id=identity.worker_generation_id,
-                binding_digest=identity.binding_digest,
-                model_scope_schema_id=harness.admission.model_scope.schema_id,
-                model_scope_digest=harness.admission.model_scope.digest,
-                actor_id=identity.agent_provider_plugin_id,
-            ),
+            identity=self.artifact_identity(harness, identity, harness.turn.turn_id),
             initial_artifacts=(),
             require_current=lambda *_, **__: self.fail(
                 "Empty artifact disclosure opened authority"
@@ -573,9 +567,7 @@ class DynamicArtifactModelTests(unittest.TestCase):
                 )
                 self.arrange()
 
-        harness = ArtifactModelFixture()
-        self.addCleanup(harness.doCleanups)
-        harness.setUp()
+        harness = self.start_harness(ArtifactModelFixture())
         turn = harness.turn
         identity = harness.identity
         approved = {}
@@ -586,16 +578,7 @@ class DynamicArtifactModelTests(unittest.TestCase):
 
         custody = RunArtifactCustody(
             home=harness.home,
-            identity=RunArtifactCustodyIdentity(
-                turn_id=turn.turn_id,
-                job_id=identity.job_id,
-                run_id=identity.run_id,
-                worker_generation_id=identity.worker_generation_id,
-                binding_digest=identity.binding_digest,
-                model_scope_schema_id=harness.admission.model_scope.schema_id,
-                model_scope_digest=harness.admission.model_scope.digest,
-                actor_id=identity.agent_provider_plugin_id,
-            ),
+            identity=self.artifact_identity(harness, identity, turn.turn_id),
             initial_artifacts=harness.bound.artifacts,
             require_current=lambda scope, *, phase: harness.bound.require_current(phase),
             require_acquisition=lambda *_, phase: None,
