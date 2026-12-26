@@ -22,7 +22,6 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
@@ -79,29 +78,14 @@ from branespace.surfaces.http.features.agents.sequential_presets.function_tool_g
     FunctionToolGrantRequirementResponse,
     FunctionToolGrantReviewQuery,
 )
+from tests.support.agents.sequential.challenge_vectors import _id, plan_payload, prepare_payload
 from tests.support.computer.resources.descriptors import _descriptor
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 _OPERATION_NONCE = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
 _DIGEST_1 = "sha256:" + ("1" * 64)
-_DIGEST_2 = "sha256:" + ("2" * 64)
-_DIGEST_3 = "sha256:" + ("3" * 64)
-_DIGEST_4 = "sha256:" + ("4" * 64)
-_DIGEST_5 = "sha256:" + ("5" * 64)
-_DIGEST_6 = "sha256:" + ("6" * 64)
 _COMPUTER_SELECTION_ID = "sha256:" + ("a" * 64)
-
-
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
-def _agent_request() -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "goal": [{"type": "text", "text": "transport contract"}],
-    }
 
 
 def _predicates(*, web: bool) -> list[dict[str, object]]:
@@ -117,84 +101,50 @@ def _predicates(*, web: bool) -> list[dict[str, object]]:
     ]
 
 
-def _prepare_request_payload(*, web: bool = False) -> dict[str, object]:
+def _transport_fields(*, web: bool) -> dict[str, object]:
     return {
-        "schema_id": "agent.run.prepare_request.sequential_trusted_host.v1",
-        "schema_version": 1,
-        "agent_provider_id": "agent.example",
-        "model_provider_id": "model.example",
-        "model_id": "example-model",
-        "presenter_session_id": _id(14) if web else None,
         "memory_mode": "disabled",
         "memory_recall_provider_id": None,
         "memory_observe_provider_id": None,
         "memory_scope_id": None,
-        "resource_reference": _id(5),
-        "computer_cwd": "/tmp",
         "computer_predicates": _predicates(web=web),
-        "computer_allowance": 2,
-        "delegation_lifetime_seconds": 600,
-        "request": _agent_request(),
+        "request": {
+            "schema_version": 1,
+            "goal": [{"type": "text", "text": "transport contract"}],
+        },
+    }
+
+
+def _prepare_request_payload(*, web: bool = False) -> dict[str, object]:
+    return {
+        **prepare_payload(presenter_session_id=_id(14) if web else None),
+        "schema_id": "agent.run.prepare_request.sequential_trusted_host.v1",
+        **_transport_fields(web=web),
     }
 
 
 def _plan_payload(*, web: bool, descriptor_digest: str) -> dict[str, object]:
     return {
+        **plan_payload(
+            descriptor_digest=descriptor_digest,
+            command_origin="local.http" if web else "local.cli",
+            presenter_id=(
+                SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
+                if web
+                else SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID
+            ),
+            approval_method=(
+                SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
+                if web
+                else SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD
+            ),
+            presenter_session_id=_id(14) if web else None,
+        ),
         "schema_id": "agent.run.plan.sequential_trusted_host.v1",
-        "schema_version": 1,
-        "execution_profile": "agent.run.sequential.trusted_host.v1",
-        "challenge_id": _id(1),
-        "invocation_id": _id(2),
-        "host_generation_id": _id(4),
-        "command_name": "kernel.agent_runs.invoke",
-        "command_origin": "local.http" if web else "local.cli",
-        "actor_id": "local.node.operator",
-        "authority_scope": "app_home:/tmp/brane",
-        "presenter_id": (
-            SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
-            if web
-            else SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID
-        ),
-        "approval_method": (
-            SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
-            if web
-            else SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD
-        ),
-        "warning_id": SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-        "presenter_nonce": _NONCE,
-        "presenter_session_id": _id(14) if web else None,
-        "agent_worker_trust_class": "trusted_local_plugin",
-        "agent_worker_containment": "none",
-        "agent_provider_id": "agent.example",
-        "agent_provider_plugin_id": "plugin.agent.example",
-        "agent_runtime_artifact_revision": _DIGEST_1,
-        "model_provider_id": "model.example",
-        "model_provider_plugin_id": "plugin.model.example",
-        "model_id": "example-model",
-        "model_provider_class": "cloud_api",
-        "model_data_egress_class": "external_provider",
-        "memory_mode": "disabled",
+        **_transport_fields(web=web),
         "memory_plugin_id": None,
-        "memory_recall_provider_id": None,
-        "memory_observe_provider_id": None,
-        "memory_scope_id": None,
-        "resource_reference": _id(5),
-        "resource_descriptor_digest": descriptor_digest,
-        "principal_class": "current_user",
-        "computer_cwd": "/tmp",
-        "computer_predicates": _predicates(web=web),
-        "computer_allowance": 2,
-        "delegation_lifetime_seconds": 600,
-        "concurrency": 1,
-        "agent_binding_digest": _DIGEST_3,
-        "computer_binding_digest": _DIGEST_4,
-        "policy_digest": _DIGEST_5,
-        "limits_digest": _DIGEST_6,
-        "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
         "issued_at": "2026-08-02T10:00:00Z",
         "challenge_expires_at": "2026-08-02T10:05:00Z",
-        "request_schema_id": "agent.run.request.v1",
-        "request": _agent_request(),
     }
 
 
