@@ -25,6 +25,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.models.embedding import bound_invocations
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingBindingError,
@@ -78,6 +79,17 @@ class _ReplacedProviderFixture:
     artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet
 
     @property
+    def historical_revision(self) -> str:
+        return self.historical_vector_space.payload["provider_artifact_digest"]
+
+    def stage(self, revision):
+        return verify_plugin_runtime_artifact_stage(
+            app_home=self.fixture.app_home,
+            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+            runtime_artifact_revision=revision,
+        )
+
+    @property
     def current_vector_space(self) -> ModelEmbeddingVectorSpace:
         return self.current_binding.vector_space
 
@@ -100,23 +112,24 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             )
             _replace_provider_release(fixture, change_included_artifact=False)
             current_runtime = _load_runtime(fixture)
-            current_binding = _resolve_binding(fixture, current_runtime)
-            compatible_binding = _resolve_compatible_model_embedding_operation_binding(
-                home=fixture.app_home,
-                runtime_snapshot=current_runtime,
-                binding=current_binding,
-                expected_vector_space_digest=historical_binding.vector_space_digest,
-            )
-            fresh_child = bound_invocations._PresealedModelEmbeddingChild(
-                binding=compatible_binding,
-                authority_scope=bound_invocations._scope_from_binding(compatible_binding),
-                purpose=MODEL_EMBED_QUERY_PURPOSE,
-            )
-            mounted = mount_plugin_runtime(
-                home=fixture.app_home,
-                loading_result=current_runtime,
-                source_roots=(fixture.plugin_source_root,),
-            )
+            with runtime_result_handoff(current_runtime, owned=True):
+                current_binding = _resolve_binding(fixture, current_runtime)
+                compatible_binding = _resolve_compatible_model_embedding_operation_binding(
+                    home=fixture.app_home,
+                    runtime_snapshot=current_runtime,
+                    binding=current_binding,
+                    expected_vector_space_digest=historical_binding.vector_space_digest,
+                )
+                fresh_child = bound_invocations._PresealedModelEmbeddingChild(
+                    binding=compatible_binding,
+                    authority_scope=bound_invocations._scope_from_binding(compatible_binding),
+                    purpose=MODEL_EMBED_QUERY_PURPOSE,
+                )
+                mounted = mount_plugin_runtime(
+                    home=fixture.app_home,
+                    loading_result=current_runtime,
+                    source_roots=(fixture.plugin_source_root,),
+                )
             resources.callback(lambda: asyncio.run(mounted.stop()))
 
             current = bound_invocations._inspect_current_embedding_child(
@@ -197,9 +210,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
 
     def test_unrelated_release_change_preserves_exact_historical_vector_space(self) -> None:
         with _arrange_replaced_provider() as arranged:
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
+            historical_revision = arranged.historical_revision
             current_revision = arranged.artifact_facet.runtime_artifact_revision
             self.assertNotEqual(current_revision, historical_revision)
             self.assertNotEqual(
@@ -223,16 +234,8 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 [],
             )
 
-            historical_stage = verify_plugin_runtime_artifact_stage(
-                app_home=arranged.fixture.app_home,
-                plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                runtime_artifact_revision=historical_revision,
-            )
-            current_stage = verify_plugin_runtime_artifact_stage(
-                app_home=arranged.fixture.app_home,
-                plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                runtime_artifact_revision=current_revision,
-            )
+            historical_stage = arranged.stage(historical_revision)
+            current_stage = arranged.stage(current_revision)
             self.assertEqual(
                 _artifact_digest(historical_stage.artifacts, "runtime.py"),
                 _artifact_digest(current_stage.artifacts, "runtime.py"),
@@ -326,13 +329,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                         "manifest_path": str(Path(tmpdir) / "plugin.json"),
                         "manifest_digest": current_manifest_digest,
                         "runtime_artifact_revision": "sha256:" + "d" * 64,
-                        "provider_runtime_artifacts": [
-                            {
-                                "provider_id": FIXTURE_PROVIDER_ID,
-                                "capability_name": MODEL_EMBED_CAPABILITY_NAME,
-                                "artifact_paths": ["runtime.py"],
-                            }
-                        ],
+                        "provider_runtime_artifacts": _provider_artifacts(),
                     },
                 )
                 connection.commit()
@@ -349,11 +346,13 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             self.assertLess(historical.sequence, current.sequence)
             self.assertEqual(tuple(event.id for event in candidates), (historical.id,))
 
+    def assert_historical_unavailable(self, arranged):
+        with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
+            _resolve_historical_vector_space(arranged)
+
     def test_absent_evidence_after_explicit_marker_denies_historical_candidate(self) -> None:
         with _arrange_replaced_provider() as arranged:
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
+            historical_revision = arranged.historical_revision
             historical_event = _activation_event_for_revision(
                 arranged.fixture,
                 historical_revision,
@@ -364,9 +363,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 manifest_digest=historical_event.payload["manifest_digest"],
                 evidence=_MISSING,
             )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_scoped_activation_cannot_be_reinterpreted_as_whole_runtime_fallback(
         self,
@@ -380,43 +377,24 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
                 _resolve_expected_vector_space(arranged, synthesized.digest)
 
-    def test_same_manifest_absent_evidence_is_not_treated_as_pre_feature(self) -> None:
-        with _arrange_replaced_provider() as arranged:
-            current_revision = arranged.artifact_facet.runtime_artifact_revision
-            _append_activation_with_provider_artifact_evidence(
-                arranged.fixture,
-                runtime_artifact_revision=current_revision,
-                manifest_digest=arranged.artifact_facet.activated_manifest_digest,
-                evidence=_MISSING,
-            )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
-
-    def test_same_manifest_empty_evidence_is_not_treated_as_fallback(self) -> None:
-        with _arrange_replaced_provider() as arranged:
-            current_revision = arranged.artifact_facet.runtime_artifact_revision
-            _append_activation_with_provider_artifact_evidence(
-                arranged.fixture,
-                runtime_artifact_revision=current_revision,
-                manifest_digest=arranged.artifact_facet.activated_manifest_digest,
-                evidence=[],
-            )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
-
-    def test_malformed_fallback_evidence_denies_valid_historical_candidate(self) -> None:
+    def assert_current_evidence_rejected(self, evidence):
         with _arrange_replaced_provider() as arranged:
             _append_activation_with_provider_artifact_evidence(
                 arranged.fixture,
                 runtime_artifact_revision=arranged.artifact_facet.runtime_artifact_revision,
                 manifest_digest=arranged.artifact_facet.activated_manifest_digest,
-                evidence={},
+                evidence=evidence,
             )
+            self.assert_historical_unavailable(arranged)
 
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+    def test_same_manifest_absent_evidence_is_not_treated_as_pre_feature(self) -> None:
+        self.assert_current_evidence_rejected(_MISSING)
+
+    def test_same_manifest_empty_evidence_is_not_treated_as_fallback(self) -> None:
+        self.assert_current_evidence_rejected([])
+
+    def test_malformed_fallback_evidence_denies_valid_historical_candidate(self) -> None:
+        self.assert_current_evidence_rejected({})
 
     def test_duplicate_provider_artifact_evidence_keys_deny_historical_candidate(
         self,
@@ -433,9 +411,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 duplicate_key="provider_runtime_artifacts",
                 duplicate_value=[],
             )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_duplicate_plugin_id_keys_deny_in_either_direction(self) -> None:
         for selected_plugin_first in (True, False):
@@ -463,9 +439,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                         else FIXTURE_PROVIDER_PLUGIN_ID
                     ),
                 )
-
-                with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                    _resolve_historical_vector_space(arranged)
+                self.assert_historical_unavailable(arranged)
 
     def test_malformed_nonnull_revision_denies_valid_historical_candidate(self) -> None:
         with _arrange_replaced_provider() as arranged:
@@ -476,9 +450,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 manifest_digest="sha256:" + "e" * 64,
                 evidence=[],
             )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_malformed_nonnull_revision_with_scoped_evidence_denies_candidate(
         self,
@@ -489,17 +461,9 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 runtime_artifact_revision="not-a-runtime-revision",
                 corrupt_history=True,
                 manifest_digest="sha256:" + "e" * 64,
-                evidence=[
-                    {
-                        "provider_id": FIXTURE_PROVIDER_ID,
-                        "capability_name": MODEL_EMBED_CAPABILITY_NAME,
-                        "artifact_paths": ["runtime.py"],
-                    }
-                ],
+                evidence=_provider_artifacts(),
             )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_malformed_manifest_digest_denies_valid_historical_candidate(self) -> None:
         with _arrange_replaced_provider() as arranged:
@@ -509,9 +473,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 manifest_digest="not-a-manifest-digest",
                 evidence=[],
             )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_duplicate_activation_history_does_not_exhaust_candidate_bound(self) -> None:
         with _arrange_replaced_provider(
@@ -546,38 +508,20 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
 
     def test_missing_historical_stage_fails_closed(self) -> None:
         with _arrange_replaced_provider() as arranged:
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
-            historical_stage = verify_plugin_runtime_artifact_stage(
-                app_home=arranged.fixture.app_home,
-                plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                runtime_artifact_revision=historical_revision,
-            )
+            historical_stage = arranged.stage(arranged.historical_revision)
             historical_stage.root_path.rename(
                 historical_stage.root_path.with_name("missing-historical-stage")
             )
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_corrupted_historical_stage_fails_closed(self) -> None:
         with _arrange_replaced_provider() as arranged:
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
-            historical_stage = verify_plugin_runtime_artifact_stage(
-                app_home=arranged.fixture.app_home,
-                plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                runtime_artifact_revision=historical_revision,
-            )
+            historical_stage = arranged.stage(arranged.historical_revision)
             runtime_path = historical_stage.root_path / "runtime.py"
             historical_stage.root_path.chmod(0o700)
             runtime_path.chmod(0o600)
             runtime_path.write_text("CORRUPTED = True\n", encoding="utf-8")
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
+            self.assert_historical_unavailable(arranged)
 
     def test_other_vector_space_leaf_mismatch_fails_closed(self) -> None:
         with _arrange_replaced_provider() as arranged:
@@ -633,6 +577,16 @@ def _arrange_replaced_provider(
             )
 
 
+def _provider_artifacts():
+    return [
+        {
+            "provider_id": FIXTURE_PROVIDER_ID,
+            "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+            "artifact_paths": ["runtime.py"],
+        }
+    ]
+
+
 def _replace_provider_release(
     fixture: ModelEmbeddingProviderFixture,
     *,
@@ -641,13 +595,7 @@ def _replace_provider_release(
     manifest = json.loads(fixture.provider_manifest_path.read_text(encoding="utf-8"))
     manifest["version"] = "0.1." + str(int(manifest["version"].split(".")[-1]) + 1)
     manifest["runtime_artifacts"] = ["runtime.py", "unrelated.py"]
-    manifest["provider_runtime_artifacts"] = [
-        {
-            "provider_id": FIXTURE_PROVIDER_ID,
-            "capability_name": MODEL_EMBED_CAPABILITY_NAME,
-            "artifact_paths": ["runtime.py"],
-        }
-    ]
+    manifest["provider_runtime_artifacts"] = _provider_artifacts()
     fixture.provider_manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
