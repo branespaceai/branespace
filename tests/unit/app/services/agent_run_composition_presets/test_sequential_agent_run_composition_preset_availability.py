@@ -85,40 +85,14 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
     def test_revalidates_the_exact_saved_model_outside_recommended_options(self) -> None:
         preset = _preset()
-        registry = _CapabilityRegistry(
-            {
-                "agent.run": (
-                    _descriptor(preset.agent_provider_id, preset.agent_provider_plugin_id),
-                ),
-                "model.infer": (
-                    _descriptor(preset.model_provider_id, preset.model_provider_plugin_id),
-                ),
-            }
-        )
-        runtime = SimpleNamespace(loading_result=SimpleNamespace(active_capabilities=registry))
+        runtime = _runtime(preset)
         options = SimpleNamespace(
-            model_options=(
-                SimpleNamespace(
-                    model_provider_id=preset.model_provider_id,
-                    model_id=preset.model_id,
-                    supports_image_input=True,
-                ),
-            ),
+            model_options=(_model(preset, supports_image_input=True),),
             memory_bound_options=(),
-            computer_options=(
-                SimpleNamespace(
-                    computer_selection_id=SimpleNamespace(value=preset.computer_selection_id)
-                ),
-            ),
+            computer_options=(_computer(preset),),
         )
 
-        with patch(
-            "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
-            return_value=SimpleNamespace(
-                state=SequentialRunCompositionOptionsState.READY,
-                options=options,
-            ),
-        ) as query:
+        with _ready_options(options) as query:
             availability = inspect_sequential_agent_run_composition_preset_availability(
                 preset,
                 home=Path("/tmp/branespace-test"),
@@ -145,31 +119,11 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
     def test_bound_tool_becomes_unavailable_after_credential_disappears(self) -> None:
         preset = _preset(web_search=True)
-        registry = _CapabilityRegistry(
-            {
-                "agent.run": (
-                    _descriptor(preset.agent_provider_id, preset.agent_provider_plugin_id),
-                ),
-                "model.infer": (
-                    _descriptor(preset.model_provider_id, preset.model_provider_plugin_id),
-                ),
-            }
-        )
-        runtime = SimpleNamespace(loading_result=SimpleNamespace(active_capabilities=registry))
+        runtime = _runtime(preset)
         options = SimpleNamespace(
-            model_options=(
-                SimpleNamespace(
-                    model_provider_id=preset.model_provider_id,
-                    model_id=preset.model_id,
-                    supports_image_input=None,
-                ),
-            ),
+            model_options=(_model(preset, supports_image_input=None),),
             memory_bound_options=(),
-            computer_options=(
-                SimpleNamespace(
-                    computer_selection_id=SimpleNamespace(value=preset.computer_selection_id)
-                ),
-            ),
+            computer_options=(_computer(preset),),
         )
         vault = _TogglePresenceVault(present=True)
 
@@ -182,13 +136,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
             )
 
         with (
-            patch(
-                "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
-                return_value=SimpleNamespace(
-                    state=SequentialRunCompositionOptionsState.READY,
-                    options=options,
-                ),
-            ),
+            _ready_options(options),
             patch(
                 "branespace.app.services.agents.sequential_presets.availability.resolve_agent_tool_provider_option",
                 side_effect=resolve_tool,
@@ -216,39 +164,15 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
     def test_duplicate_current_computer_selection_fails_closed(self) -> None:
         preset = _preset()
-        registry = _CapabilityRegistry(
-            {
-                "agent.run": (
-                    _descriptor(preset.agent_provider_id, preset.agent_provider_plugin_id),
-                ),
-                "model.infer": (
-                    _descriptor(preset.model_provider_id, preset.model_provider_plugin_id),
-                ),
-            }
-        )
-        runtime = SimpleNamespace(loading_result=SimpleNamespace(active_capabilities=registry))
-        computer = SimpleNamespace(
-            computer_selection_id=SimpleNamespace(value=preset.computer_selection_id)
-        )
+        runtime = _runtime(preset)
+        computer = _computer(preset)
         options = SimpleNamespace(
-            model_options=(
-                SimpleNamespace(
-                    model_provider_id=preset.model_provider_id,
-                    model_id=preset.model_id,
-                ),
-            ),
+            model_options=(_model(preset),),
             memory_bound_options=(),
             computer_options=(computer, computer),
         )
 
-        with patch(
-            "branespace.app.services.agents.sequential_presets."
-            "availability.query_sequential_run_composition_options",
-            return_value=SimpleNamespace(
-                state=SequentialRunCompositionOptionsState.READY,
-                options=options,
-            ),
-        ):
+        with _ready_options(options):
             availability = inspect_sequential_agent_run_composition_preset_availability(
                 preset,
                 home=Path("/tmp/branespace-test"),
@@ -264,36 +188,14 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
     def test_missing_current_computer_selection_is_unavailable(self) -> None:
         preset = _preset()
-        registry = _CapabilityRegistry(
-            {
-                "agent.run": (
-                    _descriptor(preset.agent_provider_id, preset.agent_provider_plugin_id),
-                ),
-                "model.infer": (
-                    _descriptor(preset.model_provider_id, preset.model_provider_plugin_id),
-                ),
-            }
-        )
-        runtime = SimpleNamespace(loading_result=SimpleNamespace(active_capabilities=registry))
+        runtime = _runtime(preset)
         options = SimpleNamespace(
-            model_options=(
-                SimpleNamespace(
-                    model_provider_id=preset.model_provider_id,
-                    model_id=preset.model_id,
-                ),
-            ),
+            model_options=(_model(preset),),
             memory_bound_options=(),
             computer_options=(),
         )
 
-        with patch(
-            "branespace.app.services.agents.sequential_presets."
-            "availability.query_sequential_run_composition_options",
-            return_value=SimpleNamespace(
-                state=SequentialRunCompositionOptionsState.READY,
-                options=options,
-            ),
-        ):
+        with _ready_options(options):
             availability = inspect_sequential_agent_run_composition_preset_availability(
                 preset,
                 home=Path("/tmp/branespace-test"),
@@ -306,37 +208,10 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
 
     def test_bound_memory_with_unavailable_exact_child_authority_is_unavailable(self) -> None:
         preset = _preset(memory_bound=True)
-        registry = _CapabilityRegistry(
-            {
-                "agent.run": (
-                    _descriptor(preset.agent_provider_id, preset.agent_provider_plugin_id),
-                ),
-                "model.infer": (
-                    _descriptor(preset.model_provider_id, preset.model_provider_plugin_id),
-                ),
-                "memory.recall": (
-                    _descriptor(
-                        preset.memory_recall_provider_id,
-                        preset.memory_plugin_id,
-                    ),
-                ),
-                "memory.observe": (
-                    _descriptor(
-                        preset.memory_observe_provider_id,
-                        preset.memory_plugin_id,
-                    ),
-                ),
-            }
-        )
-        runtime_snapshot = SimpleNamespace(active_capabilities=registry)
-        runtime = SimpleNamespace(loading_result=runtime_snapshot)
+        runtime = _runtime(preset)
+        runtime_snapshot = runtime.loading_result
         options = SimpleNamespace(
-            model_options=(
-                SimpleNamespace(
-                    model_provider_id=preset.model_provider_id,
-                    model_id=preset.model_id,
-                ),
-            ),
+            model_options=(_model(preset),),
             memory_bound_options=(
                 SimpleNamespace(
                     memory_plugin_id=preset.memory_plugin_id,
@@ -345,21 +220,11 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
                     memory_scope_id=preset.memory_scope_id,
                 ),
             ),
-            computer_options=(
-                SimpleNamespace(
-                    computer_selection_id=SimpleNamespace(value=preset.computer_selection_id)
-                ),
-            ),
+            computer_options=(_computer(preset),),
         )
 
         with (
-            patch(
-                "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
-                return_value=SimpleNamespace(
-                    state=SequentialRunCompositionOptionsState.READY,
-                    options=options,
-                ),
-            ),
+            _ready_options(options),
             patch(
                 "branespace.app.services.agents.sequential_presets.availability.prepare_sequential_memory_child_authority",
                 side_effect=SequentialMemoryChildAuthorityUnavailable(
@@ -388,6 +253,48 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
             memory_observe_provider_id=preset.memory_observe_provider_id,
             memory_scope_id=preset.memory_scope_id,
         )
+
+
+def _runtime(preset: SequentialAgentRunCompositionPresetResultV5) -> SimpleNamespace:
+    descriptors = {
+        "agent.run": (_descriptor(preset.agent_provider_id, preset.agent_provider_plugin_id),),
+        "model.infer": (_descriptor(preset.model_provider_id, preset.model_provider_plugin_id),),
+    }
+    if preset.memory_mode == "bound":
+        descriptors["memory.recall"] = (
+            _descriptor(preset.memory_recall_provider_id, preset.memory_plugin_id),
+        )
+        descriptors["memory.observe"] = (
+            _descriptor(preset.memory_observe_provider_id, preset.memory_plugin_id),
+        )
+    registry = _CapabilityRegistry(descriptors)
+    return SimpleNamespace(loading_result=SimpleNamespace(active_capabilities=registry))
+
+
+def _model(
+    preset: SequentialAgentRunCompositionPresetResultV5, **attributes: bool | None
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        model_provider_id=preset.model_provider_id,
+        model_id=preset.model_id,
+        **attributes,
+    )
+
+
+def _computer(preset: SequentialAgentRunCompositionPresetResultV5) -> SimpleNamespace:
+    return SimpleNamespace(
+        computer_selection_id=SimpleNamespace(value=preset.computer_selection_id)
+    )
+
+
+def _ready_options(options: SimpleNamespace):
+    return patch(
+        "branespace.app.services.agents.sequential_presets.availability.query_sequential_run_composition_options",
+        return_value=SimpleNamespace(
+            state=SequentialRunCompositionOptionsState.READY,
+            options=options,
+        ),
+    )
 
 
 class _CapabilityRegistry:
