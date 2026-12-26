@@ -36,11 +36,8 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     SequentialAgentRunCompositionPresetDocumentV4,
-    SequentialAgentRunCompositionPresetRecord,
-    sequential_preset_snapshot_payload,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -222,19 +219,22 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
             {event.payload["command_origin"] for event in events},
             {"local.http"},
         )
+        created_type = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE
+        replaced_type = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE
         snapshot_events = tuple(
-            event
-            for event in events
-            if event.event_type
-            in {
-                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-                SequentialAgentRunCompositionPresetRecord,
-                sequential_preset_snapshot_payload,
-                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-            }
+            event for event in events if event.event_type in {created_type, replaced_type}
         )
         self.assertEqual(len(snapshot_events), 2)
+        self.assertEqual(
+            [
+                (event.event_type, event.payload["preset_id"], event.payload["revision"])
+                for event in snapshot_events
+            ],
+            [
+                (created_type, preset["preset_id"], preset["revision"]),
+                (replaced_type, preset["preset_id"], replaced_preset["revision"]),
+            ],
+        )
         for event in snapshot_events:
             self.assertEqual(event.payload["computer_selection_id"], COMPUTER_SELECTION_ID)
             self.assertNotIn("computer_resource_reference", event.payload)
