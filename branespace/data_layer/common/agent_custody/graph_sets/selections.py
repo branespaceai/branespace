@@ -421,6 +421,19 @@ def _rebuild_selection(store, selection_id):
     return record
 
 
+def read_selection_from_lineage(store, selection_id):
+    """Use the ordinary native readers when a combined snapshot is unavailable."""
+    current, first, relation_event = store._lineage(selection_id)
+    brane = store._branes.get_brane(selection_id)
+    if current is None:
+        if brane is not None:
+            raise RemoteClientSelectionPersistenceError("remote_client_selection_lineage_missing")
+        return None
+    store._require_brane(brane, first)
+    store._require_relation(current, relation_event)
+    return current
+
+
 def read_agent_jobs(connection, *, job_type, invocation_id, limit, offset, dialect):
     job_type = require_non_empty("job_type", job_type)
     invocation_id = require_non_empty("invocation_id", invocation_id)

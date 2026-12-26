@@ -10,6 +10,7 @@ from psycopg.pq import TransactionStatus
 from branespace.data_layer.common.agent_custody.graph_sets.selections import (
     _publish_selection,
     _rebuild_selection,
+    read_selection_from_lineage,
     read_selection_snapshot,
     require_selection_brane,
     require_selection_connection_event,
@@ -80,17 +81,7 @@ class PostgreSQLRemoteClientSelectionStore:
         )
         if selected is not NotImplemented:
             return selected
-        current, first, relation_event = self._lineage(selection_id)
-        brane = self._branes.get_brane(selection_id)
-        if current is None:
-            if brane is not None:
-                raise RemoteClientSelectionPersistenceError(
-                    "remote_client_selection_lineage_missing"
-                )
-            return None
-        self._require_brane(brane, first)
-        self._require_relation(current, relation_event)
-        return current
+        return read_selection_from_lineage(self, selection_id)
 
     def connection_event_id(self, revision):
         row = self._connection.execute(
