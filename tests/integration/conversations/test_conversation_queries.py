@@ -477,8 +477,9 @@ class ConversationQueryTests(unittest.TestCase):
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
+            self.assertFalse(app_home.exists())
+
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertFalse(app_home.exists())
 
     def test_missing_content_object_reports_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

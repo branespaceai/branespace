@@ -477,7 +477,7 @@ class ConversationCommandTests(unittest.TestCase):
                     storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
-        self.assertFalse(app_home.exists())
+            self.assertFalse(app_home.exists())
         self.assertNotIn("text", str(raised.exception).lower())
 
     def test_create_text_message_denies_local_http_origin_before_home_creation(self) -> None:
@@ -496,7 +496,7 @@ class ConversationCommandTests(unittest.TestCase):
                     storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
-        self.assertFalse(app_home.exists())
+            self.assertFalse(app_home.exists())
 
 
 def append_fixture_event(app_home: Path, event_type: str) -> Event:
