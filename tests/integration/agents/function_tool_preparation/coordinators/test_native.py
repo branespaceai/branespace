@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import time
 import unittest
+from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -67,6 +68,27 @@ def handler(request, context):
         "provider_trace": trace | {"request_schema": "image.generate.request.v2",
                                    "response_schema": "image.generate.response.v2"}}
 """
+
+
+def computer_gates(test):
+    gates = ComputerExecutionProcessGates()
+    test.addCleanup(gates.finish_shutdown, timeout_seconds=1)
+    test.addCleanup(gates.begin_shutdown)
+    return gates
+
+
+@contextmanager
+def native_worker(source):
+    case = profile.FunctionToolProfilePreparationTests
+    harness, install = case.harness, case.install_native
+    with (
+        patch.object(case, "harness", lambda obj, **kw: harness(obj, **(kw | {"native": True}))),
+        patch.object(
+            case, "install_native", lambda obj, h: install(obj, h, handler_source=HANDLER)
+        ),
+        patch.object(worker, "WORKER_SOURCE", source),
+    ):
+        yield
 
 
 class FunctionToolNativeCoordinatorTests(unittest.TestCase):
@@ -205,9 +227,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
         with patch.object(worker, "WORKER_SOURCE", source):
             fixture.setUp()
-        gates = ComputerExecutionProcessGates()
-        self.addCleanup(gates.finish_shutdown, timeout_seconds=1)
-        self.addCleanup(gates.begin_shutdown)
+        gates = computer_gates(self)
         failures = []
 
         def diagnostic(original):
@@ -251,8 +271,6 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         self.assertEqual(observed["record"]["run_state"], "completed")
 
     def test_native_roles_interleave_with_mcp_and_model_and_retain_generated_image(self):
-        harness = profile.FunctionToolProfilePreparationTests.harness
-        install = profile.FunctionToolProfilePreparationTests.install_native
         source = worker.WORKER_SOURCE.replace(
             "        transcript = result.transcript",
             """        transcript = result.transcript
@@ -265,19 +283,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         base = base + context.seal_transient_blocks(({"type": "text", "text": native["answer"]},))""",
         )
         fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
-        with (
-            patch.object(
-                profile.FunctionToolProfilePreparationTests,
-                "harness",
-                lambda obj, **kw: harness(obj, **(kw | {"native": True})),
-            ),
-            patch.object(
-                profile.FunctionToolProfilePreparationTests,
-                "install_native",
-                lambda obj, h: install(obj, h, handler_source=HANDLER),
-            ),
-            patch.object(worker, "WORKER_SOURCE", source),
-        ):
+        with native_worker(source):
             try:
                 fixture.setUp()
             except Exception as exc:

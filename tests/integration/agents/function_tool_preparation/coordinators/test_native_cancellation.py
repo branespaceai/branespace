@@ -5,32 +5,31 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import patch
-from uuid import uuid4
 
-from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-    inspect_function_tool_run,
-)
 from branespace.app.services.agents.runs.sequential.callbacks.native import (
     callback as native_tool_callback,
 )
-from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
-)
-from branespace.app.services.computer_executions.custody.gates import (
-    ComputerExecutionProcessGates,
 )
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as coordinator,
 )
-from tests.integration.agents.function_tool_preparation.coordinators.test_native import HANDLER
+from tests.integration.agents.function_tool_preparation.coordinators.test_native import (
+    computer_gates,
+    native_worker,
+)
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
-from tests.support.substrate.home import sqlite_storage_provider
-from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolNativeCancellationTests(unittest.TestCase):
+    def assert_cancelled_run(self, home, turn):
+        inspected = coordinator._inspect(home, turn)
+        self.assertEqual(inspected["classification"], "cancelled")
+        self.assertEqual(inspected["record"]["move_count"], 3)
+        self.assertEqual(inspected["record"]["moves"]["items"][-1]["state"], "completed")
+
     def test_live_cancellation_signals_active_computer_and_retains_its_terminal_move(self):
         source = worker.WORKER_SOURCE.replace(
             "        transcript = result.transcript",
@@ -65,14 +64,9 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         ):
             fixture.setUp()
         selected, turn = fixture.f.prepared.profile, fixture.initialized.custody._turn
-        service = AgentSessionService(
-            app_home=selected.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
-        )
-        self.addCleanup(service.close)
+        service = coordinator.cli_service(self, selected.home)
         service._require_source_contract()
-        gates = ComputerExecutionProcessGates()
-        self.addCleanup(gates.finish_shutdown, timeout_seconds=1)
-        self.addCleanup(gates.begin_shutdown)
+        gates = computer_gates(self)
         ready, controls = Event(), []
 
         def publish(control):
@@ -85,13 +79,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
             while not fixture.f.owner.harness.computer_calls.exists():
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.02)
-            service.cancel_turn(
-                session_id=turn.conversation_id,
-                turn_id=turn.turn_id,
-                command_origin="local.cli",
-                authority_scope=f"app_home:{selected.home}",
-                idempotency_key=str(uuid4()),
-            )
+            coordinator.cancel_cli_turn(service, turn, selected.home)
             return controls[0].cancel(reason_code="operator_cancelled")
 
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -110,44 +98,20 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         self.assertEqual(
             fixture.f.owner.harness.computer_calls.read_text(), "computer.execute called\n"
         )
-        inspected = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(selected.home),
-            home=selected.home,
-            job_id=turn.job_id,
-        )
-        self.assertEqual(inspected["classification"], "cancelled")
-        self.assertEqual(inspected["record"]["move_count"], 3)
-        self.assertEqual(inspected["record"]["moves"]["items"][-1]["state"], "completed")
+        self.assert_cancelled_run(selected.home, turn)
 
     def test_cancel_after_native_effect_keeps_completed_move_and_withholds_output(self):
-        harness = profile.FunctionToolProfilePreparationTests.harness
-        install = profile.FunctionToolProfilePreparationTests.install_native
         source = worker.WORKER_SOURCE.replace(
             "        transcript = result.transcript",
             "        transcript = result.transcript\n"
             '        context.search_bound_web(query="synthetic native query")',
         )
         fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
-        with (
-            patch.object(
-                profile.FunctionToolProfilePreparationTests,
-                "harness",
-                lambda obj, **kw: harness(obj, **(kw | {"native": True})),
-            ),
-            patch.object(
-                profile.FunctionToolProfilePreparationTests,
-                "install_native",
-                lambda obj, h: install(obj, h, handler_source=HANDLER),
-            ),
-            patch.object(worker, "WORKER_SOURCE", source),
-        ):
+        with native_worker(source):
             fixture.setUp()
         selected = fixture.f.prepared.profile
         turn = fixture.initialized.custody._turn
-        service = AgentSessionService(
-            app_home=selected.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
-        )
-        self.addCleanup(service.close)
+        service = coordinator.cli_service(self, selected.home)
         service._require_source_contract()
         invoke = native_tool_callback.bound_invocations.invoke_bound_web_search
         effects = []
@@ -155,13 +119,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         def cancel_after_effect(**kwargs):
             result = invoke(**kwargs)
             effects.append(result.invocation_state)
-            service.cancel_turn(
-                session_id=turn.conversation_id,
-                turn_id=turn.turn_id,
-                command_origin="local.cli",
-                authority_scope=f"app_home:{selected.home}",
-                idempotency_key=str(uuid4()),
-            )
+            coordinator.cancel_cli_turn(service, turn, selected.home)
             return result
 
         with patch.object(
@@ -173,14 +131,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(fixture.f.owner.harness.requests()), 1)
-        inspected = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(selected.home),
-            home=selected.home,
-            job_id=turn.job_id,
-        )
-        self.assertEqual(inspected["classification"], "cancelled")
-        self.assertEqual(inspected["record"]["move_count"], 3)
-        self.assertEqual(inspected["record"]["moves"]["items"][-1]["state"], "completed")
+        self.assert_cancelled_run(selected.home, turn)
 
 
 if __name__ == "__main__":
