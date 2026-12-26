@@ -355,6 +355,14 @@ class RuntimeArtifactDomainTests(unittest.TestCase):
             )
 
 
+def _stage(
+    *, home: Path, source: Path, paths: list[str]
+) -> artifact_runtime.StagedPluginRuntimeArtifact:
+    return stage_plugin_runtime_artifacts(
+        app_home=home, plugin_id=PLUGIN_ID, source_root=source, artifact_paths=paths
+    )
+
+
 class PluginRuntimeArtifactStagingTests(unittest.TestCase):
     def test_stage_is_deterministic_private_read_only_and_resolvable(self) -> None:
         with artifact_workspace() as (home, source):
@@ -368,12 +376,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             )
             self.assertFalse((home / "runtime_artifacts").exists())
 
-            result = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["pkg/runtime.py", "pkg/__init__.py"],
-            )
+            result = _stage(home=home, source=source, paths=["pkg/runtime.py", "pkg/__init__.py"])
 
             self.assertEqual(result.runtime_artifact_revision, revision)
             self.assertEqual(result.root_path.parent, home / "runtime_artifacts")
@@ -400,12 +403,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 plugin_id=PLUGIN_ID,
                 runtime_artifact_revision=result.runtime_artifact_revision,
             )
-            repeated = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["pkg/__init__.py", "pkg/runtime.py"],
-            )
+            repeated = _stage(home=home, source=source, paths=["pkg/__init__.py", "pkg/runtime.py"])
 
             self.assertEqual(verified, result)
             self.assertEqual(resolved, result.root_path)
@@ -415,26 +413,11 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
     def test_content_and_executable_changes_produce_new_immutable_revisions(self) -> None:
         with artifact_workspace() as (home, source):
             runtime_path = write_source_file(source, "runtime.py", b"first")
-            first = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["runtime.py"],
-            )
+            first = _stage(home=home, source=source, paths=["runtime.py"])
             runtime_path.write_bytes(b"second")
-            second = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["runtime.py"],
-            )
+            second = _stage(home=home, source=source, paths=["runtime.py"])
             runtime_path.chmod(0o700)
-            third = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["runtime.py"],
-            )
+            third = _stage(home=home, source=source, paths=["runtime.py"])
 
             self.assertEqual((first.root_path / "runtime.py").read_bytes(), b"first")
             self.assertEqual((second.root_path / "runtime.py").read_bytes(), b"second")
@@ -450,12 +433,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 with (source / path).open("wb") as artifact_file:
                     artifact_file.truncate(MAX_RUNTIME_ARTIFACT_FILE_BYTES)
 
-            exact = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=paths,
-            )
+            exact = _stage(home=home, source=source, paths=paths)
             self.assertEqual(
                 sum(artifact.size_bytes for artifact in exact.artifacts),
                 MAX_RUNTIME_ARTIFACT_AGGREGATE_BYTES,
@@ -465,21 +443,11 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             with oversized.open("wb") as artifact_file:
                 artifact_file.truncate(MAX_RUNTIME_ARTIFACT_FILE_BYTES + 1)
             with self.assertRaisesRegex(PluginRuntimeArtifactSourceError, "file exceeds"):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["oversized.bin"],
-                )
+                _stage(home=home, source=source, paths=["oversized.bin"])
 
             write_source_file(source, "a-overflow.bin", b"x")
             with self.assertRaisesRegex(PluginRuntimeArtifactSourceError, "aggregate size"):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["a-overflow.bin", *paths],
-                )
+                _stage(home=home, source=source, paths=["a-overflow.bin", *paths])
             self.assertEqual(temporary_stage_names(home), ())
 
     def test_symlink_file_and_symlink_directory_component_fail_closed(self) -> None:
@@ -493,12 +461,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
 
             for path in ("linked.py", "linked_package/runtime.py"):
                 with self.subTest(path=path), self.assertRaises(PluginRuntimeArtifactSourceError):
-                    stage_plugin_runtime_artifacts(
-                        app_home=home,
-                        plugin_id=PLUGIN_ID,
-                        source_root=source,
-                        artifact_paths=[path],
-                    )
+                    _stage(home=home, source=source, paths=[path])
             self.assertEqual(temporary_stage_names(home), ())
 
     def test_source_root_symlink_fails_closed(self) -> None:
@@ -508,12 +471,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             linked_source.symlink_to(source, target_is_directory=True)
 
             with self.assertRaisesRegex(PluginRuntimeArtifactSourceError, "source root"):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=linked_source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=linked_source, paths=["runtime.py"])
 
     def test_hard_linked_source_fails_closed(self) -> None:
         with artifact_workspace() as (home, source):
@@ -521,12 +479,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             os.link(original, source / "alias.py")
 
             with self.assertRaisesRegex(PluginRuntimeArtifactSourceError, "regular file"):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
 
     def test_fifo_directory_socket_and_device_sources_fail_without_blocking(self) -> None:
         with artifact_workspace() as (home, source):
@@ -568,23 +521,13 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                         self.subTest(path=path),
                         self.assertRaises(PluginRuntimeArtifactSourceError),
                     ):
-                        stage_plugin_runtime_artifacts(
-                            app_home=home,
-                            plugin_id=PLUGIN_ID,
-                            source_root=source,
-                            artifact_paths=[path],
-                        )
+                        _stage(home=home, source=source, paths=[path])
             finally:
                 local_socket.close()
 
             if Path("/dev/null").exists():
                 with self.assertRaises(PluginRuntimeArtifactSourceError):
-                    stage_plugin_runtime_artifacts(
-                        app_home=home,
-                        plugin_id=PLUGIN_ID,
-                        source_root=Path("/dev"),
-                        artifact_paths=["null"],
-                    )
+                    _stage(home=home, source=Path("/dev"), paths=["null"])
             self.assertEqual(temporary_stage_names(home), ())
 
     def test_same_inode_source_mutation_during_read_fails_closed(self) -> None:
@@ -605,12 +548,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 patch.object(artifact_runtime.os, "read", side_effect=read_then_mutate),
                 self.assertRaisesRegex(PluginRuntimeArtifactSourceError, "stable regular file"),
             ):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
             self.assertTrue(mutated)
             self.assertEqual(temporary_stage_names(home), ())
 
@@ -634,12 +572,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 patch.object(artifact_runtime.os, "read", side_effect=read_then_replace),
                 self.assertRaises(PluginRuntimeArtifactSourceError),
             ):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
             self.assertTrue(replaced)
             self.assertEqual(temporary_stage_names(home), ())
 
@@ -657,12 +590,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 patch.object(artifact_runtime.os, "read", side_effect=unbounded_growth),
                 self.assertRaisesRegex(PluginRuntimeArtifactSourceError, "file exceeds"),
             ):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
 
             self.assertEqual(requested_bytes, MAX_RUNTIME_ARTIFACT_FILE_BYTES + 1)
             self.assertEqual(temporary_stage_names(home), ())
@@ -670,12 +598,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
     def test_existing_stage_race_uses_no_replace_and_verifies_winner(self) -> None:
         with artifact_workspace() as (home, source):
             write_source_file(source, "runtime.py", b"content")
-            first = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["runtime.py"],
-            )
+            first = _stage(home=home, source=source, paths=["runtime.py"])
             original_inode = first.root_path.stat().st_ino
             real_verify = artifact_runtime._inspect_stage_by_name
             skipped_precheck = False
@@ -692,12 +615,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 "_inspect_stage_by_name",
                 side_effect=hide_existing_once,
             ):
-                repeated = stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                repeated = _stage(home=home, source=source, paths=["runtime.py"])
 
             self.assertTrue(skipped_precheck)
             self.assertEqual(repeated, first)
@@ -717,12 +635,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
         for tamper_case in tamper_cases:
             with self.subTest(tamper_case=tamper_case), artifact_workspace() as (home, source):
                 write_source_file(source, "runtime.py", b"content")
-                result = stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                result = _stage(home=home, source=source, paths=["runtime.py"])
                 staged_file = result.root_path / "runtime.py"
                 if tamper_case == "content":
                     staged_file.chmod(0o600)
@@ -762,23 +675,13 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                         runtime_artifact_revision=result.runtime_artifact_revision,
                     )
                 with self.assertRaises(PluginRuntimeArtifactIntegrityError):
-                    stage_plugin_runtime_artifacts(
-                        app_home=home,
-                        plugin_id=PLUGIN_ID,
-                        source_root=source,
-                        artifact_paths=["runtime.py"],
-                    )
+                    _stage(home=home, source=source, paths=["runtime.py"])
                 self.assertEqual(temporary_stage_names(home), ())
 
     def test_wrong_plugin_missing_stage_and_symlinked_roots_fail_closed(self) -> None:
         with artifact_workspace() as (home, source):
             write_source_file(source, "runtime.py", b"content")
-            result = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["runtime.py"],
-            )
+            result = _stage(home=home, source=source, paths=["runtime.py"])
             with self.assertRaisesRegex(PluginRuntimeArtifactIntegrityError, "revision"):
                 verify_plugin_runtime_artifact_stage(
                     app_home=home,
@@ -802,12 +705,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             source.mkdir()
             write_source_file(source, "runtime.py", b"content")
             with self.assertRaisesRegex(PluginRuntimeArtifactIntegrityError, "home"):
-                stage_plugin_runtime_artifacts(
-                    app_home=linked_home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=linked_home, source=source, paths=["runtime.py"])
 
     def test_preexisting_non_private_runtime_root_is_rejected_not_repaired(self) -> None:
         with artifact_workspace() as (home, source):
@@ -816,12 +714,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             runtime_root.mkdir(mode=0o755)
 
             with self.assertRaisesRegex(PluginRuntimeArtifactIntegrityError, "private"):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
 
             self.assertEqual(file_mode(runtime_root), 0o755)
 
@@ -833,12 +726,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
             (home / "runtime_artifacts").symlink_to(outside, target_is_directory=True)
 
             with self.assertRaisesRegex(PluginRuntimeArtifactIntegrityError, "stable directory"):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
 
         with artifact_workspace() as (home, source):
             write_source_file(source, "runtime.py", b"content")
@@ -846,22 +734,12 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
                 patch.object(artifact_runtime.os, "O_NOFOLLOW", 0),
                 self.assertRaisesRegex(PluginRuntimeArtifactError, "O_NOFOLLOW"),
             ):
-                stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                _stage(home=home, source=source, paths=["runtime.py"])
 
     def test_verification_os_races_are_sanitized_as_integrity_failures(self) -> None:
         with artifact_workspace() as (home, source):
             write_source_file(source, "runtime.py", b"content")
-            result = stage_plugin_runtime_artifacts(
-                app_home=home,
-                plugin_id=PLUGIN_ID,
-                source_root=source,
-                artifact_paths=["runtime.py"],
-            )
+            result = _stage(home=home, source=source, paths=["runtime.py"])
 
             with (
                 patch.object(artifact_runtime.os, "scandir", side_effect=PermissionError),
@@ -880,12 +758,7 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
         for tamper_case in ("empty_directory", "stage_mode"):
             with self.subTest(tamper_case=tamper_case), artifact_workspace() as (home, source):
                 write_source_file(source, "runtime.py", b"content")
-                result = stage_plugin_runtime_artifacts(
-                    app_home=home,
-                    plugin_id=PLUGIN_ID,
-                    source_root=source,
-                    artifact_paths=["runtime.py"],
-                )
+                result = _stage(home=home, source=source, paths=["runtime.py"])
                 result.root_path.chmod(0o700)
                 if tamper_case == "empty_directory":
                     empty = result.root_path / "empty"
