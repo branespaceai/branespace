@@ -139,9 +139,9 @@ class TerminalInventoryContract:
             for _ in range(30):
                 self.append(kind, invocation_id="other")
         module = import_module(type(self.events).__module__)
-        name = "event_from_row" if ".sqlite." in module.__name__ else "_event"
+        read = module.read_stored_event
         with self.storage.read_snapshot():
-            with patch.object(module, name, wraps=getattr(module, name)) as decode:
+            with patch.object(module, "read_stored_event", wraps=read) as decode:
                 self.assertEqual(
                     facts._correlated_inventory(
                         self.events,
@@ -153,7 +153,7 @@ class TerminalInventoryContract:
                 )
                 self.assertEqual(decode.call_count, 270)
             with (
-                patch.object(module, name, wraps=getattr(module, name)) as decode,
+                patch.object(module, "read_stored_event", wraps=read) as decode,
                 self.assertRaises(SequentialTerminalIntegrityError),
             ):
                 facts._correlated_inventory(
