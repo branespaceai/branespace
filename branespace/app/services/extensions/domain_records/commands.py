@@ -868,24 +868,18 @@ def _create_version_relations(
     projections: DomainRecordProjectionStore,
     actor_id: str,
 ) -> None:
-    branes.create_relation_in_current_transaction(
-        scope=transaction,
-        relation_type=activated.declaration.has_version_relation_type,
-        participants=(
-            RelationParticipant(
-                role="record",
-                target_type=RelationTargetType.BRANE,
-                target_id=record_id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="version",
-                target_type=RelationTargetType.BRANE,
-                target_id=version_id,
-                position=2,
-            ),
-        ),
-        actor_id=actor_id,
+    def link(relation_type: str, source: RelationParticipant, target: RelationParticipant) -> None:
+        branes.create_relation_in_current_transaction(
+            scope=transaction,
+            relation_type=relation_type,
+            participants=(source, target),
+            actor_id=actor_id,
+        )
+
+    link(
+        activated.declaration.has_version_relation_type,
+        RelationParticipant("record", RelationTargetType.BRANE, record_id, 1),
+        RelationParticipant("version", RelationTargetType.BRANE, version_id, 2),
     )
     for reference in activated.declaration.record_references:
         if type(reference) is not DomainRecordReferenceDeclaration:
@@ -915,43 +909,15 @@ def _create_version_relations(
                 f"domain record reference {reference.field} must identify an active "
                 "record from the declared target type."
             )
-        branes.create_relation_in_current_transaction(
-            scope=transaction,
-            relation_type=reference.relation_type,
-            participants=(
-                RelationParticipant(
-                    role="version",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=version_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="target_record",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=target_row.record_id,
-                    position=2,
-                ),
-            ),
-            actor_id=actor_id,
+        link(
+            reference.relation_type,
+            RelationParticipant("version", RelationTargetType.BRANE, version_id, 1),
+            RelationParticipant("target_record", RelationTargetType.BRANE, target_row.record_id, 2),
         )
-    branes.create_relation_in_current_transaction(
-        scope=transaction,
-        relation_type=activated.declaration.version_content_relation_type,
-        participants=(
-            RelationParticipant(
-                role="version",
-                target_type=RelationTargetType.BRANE,
-                target_id=version_id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="content",
-                target_type=RelationTargetType.OBJECT,
-                target_id=content_object_id,
-                position=2,
-            ),
-        ),
-        actor_id=actor_id,
+    link(
+        activated.declaration.version_content_relation_type,
+        RelationParticipant("version", RelationTargetType.BRANE, version_id, 1),
+        RelationParticipant("content", RelationTargetType.OBJECT, content_object_id, 2),
     )
 
 
