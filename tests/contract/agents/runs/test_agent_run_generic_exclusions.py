@@ -23,7 +23,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 )
 from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
-    PreparedCapabilityProviderInvocation,
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
@@ -49,6 +48,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
+from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -58,6 +58,40 @@ PROOF_SURFACE_MARKERS = (
     "agent.run.multi_move",
     "agent.run.multimove",
 )
+
+_INVOCATION = GenericInvocationFixture(
+    invocation_id="forged-agent-invocation",
+    caller_plugin_id="ai.example.caller",
+    provider_id="ai.example.agent",
+    provider_plugin_id="ai.example.agent_plugin",
+)
+
+
+def _handler_inputs(capability_name: str, invocation_id: str):
+    preparation = SimpleNamespace(
+        app_home=Path("/must/not/be/used"),
+        command_name="kernel.capability_invocations.invoke",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        command_allowed=True,
+        command_reason="command origin allowed.",
+        caller_plugin_id=_INVOCATION.caller_plugin_id,
+        capability_name=capability_name,
+        requested_provider_id=_INVOCATION.provider_id,
+    )
+    request = CapabilityInvocationRequestEnvelope(
+        invocation_id=invocation_id,
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        caller_plugin_id=_INVOCATION.caller_plugin_id,
+        capability_name=capability_name,
+        requested_provider_id=_INVOCATION.provider_id,
+        selected_provider_id=_INVOCATION.provider_id,
+        selected_provider_plugin_id=_INVOCATION.provider_plugin_id,
+        selected_capability_name=capability_name,
+        selected_risk_class="high",
+        payload={},
+    )
+    return preparation, request
 
 
 def _agent_handler(_request: object, _context: object) -> dict[str, object]:
@@ -258,25 +292,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         load_runtime.assert_not_called()
 
     def test_forged_prepared_invocation_is_denied_without_runtime_loading(self) -> None:
-        preparation = SimpleNamespace(
-            app_home=Path("/must/not/be/used"),
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            command_allowed=True,
-            command_reason="command origin allowed.",
-            caller_plugin_id="ai.example.caller",
-            capability_name=AGENT_RUN_CAPABILITY_NAME,
-            requested_provider_id="ai.example.agent",
-            preparation_state="ready",
-            preparation_reason="ready",
-            request_envelope=None,
-        )
-        prepared = PreparedCapabilityProviderInvocation(
-            preparation=preparation,
-            request_envelope=None,
-            response_envelope=None,
-            plugin_source_roots=(),
-        )
+        prepared = _INVOCATION.prepared(preparation_capability_name=AGENT_RUN_CAPABILITY_NAME)
 
         with patch(
             "branespace.app.services.governance.capabilities.invocations.queries.load_plugin_runtime_providers"
@@ -289,25 +305,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         load_runtime.assert_not_called()
 
     def test_raw_untyped_executor_rejects_forged_ready_agent_preparation(self) -> None:
-        preparation = SimpleNamespace(
-            app_home=Path("/must/not/be/used"),
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            command_allowed=True,
-            command_reason="command origin allowed.",
-            caller_plugin_id="ai.example.caller",
-            capability_name=AGENT_RUN_CAPABILITY_NAME,
-            requested_provider_id="ai.example.agent",
-            preparation_state="ready",
-            preparation_reason="ready",
-            request_envelope=None,
-        )
-        prepared = PreparedCapabilityProviderInvocation(
-            preparation=preparation,
-            request_envelope=None,
-            response_envelope=None,
-            plugin_source_roots=(),
-        )
+        prepared = _INVOCATION.prepared(preparation_capability_name=AGENT_RUN_CAPABILITY_NAME)
 
         with patch.object(invocation_queries, "load_plugin_runtime_providers") as load_runtime:
             result = invocation_queries._invoke_untyped_prepared_capability_provider(
@@ -321,29 +319,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
 
     def test_raw_provider_handler_sink_rejects_agent_before_context_or_handler(self) -> None:
         calls: list[object] = []
-        preparation = SimpleNamespace(
-            app_home=Path("/must/not/be/used"),
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            command_allowed=True,
-            command_reason="command origin allowed.",
-            caller_plugin_id="ai.example.caller",
-            capability_name=AGENT_RUN_CAPABILITY_NAME,
-            requested_provider_id="ai.example.agent",
-        )
-        request = CapabilityInvocationRequestEnvelope(
-            invocation_id="forged-agent-invocation",
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id="ai.example.caller",
-            capability_name=AGENT_RUN_CAPABILITY_NAME,
-            requested_provider_id="ai.example.agent",
-            selected_provider_id="ai.example.agent",
-            selected_provider_plugin_id="ai.example.agent_plugin",
-            selected_capability_name=AGENT_RUN_CAPABILITY_NAME,
-            selected_risk_class="high",
-            payload={},
-        )
+        preparation, request = _handler_inputs(AGENT_RUN_CAPABILITY_NAME, _INVOCATION.invocation_id)
         handler = SimpleNamespace(
             accepts_context=True,
             handler=lambda *_args: calls.append(object()),
@@ -367,29 +343,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
 
     def test_raw_provider_sink_rejects_agent_handler_with_forged_non_agent_envelope(self) -> None:
         calls: list[object] = []
-        preparation = SimpleNamespace(
-            app_home=Path("/must/not/be/used"),
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            command_allowed=True,
-            command_reason="command origin allowed.",
-            caller_plugin_id="ai.example.caller",
-            capability_name="example.echo",
-            requested_provider_id="ai.example.agent",
-        )
-        request = CapabilityInvocationRequestEnvelope(
-            invocation_id="forged-non-agent-invocation",
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id="ai.example.caller",
-            capability_name="example.echo",
-            requested_provider_id="ai.example.agent",
-            selected_provider_id="ai.example.agent",
-            selected_provider_plugin_id="ai.example.agent_plugin",
-            selected_capability_name="example.echo",
-            selected_risk_class="high",
-            payload={},
-        )
+        preparation, request = _handler_inputs("example.echo", "forged-non-agent-invocation")
         handler = SimpleNamespace(
             accepts_context=True,
             capability_name=AGENT_RUN_CAPABILITY_NAME,
