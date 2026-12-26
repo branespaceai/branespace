@@ -13,6 +13,7 @@ from branespace.kernel.domain.agents.runs.managed_execution import (
     require_origin_custody_transition,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
     require_relation_fact,
@@ -134,3 +135,30 @@ def verify_origin_relation(events, relations, *, custody, brane_event, before):
     )
     if not brane_event.sequence < relation_event.sequence < before:
         raise OriginCustodyError("Origin custody graph causality is inconsistent.")
+
+
+def decode_origin_payload(raw):
+    return json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
+
+
+def read_origin_projection(store, row, custody_id, local_principal_id, *, decode):
+    first = store._events(custody_id, first=True)
+    recent = store._events(custody_id, first=False)
+    if row is None and not first and not recent:
+        return None
+    if row is None or len(first) != 1 or not recent:
+        raise OriginCustodyError("Origin custody projection needs repair.")
+    custody = OriginAttemptCustody.from_payload(
+        decode(row["payload_json"]),
+        prepared_event_id=row["prepared_event_id"],
+        source_event_id=row["source_event_id"],
+    )
+    values = store._values(custody)
+    if custody.local_principal_id != local_principal_id or any(
+        row[key] != value for key, value in values.items()
+    ):
+        raise OriginCustodyError("Origin custody projection differs from retained metadata.")
+    store._context(custody.preparation, local_principal_id)
+    store._history(custody, first[0], recent)
+    store._graph(custody, first[0].sequence)
+    return custody

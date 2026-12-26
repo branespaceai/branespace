@@ -5,8 +5,10 @@ import json
 from pyodbc import Connection
 
 from branespace.data_layer.common.agent_custody.inputs.origin_facts import (
+    decode_origin_payload,
     origin_context,
     origin_values,
+    read_origin_projection,
     verified_origin_brane_event,
     verify_origin_history,
     verify_origin_relation,
@@ -63,26 +65,9 @@ class SQLServerOriginAttemptStore:
             "SELECT * FROM origin_attempt_custody WHERE custody_id = %(1)s",
             (custody_id,),
         )
-        first = self._events(custody_id, first=True)
-        recent = self._events(custody_id, first=False)
-        if row is None and (not first) and (not recent):
-            return None
-        if row is None or len(first) != 1 or (not recent):
-            raise OriginCustodyError("Origin custody projection needs repair.")
-        custody = OriginAttemptCustody.from_payload(
-            json.loads(row["payload_json"], object_pairs_hook=json_object_without_duplicate_keys),
-            prepared_event_id=row["prepared_event_id"],
-            source_event_id=row["source_event_id"],
+        return read_origin_projection(
+            self, row, custody_id, local_principal_id, decode=decode_origin_payload
         )
-        values = self._values(custody)
-        if custody.local_principal_id != local_principal_id or any(
-            (row[key] != value for key, value in values.items())
-        ):
-            raise OriginCustodyError("Origin custody projection differs from retained metadata.")
-        self._context(custody.preparation, local_principal_id)
-        self._history(custody, first[0], recent)
-        self._graph(custody, first[0].sequence)
-        return custody
 
     def find_attempt(
         self, preparation: OriginAttemptPreparation, *, local_principal_id: str

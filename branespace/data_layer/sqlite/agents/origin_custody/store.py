@@ -3,7 +3,10 @@
 import sqlite3
 
 from branespace.data_layer.common.agent_custody.inputs.origin_facts import (
+    origin_context,
+    read_origin_projection,
     verified_origin_brane_event,
+    verify_origin_history,
     verify_origin_relation,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json, encode_canonical_json
@@ -17,7 +20,6 @@ from branespace.kernel.domain.agents.runs.managed_execution import (
     ORIGIN_CUSTODY_CHANGED,
     ORIGIN_CUSTODY_CONTEXT_RELATION,
     ORIGIN_CUSTODY_PREPARED,
-    ORIGIN_CUSTODY_SOURCE,
     OriginAttemptCustody,
     OriginAttemptPreparation,
     OriginCustodyError,
@@ -39,26 +41,7 @@ class SQLiteOriginAttemptStore:
         row = self._connection.execute(
             "SELECT * FROM origin_attempt_custody WHERE custody_id = ?", (custody_id,)
         ).fetchone()
-        first = self._events(custody_id, first=True)
-        recent = self._events(custody_id, first=False)
-        if row is None and not first and not recent:
-            return None
-        if row is None or len(first) != 1 or not recent:
-            raise OriginCustodyError("Origin custody projection needs repair.")
-        custody = OriginAttemptCustody.from_payload(
-            decode_json(row["payload_json"]),
-            prepared_event_id=row["prepared_event_id"],
-            source_event_id=row["source_event_id"],
-        )
-        values = self._values(custody)
-        if custody.local_principal_id != local_principal_id or any(
-            row[key] != value for key, value in values.items()
-        ):
-            raise OriginCustodyError("Origin custody projection differs from retained metadata.")
-        self._context(custody.preparation, local_principal_id)
-        self._history(custody, first[0], recent)
-        self._graph(custody, first[0].sequence)
-        return custody
+        return read_origin_projection(self, row, custody_id, local_principal_id, decode=decode_json)
 
     def find_attempt(
         self, preparation: OriginAttemptPreparation, *, local_principal_id: str
@@ -180,23 +163,7 @@ class SQLiteOriginAttemptStore:
             raise OriginCustodyError("Origin custody requires this home's canonical principal.")
 
     def _context(self, preparation, local_principal_id):
-        if not isinstance(preparation, OriginAttemptPreparation):
-            raise OriginCustodyError("Origin preparation is invalid.")
-        context = self._contexts.get(preparation.context_id, local_principal_id=local_principal_id)
-        authority = preparation.binding.authority_scope
-        if (
-            context is None
-            or context.configuration.service_origin != preparation.service_origin
-            or context.remote_scope != authority.principal_scope
-            or (
-                context.configuration.store_id,
-                context.configuration.history_id,
-                context.configuration.context_id,
-            )
-            != (authority.store_id, authority.history_id, authority.context_id)
-        ):
-            raise OriginCustodyError("Origin custody target differs from the immutable context.")
-        return context
+        return origin_context(self, preparation, local_principal_id)
 
     def _events(self, custody_id, *, first):
         types = (
@@ -235,47 +202,7 @@ class SQLiteOriginAttemptStore:
 
     @staticmethod
     def _history(custody, first, recent):
-        initial = OriginAttemptCustody.from_payload(
-            first.payload, prepared_event_id=first.id, source_event_id=first.id
-        )
-        if (
-            first.source != ORIGIN_CUSTODY_SOURCE
-            or first.id != custody.prepared_event_id
-            or initial.revision != 1
-            or initial.assignment is not None
-            or initial.dispatch is not None
-            or initial.engine_entered
-            or initial.model_effect_entered
-            or initial.model_start_child_id is not None
-            or initial.unknown_phases
-            or initial.custody_state != "unresolved"
-            or initial.preparation != custody.preparation
-            or initial.context_relation_id != custody.context_relation_id
-            or initial.local_principal_id != custody.local_principal_id
-        ):
-            raise OriginCustodyError("Origin custody contradicts its preparation fact.")
-        latest = recent[0]
-        if (
-            latest.source != ORIGIN_CUSTODY_SOURCE
-            or latest.id != custody.source_event_id
-            or latest.payload != custody.payload()
-            or len(recent) != min(2, custody.revision)
-        ):
-            raise OriginCustodyError("Origin custody projection is stale or inconsistent.")
-        if custody.revision == 1:
-            if latest != first:
-                raise OriginCustodyError("Origin preparation is ambiguous.")
-            return
-        previous = OriginAttemptCustody.from_payload(
-            recent[1].payload, prepared_event_id=first.id, source_event_id=recent[1].id
-        )
-        if (
-            latest.event_type != ORIGIN_CUSTODY_CHANGED
-            or recent[1].source != ORIGIN_CUSTODY_SOURCE
-            or first.sequence > recent[1].sequence
-        ):
-            raise OriginCustodyError("Origin custody transition provenance is inconsistent.")
-        require_origin_custody_transition(previous, custody)
+        return verify_origin_history(custody, first, recent)
 
     def _graph(self, custody, before):
         events = SQLiteEventStore(self._connection)
