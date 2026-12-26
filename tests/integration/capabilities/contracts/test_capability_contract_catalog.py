@@ -32,9 +32,7 @@ from tests.support.capabilities.capability_contract_fixture import (
 
 class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
     def test_catalog_normalizes_each_component_once_and_revalidates_each_observation(self) -> None:
-        steward = source_record(
-            "ai.branespace.fixture.contracts", contracts=[valid_package_value()]
-        )
+        steward = _steward(valid_package_value())
         with patch.object(
             contract_manifests,
             "normalize_capability_contract_schema",
@@ -62,10 +60,7 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
         )
 
     def test_catalog_lists_package_digests_with_source_provenance(self) -> None:
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[valid_package_value()],
-        )
+        steward = _steward(valid_package_value())
 
         catalog = DeclaredCapabilityContractCatalog.from_source_records([steward])
         package = catalog.packages()[0]
@@ -92,10 +87,7 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
             package.request_schema["type"] = "array"
 
     def test_catalog_resolves_provided_and_required_references(self) -> None:
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[valid_package_value()],
-        )
+        steward = _steward(valid_package_value())
         package = steward.manifest.capabilities.contracts[0]
         digest = capability_contract_digest(
             steward_plugin_id=steward.manifest.id,
@@ -103,16 +95,7 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
         )
         reference = valid_reference()
         reference["contract_digest"] = digest
-        provider = source_record(
-            "ai.branespace.fixture.provider",
-            provides=[
-                {
-                    "name": "fixture.run",
-                    "risk_class": "high",
-                    "contract_references": [reference],
-                }
-            ],
-        )
+        provider = _provider(reference)
         consumer = source_record(
             "ai.branespace.fixture.consumer",
             requires=["fixture.run"],
@@ -138,16 +121,7 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
             self.assertEqual(resolved.available_contract_digest, digest)
 
     def test_catalog_reports_missing_reference_without_structural_failure(self) -> None:
-        provider = source_record(
-            "ai.branespace.fixture.provider",
-            provides=[
-                {
-                    "name": "fixture.run",
-                    "risk_class": "high",
-                    "contract_references": [valid_reference()],
-                }
-            ],
-        )
+        provider = _provider(valid_reference())
 
         catalog = DeclaredCapabilityContractCatalog.from_source_records([provider])
         reference = catalog.references()[0]
@@ -159,22 +133,10 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
         self.assertIsNone(reference.available_contract_digest)
 
     def test_catalog_reports_all_applicable_reference_failures(self) -> None:
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[valid_package_value()],
-        )
+        steward = _steward(valid_package_value())
         wrong_reference = valid_reference()
         wrong_reference["contract_digest"] = "sha256:" + "b" * 64
-        provider = source_record(
-            "ai.branespace.fixture.provider",
-            provides=[
-                {
-                    "name": "fixture.other",
-                    "risk_class": "high",
-                    "contract_references": [wrong_reference],
-                }
-            ],
-        )
+        provider = _provider(wrong_reference, capability_name="fixture.other")
 
         catalog = DeclaredCapabilityContractCatalog.from_source_records([steward, provider])
         reference = catalog.references()[0]
@@ -187,32 +149,12 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
 
     def test_catalog_orders_every_simultaneous_component_and_reference_failure(self) -> None:
         first = valid_package_value()
-        second = valid_package_value(
-            request_schema={
-                "type": "object",
-                "properties": {"changed": {"type": "boolean"}},
-                "required": ["changed"],
-                "additionalProperties": False,
-            }
-        )
-        second["contract_id"] = "fixture.run.variant.v1"
+        second = _changed_schema_package()
         second["semantic_profile"]["document"] = "Changed semantics."
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[first, second],
-        )
+        steward = _steward(first, second)
         wrong_reference = valid_reference()
         wrong_reference["contract_digest"] = "sha256:" + "b" * 64
-        provider = source_record(
-            "ai.branespace.fixture.provider",
-            provides=[
-                {
-                    "name": "fixture.other",
-                    "risk_class": "high",
-                    "contract_references": [wrong_reference],
-                }
-            ],
-        )
+        provider = _provider(wrong_reference, capability_name="fixture.other")
 
         catalog = DeclaredCapabilityContractCatalog.from_source_records([steward, provider])
 
@@ -227,51 +169,13 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
         )
 
     def test_schema_identity_conflict_is_visible_and_blocks_affected_reference(self) -> None:
-        first = valid_package_value()
-        second = valid_package_value(
-            request_schema={
-                "type": "object",
-                "properties": {"changed": {"type": "boolean"}},
-                "required": ["changed"],
-                "additionalProperties": False,
-            }
+        self._assert_component_conflict(
+            _steward(valid_package_value(), _changed_schema_package()),
+            diagnostic_code=CAPABILITY_SCHEMA_IDENTITY_CONFLICT,
+            component_role="request_schema",
+            component_id="fixture.run.request.v1",
+            failure_code=SCHEMA_IDENTITY_CONFLICT,
         )
-        second["contract_id"] = "fixture.run.variant.v1"
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[first, second],
-        )
-        first_package = steward.manifest.capabilities.contracts[0]
-        reference = valid_reference()
-        reference["contract_digest"] = capability_contract_digest(
-            steward_plugin_id=steward.manifest.id,
-            package=first_package,
-        )
-        provider = source_record(
-            "ai.branespace.fixture.provider",
-            provides=[
-                {
-                    "name": "fixture.run",
-                    "risk_class": "high",
-                    "contract_references": [reference],
-                }
-            ],
-        )
-
-        catalog = DeclaredCapabilityContractCatalog.from_source_records([steward, provider])
-
-        self.assertFalse(catalog.structurally_valid())
-        self.assertFalse(catalog.all_references_resolved())
-        self.assertEqual(catalog.diagnostic_count(), 1)
-        diagnostic = catalog.diagnostics()[0]
-        self.assertEqual(diagnostic.code, CAPABILITY_SCHEMA_IDENTITY_CONFLICT)
-        self.assertEqual(diagnostic.component_role, "request_schema")
-        self.assertEqual(diagnostic.component_id, "fixture.run.request.v1")
-        self.assertEqual(
-            diagnostic.affected_contract_ids,
-            ("fixture.run.v1", "fixture.run.variant.v1"),
-        )
-        self.assertEqual(catalog.references()[0].failure_codes, (SCHEMA_IDENTITY_CONFLICT,))
 
     def test_semantic_profile_identity_conflict_is_visible_and_blocks_affected_reference(
         self,
@@ -280,43 +184,12 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
         second = valid_package_value()
         second["contract_id"] = "fixture.run.variant.v1"
         second["semantic_profile"]["document"] = "Contradictory semantics."
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[first, second],
-        )
-        first_package = steward.manifest.capabilities.contracts[0]
-        reference = valid_reference()
-        reference["contract_digest"] = capability_contract_digest(
-            steward_plugin_id=steward.manifest.id,
-            package=first_package,
-        )
-        provider = source_record(
-            "ai.branespace.fixture.provider",
-            provides=[
-                {
-                    "name": "fixture.run",
-                    "risk_class": "high",
-                    "contract_references": [reference],
-                }
-            ],
-        )
-
-        catalog = DeclaredCapabilityContractCatalog.from_source_records([steward, provider])
-
-        self.assertFalse(catalog.structurally_valid())
-        self.assertFalse(catalog.all_references_resolved())
-        self.assertEqual(catalog.diagnostic_count(), 1)
-        diagnostic = catalog.diagnostics()[0]
-        self.assertEqual(diagnostic.code, CAPABILITY_SEMANTIC_PROFILE_IDENTITY_CONFLICT)
-        self.assertEqual(diagnostic.component_role, "semantic_profile")
-        self.assertEqual(diagnostic.component_id, "fixture.run.semantics.v1")
-        self.assertEqual(
-            diagnostic.affected_contract_ids,
-            ("fixture.run.v1", "fixture.run.variant.v1"),
-        )
-        self.assertEqual(
-            catalog.references()[0].failure_codes,
-            (SEMANTIC_PROFILE_IDENTITY_CONFLICT,),
+        self._assert_component_conflict(
+            _steward(first, second),
+            diagnostic_code=CAPABILITY_SEMANTIC_PROFILE_IDENTITY_CONFLICT,
+            component_role="semantic_profile",
+            component_id="fixture.run.semantics.v1",
+            failure_code=SEMANTIC_PROFILE_IDENTITY_CONFLICT,
         )
 
     def test_same_contract_id_under_different_stewards_remains_distinct(self) -> None:
@@ -371,10 +244,7 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
         self.assertEqual(first_package.contract_digest, second_package.contract_digest)
 
     def test_duplicate_steward_source_records_are_not_collapsed(self) -> None:
-        record = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[valid_package_value()],
-        )
+        record = _steward(valid_package_value())
 
         with self.assertRaisesRegex(CapabilityContractCatalogError, "conflict-free"):
             DeclaredCapabilityContractCatalog.from_source_records([record, record])
@@ -386,26 +256,77 @@ class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
             DeclaredCapabilityContractCatalog.from_source_records(records)
 
     def test_catalog_applies_caller_remaining_budget_before_final_sort(self) -> None:
-        first = valid_package_value()
-        second = valid_package_value(
-            request_schema={
-                "type": "object",
-                "properties": {"changed": {"type": "boolean"}},
-                "required": ["changed"],
-                "additionalProperties": False,
-            }
-        )
-        second["contract_id"] = "fixture.run.variant.v1"
-        steward = source_record(
-            "ai.branespace.fixture.contracts",
-            contracts=[first, second],
-        )
+        steward = _steward(valid_package_value(), _changed_schema_package())
 
         with self.assertRaises(CapabilityContractCatalogLimitError):
             DeclaredCapabilityContractCatalog.from_source_records(
                 [steward],
                 maximum_records=2,
             )
+
+    def _assert_component_conflict(
+        self,
+        steward: SourcePluginRecord,
+        *,
+        diagnostic_code: str,
+        component_role: str,
+        component_id: str,
+        failure_code: str,
+    ) -> None:
+        first_package = steward.manifest.capabilities.contracts[0]
+        reference = valid_reference()
+        reference["contract_digest"] = capability_contract_digest(
+            steward_plugin_id=steward.manifest.id,
+            package=first_package,
+        )
+        provider = _provider(reference)
+
+        catalog = DeclaredCapabilityContractCatalog.from_source_records([steward, provider])
+
+        self.assertFalse(catalog.structurally_valid())
+        self.assertFalse(catalog.all_references_resolved())
+        self.assertEqual(catalog.diagnostic_count(), 1)
+        diagnostic = catalog.diagnostics()[0]
+        self.assertEqual(diagnostic.code, diagnostic_code)
+        self.assertEqual(diagnostic.component_role, component_role)
+        self.assertEqual(diagnostic.component_id, component_id)
+        self.assertEqual(
+            diagnostic.affected_contract_ids,
+            ("fixture.run.v1", "fixture.run.variant.v1"),
+        )
+        self.assertEqual(catalog.references()[0].failure_codes, (failure_code,))
+
+
+def _steward(*packages: dict[str, object]) -> SourcePluginRecord:
+    return source_record("ai.branespace.fixture.contracts", contracts=list(packages))
+
+
+def _provider(
+    reference: dict[str, str], *, capability_name: str = "fixture.run"
+) -> SourcePluginRecord:
+    return source_record(
+        "ai.branespace.fixture.provider",
+        provides=[
+            {
+                "name": capability_name,
+                "risk_class": "high",
+                "contract_references": [reference],
+            }
+        ],
+    )
+
+
+def _changed_schema_package() -> dict[str, object]:
+    package = valid_package_value(
+        request_schema={
+            "type": "object",
+            "properties": {"changed": {"type": "boolean"}},
+            "required": ["changed"],
+            "additionalProperties": False,
+        }
+    )
+    package["contract_id"] = "fixture.run.variant.v1"
+    return package
 
 
 def source_record(
