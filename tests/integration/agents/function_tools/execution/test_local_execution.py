@@ -69,9 +69,11 @@ def local_package():
 class LocalFunctionToolExecutionTests(unittest.TestCase):
     create = store_fixture.ToolOperationApprovalStoreTests.create
     new_gate = admission_fixture.FunctionToolRunAdmissionTests.new_gate
+    gate_inputs = admission_fixture.FunctionToolRunAdmissionTests.gate_inputs
     current_boundary = admission_fixture.FunctionToolRunAdmissionTests.current_boundary
     authority_rows = admission_fixture.FunctionToolRunAdmissionTests.authority_rows
     grant = admission_fixture.FunctionToolRunAdmissionTests.grant
+    grant_authorities = admission_fixture.FunctionToolRunAdmissionTests.grant_authorities
     derive = admission_fixture.FunctionToolRunAdmissionTests.derive
     approved_journal = admission_fixture.FunctionToolRunAdmissionTests.approved_journal
     revoke_leaf = admission_fixture.FunctionToolRunAdmissionTests.revoke_leaf
@@ -393,9 +395,11 @@ class TypedExecutionContextSettlementTests(unittest.TestCase):
     create = store_fixture.ToolOperationApprovalStoreTests.create
     setUp = LocalFunctionToolExecutionTests.setUp
     new_gate = LocalFunctionToolExecutionTests.new_gate
+    gate_inputs = LocalFunctionToolExecutionTests.gate_inputs
     current_boundary = LocalFunctionToolExecutionTests.current_boundary
     authority_rows = LocalFunctionToolExecutionTests.authority_rows
     grant = LocalFunctionToolExecutionTests.grant
+    grant_authorities = LocalFunctionToolExecutionTests.grant_authorities
     derive = LocalFunctionToolExecutionTests.derive
     approved_journal = LocalFunctionToolExecutionTests.approved_journal
     revoke_leaf = LocalFunctionToolExecutionTests.revoke_leaf
