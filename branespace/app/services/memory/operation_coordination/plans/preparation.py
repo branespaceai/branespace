@@ -399,6 +399,21 @@ def _prepare_memory_observe_participant(
     )
 
 
+def _require_participant_alignment(
+    selection: MemoryObserveParticipantSelection | MemoryRecallParticipantSelection,
+    evidence: _MemoryRuntimeEvidence,
+    selection_type: type[MemoryObserveParticipantSelection]
+    | type[MemoryRecallParticipantSelection],
+) -> None:
+    if (
+        type(selection) is not selection_type
+        or type(evidence) is not _MemoryRuntimeEvidence
+        or selection.provider_id != evidence.provider.provider_id
+        or selection.dependency.owner_activation != evidence.provider_activation
+    ):
+        raise _plan_unavailable()
+
+
 def _build_memory_observe_participant(
     *,
     home: Path | None,
@@ -410,13 +425,7 @@ def _build_memory_observe_participant(
     _before_current_facts=None,
     _read_current_facts=None,
 ) -> PreparedMemoryObserveParticipant:
-    if (
-        type(selection) is not MemoryObserveParticipantSelection
-        or type(evidence) is not _MemoryRuntimeEvidence
-        or selection.provider_id != evidence.provider.provider_id
-        or selection.dependency.owner_activation != evidence.provider_activation
-    ):
-        raise _plan_unavailable()
+    _require_participant_alignment(selection, evidence, MemoryObserveParticipantSelection)
     _revalidate_dependencies(
         _before_current_facts=_before_current_facts,
         _read_current_facts=_read_current_facts,
@@ -438,13 +447,7 @@ def _assemble_memory_observe_participant(
     selection: MemoryObserveParticipantSelection,
     evidence: _MemoryRuntimeEvidence,
 ) -> PreparedMemoryObserveParticipant:
-    if (
-        type(selection) is not MemoryObserveParticipantSelection
-        or type(evidence) is not _MemoryRuntimeEvidence
-        or selection.provider_id != evidence.provider.provider_id
-        or selection.dependency.owner_activation != evidence.provider_activation
-    ):
-        raise _plan_unavailable()
+    _require_participant_alignment(selection, evidence, MemoryObserveParticipantSelection)
     binding = derive_memory_observe_binding(
         caller_activation=evidence.caller_activation,
         provider=evidence.provider,
@@ -519,13 +522,7 @@ def _build_memory_recall_participant(
     _before_current_facts=None,
     _read_current_facts=None,
 ) -> PreparedMemoryRecallParticipant:
-    if (
-        type(selection) is not MemoryRecallParticipantSelection
-        or type(evidence) is not _MemoryRuntimeEvidence
-        or selection.provider_id != evidence.provider.provider_id
-        or selection.dependency.owner_activation != evidence.provider_activation
-    ):
-        raise _plan_unavailable()
+    _require_participant_alignment(selection, evidence, MemoryRecallParticipantSelection)
     _revalidate_dependencies(
         _before_current_facts=_before_current_facts,
         _read_current_facts=_read_current_facts,
@@ -547,13 +544,7 @@ def _assemble_memory_recall_participant(
     selection: MemoryRecallParticipantSelection,
     evidence: _MemoryRuntimeEvidence,
 ) -> PreparedMemoryRecallParticipant:
-    if (
-        type(selection) is not MemoryRecallParticipantSelection
-        or type(evidence) is not _MemoryRuntimeEvidence
-        or selection.provider_id != evidence.provider.provider_id
-        or selection.dependency.owner_activation != evidence.provider_activation
-    ):
-        raise _plan_unavailable()
+    _require_participant_alignment(selection, evidence, MemoryRecallParticipantSelection)
     binding = derive_memory_recall_binding(
         caller_activation=evidence.caller_activation,
         provider=evidence.provider,
@@ -770,37 +761,25 @@ def _require_prepared_memory_profile_participant_current(
         runtime_observation=runtime_observation,
     )
     if type(participant) is PreparedMemoryObserveParticipant:
-        expected = _prepare_memory_observe_profile_participant(
-            home=home,
-            plugin_source_roots=plugin_source_roots,
-            runtime_snapshot=runtime_snapshot,
-            caller_activation=caller_activation,
-            provider_currentness=provider_currentness,
-            retention_currentness=retention_currentness,
-            selection=participant.selection,
-            sealed_embedding_binding=sealed_embedding_binding,
-            _source_discovery=_source_discovery,
-            storage_session=storage_session,
-            runtime_observation=runtime_observation,
-            settings_observation=settings_observation,
-        )
+        prepare = _prepare_memory_observe_profile_participant
     elif type(participant) is PreparedMemoryRecallParticipant:
-        expected = _prepare_memory_recall_profile_participant(
-            home=home,
-            plugin_source_roots=plugin_source_roots,
-            runtime_snapshot=runtime_snapshot,
-            caller_activation=caller_activation,
-            provider_currentness=provider_currentness,
-            retention_currentness=retention_currentness,
-            selection=participant.selection,
-            sealed_embedding_binding=sealed_embedding_binding,
-            _source_discovery=_source_discovery,
-            storage_session=storage_session,
-            runtime_observation=runtime_observation,
-            settings_observation=settings_observation,
-        )
+        prepare = _prepare_memory_recall_profile_participant
     else:
         raise _plan_unavailable()
+    expected = prepare(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        caller_activation=caller_activation,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        selection=participant.selection,
+        sealed_embedding_binding=sealed_embedding_binding,
+        _source_discovery=_source_discovery,
+        storage_session=storage_session,
+        runtime_observation=runtime_observation,
+        settings_observation=settings_observation,
+    )
     if (
         participant.caller_activation is not caller_activation
         or participant != expected
