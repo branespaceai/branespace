@@ -121,52 +121,53 @@ def _prepare(fixture, selection, role):
     return kwargs | {"participant": participant}
 
 
-def _measure_boundary_counts(root):
-    fixture, model_log = _build_dependency_fixture(root, with_memory_provider_database=False)
-    observe, recall = _dependent_selections(fixture)
-    prepared = {
-        role: _prepare(fixture, selection, role)
-        for role, selection in (("observe", observe), ("recall", recall))
-    }
-    counts = {}
-    for role, kwargs in prepared.items():
-        with _count_discoveries() as calls:
-            preparation._require_prepared_memory_profile_participant_current(**kwargs)
-        counts[f"prepared_{role}"] = len(calls)
-    kwargs = prepared["observe"]
-    with _count_discoveries() as calls:
-        currentness._revalidate_memory_retention_inference_currentness(
-            runtime_snapshot=fixture.runtime,
-            provider_currentness=kwargs["provider_currentness"],
-            owner_activation=observe.dependency.owner_activation,
-            dependency=observe.dependency.retention_inference,
-            currentness=kwargs["retention_currentness"],
-        )
-    counts["retention"] = len(calls)
-    with _count_discoveries() as calls:
-        for _ in range(3):
-            preparation._require_prepared_memory_profile_participant_current(**kwargs)
-    counts["three_separate_observe_checks"] = len(calls)
-    mounted = mount_plugin_runtime(
-        home=fixture.app_home, source_roots=(fixture.source_root,), loading_result=fixture.runtime
-    )
+@contextmanager
+def _without_publication(runtime):
+    publication = runtime._publication_metadata
     try:
-        with _count_discoveries() as calls:
-            queries._resolve_current_memory_profile_provider_database_evidence(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=mounted,
-                provider_currentness=kwargs["provider_currentness"],
-            )
-        counts["provider_database"] = len(calls)
+        object.__setattr__(runtime, "_publication_metadata", None)
+        yield
     finally:
-        asyncio.run(mounted.stop())
-    assert _total_calls(fixture) == 0
-    assert _model_call_count(model_log) == 0
-    return counts
+        object.__setattr__(runtime, "_publication_metadata", publication)
+
+
+def _disable_and_reenable(home, roots, plugin_id):
+    for change in (disable_plugin, enable_plugin):
+        change(
+            home=home,
+            plugin_id=plugin_id,
+            plugin_source_roots=roots,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+
+
+def _prepare_database(fixture, mounted, proof, digest):
+    return queries._prepare_memory_profile_provider_database(
+        home=fixture.app_home,
+        plugin_source_roots=fixture.source_roots,
+        mounted_runtime=mounted,
+        provider_currentness=proof,
+        operation_binding_digest=digest,
+    )
 
 
 class MemorySourceDiscoveryReuseTests(unittest.TestCase):
+    def _assert_publication_loss(self, runtime, check, error):
+        with (
+            patch.object(
+                mounted_currentness,
+                "read_profile_preparation_changes",
+                side_effect=ProfilePreparationChangesUnavailable("unreadable"),
+            ),
+            self.assertRaises(error),
+        ):
+            check()
+        check()
+        with _without_publication(runtime), self.assertRaises(error):
+            check()
+        with self.assertRaises(error):
+            check()
+
     def test_database_evidence_reads_only_selected_activation_despite_catalog_growth(self):
         from branespace.app.runtime.storage.selection import (
             initialize_selected_core,
@@ -223,16 +224,9 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         fixture = self.enterContext(MemoryDatabaseFacetFixture(root))
         provider = fixture.add_provider(suffix)
         mounted = fixture.mount()
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
         proof = _profile_currentness(fixture, mounted, provider, _exact_route(mounted, provider))
         self.assertIsNotNone(proof._published)
-        prepared = queries._prepare_memory_profile_provider_database(
-            home=fixture.app_home,
-            plugin_source_roots=fixture.source_roots,
-            mounted_runtime=mounted,
-            provider_currentness=proof,
-            operation_binding_digest="sha256:" + "a" * 64,
-        )
+        prepared = _prepare_database(fixture, mounted, proof, "sha256:" + "a" * 64)
         return fixture, provider, mounted, prepared
 
     def test_database_preparation_rejects_private_migrations_without_reading_sql(self):
@@ -289,12 +283,11 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                         if role == "ordinary":
                             fixture.prepare(mounted, provider)
                         else:
-                            queries._prepare_memory_profile_provider_database(
-                                home=fixture.app_home,
-                                plugin_source_roots=fixture.source_roots,
-                                mounted_runtime=mounted,
-                                provider_currentness=profile_with_migration,
-                                operation_binding_digest=prepared._operation_binding_digest,
+                            _prepare_database(
+                                fixture,
+                                mounted,
+                                profile_with_migration,
+                                prepared._operation_binding_digest,
                             )
                     self.assertEqual(reads, [])
         self.assertFalse(provider.marker_path.exists())
@@ -335,37 +328,17 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
 
     def test_prepared_database_change_back_and_publication_loss_remain_invalid(self):
         fixture, provider, _, prepared = self._database_preparation("release_change_back")
-        for change in (disable_plugin, enable_plugin):
-            change(
-                home=fixture.app_home,
-                plugin_id=provider.plugin_id,
-                plugin_source_roots=fixture.source_roots,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        _disable_and_reenable(fixture.app_home, fixture.source_roots, provider.plugin_id)
         with self.assertRaises(queries.MemoryProviderDatabaseFacetUnavailable):
             queries._revalidate_prepared_memory_profile_provider_database(prepared)
         self.assertFalse(provider.marker_path.exists())
 
         _, provider, mounted, prepared = self._database_preparation("release_lost")
-        with (
-            patch.object(
-                mounted_currentness,
-                "read_profile_preparation_changes",
-                side_effect=ProfilePreparationChangesUnavailable("unreadable"),
-            ),
-            self.assertRaises(queries.MemoryProviderDatabaseFacetUnavailable),
-        ):
-            queries._revalidate_prepared_memory_profile_provider_database(prepared)
-        queries._revalidate_prepared_memory_profile_provider_database(prepared)
-        publication = mounted.loading_result._publication_metadata
-        try:
-            object.__setattr__(mounted.loading_result, "_publication_metadata", None)
-            with self.assertRaises(queries.MemoryProviderDatabaseFacetUnavailable):
-                queries._revalidate_prepared_memory_profile_provider_database(prepared)
-        finally:
-            object.__setattr__(mounted.loading_result, "_publication_metadata", publication)
-        with self.assertRaises(queries.MemoryProviderDatabaseFacetUnavailable):
-            queries._revalidate_prepared_memory_profile_provider_database(prepared)
+        self._assert_publication_loss(
+            mounted.loading_result,
+            lambda: queries._revalidate_prepared_memory_profile_provider_database(prepared),
+            queries.MemoryProviderDatabaseFacetUnavailable,
+        )
         self.assertFalse(provider.marker_path.exists())
 
     def test_prepared_database_rejects_foreign_release_and_changed_binding(self):
@@ -388,28 +361,17 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                 "migrations",
             )
         }
+
+        def rebind(**changes):
+            return replace(
+                prepared, binding=seal_memory_provider_database_binding(**(values | changes))
+            )
+
         for changed in (
             replace(prepared, _release_evidence=foreign._release_evidence),
-            replace(
-                prepared,
-                binding=seal_memory_provider_database_binding(
-                    **(values | {"activation_event_id": "00000000-0000-4000-8000-000000000001"})
-                ),
-            ),
-            replace(
-                prepared,
-                binding=seal_memory_provider_database_binding(
-                    **(
-                        values
-                        | {
-                            "migrations": (
-                                MemoryProviderDatabaseMigration(
-                                    "migrations/001_memory.sql", "f" * 64
-                                ),
-                            )
-                        }
-                    )
-                ),
+            rebind(activation_event_id="00000000-0000-4000-8000-000000000001"),
+            rebind(
+                migrations=(MemoryProviderDatabaseMigration("migrations/001_memory.sql", "f" * 64),)
             ),
         ):
             with (
@@ -466,9 +428,7 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
     def test_unpublished_database_preparation_never_acquires_release_reuse(self):
         fixture, provider, mounted, published = self._database_preparation("release_legacy")
         runtime = mounted.loading_result
-        publication = runtime._publication_metadata
-        try:
-            object.__setattr__(runtime, "_publication_metadata", None)
+        with _without_publication(runtime):
             proof = _profile_currentness(
                 fixture, mounted, provider, _exact_route(mounted, provider)
             )
@@ -482,66 +442,96 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                     with self.assertRaises(
                         queries.MemoryProviderDatabaseFacetUnavailable
                     ) as failure:
-                        queries._prepare_memory_profile_provider_database(
-                            home=fixture.app_home,
-                            plugin_source_roots=fixture.source_roots,
-                            mounted_runtime=mounted,
-                            provider_currentness=proof,
-                            operation_binding_digest=published._operation_binding_digest,
+                        _prepare_database(
+                            fixture, mounted, proof, published._operation_binding_digest
                         )
                     self.assertIsNone(failure.exception.__cause__)
                 facts.assert_not_called()
-        finally:
-            object.__setattr__(runtime, "_publication_metadata", publication)
         queries._revalidate_prepared_memory_profile_provider_database(published)
         self.assertFalse(provider.marker_path.exists())
 
-    def test_unreadable_publication_evidence_never_retains_positive_currentness(self):
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+    @contextmanager
+    def _dependencies(self):
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as loading:
             fixture, model_log = _build_dependency_fixture(Path(tmpdir))
-            resources.enter_context(fixture.runtime)
-            _, recall = _dependent_selections(fixture)
-            prepared = _prepare(fixture, recall, "recall")
-            with (
-                patch.object(
-                    mounted_currentness,
-                    "read_profile_preparation_changes",
-                    side_effect=ProfilePreparationChangesUnavailable("unreadable"),
-                ),
-                self.assertRaises(MemoryOperationPlanError),
-            ):
-                preparation._require_prepared_memory_profile_participant_current(**prepared)
-            preparation._require_prepared_memory_profile_participant_current(**prepared)
-            publication = fixture.runtime._publication_metadata
-            try:
-                object.__setattr__(fixture.runtime, "_publication_metadata", None)
-                with self.assertRaises(MemoryOperationPlanError):
-                    preparation._require_prepared_memory_profile_participant_current(**prepared)
-            finally:
-                object.__setattr__(fixture.runtime, "_publication_metadata", publication)
-            with self.assertRaises(MemoryOperationPlanError):
-                preparation._require_prepared_memory_profile_participant_current(**prepared)
+            loading.enter_context(fixture.runtime)
+            observe, recall = _dependent_selections(fixture)
+
+            @contextmanager
+            def database_evidence(prepared):
+                mounted = mount_plugin_runtime(
+                    home=fixture.app_home,
+                    source_roots=(fixture.source_root,),
+                    loading_result=fixture.runtime,
+                )
+                try:
+                    # Only a successful mount takes over the loading result's storage.
+                    loading.pop_all()
+                    yield dict(
+                        app_home=fixture.app_home,
+                        plugin_source_roots=(fixture.source_root,),
+                        mounted_runtime=mounted,
+                        provider_currentness=prepared["provider_currentness"],
+                    )
+                finally:
+                    asyncio.run(mounted.stop())
+
+            yield fixture, observe, recall, database_evidence
             self.assertEqual(_total_calls(fixture), 0)
             self.assertEqual(_model_call_count(model_log), 0)
 
-    def test_published_definition_checks_reuse_source_discovery_across_boundaries(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            self.assertEqual(
-                _measure_boundary_counts(Path(tmpdir)),
-                {
-                    "prepared_observe": 0,
-                    "prepared_recall": 0,
-                    "retention": 0,
-                    "three_separate_observe_checks": 0,
-                    "provider_database": 0,
-                },
+    def test_unreadable_publication_evidence_never_retains_positive_currentness(self):
+        with self._dependencies() as (fixture, _, recall, _):
+            prepared = _prepare(fixture, recall, "recall")
+            self._assert_publication_loss(
+                fixture.runtime,
+                lambda: preparation._require_prepared_memory_profile_participant_current(
+                    **prepared
+                ),
+                MemoryOperationPlanError,
             )
 
+    def test_published_definition_checks_reuse_source_discovery_across_boundaries(self):
+        with self._dependencies() as (fixture, observe, recall, database_evidence):
+            prepared = {
+                role: _prepare(fixture, selection, role)
+                for role, selection in (("observe", observe), ("recall", recall))
+            }
+            counts = {}
+            for role, kwargs in prepared.items():
+                with _count_discoveries() as calls:
+                    preparation._require_prepared_memory_profile_participant_current(**kwargs)
+                counts[f"prepared_{role}"] = len(calls)
+            kwargs = prepared["observe"]
+            with _count_discoveries() as calls:
+                currentness._revalidate_memory_retention_inference_currentness(
+                    runtime_snapshot=fixture.runtime,
+                    provider_currentness=kwargs["provider_currentness"],
+                    owner_activation=observe.dependency.owner_activation,
+                    dependency=observe.dependency.retention_inference,
+                    currentness=kwargs["retention_currentness"],
+                )
+            counts["retention"] = len(calls)
+            with _count_discoveries() as calls:
+                for _ in range(3):
+                    preparation._require_prepared_memory_profile_participant_current(**kwargs)
+            counts["three_separate_observe_checks"] = len(calls)
+            with database_evidence(kwargs) as evidence, _count_discoveries() as calls:
+                queries._resolve_current_memory_profile_provider_database_evidence(**evidence)
+            counts["provider_database"] = len(calls)
+        self.assertEqual(
+            counts,
+            {
+                "prepared_observe": 0,
+                "prepared_recall": 0,
+                "retention": 0,
+                "three_separate_observe_checks": 0,
+                "provider_database": 0,
+            },
+        )
+
     def test_source_edits_remain_inert_but_selected_publication_invalidates(self):
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture, model_log = _build_dependency_fixture(Path(tmpdir))
-            resources.enter_context(fixture.runtime)
-            observe, _ = _dependent_selections(fixture)
+        with self._dependencies() as (fixture, observe, _, _):
             kwargs = _prepare(fixture, observe, "observe")
             path = fixture.source_root / "memory_plan_provider_1" / "plugin.json"
             original = path.read_bytes()
@@ -557,37 +547,14 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             self.assertEqual(len(calls), 0)
             # The loaded release survives a source edit; a committed disable and
             # change-back invalidate the original preparation without an effect.
-            for change in (disable_plugin, enable_plugin):
-                change(
-                    home=fixture.app_home,
-                    plugin_id=PROVIDER_ONE_PLUGIN_ID,
-                    plugin_source_roots=(fixture.source_root,),
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+            _disable_and_reenable(fixture.app_home, (fixture.source_root,), PROVIDER_ONE_PLUGIN_ID)
             with self.assertRaises(MemoryOperationPlanError):
                 preparation._require_prepared_memory_profile_participant_current(**kwargs)
-            self.assertEqual(_total_calls(fixture), 0)
-            self.assertEqual(_model_call_count(model_log), 0)
 
     def test_database_validation_observes_canonical_deactivation(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture, model_log = _build_dependency_fixture(
-                Path(tmpdir), with_memory_provider_database=False
-            )
-            _, recall = _dependent_selections(fixture)
+        with self._dependencies() as (fixture, _, recall, database_evidence):
             prepared = _prepare(fixture, recall, "recall")
-            mounted = mount_plugin_runtime(
-                home=fixture.app_home,
-                source_roots=(fixture.source_root,),
-                loading_result=fixture.runtime,
-            )
-            kwargs = dict(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=mounted,
-                provider_currentness=prepared["provider_currentness"],
-            )
-            try:
+            with database_evidence(prepared) as kwargs:
                 queries._resolve_current_memory_profile_provider_database_evidence(**kwargs)
                 disable_plugin(
                     home=fixture.app_home,
@@ -598,19 +565,11 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
                 with _count_discoveries() as calls, self.assertRaises(MemoryOperationPlanError):
                     queries._resolve_current_memory_profile_provider_database_evidence(**kwargs)
                 self.assertEqual(len(calls), 0)
-            finally:
-                asyncio.run(mounted.stop())
-            self.assertEqual(_total_calls(fixture), 0)
-            self.assertEqual(_model_call_count(model_log), 0)
 
     def test_preparation_rejects_substituted_host_without_source_discovery(self):
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture, _ = _build_dependency_fixture(Path(tmpdir))
-            resources.enter_context(fixture.runtime)
-            _, recall = _dependent_selections(fixture)
+        with self._dependencies() as (fixture, _, recall, _):
             prepared = _prepare(fixture, recall, "recall")
-            prepared["plugin_source_roots"] = (Path(tmpdir) / "unrelated",)
+            prepared["plugin_source_roots"] = (fixture.app_home.parent / "unrelated",)
             with _count_discoveries() as calls, self.assertRaises(MemoryOperationPlanError):
                 preparation._require_prepared_memory_profile_participant_current(**prepared)
             self.assertEqual(calls, [])
-            self.assertEqual(_total_calls(fixture), 0)
