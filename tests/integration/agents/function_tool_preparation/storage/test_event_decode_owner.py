@@ -3,7 +3,7 @@
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,22 +25,18 @@ class PromptEventMaterializerParityTests(unittest.TestCase):
 
     @contextmanager
     def decoding_phase(self):
-        owner = event_commands.StoredEventDecodeMemo()
-        try:
-            with event_commands.bind_stored_event_decoding(owner):
-                yield owner
-        finally:
-            owner.close()
+        with (
+            closing(event_commands.StoredEventDecodeMemo()) as owner,
+            event_commands.bind_stored_event_decoding(owner),
+        ):
+            yield owner
 
     def read_in_phase(self, record, memo=None):
-        phase = event_commands.begin_stored_event_decoding()
-        try:
+        with closing(event_commands.begin_stored_event_decoding()):
             if memo is None:
                 return event_commands.read_stored_event(record)
             with event_commands.bind_stored_event_decoding(memo):
                 return event_commands.read_stored_event(record)
-        finally:
-            phase.close()
 
     def test_prompt_reuses_exact_row_across_phases_but_standalone_does_not(self):
         record = event_fixture.row('{"nested":["original"]}')
@@ -69,12 +65,9 @@ class PromptEventMaterializerParityTests(unittest.TestCase):
             event_commands.bind_stored_event_decoding(memo, changes=changes),
         ):
             for read in self.readers():
-                phase = event_commands.begin_stored_event_decoding(session)
-                try:
+                with closing(event_commands.begin_stored_event_decoding(session)):
                     self.assertIs(event_commands._event_decoding.get(), memo)
                     self.assertEqual(read(record).payload["nested"], ["original"])
-                finally:
-                    phase.close()
                 self.assertFalse(memo._closed)
             self.assertEqual(len(calls["decode"]), 1)
         self.assertTrue(memo._closed)
@@ -92,13 +85,10 @@ class PromptEventMaterializerParityTests(unittest.TestCase):
             for other in (None, object()):
                 with self.subTest(changes=other):
                     session = SimpleNamespace(transactions=SimpleNamespace(_local_changes=other))
-                    phase = event_commands.begin_stored_event_decoding(session)
-                    try:
+                    with closing(event_commands.begin_stored_event_decoding(session)) as phase:
                         self.assertIsNot(event_commands._event_decoding.get(), memo)
                         event_commands.read_stored_event(record)
                         self.assertTrue(phase._rows._entries)
-                    finally:
-                        phase.close()
                     self.assertFalse(phase._rows._entries)
                     self.assertIs(event_commands._event_decoding.get(), memo)
             self.assertTrue(memo._rows._entries)
@@ -133,21 +123,15 @@ class PromptEventMaterializerParityTests(unittest.TestCase):
 
     def test_nested_standalone_phase_keeps_its_own_decoder(self):
         record = event_fixture.row('{"value":"original"}')
-        outer = event_commands.begin_stored_event_decoding()
-        try:
+        with closing(event_commands.begin_stored_event_decoding()) as outer:
             event_commands.read_stored_event(record)
-            inner = event_commands.begin_stored_event_decoding()
-            try:
+            with closing(event_commands.begin_stored_event_decoding()) as inner:
                 self.assertIsNot(inner, outer)
                 self.assertIs(event_commands._event_decoding.get(), inner)
                 event_commands.read_stored_event(record)
-            finally:
-                inner.close()
             self.assertFalse(inner._rows._entries)
             self.assertTrue(outer._rows._entries)
             self.assertIs(event_commands._event_decoding.get(), outer)
-        finally:
-            outer.close()
 
     def test_discard_during_decode_cannot_repopulate_prompt_memo(self):
         record = event_fixture.row('{"value":"original"}')
