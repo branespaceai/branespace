@@ -230,3 +230,42 @@ def access(
         self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
     ):
         return self._replace(expected=current, replacement=expired)
+
+
+def compare_and_set(
+    self,
+    *,
+    scope: TransactionScope,
+    expected: SequentialRunDurableSupervisedChallenge,
+    replacement: SequentialRunDurableSupervisedChallenge,
+) -> SequentialRunDurableSupervisedChallenge:
+    self._require_write_scope(scope)
+    exact_expected = revalidate_challenge(expected)
+    exact_replacement = revalidate_challenge(replacement)
+    self._require_exact_transition(exact_expected, exact_replacement)
+    with repository_write(
+        self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
+    ):
+        return self._replace(expected=exact_expected, replacement=exact_replacement)
+
+
+def require_exact_transition(
+    expected: SequentialRunDurableSupervisedChallenge,
+    replacement: SequentialRunDurableSupervisedChallenge,
+    mutable_columns: tuple[str, ...],
+    states: type[SequentialRunSupervisedChallengeState],
+) -> None:
+    error = challenge_transition_error(
+        expected,
+        replacement,
+        mutable_columns=mutable_columns,
+        states=states,
+    )
+    if error is not None:
+        raise SequentialRunChallengePersistenceError(error)
+    if require_timestamp(
+        "replacement.state_changed_at", replacement.payload["state_changed_at"]
+    ) < require_timestamp("expected.state_changed_at", expected.payload["state_changed_at"]):
+        raise SequentialRunChallengePersistenceError(
+            "initial Run challenge transition time regressed."
+        )

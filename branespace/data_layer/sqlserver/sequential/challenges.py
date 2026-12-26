@@ -17,17 +17,15 @@ from branespace.data_layer.common.sequential.challenge_records import (
     payload_values,
     require_timestamp,
     require_uuid,
-    revalidate_challenge,
 )
 from branespace.data_layer.common.sequential.challenge_transitions import (
     MUTABLE_COLUMNS as _MUTABLE_COLUMNS,
 )
 from branespace.data_layer.common.sequential.challenge_transitions import (
     _expire_challenge,
-    challenge_transition_error,
     prepare_after_expiry,
+    require_exact_transition,
 )
-from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.computer.challenge_coordination import (
     SQLServerDirectChallengeParticipant,
 )
@@ -160,21 +158,7 @@ class SQLServerSequentialRunChallengeStore:
 
     access = challenge_transitions.access
 
-    def compare_and_set(
-        self,
-        *,
-        scope: TransactionScope,
-        expected: SequentialRunDurableSupervisedChallenge,
-        replacement: SequentialRunDurableSupervisedChallenge,
-    ) -> SequentialRunDurableSupervisedChallenge:
-        self._require_write_scope(scope)
-        exact_expected = revalidate_challenge(expected)
-        exact_replacement = revalidate_challenge(replacement)
-        self._require_exact_transition(exact_expected, exact_replacement)
-        with repository_write(
-            self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")
-        ):
-            return self._replace(expected=exact_expected, replacement=exact_replacement)
+    compare_and_set = challenge_transitions.compare_and_set
 
     def _expire_stale_challenges(
         self, *, scope: TransactionScope, now: str, now_value: datetime
@@ -471,20 +455,9 @@ class SQLServerSequentialRunChallengeStore:
         expected: SequentialRunDurableSupervisedChallenge,
         replacement: SequentialRunDurableSupervisedChallenge,
     ) -> None:
-        error = challenge_transition_error(
-            expected,
-            replacement,
-            mutable_columns=_MUTABLE_COLUMNS,
-            states=SequentialRunSupervisedChallengeState,
+        require_exact_transition(
+            expected, replacement, _MUTABLE_COLUMNS, SequentialRunSupervisedChallengeState
         )
-        if error is not None:
-            raise SequentialRunChallengePersistenceError(error)
-        if require_timestamp(
-            "replacement.state_changed_at", replacement.payload["state_changed_at"]
-        ) < require_timestamp("expected.state_changed_at", expected.payload["state_changed_at"]):
-            raise SequentialRunChallengePersistenceError(
-                "initial Run challenge transition time regressed."
-            )
 
     _require_write_scope = challenge_transitions._require_write_scope
 
