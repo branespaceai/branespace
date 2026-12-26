@@ -539,49 +539,19 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         }
         cases = (
             (minimal, True),
-            (
-                {
-                    "schema_version": 1,
-                    "blocks": [
-                        {"type": "text", "text": "first"},
-                        {"type": "text", "text": "second"},
-                    ],
-                },
-                True,
-            ),
+            ({"schema_version": 1, "blocks": _two_text_blocks()}, True),
             (maximum, True),
             ({**minimal, "schema_version": 2}, False),
             ({"schema_version": 1}, False),
             ({"blocks": []}, False),
             ({**minimal, "configuration": {}}, False),
+            ({"schema_version": 1, "blocks": [{"type": "image", "text": "wrong"}]}, False),
+            ({"schema_version": 1, "blocks": [{"type": "text", "text": ""}]}, False),
             (
-                {
-                    "schema_version": 1,
-                    "blocks": [{"type": "image", "text": "wrong"}],
-                },
+                {"schema_version": 1, "blocks": [{"type": "text", "text": "ok", "extra": None}]},
                 False,
             ),
-            (
-                {
-                    "schema_version": 1,
-                    "blocks": [{"type": "text", "text": ""}],
-                },
-                False,
-            ),
-            (
-                {
-                    "schema_version": 1,
-                    "blocks": [{"type": "text", "text": "ok", "extra": None}],
-                },
-                False,
-            ),
-            (
-                {
-                    "schema_version": 1,
-                    "blocks": [{"type": "text", "text": "\ud800"}],
-                },
-                False,
-            ),
+            ({"schema_version": 1, "blocks": [{"type": "text", "text": "\ud800"}]}, False),
             (
                 {
                     "schema_version": 1,
@@ -619,42 +589,15 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         cases = (
             (minimal, True),
             ({**minimal, "metadata": {}}, True),
-            (
-                {
-                    "schema_version": 1,
-                    "goal": [
-                        {"type": "text", "text": "first"},
-                        {"type": "text", "text": "second"},
-                    ],
-                },
-                True,
-            ),
+            ({"schema_version": 1, "goal": _two_text_blocks()}, True),
             ({**minimal, "schema_version": 2}, False),
             ({"schema_version": 1, "goal": []}, False),
             ({"schema_version": 1}, False),
             ({**minimal, "metadata": {"route": "forbidden"}}, False),
             ({**minimal, "provider_id": "forbidden"}, False),
-            (
-                {
-                    "schema_version": 1,
-                    "goal": [{"type": "image", "text": "wrong"}],
-                },
-                False,
-            ),
-            (
-                {
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": ""}],
-                },
-                False,
-            ),
-            (
-                {
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "ok", "extra": None}],
-                },
-                False,
-            ),
+            ({"schema_version": 1, "goal": [{"type": "image", "text": "wrong"}]}, False),
+            ({"schema_version": 1, "goal": [{"type": "text", "text": ""}]}, False),
+            ({"schema_version": 1, "goal": [{"type": "text", "text": "ok", "extra": None}]}, False),
             ([], False),
             (None, False),
         )
@@ -671,34 +614,13 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         }
         cases = (
             (minimal, True),
-            (
-                {
-                    "schema_version": 1,
-                    "output": [
-                        {"type": "text", "text": "first"},
-                        {"type": "text", "text": "second"},
-                    ],
-                },
-                True,
-            ),
+            ({"schema_version": 1, "output": _two_text_blocks()}, True),
             ({**minimal, "schema_version": 2}, False),
             ({"schema_version": 1, "output": []}, False),
             ({"schema_version": 1}, False),
             ({**minimal, "job_id": "forbidden"}, False),
-            (
-                {
-                    "schema_version": 1,
-                    "output": [{"type": "tool", "text": "wrong"}],
-                },
-                False,
-            ),
-            (
-                {
-                    "schema_version": 1,
-                    "output": [{"type": "text", "text": ""}],
-                },
-                False,
-            ),
+            ({"schema_version": 1, "output": [{"type": "tool", "text": "wrong"}]}, False),
+            ({"schema_version": 1, "output": [{"type": "text", "text": ""}]}, False),
             (
                 {
                     "schema_version": 1,
@@ -877,6 +799,13 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                 self.assertEqual(runtime_accepted, expected)
                 self.assertEqual(schema_accepted, expected)
                 self.assertEqual(schema_accepted, runtime_accepted)
+
+
+def _two_text_blocks() -> list[dict[str, str]]:
+    return [
+        {"type": "text", "text": "first"},
+        {"type": "text", "text": "second"},
+    ]
 
 
 def _runtime_accepts(validator: Any, payload: Any) -> bool:
