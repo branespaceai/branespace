@@ -127,22 +127,8 @@ def prepare_capability_provider_invocation(
 ) -> PreparedCapabilityProviderInvocation:
     if storage_provider is None:
         raise ValueError("Capability invocation requires composed storage.")
-    if capability_name == AGENT_RUN_CAPABILITY_NAME:
-        return _prepare_untyped_capability_provider_invocation(
-            native_stats_repository=native_stats_repository,
-            home=home,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            command_origin=command_origin,
-            payload=payload,
-            provider_id=provider_id,
-            plugin_source_roots=plugin_source_roots,
-            vault=vault,
-            runtime_loading_result=runtime_loading_result,
-            storage_provider=storage_provider,
-        )
-
-    if capability_name == MODEL_INFER_CAPABILITY_NAME:
+    is_agent_run = capability_name == AGENT_RUN_CAPABILITY_NAME
+    if not is_agent_run and capability_name == MODEL_INFER_CAPABILITY_NAME:
         from branespace.app.services.models.inference import (
             prepare_model_inference_provider_invocation,
         )
@@ -474,6 +460,23 @@ def revalidate_prepared_invocation(
     return None
 
 
+def _typed_model_handler(
+    runtime: PluginRuntimeLoadingResult,
+    request: CapabilityInvocationRequestEnvelope,
+    capability_name: str,
+) -> ProviderHandlerReference:
+    matches = tuple(
+        handler
+        for handler in runtime.provider_handlers
+        if handler.provider_id == request.selected_provider_id
+        and handler.provider_plugin_id == request.selected_provider_plugin_id
+        and handler.capability_name == capability_name
+    )
+    if len(matches) != 1 or type(matches[0]) is not ProviderHandlerReference:
+        raise ValueError
+    return matches[0]
+
+
 def _invoke_typed_model_inference_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
@@ -575,18 +578,7 @@ def _invoke_typed_model_inference_provider(
             )
         ):
             raise ValueError
-        matching_handlers = tuple(
-            handler_ref
-            for handler_ref in runtime.provider_handlers
-            if handler_ref.provider_id == request_envelope.selected_provider_id
-            and handler_ref.provider_plugin_id == request_envelope.selected_provider_plugin_id
-            and handler_ref.capability_name == MODEL_INFER_CAPABILITY_NAME
-        )
-        if len(matching_handlers) != 1:
-            raise ValueError
-        handler_ref = matching_handlers[0]
-        if type(handler_ref) is not ProviderHandlerReference:
-            raise ValueError
+        handler_ref = _typed_model_handler(runtime, request_envelope, MODEL_INFER_CAPABILITY_NAME)
     except AttributeError, KeyError, TypeError, ValueError:
         return _typed_model_inference_denied_result(prepared, reason=REVALIDATION_DRIFT_REASON)
 
@@ -693,20 +685,8 @@ def _invoke_typed_model_embedding_provider(
             is not None
         ):
             raise ValueError
-        matching_handlers = tuple(
-            handler_ref
-            for handler_ref in runtime.provider_handlers
-            if handler_ref.provider_id == request_envelope.selected_provider_id
-            and handler_ref.provider_plugin_id == request_envelope.selected_provider_plugin_id
-            and handler_ref.capability_name == MODEL_EMBED_CAPABILITY_NAME
-        )
-        if len(matching_handlers) != 1:
-            raise ValueError
-        handler_ref = matching_handlers[0]
-        if (
-            type(handler_ref) is not ProviderHandlerReference
-            or handler_ref.accepts_context is not True
-        ):
+        handler_ref = _typed_model_handler(runtime, request_envelope, MODEL_EMBED_CAPABILITY_NAME)
+        if handler_ref.accepts_context is not True:
             raise ValueError
         if _after_dispatch_child_check is not None and claim_dispatch is None:
             from branespace.app.services.extensions.runtime import (
