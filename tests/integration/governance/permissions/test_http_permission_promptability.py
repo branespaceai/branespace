@@ -19,7 +19,6 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase
 from tests.support.capabilities.admission import (
     HIGH_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -42,6 +41,7 @@ from tests.support.capabilities.local_http_surface import (
 )
 from tests.support.http.fakes import StaticStatusService
 from tests.support.http.local_server import (
+    LocalHttpTestCase,
     create_permission_inspection_app,
 )
 from tests.support.substrate.home import initialized_home
@@ -50,7 +50,7 @@ PROMPTABILITY_PATH = "/api/v1/permission-promptability/system-gate"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 
 
-class HttpPermissionPromptabilitySurfaceTests(PermissionHttpTestCase):
+class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
     def _client(self, home: Path) -> TestClient:
         return self.client(
             create_permission_inspection_app(

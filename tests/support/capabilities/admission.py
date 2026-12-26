@@ -378,6 +378,11 @@ def write_raising_handler_caller_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
+def event_ids(app_home: Path) -> tuple[str, ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
+
+
 def event_types(app_home: Path) -> tuple[str, ...]:
     with closing(connect_database(database_path(app_home))) as connection:
         return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())

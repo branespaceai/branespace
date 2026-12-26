@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from branespace.app.services.governance.permissions.commands import revoke_permission
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase
 from tests.support.capabilities.admission import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
@@ -30,6 +29,7 @@ from tests.support.capabilities.local_http_surface import (
     permission_gate_request_body,
 )
 from tests.support.http.local_server import (
+    LocalHttpTestCase,
     create_permission_recovery_app,
     create_server_app_with_local_secret,
 )
@@ -39,7 +39,7 @@ AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 IDEMPOTENCY = {"Idempotency-Key": "request-1"}
 
 
-class HttpPermissionRecoverySurfaceTests(PermissionHttpTestCase):
+class HttpPermissionRecoverySurfaceTests(LocalHttpTestCase):
     def _mounted_client(self, home: Path) -> TestClient:
         return self.client(
             create_server_app_with_local_secret(

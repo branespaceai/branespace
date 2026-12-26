@@ -12,7 +12,6 @@ from branespace.app.server.features.governance.permissions.composition import (
     AppPermissionDecisionReader,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase, event_ids
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
@@ -33,11 +32,13 @@ from tests.support.capabilities.admission import (
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
     active_probe_home,
+    event_ids,
     event_types,
     grant_permission_gate,
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
 )
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.plugins.lifecycle import (
     initialized_home,
     install_enable_activate_plugin,
@@ -51,7 +52,7 @@ GATE_PARAMS = {
 }
 
 
-class HttpPermissionDecisionSurfaceTests(PermissionHttpTestCase):
+class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
     def _client(self, home: Path, source: Path = PLUGIN_SOURCE_ROOT) -> TestClient:
         return self.client(create_server_app(app_home=home, plugin_source_roots=(source,)))
 

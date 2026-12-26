@@ -30,11 +30,12 @@ from tests.integration.governance.permissions.grant_fixture import (
     revoke_chat_write,
     seed_filter_grants,
 )
-from tests.integration.governance.permissions.http_fixture import PermissionHttpTestCase, event_ids
+from tests.support.capabilities.admission import event_ids
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.substrate.home import initialized_home
 
 
-class HttpPermissionGrantSurfaceTests(PermissionHttpTestCase):
+class HttpPermissionGrantSurfaceTests(LocalHttpTestCase):
     def setUp(self) -> None:
         self.root = self.new_root()
 
