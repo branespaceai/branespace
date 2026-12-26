@@ -135,18 +135,30 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
             self.assertIs(discovery, phases[0][2])
         self.assertEqual(last_event_sequence(self.home), before)
 
-    def test_published_capture_ignores_raw_source_error_but_legacy_observation_rejects_it(self):
+    def test_missing_publication_stops_issue_before_capture_with_clean_sources(self):
+        before = last_event_sequence(self.home)
+        with (
+            _legacy_loading_result(self.mounted.loading_result),
+            patch.object(
+                self.catalog, "_capture_inputs", wraps=self.catalog._capture_inputs
+            ) as capture,
+            self.assertRaises(options_owner.RemoteToolClientOptionsUnavailable),
+        ):
+            self.catalog.issue(**self.query)
+        capture.assert_not_called()
+        self.assertFalse(self.catalog._snapshots)
+        self.assertEqual(last_event_sequence(self.home), before)
+
+    def test_published_capture_ignores_raw_source_error_but_full_observation_rejects_it(self):
         identity = str(uuid4())
         before = last_event_sequence(self.home)
-        expected = self.catalog._capture(identity, **self.query)
+        expected = self.full_capture(self.catalog, identity, self.query)
         with tempfile.TemporaryDirectory(dir=self.roots[0], prefix="invalid-source-") as folder:
             Path(folder, "plugin.json").write_text("{", encoding="utf-8")
             self.assertEqual(self.catalog._capture(identity, **self.query), expected)
-            with (
-                _legacy_loading_result(self.mounted.loading_result),
-                self.assertRaises(options_owner.RemoteToolClientOptionsUnavailable),
-            ):
-                self.catalog._capture(identity, **self.query)
+            with self.assertRaises(options_owner.RemoteToolClientOptionsUnavailable):
+                self.full_capture(self.catalog, identity, self.query)
+        self.assertEqual(self.full_capture(self.catalog, identity, self.query), expected)
         self.assertEqual(self.catalog._capture(identity, **self.query), expected)
         self.assertEqual(last_event_sequence(self.home), before)
 
