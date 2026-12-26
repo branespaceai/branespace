@@ -176,56 +176,6 @@ class _SequentialHttpResponseConstructionHandoff:
             self._publication_seal if destination_publication_seal is None else None
         )
 
-    def _matches_destination(
-        self,
-        *,
-        publication_seal: object,
-        command_input: object,
-        identity: object,
-    ) -> bool:
-        """Validate exact terminal identity without exposing retained bytes."""
-
-        from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
-            SequentialHttpConsumedRunIdentity,
-        )
-
-        try:
-            self._thread_guard.require_current()
-            if (
-                publication_seal is not self._publication_seal
-                or self._destination_take_seal is not None
-                or type(command_input) is not SequentialHttpConstructionStartIdempotencyInput
-                or (
-                    identity is not None and type(identity) is not SequentialHttpConsumedRunIdentity
-                )
-            ):
-                return False
-            with self._lock:
-                self._thread_guard.require_current()
-                transport = self._transport
-                if type(transport) is not _SequentialHttpResponseConstructionTransport:
-                    return False
-                result = parse_agent_run_sequential_response_construction_command_result(
-                    json.loads(transport.body)
-                )
-                correlated = result.challenge_id in {
-                    None,
-                    command_input.challenge_id,
-                } and result.invocation_id in {None, command_input.invocation_id}
-                if identity is None:
-                    return correlated and not result.lifecycle_present
-                return (
-                    correlated
-                    and result.challenge_id == identity.challenge_id
-                    and result.invocation_id == identity.invocation_id
-                    and result.lifecycle_present
-                    and result.job_id == identity.job_id
-                    and result.run_id == identity.run_id
-                    and result.delegation_id == identity.delegation_id
-                )
-        except BaseException:
-            return False
-
     def _authorize_destination_take(self, *, publication_seal: object) -> None:
         self._thread_guard.require_current()
         with self._lock:
