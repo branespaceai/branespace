@@ -178,77 +178,26 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
 
             recall = base_plan.recall
             observe = base_plan.observe
+
+            def changed_recall(**changes):
+                first = replace(recall[0], **changes)
+                return {"plan": replace(base_plan, recall=(first, recall[1]))}
+
+            def changed_observe(**changes):
+                first = replace(observe[0], **changes)
+                return {"plan": replace(base_plan, observe=(first, observe[1]))}
+
             selector_variants: tuple[tuple[str, dict[str, Any]], ...] = (
                 ("agent provider", {"agent_provider_id": "agent.provider.changed"}),
                 ("model provider", {"model_provider_id": "model.provider.changed"}),
                 ("model id", {"model_id": "model.changed"}),
-                (
-                    "recall provider",
-                    {
-                        "plan": replace(
-                            base_plan,
-                            recall=(
-                                replace(recall[0], provider_id="memory.recall.changed"),
-                                recall[1],
-                            ),
-                        )
-                    },
-                ),
-                (
-                    "recall scope",
-                    {
-                        "plan": replace(
-                            base_plan,
-                            recall=(
-                                replace(recall[0], memory_scope_id="memory.scope.changed"),
-                                recall[1],
-                            ),
-                        )
-                    },
-                ),
-                (
-                    "recall required",
-                    {
-                        "plan": replace(
-                            base_plan,
-                            recall=(replace(recall[0], required=False), recall[1]),
-                        )
-                    },
-                ),
+                ("recall provider", changed_recall(provider_id="memory.recall.changed")),
+                ("recall scope", changed_recall(memory_scope_id="memory.scope.changed")),
+                ("recall required", changed_recall(required=False)),
                 ("recall order", {"plan": replace(base_plan, recall=recall[::-1])}),
-                (
-                    "observe provider",
-                    {
-                        "plan": replace(
-                            base_plan,
-                            observe=(
-                                replace(observe[0], provider_id="memory.observe.changed"),
-                                observe[1],
-                            ),
-                        )
-                    },
-                ),
-                (
-                    "observe scope",
-                    {
-                        "plan": replace(
-                            base_plan,
-                            observe=(
-                                replace(observe[0], memory_scope_id="memory.scope.changed"),
-                                observe[1],
-                            ),
-                        )
-                    },
-                ),
-                (
-                    "observe required",
-                    {
-                        "plan": replace(
-                            base_plan,
-                            observe=(replace(observe[0], required=False), observe[1]),
-                        )
-                    },
-                ),
+                ("observe provider", changed_observe(provider_id="memory.observe.changed")),
+                ("observe scope", changed_observe(memory_scope_id="memory.scope.changed")),
+                ("observe required", changed_observe(required=False)),
                 ("observe order", {"plan": replace(base_plan, observe=observe[::-1])}),
             )
             with patch(PRIVATE_INVOKE, side_effect=succeed) as invoke:
@@ -491,6 +440,24 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(result.idempotency_record_state, "in_progress")
 
     def test_malformed_success_stays_in_progress_and_suppresses_retry(self) -> None:
+        def with_job(result, job_id):
+            return replace(
+                result,
+                job_id=job_id,
+                response_envelope=AgentRunResponse.from_payload(
+                    {**result.response_envelope.payload, "job_id": job_id}
+                ),
+            )
+
+        without_lifecycle = dict(
+            job_id=None,
+            run_id=None,
+            move_id=None,
+            child_model_invocation_id=None,
+            response_envelope=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
         mutations = {
             "wrong model selector": lambda result: replace(
                 result,
@@ -498,26 +465,8 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             ),
             "missing response": lambda result: replace(result, response_envelope=None),
             "wrong admitted lanes": lambda result: replace(result, memory_recall_lanes=()),
-            "coherent private lifecycle id": lambda result: replace(
-                result,
-                job_id="PRIVATE_JOB",
-                response_envelope=AgentRunResponse.from_payload(
-                    {
-                        **result.response_envelope.payload,
-                        "job_id": "PRIVATE_JOB",
-                    }
-                ),
-            ),
-            "canonical foreign lifecycle id": lambda result: replace(
-                result,
-                job_id=FOREIGN_JOB_ID,
-                response_envelope=AgentRunResponse.from_payload(
-                    {
-                        **result.response_envelope.payload,
-                        "job_id": FOREIGN_JOB_ID,
-                    }
-                ),
-            ),
+            "coherent private lifecycle id": lambda result: with_job(result, "PRIVATE_JOB"),
+            "canonical foreign lifecycle id": lambda result: with_job(result, FOREIGN_JOB_ID),
             "canonical foreign trace id": lambda result: replace(
                 result,
                 trace_event_id=FOREIGN_TRACE_EVENT_ID,
@@ -569,25 +518,13 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 invocation_state="failed",
                 invocation_reason="agent run failed.",
                 agent_run_invocation_id=None,
-                job_id=None,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                response_envelope=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
+                **without_lifecycle,
             ),
             "all-none terminal failure": lambda result: replace(
                 result,
                 invocation_state="failed",
                 invocation_reason="agent_provider_failed",
-                job_id=None,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                response_envelope=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
+                **without_lifecycle,
             ),
             "nonterminal state with lifecycle": lambda result: replace(
                 result,
@@ -599,25 +536,13 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
                 result,
                 invocation_state="command_denied",
                 invocation_reason="agent run command denied.",
-                job_id=None,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                response_envelope=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
+                **without_lifecycle,
             ),
             "reserved payload invalid": lambda result: replace(
                 result,
                 invocation_state="payload_invalid",
                 invocation_reason="agent run request payload is invalid.",
-                job_id=None,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                response_envelope=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
+                **without_lifecycle,
             ),
         }
         for name, mutate in mutations.items():
