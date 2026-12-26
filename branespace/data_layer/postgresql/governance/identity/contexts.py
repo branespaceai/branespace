@@ -1,12 +1,14 @@
 """Canonical origin-local managed contexts on one PostgreSQL session."""
 
 import json
-from dataclasses import fields, replace
+from dataclasses import replace
 
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
 from branespace.data_layer.common.agent_custody.managed.origin_records import (
+    context_flat_values,
+    context_from_flat_row,
     require_context_history,
 )
 from branespace.data_layer.postgresql.governance.identity.local_identity import (
@@ -204,44 +206,8 @@ class PostgreSQLManagedContextStore:
         if identity is None or identity.principal_id != local_principal_id:
             raise ManagedContextError("Managed context requires this home's canonical principal.")
 
-    @staticmethod
-    def _record(row):
-        configuration = ManagedContextConfiguration(
-            **{
-                item.name: row["remote_context_id" if item.name == "context_id" else item.name]
-                for item in fields(ManagedContextConfiguration)
-            }
-        )
-        return LocalManagedContext(
-            row["context_id"],
-            row["ownership_relation_id"],
-            row["local_principal_id"],
-            configuration,
-            PrincipalScope(row["remote_principal_id"], row["remote_private_space_id"]),
-            row["state"],
-            row["revision"],
-            row["joined_event_id"],
-            row["source_event_id"],
-        )
-
-    @staticmethod
-    def _values(context):
-        return {
-            "context_id": context.context_id,
-            "ownership_relation_id": context.ownership_relation_id,
-            "local_principal_id": context.local_principal_id,
-            "configuration_digest": context.configuration.digest,
-            **{
-                "remote_context_id" if key == "context_id" else key: value
-                for key, value in context.configuration.payload().items()
-            },
-            "remote_principal_id": context.remote_scope.principal_id,
-            "remote_private_space_id": context.remote_scope.private_space_id,
-            "state": context.state,
-            "revision": context.revision,
-            "joined_event_id": context.joined_event_id,
-            "source_event_id": context.source_event_id,
-        }
+    _record = staticmethod(context_from_flat_row)
+    _values = staticmethod(context_flat_values)
 
     @staticmethod
     def _history(context, first, recent):

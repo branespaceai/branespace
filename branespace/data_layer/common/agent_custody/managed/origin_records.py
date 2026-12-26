@@ -1,11 +1,11 @@
-"""Canonical managed context and node binding rows on server stores.
+"""Canonical managed context and node binding rows.
 
-PostgreSQL stores context configuration in separate columns, so its native
-context mapper stays local. All four adapters validate the same history.
+PostgreSQL and SQLite use separate configuration columns. The remaining
+adapters store the same configuration as a JSON document.
 """
 
 import json
-from dataclasses import replace
+from dataclasses import fields, replace
 
 from branespace.kernel.domain.governance.identity import IDENTITY_EVENT_SOURCE, PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
@@ -20,6 +20,45 @@ from branespace.kernel.domain.governance.managed_identity import (
     require_local_node_transition,
 )
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
+
+
+def context_from_flat_row(row):
+    configuration = ManagedContextConfiguration(
+        **{
+            item.name: row["remote_context_id" if item.name == "context_id" else item.name]
+            for item in fields(ManagedContextConfiguration)
+        }
+    )
+    return LocalManagedContext(
+        row["context_id"],
+        row["ownership_relation_id"],
+        row["local_principal_id"],
+        configuration,
+        PrincipalScope(row["remote_principal_id"], row["remote_private_space_id"]),
+        row["state"],
+        row["revision"],
+        row["joined_event_id"],
+        row["source_event_id"],
+    )
+
+
+def context_flat_values(context):
+    return {
+        "context_id": context.context_id,
+        "ownership_relation_id": context.ownership_relation_id,
+        "local_principal_id": context.local_principal_id,
+        "configuration_digest": context.configuration.digest,
+        **{
+            "remote_context_id" if key == "context_id" else key: value
+            for key, value in context.configuration.payload().items()
+        },
+        "remote_principal_id": context.remote_scope.principal_id,
+        "remote_private_space_id": context.remote_scope.private_space_id,
+        "state": context.state,
+        "revision": context.revision,
+        "joined_event_id": context.joined_event_id,
+        "source_event_id": context.source_event_id,
+    }
 
 
 def context_from_json_row(record):
