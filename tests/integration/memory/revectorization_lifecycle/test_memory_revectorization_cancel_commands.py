@@ -25,10 +25,8 @@ from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
-    Job,
     JobState,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
@@ -40,7 +38,6 @@ from branespace.kernel.domain.memory.revectorization_bindings import (
     MemoryRevectorizeBinding,
 )
 from branespace.kernel.domain.memory.revectorization_jobs import (
-    MemoryRevectorizeJobAuthorization,
     MemoryRevectorizeJobAuthorizationState,
     MemoryRevectorizeJobMetadata,
 )
@@ -51,8 +48,15 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import (
+    NOW,
+    _create_job_authorization,
+    _digest,
+    _job_transaction,
+    _make_terminal_state,
+    _Parts,
+    _parts,
+)
 from tests.support.substrate.home import initialized_home
 
 HTTP_AUTHORITY_SCOPE = "fixture.local.http.verified-authority.v1"
@@ -66,7 +70,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         self.home = initialized_home(Path(temporary_directory.name))
 
     def test_cli_cancels_at_exact_acquisition_generation_without_side_effects(self) -> None:
-        parts, job, authorization = self._create_job_authorization()
+        parts, job, authorization = _create_job_authorization(self.home)
         with closing(connect_existing_database(database_path(self.home))) as connection:
             store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
             first = store.acquire(
@@ -106,7 +110,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         self.assertNotIn(parts.binding.provider_id, repr(result))
 
     def test_cli_repeat_recognizes_existing_request_without_registry_state(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
 
         first = self._cli_cancel(job.id)
         persisted_after_first = self._authorization(job.id)
@@ -122,12 +126,13 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         self.assertEqual(self._table_count("command_idempotency"), 0)
 
     def test_http_replay_and_conflict_never_reapply_cancel_transition(self) -> None:
-        _, first_job, _ = self._create_job_authorization()
-        _, second_job, _ = self._create_job_authorization(
+        _, first_job, _ = _create_job_authorization(self.home)
+        _, second_job, _ = _create_job_authorization(
+            self.home,
             parts=_parts_for_memory_scope(
                 memory_scope_id="agent.memory.scope.other.v1",
                 memory_scope_digest=_digest("b"),
-            )
+            ),
         )
 
         first = self._http_cancel(first_job.id)
@@ -171,7 +176,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         self.assertEqual(row["state"], "completed")
 
     def test_http_completion_failure_rolls_back_reservation_and_cancel_cas(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         before = self._core_counts()
 
         with patch.object(
@@ -189,7 +194,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         )
 
     def test_cutover_wins_and_cancel_never_changes_job_or_authorization(self) -> None:
-        parts, job, authorization = self._create_job_authorization()
+        parts, job, authorization = _create_job_authorization(self.home)
         with closing(connect_existing_database(database_path(self.home))) as connection:
             SQLitePluginSettingsStore(connection).upsert(
                 plugin_id=parts.binding.provider_plugin_id,
@@ -220,36 +225,13 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
     ) -> None:
         for terminal_state in (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED):
             with self.subTest(terminal_state=terminal_state.value):
-                _, job, authorization = self._create_job_authorization()
-                with closing(connect_existing_database(database_path(self.home))) as connection:
-                    transactions = SQLiteUnitOfWork(connection)
-                    runtime_service = RuntimeService(
-                        runtime=SQLiteRuntimeStore(connection),
-                        events=SQLiteEventStore(connection),
-                        transactions=transactions,
-                    )
-                    with transactions.transaction() as scope:
-                        SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                            job_id=job.id,
-                            authorization_digest=authorization.digest,
-                            expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                            expected_acquisition_generation=0,
-                            state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                            now=NOW,
-                        )
-                        if terminal_state is not JobState.CANCELLED:
-                            runtime_service.transition_job_in_current_transaction(
-                                scope=scope,
-                                job_id=job.id,
-                                state=JobState.RUNNING,
-                                actor_id=None,
-                            )
-                        runtime_service.transition_job_in_current_transaction(
-                            scope=scope,
-                            job_id=job.id,
-                            state=terminal_state,
-                            actor_id=None,
-                        )
+                _, job, authorization = _create_job_authorization(self.home)
+                _make_terminal_state(
+                    self.home,
+                    job=job,
+                    authorization=authorization,
+                    terminal_state=terminal_state,
+                )
                 before = self._core_counts()
 
                 result = self._cli_cancel(job.id)
@@ -270,9 +252,16 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
                 payload={},
             )
         wrong_type_result = self._cli_cancel(wrong_type.id)
-        _, no_authority_job, _ = self._create_job_authorization(create_authorization=False)
+        parts = _parts()
+        with _job_transaction(self.home) as (_, runtime, scope):
+            no_authority_job = runtime.create_job_in_current_transaction(
+                scope=scope,
+                job_type=MEMORY_REVECTORIZE_JOB_TYPE,
+                payload=parts.metadata.payload,
+                actor_id=None,
+            )
         no_authority = self._cli_cancel(no_authority_job.id)
-        _, invalidated_job, invalidated_authorization = self._create_job_authorization()
+        _, invalidated_job, invalidated_authorization = _create_job_authorization(self.home)
         assert invalidated_authorization is not None
         with closing(connect_existing_database(database_path(self.home))) as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
@@ -297,7 +286,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         )
 
     def test_valid_but_mismatched_metadata_fails_closed_without_mutation(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         mismatched = _parts(source_vector_space_digest=_digest("a"))
         with closing(connect_existing_database(database_path(self.home))) as connection:
             connection.execute(
@@ -316,7 +305,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         self.assertEqual(record.acquisition_generation, 0)
 
     def test_commit_outcome_unknown_is_distinct_and_claims_no_persisted_state(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         original_transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
@@ -343,7 +332,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         )
 
     def test_invalid_http_authority_or_key_creates_no_command_state(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         bad_scope = _cancel_memory_revectorization_from_local_http(
             storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
@@ -366,41 +355,6 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
             self._authorization(job.id).state,
             MemoryRevectorizeJobAuthorizationState.ACTIVE,
         )
-
-    def _create_job_authorization(
-        self,
-        *,
-        parts: _Parts | None = None,
-        create_authorization: bool = True,
-    ) -> tuple[_Parts, Job, MemoryRevectorizeJobAuthorization | None]:
-        exact_parts = _parts() if parts is None else parts
-        authorization: MemoryRevectorizeJobAuthorization | None = None
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                job = runtime_service.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                    payload=exact_parts.metadata.payload,
-                    actor_id=None,
-                )
-                if create_authorization:
-                    authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                        job_id=job.id,
-                        job_metadata=exact_parts.metadata,
-                        binding=exact_parts.binding,
-                        authority_scope=exact_parts.scope,
-                    )
-                    SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
-                        authorization=authorization,
-                        now=NOW,
-                    )
-        return exact_parts, job, authorization
 
     def _cli_cancel(self, job_id: str):
         return cancel_memory_revectorization_from_local_operator(

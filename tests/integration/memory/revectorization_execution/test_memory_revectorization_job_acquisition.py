@@ -23,7 +23,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
@@ -33,26 +32,37 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     JOB_STATE_CHANGED_EVENT_TYPE,
-    Job,
     JobState,
 )
 from branespace.kernel.domain.memory.revectorization_jobs import (
-    MemoryRevectorizeJobAuthorization,
     MemoryRevectorizeJobAuthorizationState,
 )
 from branespace.kernel.domain.memory.revectorization_primitives import (
-    MEMORY_REVECTORIZE_JOB_TYPE,
     MemoryRevectorizationValidationError,
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import (
+    NOW,
+    _create_job_authorization,
+    _digest,
+    _install_sealed_settings,
+    _job_transaction,
+    _parts,
+)
 from tests.support.substrate.home import initialized_home
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)
 LATER = "2026-07-18T09:30:00Z"
+
+
+def _job_transitions(connection):
+    return tuple(
+        event
+        for event in SQLiteEventStore(connection).list_events()
+        if event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
+    )
 
 
 class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
@@ -64,7 +74,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
     def test_queued_job_acquisition_transitions_running_and_returns_exact_evidence(
         self,
     ) -> None:
-        parts, job, authorization = self._create_job_authorization()
+        parts, job, authorization = _create_job_authorization(self.home)
 
         result = self._acquire(job.id)
 
@@ -92,11 +102,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
             reread_authorization = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(
                 job.id
             )
-            transitions = tuple(
-                event
-                for event in SQLiteEventStore(connection).list_events()
-                if event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
-            )
+            transitions = _job_transitions(connection)
             self.assertEqual(
                 connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0],
                 0,
@@ -123,7 +129,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
     def test_reacquisition_advances_stale_context_fence_without_duplicate_event(
         self,
     ) -> None:
-        _, job, authorization = self._create_job_authorization()
+        _, job, authorization = _create_job_authorization(self.home)
         first = self._acquire(job.id)
         second = self._acquire(job.id)
         assert first.acquisition is not None
@@ -145,15 +151,11 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
                     state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
                     now=LATER,
                 )
-            transitions = tuple(
-                event
-                for event in SQLiteEventStore(connection).list_events()
-                if event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
-            )
+            transitions = _job_transitions(connection)
         self.assertEqual(len(transitions), 1)
 
     def test_concurrent_reacquisitions_serialize_into_unique_generations(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         barrier = Barrier(2)
 
         def clock() -> datetime:
@@ -189,15 +191,11 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
             {1, 2},
         )
         with closing(connect_existing_database(database_path(self.home))) as connection:
-            transitions = tuple(
-                event
-                for event in SQLiteEventStore(connection).list_events()
-                if event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
-            )
+            transitions = _job_transitions(connection)
         self.assertEqual(len(transitions), 1)
 
     def test_active_and_cancel_reconciliation_lanes_are_not_interchangeable(self) -> None:
-        _, job, authorization = self._create_job_authorization()
+        _, job, authorization = _create_job_authorization(self.home)
 
         wrong_lane = self._acquire(
             job.id,
@@ -241,15 +239,9 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
         )
 
     def test_cutover_reconciliation_lane_is_distinct_and_never_batch_authority(self) -> None:
-        _, job, authorization = self._create_job_authorization()
+        _, job, authorization = _create_job_authorization(self.home)
         with closing(connect_existing_database(database_path(self.home))) as connection:
-            SQLitePluginSettingsStore(connection).upsert(
-                plugin_id="ai.branespace.memory.fixture",
-                plugin_version="1.0.0",
-                manifest_digest=_digest("1"),
-                revision="settings-revision-7",
-                settings={},
-            )
+            _install_sealed_settings(connection)
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).reserve_cutover(
                 job_id=job.id,
                 authorization_digest=authorization.digest,
@@ -281,7 +273,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
     def test_missing_wrong_type_terminal_mismatch_and_open_lane_fail_closed(self) -> None:
         missing = self._acquire("123e4567-e89b-42d3-a456-426614174000")
         malformed = self._acquire(" not-a-job-id ")
-        _, job, authorization = self._create_job_authorization()
+        _, job, authorization = _create_job_authorization(self.home)
 
         with closing(connect_existing_database(database_path(self.home))) as connection:
             wrong_type = SQLiteRuntimeStore(connection).create_job(
@@ -299,28 +291,21 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
 
         acquired = self._acquire(job.id)
         assert acquired.acquisition is not None
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
+        with _job_transaction(self.home) as (connection, runtime_service, scope):
+            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
+                job_id=job.id,
+                authorization_digest=authorization.digest,
+                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
+                expected_acquisition_generation=(acquired.acquisition.acquisition_generation),
+                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
+                now=LATER,
             )
-            with transactions.transaction() as scope:
-                SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                    job_id=job.id,
-                    authorization_digest=authorization.digest,
-                    expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                    expected_acquisition_generation=(acquired.acquisition.acquisition_generation),
-                    state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                    now=LATER,
-                )
-                runtime_service.transition_job_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    state=JobState.FAILED,
-                    actor_id=None,
-                )
+            runtime_service.transition_job_in_current_transaction(
+                scope=scope,
+                job_id=job.id,
+                state=JobState.FAILED,
+                actor_id=None,
+            )
         terminal = self._acquire(job.id)
 
         for result in (
@@ -339,7 +324,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
                 self.assertIsNone(result.acquisition)
 
     def test_valid_but_mismatched_job_metadata_rolls_back_without_acquiring(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         mismatched = _parts(source_vector_space_digest=_digest("a"))
         with closing(connect_existing_database(database_path(self.home))) as connection:
             connection.execute(
@@ -361,11 +346,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
             reread_authorization = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(
                 job.id
             )
-            transitions = tuple(
-                event
-                for event in SQLiteEventStore(connection).list_events()
-                if event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
-            )
+            transitions = _job_transitions(connection)
         assert reread_job is not None
         assert reread_authorization is not None
         self.assertIs(reread_job.state, JobState.QUEUED)
@@ -373,7 +354,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
         self.assertEqual(transitions, ())
 
     def test_commit_outcome_unknown_is_distinct_and_carries_no_authority(self) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         original_transaction = SQLiteUnitOfWork.transaction
 
         @contextmanager
@@ -406,36 +387,6 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
         assert reread_authorization is not None
         self.assertIs(reread_job.state, JobState.RUNNING)
         self.assertEqual(reread_authorization.acquisition_generation, 1)
-
-    def _create_job_authorization(
-        self,
-    ) -> tuple[_Parts, Job, MemoryRevectorizeJobAuthorization]:
-        parts = _parts()
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                job = runtime_service.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                    payload=parts.metadata.payload,
-                    actor_id=None,
-                )
-                authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                    job_id=job.id,
-                    job_metadata=parts.metadata,
-                    binding=parts.binding,
-                    authority_scope=parts.scope,
-                )
-                SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
-                    authorization=authorization,
-                    now=NOW,
-                )
-        return parts, job, authorization
 
     def _acquire(
         self,

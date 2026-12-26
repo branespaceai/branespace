@@ -20,7 +20,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
@@ -40,7 +39,14 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import (
+    NOW,
+    _create_job_authorization,
+    _digest,
+    _install_sealed_settings,
+    _make_terminal_state,
+    _parts,
+)
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 MISSING_JOB_ID = "123e4567-e89b-42d3-a456-426614174000"
@@ -51,7 +57,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         self.home = self._fresh_home()
 
     def test_found_projection_is_exact_content_free_and_read_only(self) -> None:
-        parts, job, authorization = self._create_job_authorization(self.home)
+        parts, job, authorization = _create_job_authorization(self.home)
         path = database_path(self.home)
         before_hash = hashlib.sha256(path.read_bytes()).hexdigest()
         before_counts = self._durable_counts(self.home)
@@ -120,7 +126,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
                     authorization_state=authorization_state.value,
                 ):
                     home = self._fresh_home()
-                    _, job, authorization = self._create_job_authorization(home)
+                    _, job, authorization = _create_job_authorization(home)
                     self._make_live_state(
                         home,
                         job=job,
@@ -143,8 +149,8 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         ):
             with self.subTest(terminal_state=terminal_state.value):
                 home = self._fresh_home()
-                _, job, authorization = self._create_job_authorization(home)
-                self._make_terminal_state(
+                _, job, authorization = _create_job_authorization(home)
+                _make_terminal_state(
                     home,
                     job=job,
                     authorization=authorization,
@@ -193,14 +199,14 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         cases: list[tuple[str, Path, str]] = []
 
         missing_home = self._fresh_home()
-        _, missing_job, _ = self._create_job_authorization(
+        _, missing_job, _ = _create_job_authorization(
             missing_home,
-            create_authorization=False,
+            persist_authorization=False,
         )
         cases.append(("missing authorization", missing_home, missing_job.id))
 
         metadata_home = self._fresh_home()
-        _, metadata_job, _ = self._create_job_authorization(metadata_home)
+        _, metadata_job, _ = _create_job_authorization(metadata_home)
         mismatched_metadata = _parts(source_vector_space_digest=_digest("a")).metadata
         with closing(connect_existing_database(database_path(metadata_home))) as connection:
             connection.execute(
@@ -216,7 +222,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         cases.append(("metadata mismatch", metadata_home, metadata_job.id))
 
         authorization_home = self._fresh_home()
-        _, authorization_job, _ = self._create_job_authorization(authorization_home)
+        _, authorization_job, _ = _create_job_authorization(authorization_home)
         with closing(connect_existing_database(database_path(authorization_home))) as connection:
             connection.execute(
                 "DROP TRIGGER memory_revectorization_job_authorizations_identity_immutable"
@@ -232,9 +238,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         cases.append(("authorization corruption", authorization_home, authorization_job.id))
 
         invalidated_home = self._fresh_home()
-        _, invalidated_job, invalidated_authorization = self._create_job_authorization(
-            invalidated_home
-        )
+        _, invalidated_job, invalidated_authorization = _create_job_authorization(invalidated_home)
         with closing(connect_existing_database(database_path(invalidated_home))) as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
                 job_id=invalidated_job.id,
@@ -247,7 +251,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         cases.append(("invalidated live Job", invalidated_home, invalidated_job.id))
 
         terminal_home = self._fresh_home()
-        _, terminal_job, _ = self._create_job_authorization(terminal_home)
+        _, terminal_job, _ = _create_job_authorization(terminal_home)
         with closing(connect_existing_database(database_path(terminal_home))) as connection:
             connection.execute(
                 "DROP TRIGGER jobs_memory_revectorization_authorization_terminal_guard"
@@ -288,40 +292,6 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
                 job_id=MISSING_JOB_ID,
             )
 
-    def _create_job_authorization(
-        self,
-        home: Path,
-        *,
-        create_authorization: bool = True,
-    ) -> tuple[_Parts, Job, MemoryRevectorizeJobAuthorization]:
-        parts = _parts()
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                job = runtime_service.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                    payload=parts.metadata.payload,
-                    actor_id=None,
-                )
-                authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                    job_id=job.id,
-                    job_metadata=parts.metadata,
-                    binding=parts.binding,
-                    authority_scope=parts.scope,
-                )
-                if create_authorization:
-                    SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
-                        authorization=authorization,
-                        now=NOW,
-                    )
-        return parts, job, authorization
-
     def _make_live_state(
         self,
         home: Path,
@@ -357,57 +327,13 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
                     now=NOW,
                 )
                 return
-            SQLitePluginSettingsStore(connection).upsert(
-                plugin_id="ai.branespace.memory.fixture",
-                plugin_version="1.0.0",
-                manifest_digest=_digest("1"),
-                revision="settings-revision-7",
-                settings={},
-            )
+            _install_sealed_settings(connection)
             store.reserve_cutover(
                 job_id=job.id,
                 authorization_digest=authorization.digest,
                 expected_acquisition_generation=0,
                 now=NOW,
             )
-
-    def _make_terminal_state(
-        self,
-        home: Path,
-        *,
-        job: Job,
-        authorization: MemoryRevectorizeJobAuthorization,
-        terminal_state: JobState,
-    ) -> None:
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                    job_id=job.id,
-                    authorization_digest=authorization.digest,
-                    expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                    expected_acquisition_generation=0,
-                    state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                    now=NOW,
-                )
-                if terminal_state is not JobState.CANCELLED:
-                    runtime_service.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id=None,
-                    )
-                runtime_service.transition_job_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    state=terminal_state,
-                    actor_id=None,
-                )
 
     def _fresh_home(self) -> Path:
         temporary_directory = tempfile.TemporaryDirectory()

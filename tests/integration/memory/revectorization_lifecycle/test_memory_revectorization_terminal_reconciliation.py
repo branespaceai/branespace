@@ -24,7 +24,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
@@ -38,11 +37,7 @@ from branespace.kernel.domain.extensions.runtime import (
     JobState,
 )
 from branespace.kernel.domain.memory.revectorization_jobs import (
-    MemoryRevectorizeJobAuthorization,
     MemoryRevectorizeJobAuthorizationState,
-)
-from branespace.kernel.domain.memory.revectorization_primitives import (
-    MEMORY_REVECTORIZE_JOB_TYPE,
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.memory.memory_revectorizations import (
@@ -50,7 +45,13 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import (
+    NOW,
+    _create_job_authorization,
+    _digest,
+    _install_sealed_settings,
+    _parts,
+)
 from tests.support.substrate.home import initialized_home
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)
@@ -78,8 +79,9 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
     def test_promotion_invalidates_before_completing_and_emits_one_terminal_event(
         self,
     ) -> None:
-        _, job, authorization = self._create_job_authorization()
-        self._install_sealed_settings()
+        _, job, authorization = _create_job_authorization(self.home)
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            _install_sealed_settings(connection)
         with closing(connect_existing_database(database_path(self.home))) as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).reserve_cutover(
                 job_id=job.id,
@@ -161,7 +163,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         )
 
     def test_abandonment_invalidates_cancel_authority_then_cancels_job(self) -> None:
-        _, job, authorization = self._create_job_authorization()
+        _, job, authorization = _create_job_authorization(self.home)
         active = self._acquire(job.id)
         with closing(connect_existing_database(database_path(self.home))) as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
@@ -201,7 +203,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
     def test_ordinary_failure_is_not_a_terminal_kind_and_leaves_job_live(
         self,
     ) -> None:
-        _, job, _ = self._create_job_authorization()
+        _, job, _ = _create_job_authorization(self.home)
         acquisition = self._acquire(job.id)
         before = self._snapshot(job.id)
 
@@ -365,50 +367,10 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         )
         self.assertEqual(self._snapshot(job.id), before)
 
-    def _create_job_authorization(
-        self,
-    ) -> tuple[_Parts, Job, MemoryRevectorizeJobAuthorization]:
-        parts = _parts()
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                job = runtime_service.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                    payload=parts.metadata.payload,
-                    actor_id=None,
-                )
-                authorization = MemoryRevectorizeJobAuthorization.from_parts(
-                    job_id=job.id,
-                    job_metadata=parts.metadata,
-                    binding=parts.binding,
-                    authority_scope=parts.scope,
-                )
-                SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
-                    authorization=authorization,
-                    now=NOW,
-                )
-        return parts, job, authorization
-
-    def _install_sealed_settings(self) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            SQLitePluginSettingsStore(connection).upsert(
-                plugin_id="ai.branespace.memory.fixture",
-                plugin_version="1.0.0",
-                manifest_digest=_digest("1"),
-                revision="settings-revision-7",
-                settings={},
-            )
-
     def _prepare_abandonment_acquisition(
         self,
     ) -> tuple[Job, _MemoryRevectorizationJobAcquisition]:
-        _, job, authorization = self._create_job_authorization()
+        _, job, authorization = _create_job_authorization(self.home)
         active = self._acquire(job.id)
         with closing(connect_existing_database(database_path(self.home))) as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
