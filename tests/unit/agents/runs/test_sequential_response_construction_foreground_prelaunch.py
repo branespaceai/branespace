@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import os
-import select
-import signal
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -16,6 +14,7 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.executi
     _open_sequential_agent_foreground_execution_owner,
     create_sequential_agent_run_live_cancellation,
 )
+from tests.unit.agents.runs._response_construction_fence import assert_fork_rejected
 
 
 def _claimed_owner():
@@ -261,12 +260,8 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
 
-        outcome = _fork_with_held_lock(
-            raw_lock=owner._lock,
-            operation=owner._close_before_response_construction_run,
-        )
+        assert_fork_rejected(self, owner._lock, owner._close_before_response_construction_run)
 
-        self.assertEqual(outcome, b"rejected")
         self.assertIs(owner._coordinator, coordinator)
         self.assertIs(coordinator._live_control_slot, slot)
         self.assertEqual(slot._state, "open")
@@ -280,48 +275,6 @@ def _close_error(owner: object) -> BaseException:
     except BaseException as error:
         return error
     raise AssertionError("wrong-thread prelaunch close unexpectedly succeeded")
-
-
-def _fork_with_held_lock(*, raw_lock: object, operation: object) -> bytes:
-    lock_held = threading.Event()
-    release_lock = threading.Event()
-
-    def hold_lock() -> None:
-        with raw_lock:
-            lock_held.set()
-            release_lock.wait(5)
-
-    holder = threading.Thread(target=hold_lock, daemon=True)
-    holder.start()
-    if not lock_held.wait(2):
-        raise AssertionError("owner lock was not acquired")
-    read_fd, write_fd = os.pipe()
-    child = os.fork()
-    if child == 0:
-        os.close(read_fd)
-        try:
-            operation()
-        except RuntimeError:
-            os.write(write_fd, b"rejected")
-        except BaseException:
-            os.write(write_fd, b"wrong")
-        else:
-            os.write(write_fd, b"accepted")
-        os.close(write_fd)
-        os._exit(0)
-    os.close(write_fd)
-    try:
-        readable, _, _ = select.select([read_fd], [], [], 2)
-        if not readable:
-            os.kill(child, signal.SIGKILL)
-            raise AssertionError("child blocked on the inherited owner lock")
-        outcome = os.read(read_fd, 16)
-    finally:
-        os.close(read_fd)
-        os.waitpid(child, 0)
-        release_lock.set()
-        holder.join(2)
-    return outcome
 
 
 if __name__ == "__main__":

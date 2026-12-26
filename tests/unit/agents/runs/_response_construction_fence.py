@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import select
+import signal
 import threading
 import unittest
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
@@ -87,12 +89,16 @@ def assert_fork_rejected(
         thread.start()
         cleanup.callback(thread.join, 2)
         cleanup.callback(release_lock.set)
-        test.assertTrue(lock_held.wait(2))
+        test.assertTrue(lock_held.wait(2), "owner lock was not acquired")
         read_fd, write_fd = os.pipe()
         cleanup.callback(os.close, read_fd)
         try:
             child = os.fork()
-            if child == 0:
+        except BaseException:
+            os.close(write_fd)
+            raise
+        if child == 0:
+            try:
                 os.close(read_fd)
                 try:
                     operation()
@@ -102,11 +108,19 @@ def assert_fork_rejected(
                     os.write(write_fd, b"wrong")
                 else:
                     os.write(write_fd, b"accepted")
-                finally:
-                    os._exit(0)
-        finally:
+            finally:
+                os._exit(0)
+        try:
             os.close(write_fd)
-        _, status = os.waitpid(child, 0)
-        outcome = os.read(read_fd, 16)
+            readable, _, _ = select.select([read_fd], [], [], 2)
+            if not readable:
+                raise AssertionError("child blocked on the inherited owner lock")
+            outcome = os.read(read_fd, 16)
+        except BaseException:
+            with suppress(ProcessLookupError):
+                os.kill(child, signal.SIGKILL)
+            raise
+        finally:
+            _, status = os.waitpid(child, 0)
     test.assertEqual(status, 0)
     test.assertEqual(outcome, b"rejected")
