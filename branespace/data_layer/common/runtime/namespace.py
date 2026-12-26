@@ -31,3 +31,49 @@ def checked_namespace_state(current, history, schema_checksum):
     return NamespaceStamp(
         current["store_id"], current["history_id"], current["generation"]
     ), current["phase"]
+
+
+def admission(self, session):
+    return self._admission(session)
+
+
+def _fixed_admission(self, session, acquisition):
+    return self._admission(session, acquisition)
+
+
+def validate_transaction(self, session, scope):
+    self._validate_transaction(session, scope)
+
+
+def _fixed_validate_transaction(self, session, scope, acquisition):
+    self._validate_transaction(session, scope, acquisition)
+
+
+def transaction_admission_state(self, session, acquisition):
+    if acquisition is not None:
+        from branespace.data_layer.common.agent_custody.managed.namespace import (
+            fixed_namespace_state,
+        )
+
+        return fixed_namespace_state(acquisition, self, session)
+    return self._namespace._state(session._connection, transactions=session.transactions)
+
+
+def connection_admission_state(self, session, acquisition):
+    if acquisition is not None:
+        from branespace.data_layer.common.agent_custody.managed.namespace import (
+            fixed_namespace_state,
+        )
+
+        return fixed_namespace_state(acquisition, self, session)
+    return self._namespace._state(session._connection)
+
+
+def require_service_scope(self, session, scope, acquisition):
+    if id(session._connection) not in self._admitted_connections:
+        raise NamespaceAdmissionError("Current authority requires active managed admission.")
+    if acquisition is None:
+        session.require_participants(scope)
+    else:
+        session._require_read_participants()
+        session.transactions.require_active_for_connection(scope, connection=session._connection)

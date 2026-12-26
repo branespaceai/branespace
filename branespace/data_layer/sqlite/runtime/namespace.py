@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import get_ident
 
+from branespace.data_layer.common.runtime import namespace as namespace_checks
 from branespace.data_layer.sqlite.database.manager import (
     Migration,
     applied_migrations,
@@ -301,20 +302,9 @@ class SQLiteManagedService:
         self._owner = owner
         self._admitted_connections: set[int] = set()
 
-    def admission(self, session):
-        return self._admission(session)
-
-    def _fixed_admission(self, session, acquisition):
-        return self._admission(session, acquisition)
-
-    def _admission_state(self, session, acquisition):
-        if acquisition is not None:
-            from branespace.data_layer.common.agent_custody.managed.namespace import (
-                fixed_namespace_state,
-            )
-
-            return fixed_namespace_state(acquisition, self, session)
-        return self._namespace._state(session._connection)
+    admission = namespace_checks.admission
+    _fixed_admission = namespace_checks._fixed_admission
+    _admission_state = namespace_checks.connection_admission_state
 
     @contextmanager
     def _admission(self, session, acquisition=None):
@@ -337,22 +327,11 @@ class SQLiteManagedService:
             finally:
                 self._admitted_connections.discard(identity)
 
-    def validate_transaction(self, session, scope):
-        self._validate_transaction(session, scope)
-
-    def _fixed_validate_transaction(self, session, scope, acquisition):
-        self._validate_transaction(session, scope, acquisition)
+    validate_transaction = namespace_checks.validate_transaction
+    _fixed_validate_transaction = namespace_checks._fixed_validate_transaction
 
     def _validate_transaction(self, session, scope, acquisition=None):
-        if id(session._connection) not in self._admitted_connections:
-            raise NamespaceAdmissionError("Current authority requires active managed admission.")
-        if acquisition is None:
-            session.require_participants(scope)
-        else:
-            session._require_read_participants()
-            session.transactions.require_active_for_connection(
-                scope, connection=session._connection
-            )
+        namespace_checks.require_service_scope(self, session, scope, acquisition)
         self._owner.require_active()
         current, phase = self._admission_state(session, acquisition)
         require_admission(current=current, expected=self.stamp, phase=phase)
