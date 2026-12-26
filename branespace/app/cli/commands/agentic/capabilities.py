@@ -65,6 +65,27 @@ from branespace.kernel.domain.substrate.json_values import (
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
 
 
+def _add_capability_caller(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting the capability.",
+    )
+
+
+def _add_capability_route(parser: argparse.ArgumentParser, *, action: str) -> None:
+    parser.add_argument(
+        "--capability-name",
+        required=True,
+        help=f"Capability name to {action}.",
+    )
+    parser.add_argument(
+        "--provider-id",
+        default=None,
+        help=f"Optional active provider id to {action}.",
+    )
+
+
 def register_permission_and_capability_parsers(
     subcommands: Any,
     *,
@@ -131,59 +152,34 @@ def register_permission_and_capability_parsers(
     )
     permission_grants_audit_parser.set_defaults(func=run_permission_grants_audit)
 
-    permission_grants_grant_parser = permission_grant_subcommands.add_parser(
-        "grant",
-        help="Create or reuse a durable local permission grant.",
-    )
-    add_home_argument(permission_grants_grant_parser)
-    permission_grants_grant_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id receiving the grant.",
-    )
-    permission_grants_grant_parser.add_argument(
-        "--capability-name",
-        required=True,
-        help="Capability name to grant.",
-    )
-    permission_grants_grant_parser.add_argument(
-        "--risk-class",
-        required=True,
-        help="Provider-declared capability risk class.",
-    )
-    permission_grants_grant_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who granted permission.",
-    )
-    permission_grants_grant_parser.set_defaults(func=run_permission_grants_grant)
+    def add_permission_change(
+        name: str, *, help_text: str, caller_help: str, actor_help: str
+    ) -> argparse.ArgumentParser:
+        parser = permission_grant_subcommands.add_parser(name, help=help_text)
+        add_home_argument(parser)
+        parser.add_argument("--caller-plugin-id", required=True, help=caller_help)
+        parser.add_argument("--capability-name", required=True, help=f"Capability name to {name}.")
+        parser.add_argument(
+            "--risk-class", required=True, help="Provider-declared capability risk class."
+        )
+        parser.add_argument("--actor-id", default=None, help=actor_help)
+        return parser
 
-    permission_grants_revoke_parser = permission_grant_subcommands.add_parser(
+    grant_parser = add_permission_change(
+        "grant",
+        help_text="Create or reuse a durable local permission grant.",
+        caller_help="Caller plugin id receiving the grant.",
+        actor_help="Optional local actor id recording who granted permission.",
+    )
+    grant_parser.set_defaults(func=run_permission_grants_grant)
+
+    revoke_parser = add_permission_change(
         "revoke",
-        help="Revoke a durable local permission grant.",
+        help_text="Revoke a durable local permission grant.",
+        caller_help="Caller plugin id whose grant should be revoked.",
+        actor_help="Optional local actor id recording who revoked permission.",
     )
-    add_home_argument(permission_grants_revoke_parser)
-    permission_grants_revoke_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id whose grant should be revoked.",
-    )
-    permission_grants_revoke_parser.add_argument(
-        "--capability-name",
-        required=True,
-        help="Capability name to revoke.",
-    )
-    permission_grants_revoke_parser.add_argument(
-        "--risk-class",
-        required=True,
-        help="Provider-declared capability risk class.",
-    )
-    permission_grants_revoke_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who revoked permission.",
-    )
-    permission_grants_revoke_parser.set_defaults(func=run_permission_grants_revoke)
+    revoke_parser.set_defaults(func=run_permission_grants_revoke)
 
     permission_decisions_parser = subcommands.add_parser(
         "permission-decisions",
@@ -199,11 +195,7 @@ def register_permission_and_capability_parsers(
     )
     add_home_argument(permission_decisions_inspect_parser)
     add_plugin_source_roots_argument(permission_decisions_inspect_parser)
-    permission_decisions_inspect_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting the capability.",
-    )
+    _add_capability_caller(permission_decisions_inspect_parser)
     permission_decisions_inspect_parser.add_argument(
         "--capability-name",
         required=True,
@@ -259,21 +251,8 @@ def register_permission_and_capability_parsers(
     )
     add_home_argument(capability_admissions_inspect_parser)
     add_plugin_source_roots_argument(capability_admissions_inspect_parser)
-    capability_admissions_inspect_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting the capability.",
-    )
-    capability_admissions_inspect_parser.add_argument(
-        "--capability-name",
-        required=True,
-        help="Capability name to inspect.",
-    )
-    capability_admissions_inspect_parser.add_argument(
-        "--provider-id",
-        default=None,
-        help="Optional active provider id to inspect.",
-    )
+    _add_capability_caller(capability_admissions_inspect_parser)
+    _add_capability_route(capability_admissions_inspect_parser, action="inspect")
     capability_admissions_inspect_parser.set_defaults(func=run_capability_admissions_inspect)
 
     capability_bindings_parser = subcommands.add_parser(
@@ -333,21 +312,8 @@ def register_capability_invocation_parsers(
     )
     add_home_argument(capability_invocations_preflight_parser)
     add_plugin_source_roots_argument(capability_invocations_preflight_parser)
-    capability_invocations_preflight_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting the capability.",
-    )
-    capability_invocations_preflight_parser.add_argument(
-        "--capability-name",
-        required=True,
-        help="Capability name to preflight.",
-    )
-    capability_invocations_preflight_parser.add_argument(
-        "--provider-id",
-        default=None,
-        help="Optional active provider id to preflight.",
-    )
+    _add_capability_caller(capability_invocations_preflight_parser)
+    _add_capability_route(capability_invocations_preflight_parser, action="preflight")
     capability_invocations_preflight_parser.set_defaults(func=run_capability_invocations_preflight)
 
     capability_invocations_invoke_parser = capability_invocation_subcommands.add_parser(
@@ -356,21 +322,8 @@ def register_capability_invocation_parsers(
     )
     add_home_argument(capability_invocations_invoke_parser)
     add_plugin_source_roots_argument(capability_invocations_invoke_parser)
-    capability_invocations_invoke_parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting the capability.",
-    )
-    capability_invocations_invoke_parser.add_argument(
-        "--capability-name",
-        required=True,
-        help="Capability name to invoke.",
-    )
-    capability_invocations_invoke_parser.add_argument(
-        "--provider-id",
-        default=None,
-        help="Optional active provider id to invoke.",
-    )
+    _add_capability_caller(capability_invocations_invoke_parser)
+    _add_capability_route(capability_invocations_invoke_parser, action="invoke")
     capability_invocations_invoke_parser.add_argument(
         "--payload-json",
         required=True,
@@ -418,16 +371,7 @@ def register_capability_route_parsers(
     )
     add_home_argument(capability_routes_inspect_parser)
     add_plugin_source_roots_argument(capability_routes_inspect_parser)
-    capability_routes_inspect_parser.add_argument(
-        "--capability-name",
-        required=True,
-        help="Capability name to inspect.",
-    )
-    capability_routes_inspect_parser.add_argument(
-        "--provider-id",
-        default=None,
-        help="Optional active provider id to inspect.",
-    )
+    _add_capability_route(capability_routes_inspect_parser, action="inspect")
     capability_routes_inspect_parser.set_defaults(func=run_capability_routes_inspect)
 
 
