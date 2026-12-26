@@ -267,6 +267,48 @@ def encode_canonical_json(value, *, ensure_ascii=False):
     )
 
 
+def _terminal_evidence_for_operation(
+    events,
+    *,
+    operation: ComputerExecutionOperationRecord,
+    intent: ComputerExecutionIntentFact,
+    require_uuid,
+    parse_terminal,
+) -> tuple[tuple[Event, ComputerExecutionTerminalFact], ...]:
+    evidence: list[tuple[Event, ComputerExecutionTerminalFact]] = []
+    for event in events:
+        try:
+            candidate_operation_id = require_uuid(
+                "terminal operation_id", event.payload.get("operation_id")
+            )
+        except ComputerExecutionPersistenceError as exc:
+            message = (
+                "terminal operation lacks its exact canonical fact."
+                if event.id == operation.terminal_event_id
+                else "canonical computer execution terminal is invalid."
+            )
+            raise ComputerExecutionPersistenceError(message) from exc
+        if candidate_operation_id != operation.operation_id:
+            continue
+        if event.actor_id != operation.actor_id:
+            raise ComputerExecutionPersistenceError(
+                "terminal operation lacks its exact canonical fact."
+            )
+        try:
+            fact = parse_terminal(
+                event.payload, intent=intent, intent_event_id=operation.intent_event_id
+            )
+        except ComputerExecutionFactValidationError as exc:
+            message = (
+                "terminal operation lacks its exact canonical fact."
+                if event.id == operation.terminal_event_id
+                else "canonical computer execution terminal is invalid."
+            )
+            raise ComputerExecutionPersistenceError(message) from exc
+        evidence.append((event, fact))
+    return tuple(evidence)
+
+
 def _validate_terminal_evidence(
     evidence: tuple[tuple[Event, ComputerExecutionTerminalFact], ...],
     *,

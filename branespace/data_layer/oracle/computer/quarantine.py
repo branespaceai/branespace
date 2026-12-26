@@ -11,6 +11,7 @@ from branespace.data_layer.common.agent_custody.computer.execution_records impor
     _run_intent_from_event,
     _run_intent_matches_operation,
     _run_terminal_clears_intent,
+    _terminal_evidence_for_operation,
     _validate_terminal_evidence,
     recorded_job_actor,
 )
@@ -474,40 +475,15 @@ class OracleComputerQuarantineReader:
     def canonical_terminal_evidence_for_operation(
         self, *, operation: ComputerExecutionOperationRecord, intent: ComputerExecutionIntentFact
     ) -> tuple[tuple[Event, ComputerExecutionTerminalFact], ...]:
-        evidence: list[tuple[Event, ComputerExecutionTerminalFact]] = []
-        for event in self._canonical_events_in_fixed_pages(
-            event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE
-        ):
-            try:
-                candidate_operation_id = _require_uuid(
-                    "terminal operation_id", event.payload.get("operation_id")
-                )
-            except ComputerExecutionPersistenceError as exc:
-                message = (
-                    "terminal operation lacks its exact canonical fact."
-                    if event.id == operation.terminal_event_id
-                    else "canonical computer execution terminal is invalid."
-                )
-                raise ComputerExecutionPersistenceError(message) from exc
-            if candidate_operation_id != operation.operation_id:
-                continue
-            if event.actor_id != operation.actor_id:
-                raise ComputerExecutionPersistenceError(
-                    "terminal operation lacks its exact canonical fact."
-                )
-            try:
-                fact = parse_computer_execution_terminal_fact(
-                    event.payload, intent=intent, intent_event_id=operation.intent_event_id
-                )
-            except ComputerExecutionFactValidationError as exc:
-                message = (
-                    "terminal operation lacks its exact canonical fact."
-                    if event.id == operation.terminal_event_id
-                    else "canonical computer execution terminal is invalid."
-                )
-                raise ComputerExecutionPersistenceError(message) from exc
-            evidence.append((event, fact))
-        return tuple(evidence)
+        return _terminal_evidence_for_operation(
+            self._canonical_events_in_fixed_pages(
+                event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE
+            ),
+            operation=operation,
+            intent=intent,
+            require_uuid=_require_uuid,
+            parse_terminal=parse_computer_execution_terminal_fact,
+        )
 
     def _terminal_projection_is_proven(
         self, operation: ComputerExecutionOperationRecord, *, intent: ComputerExecutionIntentFact
