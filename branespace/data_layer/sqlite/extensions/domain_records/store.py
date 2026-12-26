@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from branespace.data_layer.common.domain_record_fields import semantic
+from branespace.data_layer.common.domain_record_fields import projection, semantic
 from branespace.data_layer.common.domain_record_fields.current_set import (
     decode_current_row,
     decode_rows,
@@ -18,7 +18,6 @@ from branespace.kernel.domain.domain_records.projections import (
     _next_revision,
     _require_unpadded,
 )
-from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 
 
 class SQLiteDomainRecordProjectionStore:
@@ -37,15 +36,7 @@ class SQLiteDomainRecordProjectionStore:
         self._ownership, self._principal_scope = ownership, principal_scope
 
     def for_private_scope(self, principal_scope):
-        if self._ownership is None or self._transactions is None:
-            raise ResourceAuthorityError("Private record storage is unavailable.")
-        self._ownership.require_private_scope(principal_scope)
-        return type(self)(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal_scope=principal_scope,
-        )
+        return projection.for_private_scope(self, principal_scope)
 
     def _private_clause(self, alias="plugin_domain_record_current"):
         if self._principal_scope is None:
@@ -62,11 +53,7 @@ class SQLiteDomainRecordProjectionStore:
         return (self._principal_scope.principal_id, self._principal_scope.private_space_id)
 
     def _require_owned(self, record_id):
-        if (
-            self._principal_scope is not None
-            and self._ownership.get_owned(record_id, self._principal_scope) is None
-        ):
-            raise ResourceAuthorityError("Private record authority is unavailable.")
+        projection.require_owned(self, record_id)
 
     def _row(self, row):
         self._require_owned(row["record_id"])
@@ -324,12 +311,7 @@ class SQLiteDomainRecordProjectionStore:
 
         from .session import SQLiteDomainRecordFieldStore
 
-        fields = SQLiteDomainRecordFieldStore(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal=self._principal_scope,
-        )
+        fields = projection.field_store(self, SQLiteDomainRecordFieldStore)
         return read_page(self, request, engine="sqlite", fields=fields)
 
     def read_set_evidence(self, request):
@@ -337,12 +319,7 @@ class SQLiteDomainRecordProjectionStore:
 
         from .session import SQLiteDomainRecordFieldStore
 
-        fields = SQLiteDomainRecordFieldStore(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal=self._principal_scope,
-        )
+        fields = projection.field_store(self, SQLiteDomainRecordFieldStore)
         return read_set(self, request, engine="sqlite", fields=fields)
 
     def get_many(self, selectors):
@@ -569,14 +546,7 @@ class SQLiteDomainRecordProjectionStore:
         record_type_id: str,
         record_id: str,
     ) -> DomainRecordCurrentRow:
-        row = self.get(
-            declaring_plugin_id=declaring_plugin_id,
-            record_type_id=record_type_id,
-            record_id=record_id,
-        )
-        if row is None:
-            raise DomainRecordProjectionConflict("domain record projection was not persisted.")
-        return row
+        return projection.persisted(self, declaring_plugin_id, record_type_id, record_id)
 
 
 _SELECT_CURRENT = """

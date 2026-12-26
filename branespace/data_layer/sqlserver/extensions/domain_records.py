@@ -6,7 +6,7 @@ from hashlib import sha256
 
 from pyodbc import Connection
 
-from branespace.data_layer.common.domain_record_fields import semantic
+from branespace.data_layer.common.domain_record_fields import projection, semantic
 from branespace.data_layer.common.domain_record_fields.current_set import (
     decode_current_row,
     require_owned_ids,
@@ -46,7 +46,6 @@ from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_revision,
     validate_domain_record_uuid,
 )
-from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -65,15 +64,7 @@ class SQLServerDomainRecordProjectionStore:
         self._ownership, self._principal_scope = (ownership, principal_scope)
 
     def for_private_scope(self, principal_scope):
-        if self._ownership is None or self._transactions is None:
-            raise ResourceAuthorityError("Private record storage is unavailable.")
-        self._ownership.require_private_scope(principal_scope)
-        return type(self)(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal_scope=principal_scope,
-        )
+        return projection.for_private_scope(self, principal_scope)
 
     def _private_clause(self, alias="plugin_domain_record_current"):
         if self._principal_scope is None:
@@ -95,11 +86,7 @@ class SQLServerDomainRecordProjectionStore:
         )
 
     def _require_owned(self, record_id):
-        if (
-            self._principal_scope is not None
-            and self._ownership.get_owned(record_id, self._principal_scope) is None
-        ):
-            raise ResourceAuthorityError("Private record authority is unavailable.")
+        projection.require_owned(self, record_id)
 
     def _row(self, row):
         self._require_owned(row["record_id"])
@@ -317,23 +304,13 @@ class SQLServerDomainRecordProjectionStore:
     def read_page_evidence(self, request):
         from branespace.data_layer.common.domain_record_fields.page import read_page
 
-        fields = SQLServerDomainRecordFieldStore(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal=self._principal_scope,
-        )
+        fields = projection.field_store(self, SQLServerDomainRecordFieldStore)
         return read_page(self, request, engine="sqlserver", fields=fields)
 
     def read_set_evidence(self, request):
         from branespace.data_layer.common.domain_record_fields.page import read_set
 
-        fields = SQLServerDomainRecordFieldStore(
-            self._connection,
-            transactions=self._transactions,
-            ownership=self._ownership,
-            principal=self._principal_scope,
-        )
+        fields = projection.field_store(self, SQLServerDomainRecordFieldStore)
         return read_set(self, request, engine="sqlserver", fields=fields)
 
     def get_many(self, selectors):
@@ -542,14 +519,7 @@ class SQLServerDomainRecordProjectionStore:
     def _required(
         self, *, declaring_plugin_id: str, record_type_id: str, record_id: str
     ) -> DomainRecordCurrentRow:
-        row = self.get(
-            declaring_plugin_id=declaring_plugin_id,
-            record_type_id=record_type_id,
-            record_id=record_id,
-        )
-        if row is None:
-            raise DomainRecordProjectionConflict("domain record projection was not persisted.")
-        return row
+        return projection.persisted(self, declaring_plugin_id, record_type_id, record_id)
 
     def _semantic_page(self, predicate, parameters, clobs, limit):
         with self._transactions.coherent_read():
