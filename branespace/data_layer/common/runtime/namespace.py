@@ -77,3 +77,15 @@ def require_service_scope(self, session, scope, acquisition):
     else:
         session._require_read_participants()
         session.transactions.require_active_for_connection(scope, connection=session._connection)
+
+
+def require_operator_open(self):
+    if self._closed:
+        raise NamespaceAdmissionError("Managed operator handle is closed.")
+
+
+def require_operator_scope(self, session, scope):
+    self._require_open()
+    if id(session._connection) not in self._admitted_connections:
+        raise NamespaceAdmissionError("Current authority requires active operator admission.")
+    session.require_participants(scope)

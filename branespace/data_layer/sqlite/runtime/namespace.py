@@ -261,9 +261,7 @@ class SQLiteManagedOperator:
         self._closed = False
         self._admitted_connections: set[int] = set()
 
-    def _require_open(self):
-        if self._closed:
-            raise NamespaceAdmissionError("Managed operator handle is closed.")
+    _require_open = namespace_checks.require_operator_open
 
     @contextmanager
     def admission(self, session):
@@ -284,10 +282,7 @@ class SQLiteManagedOperator:
                 self._admitted_connections.discard(identity)
 
     def validate_transaction(self, session, scope):
-        self._require_open()
-        if id(session._connection) not in self._admitted_connections:
-            raise NamespaceAdmissionError("Current authority requires active operator admission.")
-        session.require_participants(scope)
+        namespace_checks.require_operator_scope(self, session, scope)
         current, phase = self._namespace._state(session._connection)
         require_admission(current=current, expected=self.stamp, phase=phase)
 
