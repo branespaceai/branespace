@@ -38,8 +38,25 @@ from tests.support.agents.runs.session_service import (
 
 
 @contextmanager
+def _http_service():
+    with managed_session_service() as (service, preset_id, revision), ExitStack() as clients:
+
+        def open_client(endpoint=None, *, verifier=None):
+            if endpoint is None:
+                endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            app = route_app(endpoint, verifier=verifier)
+            return clients.enter_context(closing(TestClient(app)))
+
+        yield service, {"preset_id": preset_id, "preset_revision": revision}, open_client
+
+
+def _create_session(client: TestClient, key: str):
+    return client.post(PATH, headers={**AUTHORIZATION, "Idempotency-Key": key}, json={})
+
+
+@contextmanager
 def _recording_client(key: str):
-    with managed_session_service() as (service, preset_id, preset_revision):
+    with _http_service() as (service, preset, open_client):
         endpoint = AppAgentSessionEndpoint(service=service, worker=None)
         created = endpoint.create(
             authority_scope=AUTHORITY_SCOPE,
@@ -47,17 +64,15 @@ def _recording_client(key: str):
         )
         projection = endpoint.submit_turn(
             session_id=created.session.session_id,
-            preset_id=preset_id,
-            preset_revision=preset_revision,
+            **preset,
             model_id=None,
             text_blocks=("Bounded projection fixture.",),
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key=f"{key}-fixture",
         )
         recording = _RecordingTurnSubmitEndpoint(projection)
-        with closing(TestClient(route_app(recording))) as client:
-            preset = {"preset_id": preset_id, "preset_revision": preset_revision}
-            yield client, recording, f"{PATH}/{created.session.session_id}/turns", preset
+        client = open_client(recording)
+        yield client, recording, f"{PATH}/{created.session.session_id}/turns", preset
 
 
 def _sequential_body(preset):
@@ -72,12 +87,10 @@ def _sequential_body(preset):
 
 class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_read_only_submission_receipt_matches_exact_key_provider_and_session(self) -> None:
-        with managed_session_service() as (service, preset_id, revision):
+        with _http_service() as (service, preset, open_client):
             endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            client = TestClient(route_app(endpoint))
-            created = client.post(
-                PATH, headers={**AUTHORIZATION, "Idempotency-Key": "receipt-create"}, json={}
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "receipt-create")
             session_id = created.json()["session"]["session_id"]
             url = f"{PATH}/{session_id}/turn-submission?agent_provider_id=ai.example.agent.default"
             headers = {**AUTHORIZATION, "Idempotency-Key": "original-request"}
@@ -88,8 +101,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 f"{PATH}/{session_id}/turns",
                 headers=headers,
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": revision,
+                    **preset,
                     "goal": [{"type": "text", "text": "Original message"}],
                 },
             )
@@ -116,7 +128,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 {"turn_id": None},
             )
             self.assertEqual(client.get(url, headers=AUTHORIZATION).status_code, 422)
-            denied = TestClient(route_app(endpoint, verifier=_Verifier(False)))
+            denied = open_client(endpoint, verifier=_Verifier(False))
             self.assertEqual(denied.get(url, headers=headers).status_code, 401)
             self.assertIsNone(
                 service.submission_turn_id(
@@ -129,21 +141,16 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             self.assertEqual(service.get_session(session_id=session_id).summary.turn_count, 1)
 
     def test_generated_pdf_metadata_and_exact_content_are_served_from_core(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "pdf-http-create"},
-                json={},
-            )
+        with _http_service() as (service, preset, open_client):
+            client = open_client()
+            created = _create_session(client, "pdf-http-create")
             session_id = created.json()["session"]["session_id"]
             submitted = submit_historical_artifact_turn(
                 client,
                 f"{PATH}/{session_id}/turns",
                 headers={**AUTHORIZATION, "Idempotency-Key": "pdf-http-submit"},
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
+                    **preset,
                     "model_id": None,
                     "goal": [
                         {
@@ -230,7 +237,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_contextual_turn_accepts_and_reopens_exact_confirmed_attachment_selectors(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
+        with _http_service() as (service, preset, open_client):
             imported = import_artifact(
                 home=service.app_home,
                 plugin_source_roots=(Path(__file__).resolve().parents[4] / "plugins",),
@@ -249,12 +256,8 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 command_origin="local.cli",
                 actor_id="local.node.operator",
             )
-            client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "contextual-http-create"},
-                json={},
-            )
+            client = open_client()
+            created = _create_session(client, "contextual-http-create")
             session_id = created.json()["session"]["session_id"]
             selector = {
                 "position": 1,
@@ -272,8 +275,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                     "Idempotency-Key": "contextual-http-unconfirmed",
                 },
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
+                    **preset,
                     "model_id": None,
                     "goal": [{"type": "text", "text": "Inspect the diagram."}],
                     "attachments": [selector],
@@ -287,8 +289,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                     "Idempotency-Key": "contextual-http-confirmed",
                 },
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
+                    **preset,
                     "model_id": None,
                     "goal": [{"type": "text", "text": "Inspect the diagram."}],
                     "attachments": [selector],
@@ -350,13 +351,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_permanent_deletion_is_archived_only_idempotent_and_absent_afterward(
         self,
     ) -> None:
-        with managed_session_service() as (service, _, _):
-            client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "http-delete-create"},
-                json={},
-            )
+        with _http_service() as (_, _, open_client):
+            client = open_client()
+            created = _create_session(client, "http-delete-create")
             session_id = created.json()["session"]["session_id"]
             rejected = client.post(
                 f"{PATH}/{session_id}/delete-permanently",
@@ -394,26 +391,16 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404, missing.text)
 
     def test_create_submit_list_and_reload_are_core_backed(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
-            client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
-
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "create-http-session"},
-                json={},
-            )
-            duplicate = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "create-http-session"},
-                json={},
-            )
+        with _http_service() as (_, preset, open_client):
+            client = open_client()
+            created = _create_session(client, "create-http-session")
+            duplicate = _create_session(client, "create-http-session")
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
                 headers={**AUTHORIZATION, "Idempotency-Key": "submit-http-turn"},
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
+                    **preset,
                     "model_id": "per-run-model",
                     "goal": [{"type": "text", "text": "Continue without this page."}],
                 },
@@ -473,10 +460,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_exact_sequential_retry_replays_before_fresh_presenter_preacceptance(
         self,
     ) -> None:
-        with (
-            managed_session_service() as (service, preset_id, preset_revision),
-            ExitStack() as clients,
-        ):
+        with _http_service() as (service, preset, open_client):
             sequential = _bound_preset(service, display_name="Standard agent", tools_profile=False)
             control = _SequentialControl()
             endpoint = AppAgentSessionEndpoint(
@@ -484,16 +468,11 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
                 worker=None,
                 sequential_control=control,
             )
-            client = clients.enter_context(closing(TestClient(route_app(endpoint))))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "presenter-replay-create"},
-                json={},
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "presenter-replay-create")
             session_id = created.json()["session"]["session_id"]
             body = {
-                "preset_id": preset_id,
-                "preset_revision": preset_revision,
+                **preset,
                 "sequential_preset_id": sequential.preset_id,
                 "sequential_preset_revision": sequential.revision,
                 "model_id": None,
@@ -678,26 +657,21 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertIsNone(recording.submissions[0]["shell_origin"])
 
     def test_turn_sequential_challenge_is_scoped_to_an_existing_session_turn(self) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
+        with _http_service() as (service, preset, open_client):
             control = _SequentialControl()
             endpoint = AppAgentSessionEndpoint(
                 service=service,
                 worker=None,
                 sequential_control=control,
             )
-            client = TestClient(route_app(endpoint))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "challenge-create"},
-                json={},
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "challenge-create")
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
                 headers={**AUTHORIZATION, "Idempotency-Key": "challenge-submit"},
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
+                    **preset,
                     "model_id": None,
                     "goal": [{"type": "text", "text": "Use a computer tool."}],
                 },
@@ -741,25 +715,20 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
     def test_nullable_provider_failure_code_is_projected_through_every_turn_shape(
         self,
     ) -> None:
-        with managed_session_service() as (service, preset_id, preset_revision):
+        with _http_service() as (service, preset, open_client):
             endpoint = AppAgentSessionEndpoint(
                 service=service,
                 worker=None,
                 provider_failure_code_reader=lambda _turn: "timeout",
             )
-            client = TestClient(route_app(endpoint))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "failure-code-create"},
-                json={},
-            )
+            client = open_client(endpoint)
+            created = _create_session(client, "failure-code-create")
             session_id = created.json()["session"]["session_id"]
             submitted = client.post(
                 f"{PATH}/{session_id}/turns",
                 headers={**AUTHORIZATION, "Idempotency-Key": "failure-code-submit"},
                 json={
-                    "preset_id": preset_id,
-                    "preset_revision": preset_revision,
+                    **preset,
                     "model_id": None,
                     "goal": [{"type": "text", "text": "Project one safe code."}],
                 },
@@ -819,7 +788,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
 
     def test_authority_precedes_private_body_and_query_validation(self) -> None:
         endpoint = _FailIfCalledEndpoint()
-        denied = TestClient(route_app(endpoint, verifier=_Verifier(False)))
+        denied = self.enterContext(
+            closing(TestClient(route_app(endpoint, verifier=_Verifier(False))))
+        )
 
         private_body = denied.post(
             f"{PATH}/not-an-id/turns",
@@ -850,7 +821,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
 
     def test_closed_body_and_exact_idempotency_are_enforced(self) -> None:
         endpoint = _FailIfCalledEndpoint()
-        client = TestClient(route_app(endpoint))
+        client = self.enterContext(closing(TestClient(route_app(endpoint))))
         extra = client.post(
             PATH,
             headers={**AUTHORIZATION, "Idempotency-Key": "create-extra"},
@@ -875,13 +846,9 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(endpoint.calls, 0)
 
     def test_each_read_route_rejects_irrelevant_or_duplicate_query_parameters(self) -> None:
-        with managed_session_service() as (service, _, _):
-            client = TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
-            created = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "create-query-session"},
-                json={},
-            )
+        with _http_service() as (_, _, open_client):
+            client = open_client()
+            created = _create_session(client, "create-query-session")
             session_id = created.json()["session"]["session_id"]
 
             list_cursor = client.get(f"{PATH}?after_sequence=0", headers=AUTHORIZATION)
