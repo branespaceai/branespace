@@ -6,6 +6,14 @@ import unittest
 from contextlib import ExitStack, closing
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import (
+    APP_LIFECYCLE_READY_SIGNAL,
+    PluginRuntimeLoadingResult,
+    PluginRuntimeLoadState,
+    deliver_app_lifecycle_ready,
+    load_and_mount_plugin_runtime,
+    load_plugin_runtime_providers,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -22,13 +30,25 @@ from tests.support.extensions.runtime_loading import (
 from tests.support.substrate.home import initialized_home
 
 
+def _activate_plugins(app_home: Path, *manifest_paths: Path) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        lifecycle = SQLitePluginLifecycleStore(connection)
+        events = SQLiteEventStore(connection)
+        for manifest_path in manifest_paths:
+            install_enabled(lifecycle, manifest_path)
+            append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+
+def _load_runtime(
+    app_home: Path, plugin_root: Path, cleanup: ExitStack
+) -> PluginRuntimeLoadingResult:
+    result = load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,))
+    cleanup.callback(result.close)
+    return result
+
+
 class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_reports_entrypoint_failure_without_active_provider(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -45,17 +65,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="broken_runtime:register",
                 provides=("model.chat.infer",),
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, manifest_path)
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_ENTRYPOINT)
@@ -63,11 +75,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_reports_descriptor_failure_from_context_as_provider_validation(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -95,17 +102,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="invalid_provider_runtime:register",
                 provides=("model.chat.infer",),
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, manifest_path)
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(len(result.plugin_results), 1)
@@ -123,11 +122,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_malformed_staged_provider_fails_only_that_plugin(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -174,18 +168,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     provides=("model.chat.infer",),
                 ),
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                for manifest_path in manifest_paths:
-                    install_enabled(lifecycle, manifest_path)
-                    append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, *manifest_paths)
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(
             result.active_capabilities.providers_for("model.chat.infer"),
@@ -207,12 +192,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_collects_app_lifecycle_hook_descriptors_without_delivery(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -243,17 +222,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 plugin_id="ai.branespace.fixture.startup_hook",
                 entrypoint="runtime:register",
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, manifest_path)
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
             self.assertEqual(marker_path.read_text(encoding="utf-8"), "1")
 
@@ -270,13 +241,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(hook.signal_name, APP_LIFECYCLE_READY_SIGNAL)
 
     def test_runtime_loading_collects_lifecycle_handlers_without_delivering_them(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            PluginRuntimeLoadState,
-            deliver_app_lifecycle_ready,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -313,17 +277,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="activated_runtime:register",
                 provides=(),
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, manifest_path)
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
             self.assertFalse(ready_marker.exists())
             self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
@@ -339,11 +295,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
     def test_load_and_mount_plugin_runtime_loads_without_starting_handlers(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            load_and_mount_plugin_runtime,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -384,11 +335,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="activated_runtime:register",
                 provides=(),
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, manifest_path)
 
             mounted = load_and_mount_plugin_runtime(
                 home=app_home,
@@ -423,12 +370,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_excludes_lifecycle_hooks_from_provider_validation_failures(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -463,17 +404,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="runtime:register",
                 provides=(),
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, manifest_path)
-                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+            _activate_plugins(app_home, manifest_path)
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(result.app_lifecycle_hooks, ())
@@ -488,11 +421,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("capability model.chat.infer is not declared", plugin_result.detail)
 
     def test_runtime_loading_reports_import_time_failure_without_active_provider(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
-
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
@@ -517,11 +445,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     manifest,
                 )
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-            cleanup.callback(result.close)
+            result = _load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(len(result.plugin_results), 1)
