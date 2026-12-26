@@ -518,60 +518,6 @@ class _MemoryProfileCallerExecutionIdentity:
                 raise _unavailable()
         self._revalidate_currentness()
 
-    def _require_exact_sequential(
-        self,
-        *,
-        binding: SequentialAgentRunBinding,
-        authority_scope: SequentialAgentRunAuthorityScope,
-    ) -> None:
-        with self.__lock:
-            if (
-                self.__branch != "sequential"
-                or binding is not self.__binding
-                or authority_scope is not self.__authority_scope
-            ):
-                raise _unavailable()
-        self._revalidate_currentness()
-
-    def _require_exact_sequential_structure(
-        self,
-        *,
-        binding: SequentialAgentRunBinding,
-        authority_scope: SequentialAgentRunAuthorityScope,
-    ) -> None:
-        with self.__lock:
-            if (
-                self.__branch != "sequential"
-                or binding is not self.__binding
-                or authority_scope is not self.__authority_scope
-            ):
-                raise _unavailable()
-        self._revalidate_structure()
-
-    def _sequential_evidence(
-        self,
-    ) -> tuple[
-        SequentialAgentRunBinding,
-        SequentialAgentRunAuthorityScope,
-        PreparedMemoryRecallPlan,
-        PreparedMemoryObservePlan,
-    ]:
-        with self.__lock:
-            if (
-                self.__branch != "sequential"
-                or type(self.__binding) is not SequentialAgentRunBinding
-                or type(self.__authority_scope) is not SequentialAgentRunAuthorityScope
-            ):
-                raise _unavailable()
-            result = (
-                self.__binding,
-                self.__authority_scope,
-                self.__recall_plan,
-                self.__observe_plan,
-            )
-        self._revalidate_currentness()
-        return result
-
     def _sequential_evidence_structure(
         self,
     ) -> tuple[
