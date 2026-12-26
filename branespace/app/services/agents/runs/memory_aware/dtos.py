@@ -207,13 +207,7 @@ class _AgentRunMemoryRecallHostResult:
             raise ValueError("Memory recall host result unavailable.")
         if self.fanout_state != "succeeded" and (self.slots or self.items):
             raise ValueError("Memory recall host result unavailable.")
-        if len(self.slots) > AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS:
-            raise ValueError("Memory recall host result unavailable.")
-        if tuple(slot.participant_ordinal for slot in self.slots) != tuple(range(len(self.slots))):
-            raise ValueError("Memory recall host result unavailable.")
-        if self.fanout_state == "succeeded" and not _host_recall_items_match_slots(
-            self.slots, self.items
-        ):
+        if not _recall_items_match_slots(self.slots, self.items):
             raise ValueError("Memory recall host result unavailable.")
 
 
@@ -296,40 +290,11 @@ class MemoryAwareAgentRunProfilePlan:
 
 
 def _recall_items_match_slots(
-    slots: tuple[AgentRunMemoryRecallSlot, ...],
-    items: tuple[AgentRunMemoryRecallItem, ...],
+    slots: tuple[AgentRunMemoryRecallSlot, ...] | tuple[_AgentRunMemoryRecallHostSlot, ...],
+    items: tuple[AgentRunMemoryRecallItem, ...] | tuple[_AgentRunMemoryRecallHostItem, ...],
 ) -> bool:
     if len(slots) > AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS:
         return False
-    if tuple(slot.participant_ordinal for slot in slots) != tuple(range(len(slots))):
-        return False
-    expected = tuple(
-        (
-            slot.provider_id,
-            slot.provider_plugin_id,
-            slot.participant_ordinal,
-            item_ordinal,
-        )
-        for slot in slots
-        if slot.slot_state == "contributed"
-        for item_ordinal in range(slot.item_count)
-    )
-    actual = tuple(
-        (
-            item.provider_id,
-            item.provider_plugin_id,
-            item.participant_ordinal,
-            item.item_ordinal,
-        )
-        for item in items
-    )
-    return actual == expected
-
-
-def _host_recall_items_match_slots(
-    slots: tuple[_AgentRunMemoryRecallHostSlot, ...],
-    items: tuple[_AgentRunMemoryRecallHostItem, ...],
-) -> bool:
     if tuple(slot.participant_ordinal for slot in slots) != tuple(range(len(slots))):
         return False
     expected = tuple(
