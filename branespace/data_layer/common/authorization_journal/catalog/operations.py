@@ -361,3 +361,20 @@ def select_oauth_source_plugins(self, plugin_ids):
     )
 
     return catalog_activation_selectors(self, plugin_ids)
+
+
+def historical_observation_at(self, revision: int) -> CatalogOperation:
+    """Inspect saved lineage only; this establishes no currentness or custody."""
+    with self._read_snapshot():
+        if type(revision) is not int or not 0 < revision < 2**63:
+            raise ValueError
+        result = self._read_catalog_history(revision)
+        if result is not NotImplemented:
+            return result
+        event = self._observation_event(revision)
+        if (event.source, event.event_type) != (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[2]):
+            raise ValueError
+        current = self.get(event.payload["operation_id"])
+        if current is None or current.state != "observed" or current.terminal_fact != event.payload:
+            raise ValueError
+        return current

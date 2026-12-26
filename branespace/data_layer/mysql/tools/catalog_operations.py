@@ -245,36 +245,25 @@ class MySQLCatalogOperationStore:
             implementations=_SAVED_READERS,
         )
 
-    def historical_observation_at(self, revision: int) -> CatalogOperation:
-        """Inspect saved lineage only; this establishes no currentness or custody."""
-        with self._read_snapshot():
-            if type(revision) is not int or not 0 < revision < 2**63:
-                raise ValueError
-            result = read_historical_catalog(
-                self,
-                revision,
-                dialect="mysql",
-                implementations=_GRAPH_READERS,
-                event_decoder=_event,
-            )
-            if result is not NotImplemented:
-                return result
-            row = native_row(
-                self._connection, "SELECT * FROM events WHERE sequence = %(1)s", (revision,)
-            )
-            if row is None:
-                raise ValueError
-            event = _event(row)
-            if (event.source, event.event_type) != (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[2]):
-                raise ValueError
-            current = self.get(event.payload["operation_id"])
-            if (
-                current is None
-                or current.state != "observed"
-                or current.terminal_fact != event.payload
-            ):
-                raise ValueError
-            return current
+    historical_observation_at = operations.historical_observation_at
+
+    def _read_catalog_history(self, revision, *, readiness_revision=None):
+        return read_historical_catalog(
+            self,
+            revision,
+            dialect="mysql",
+            implementations=_GRAPH_READERS,
+            event_decoder=_event,
+            readiness_revision=readiness_revision,
+        )
+
+    def _observation_event(self, revision):
+        row = native_row(
+            self._connection, "SELECT * FROM events WHERE sequence = %(1)s", (revision,)
+        )
+        if row is None:
+            raise ValueError
+        return _event(row)
 
     latest_for_source = operations.latest_for_source
 
@@ -332,14 +321,7 @@ class MySQLCatalogOperationStore:
                 and type(revision) is int
                 and revision < readiness_revision
             ):
-                pair = read_historical_catalog(
-                    self,
-                    revision,
-                    dialect="mysql",
-                    implementations=_GRAPH_READERS,
-                    event_decoder=_event,
-                    readiness_revision=readiness_revision,
-                )
+                pair = self._read_catalog_history(revision, readiness_revision=readiness_revision)
             original = (
                 self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
             )

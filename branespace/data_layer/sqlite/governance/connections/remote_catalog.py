@@ -69,7 +69,6 @@ from branespace.kernel.domain.tools.agent.values.json_values import parse_bounde
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENT_SOURCE,
-    CATALOG_EVENTS,
     CATALOG_OPERATION_RELATION,
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
@@ -285,43 +284,32 @@ class SQLiteCatalogOperationStore:
             implementations=_SAVED_READERS,
         )
 
-    def historical_observation_at(self, revision: int) -> CatalogOperation:
-        """Inspect saved lineage only; this establishes no currentness or custody."""
-        with self._read_snapshot():
-            if type(revision) is not int or not 0 < revision < 2**63:
-                raise ValueError
-            if (
-                self._memo_eligible()
-                and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
-                and self._connection.row_factory is sqlite3.Row
-                and self._connection.text_factory is str
-            ):
-                result = read_historical_catalog(
-                    self,
-                    revision,
-                    dialect="sqlite",
-                    implementations=_GRAPH_READERS,
-                    event_decoder=event_from_row,
-                    memo=_catalog_get_memo,
-                )
-                if result is not NotImplemented:
-                    return result
-            row = self._connection.execute(
-                "SELECT * FROM events WHERE sequence = ?", (revision,)
-            ).fetchone()
-            if row is None:
-                raise ValueError
-            event = event_from_row(row)
-            if (event.source, event.event_type) != (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[2]):
-                raise ValueError
-            current = self.get(event.payload["operation_id"])
-            if (
-                current is None
-                or current.state != "observed"
-                or current.terminal_fact != event.payload
-            ):
-                raise ValueError
-            return current
+    historical_observation_at = operations.historical_observation_at
+
+    def _read_catalog_history(self, revision, *, readiness_revision=None):
+        if not self._memo_eligible() or (
+            type(native_sqlite_connection(self._connection)) is not sqlite3.Connection
+            or self._connection.row_factory is not sqlite3.Row
+            or self._connection.text_factory is not str
+        ):
+            return NotImplemented
+        return read_historical_catalog(
+            self,
+            revision,
+            dialect="sqlite",
+            implementations=_GRAPH_READERS,
+            event_decoder=event_from_row,
+            memo=_catalog_get_memo,
+            readiness_revision=readiness_revision,
+        )
+
+    def _observation_event(self, revision):
+        row = self._connection.execute(
+            "SELECT * FROM events WHERE sequence = ?", (revision,)
+        ).fetchone()
+        if row is None:
+            raise ValueError
+        return event_from_row(row)
 
     latest_for_source = operations.latest_for_source
 
@@ -378,20 +366,8 @@ class SQLiteCatalogOperationStore:
                 and type(readiness_revision) is int
                 and type(revision) is int
                 and revision < readiness_revision
-                and self._memo_eligible()
-                and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
-                and self._connection.row_factory is sqlite3.Row
-                and self._connection.text_factory is str
             ):
-                pair = read_historical_catalog(
-                    self,
-                    revision,
-                    dialect="sqlite",
-                    implementations=_GRAPH_READERS,
-                    event_decoder=event_from_row,
-                    memo=_catalog_get_memo,
-                    readiness_revision=readiness_revision,
-                )
+                pair = self._read_catalog_history(revision, readiness_revision=readiness_revision)
             original = (
                 self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
             )
