@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from json import dumps, loads
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -47,6 +47,25 @@ def write_runtime_package(
     module_path = package_dir / f"{module_name}.py"
     module_path.write_text(source, encoding="utf-8")
     return module_path
+
+
+def activate_plugins(app_home: Path, *manifest_paths: Path) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        lifecycle = SQLitePluginLifecycleStore(connection)
+        events = SQLiteEventStore(connection)
+        for manifest_path in manifest_paths:
+            install_enabled(lifecycle, manifest_path)
+            append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+
+def load_runtime(
+    app_home: Path, plugin_root: Path, cleanup: ExitStack
+) -> PluginRuntimeLoadingResult:
+    from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+
+    result = load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,))
+    cleanup.callback(result.close)
+    return result
 
 
 @contextmanager

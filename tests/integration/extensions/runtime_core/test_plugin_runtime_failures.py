@@ -8,11 +8,9 @@ from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
     APP_LIFECYCLE_READY_SIGNAL,
-    PluginRuntimeLoadingResult,
     PluginRuntimeLoadState,
     deliver_app_lifecycle_ready,
     load_and_mount_plugin_runtime,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -21,30 +19,15 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.extensions.runtime_loading import (
+    activate_plugins,
     append_activation_success,
     install_enabled,
     load_manifest,
+    load_runtime,
     write_manifest,
     write_runtime_module,
 )
 from tests.support.substrate.home import initialized_home
-
-
-def _activate_plugins(app_home: Path, *manifest_paths: Path) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
-        lifecycle = SQLitePluginLifecycleStore(connection)
-        events = SQLiteEventStore(connection)
-        for manifest_path in manifest_paths:
-            install_enabled(lifecycle, manifest_path)
-            append_activation_success(events, manifest_path, load_manifest(manifest_path))
-
-
-def _load_runtime(
-    app_home: Path, plugin_root: Path, cleanup: ExitStack
-) -> PluginRuntimeLoadingResult:
-    result = load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,))
-    cleanup.callback(result.close)
-    return result
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
@@ -65,9 +48,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="broken_runtime:register",
                 provides=("model.chat.infer",),
             )
-            _activate_plugins(app_home, manifest_path)
+            activate_plugins(app_home, manifest_path)
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_ENTRYPOINT)
@@ -102,9 +85,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="invalid_provider_runtime:register",
                 provides=("model.chat.infer",),
             )
-            _activate_plugins(app_home, manifest_path)
+            activate_plugins(app_home, manifest_path)
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(len(result.plugin_results), 1)
@@ -168,9 +151,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     provides=("model.chat.infer",),
                 ),
             )
-            _activate_plugins(app_home, *manifest_paths)
+            activate_plugins(app_home, *manifest_paths)
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(
             result.active_capabilities.providers_for("model.chat.infer"),
@@ -222,9 +205,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 plugin_id="ai.branespace.fixture.startup_hook",
                 entrypoint="runtime:register",
             )
-            _activate_plugins(app_home, manifest_path)
+            activate_plugins(app_home, manifest_path)
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
             self.assertEqual(marker_path.read_text(encoding="utf-8"), "1")
 
@@ -277,9 +260,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="activated_runtime:register",
                 provides=(),
             )
-            _activate_plugins(app_home, manifest_path)
+            activate_plugins(app_home, manifest_path)
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
             self.assertFalse(ready_marker.exists())
             self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
@@ -335,7 +318,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="activated_runtime:register",
                 provides=(),
             )
-            _activate_plugins(app_home, manifest_path)
+            activate_plugins(app_home, manifest_path)
 
             mounted = load_and_mount_plugin_runtime(
                 home=app_home,
@@ -404,9 +387,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="runtime:register",
                 provides=(),
             )
-            _activate_plugins(app_home, manifest_path)
+            activate_plugins(app_home, manifest_path)
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(result.app_lifecycle_hooks, ())
@@ -445,7 +428,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     manifest,
                 )
 
-            result = _load_runtime(app_home, plugin_root, cleanup)
+            result = load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(len(result.plugin_results), 1)
