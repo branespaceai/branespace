@@ -169,9 +169,8 @@ def retained_handler_with_runtime_import_scope(
     return invoke
 
 
-def retained_model_provider_options_resolver_with_runtime_import_scope(
+def _retained_query_resolver(
     resolver: Callable[[Any, Any], Any],
-    *,
     module_name: str,
     manifest_path: str,
     runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
@@ -187,6 +186,16 @@ def retained_model_provider_options_resolver_with_runtime_import_scope(
             return resolver(query, context)
 
     return resolve
+
+
+def retained_model_provider_options_resolver_with_runtime_import_scope(
+    resolver: Callable[[Any, Any], Any],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Callable[[Any, Any], Any]:
+    return _retained_query_resolver(resolver, module_name, manifest_path, runtime_artifact_snapshot)
 
 
 def retained_model_provider_account_catalog_resolver_with_runtime_import_scope(
@@ -196,17 +205,7 @@ def retained_model_provider_account_catalog_resolver_with_runtime_import_scope(
     manifest_path: str,
     runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
 ) -> Callable[[Any, Any], Any]:
-    @wraps(resolver)
-    def resolve(query: Any, context: Any) -> Any:
-        with runtime_import_scope(
-            module_name,
-            manifest_path=manifest_path,
-            runtime_artifact_snapshot=runtime_artifact_snapshot,
-            retained_callable=resolver,
-        ):
-            return resolver(query, context)
-
-    return resolve
+    return _retained_query_resolver(resolver, module_name, manifest_path, runtime_artifact_snapshot)
 
 
 def retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
@@ -216,17 +215,7 @@ def retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
     manifest_path: str,
     runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
 ) -> Callable[[Any, Any], Any]:
-    @wraps(resolver)
-    def resolve(query: Any, context: Any) -> Any:
-        with runtime_import_scope(
-            module_name,
-            manifest_path=manifest_path,
-            runtime_artifact_snapshot=runtime_artifact_snapshot,
-            retained_callable=resolver,
-        ):
-            return resolver(query, context)
-
-    return resolve
+    return _retained_query_resolver(resolver, module_name, manifest_path, runtime_artifact_snapshot)
 
 
 def retained_computer_resource_resolver_with_runtime_import_scope(
