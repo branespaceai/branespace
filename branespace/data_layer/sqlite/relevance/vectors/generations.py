@@ -10,7 +10,9 @@ from branespace.data_layer.common.relevance.vectors.commands import projection_w
 from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
     inheritance_values,
+    message_sources_changed,
     record_from_row,
+    record_sources_changed,
     record_values,
     require_batch_outputs,
     require_change,
@@ -157,16 +159,7 @@ class SQLiteRelevanceProjectionGenerationStore:
                 "FROM conversation_relevance_messages WHERE message_id IN (" + markers + ")",
                 sources,
             )
-            by_id = {row["source_id"]: row for row in rows}
-            if any(
-                source not in by_id or by_id[source]["version_id"] != version
-                for source, version, _ in negative
-            ) or any(
-                source not in by_id
-                or not by_id[source]["eligible"]
-                or by_id[source]["content_object_id"] != content
-                for source, _, _, content in positive
-            ):
+            if message_sources_changed(rows, positive, negative):
                 raise ProjectionGenerationError(
                     "Current message source differs from the completed batch."
                 )
@@ -179,17 +172,7 @@ class SQLiteRelevanceProjectionGenerationStore:
                 + ")",
                 (parent.authorization.payload["source_plugin_id"], *sources),
             )
-            by_id = {row["source_id"]: row for row in rows}
-            if any(
-                source not in by_id or by_id[source]["version_id"] != version
-                for source, version, _ in negative
-            ) or any(
-                source not in by_id
-                or by_id[source]["version_id"] != version
-                or by_id[source]["lifecycle_state"] != "active"
-                or by_id[source]["content_object_id"] != content
-                for source, version, _, content in positive
-            ):
+            if record_sources_changed(rows, positive, negative):
                 raise ProjectionGenerationError(
                     "Current record source differs from the completed batch."
                 )

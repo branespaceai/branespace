@@ -74,6 +74,33 @@ def require_batch_outputs(rows, operation, positive):
         )
 
 
+def message_sources_changed(rows, positive, negative):
+    by_id = {row["source_id"]: row for row in rows}
+    return any(
+        source not in by_id or by_id[source]["version_id"] != version
+        for source, version, _ in negative
+    ) or any(
+        source not in by_id
+        or not by_id[source]["eligible"]
+        or by_id[source]["content_object_id"] != content
+        for source, _, _, content in positive
+    )
+
+
+def record_sources_changed(rows, positive, negative):
+    by_id = {row["source_id"]: row for row in rows}
+    return any(
+        source not in by_id or by_id[source]["version_id"] != version
+        for source, version, _ in negative
+    ) or any(
+        source not in by_id
+        or by_id[source]["version_id"] != version
+        or by_id[source]["lifecycle_state"] != "active"
+        or by_id[source]["content_object_id"] != content
+        for source, version, _, content in positive
+    )
+
+
 def require_change(record, previous, *, parent, journal, base, base_parent):
     if type(record) is not ProjectionGenerationRecord or (
         previous is not None and type(previous) is not ProjectionGenerationRecord

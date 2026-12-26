@@ -8,7 +8,9 @@ from branespace.data_layer.common.relevance.vectors.commands import projection_w
 from branespace.data_layer.common.relevance.vectors.generation_records import (
     COLUMNS,
     inheritance_values,
+    message_sources_changed,
     record_from_row,
+    record_sources_changed,
     record_values,
     require_batch_outputs,
     require_change,
@@ -123,16 +125,7 @@ class OracleRelevanceProjectionGenerationStore:
                 "FROM conversation_relevance_messages WHERE message_id IN (" + markers + ")",
                 sources,
             )
-            by_id = {value["source_id"]: value for value in values}
-            invalid = any(
-                source not in by_id or by_id[source]["version_id"] != version
-                for source, version, _ in negative
-            ) or any(
-                source not in by_id
-                or not by_id[source]["eligible"]
-                or by_id[source]["content_object_id"] != content
-                for source, _, _, content in positive
-            )
+            invalid = message_sources_changed(values, positive, negative)
         else:
             markers = ",".join(":" + str(i + 2) for i in range(len(sources)))
             plugin = parent.authorization.payload["source_plugin_id"]
@@ -147,17 +140,7 @@ class OracleRelevanceProjectionGenerationStore:
                 (plugin, *sources),
                 clob_parameters=("1",) if len(plugin.encode("utf-8")) > 4000 else (),
             )
-            by_id = {value["source_id"]: value for value in values}
-            invalid = any(
-                source not in by_id or by_id[source]["version_id"] != version
-                for source, version, _ in negative
-            ) or any(
-                source not in by_id
-                or by_id[source]["version_id"] != version
-                or by_id[source]["lifecycle_state"] != "active"
-                or by_id[source]["content_object_id"] != content
-                for source, version, _, content in positive
-            )
+            invalid = record_sources_changed(values, positive, negative)
         if invalid:
             raise ProjectionGenerationError("Current source differs from the completed batch.")
 
