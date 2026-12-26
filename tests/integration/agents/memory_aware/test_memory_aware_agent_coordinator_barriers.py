@@ -85,11 +85,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                     "_invoke_memory_recall_profile_plan",
                     return_value=mismatched,
                 ),
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_bound_model_after_selection",
-                    side_effect=AssertionError("model effect must remain unreachable"),
-                ) as model_attempt,
+                _forbid_model() as model_attempt,
             ):
                 result, observations = _coordinate_with_observe_probe(
                     joined=joined,
@@ -101,10 +97,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "memory_aware_context_invalid")
             self.assertEqual(observations, (("failed", (_ORIGINAL_PROMPT,), invocation_id),))
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=result.job_id,
-            )
+            facts = _run_facts(joined, result.job_id)
             self.assertEqual(facts.validation_state, "failed", facts.errors)
             self.assertEqual(facts.reason_code, "memory_aware_context_invalid")
             self.assertEqual(facts.memory_recall_events, ())
@@ -153,16 +146,8 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                     "_write_agent_run_memory_selection",
                     side_effect=AssertionError("selection must remain unreachable"),
                 ) as selection,
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_bound_model_after_selection",
-                    side_effect=AssertionError("model effect must remain unreachable"),
-                ) as model_attempt,
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_memory_observe_profile_plan",
-                    side_effect=AssertionError("Observe must remain unreachable"),
-                ) as observe,
+                _forbid_model() as model_attempt,
+                _forbid_observe() as observe,
             ):
                 result = _coordinate(prepared, invocation_id=invocation_id)
 
@@ -198,16 +183,8 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                     "_write_agent_run_memory_selection",
                     return_value=_AgentRunMemorySelectionWriteResult(state="outcome_unknown"),
                 ) as selection,
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_bound_model_after_selection",
-                    side_effect=AssertionError("model effect must remain unreachable"),
-                ) as model_attempt,
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_memory_observe_profile_plan",
-                    side_effect=AssertionError("Observe must remain unreachable"),
-                ) as observe,
+                _forbid_model() as model_attempt,
+                _forbid_observe() as observe,
             ):
                 result = _coordinate(prepared, invocation_id=invocation_id)
 
@@ -242,11 +219,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                         child_model_invocation_id=child_invocation_id,
                     ),
                 ) as model_attempt,
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_memory_observe_profile_plan",
-                    side_effect=AssertionError("Observe must remain unreachable"),
-                ) as observe,
+                _forbid_observe() as observe,
             ):
                 result = _coordinate(prepared, invocation_id=invocation_id)
 
@@ -329,10 +302,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                     (("failed", (_ORIGINAL_PROMPT,), invocation_id),),
                 )
                 self.assertFalse(model_calls.exists())
-                facts = agent_run_terminalization.read_agent_run_facts(
-                    app_home=joined.fixture.memory.app_home,
-                    job_id=result.job_id,
-                )
+                facts = _run_facts(joined, result.job_id)
                 self.assertEqual(facts.validation_state, "failed", facts.errors)
                 self.assertIsNotNone(facts.memory_selection_event)
                 self.assertIsNone(facts.intent_event)
@@ -345,13 +315,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
             ):
                 root = Path(tmpdir)
                 if expected_durable_state == "completed":
-                    joined = _build_profile_fixture_with_model(
-                        root,
-                        model_calls=root / "model-calls.log",
-                        recall_count=0,
-                        observe_count=1,
-                        agent_runtime_source=_successful_model_agent_source(),
-                    )
+                    joined = _successful_profile(root)
                 else:
                     joined = _build_profile_fixture(
                         root,
@@ -364,11 +328,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 with (
                     _prepared_execution(joined) as prepared,
                     lose_terminal_commit_acknowledgement(),
-                    patch.object(
-                        memory_aware_coordinator,
-                        "_invoke_memory_observe_profile_plan",
-                        side_effect=AssertionError("Observe must remain unreachable"),
-                    ) as observe,
+                    _forbid_observe() as observe,
                 ):
                     result = _coordinate(prepared, invocation_id=invocation_id)
 
@@ -380,10 +340,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 )
                 self.assertIsNone(result.response_envelope)
                 self.assertIsNone(result.trace_event_id)
-                facts = agent_run_terminalization.read_agent_run_facts(
-                    app_home=joined.fixture.memory.app_home,
-                    job_id=result.job_id,
-                )
+                facts = _run_facts(joined, result.job_id)
                 self.assertEqual(
                     facts.validation_state,
                     expected_durable_state,
@@ -394,13 +351,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
     def test_observe_baseexception_preserves_terminal_and_exact_fatal(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            joined = _build_profile_fixture_with_model(
-                root,
-                model_calls=root / "model-calls.log",
-                recall_count=0,
-                observe_count=1,
-                agent_runtime_source=_successful_model_agent_source(),
-            )
+            joined = _successful_profile(root)
             with mount_handoff(joined.fixture.mounted_runtime):
                 invocation_id = str(uuid4())
                 fatal = _CoordinatorFatal()
@@ -427,10 +378,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 )
 
             self.assertEqual(observed_inputs, [(_ORIGINAL_PROMPT,)])
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=lifecycle.job_id,
-            )
+            facts = _run_facts(joined, lifecycle.job_id)
             self.assertEqual(facts.validation_state, "completed", facts.errors)
             self.assertIsNotNone(facts.outer_trace_event)
             self.assertIsNone(facts.failure_closure_event)
@@ -439,13 +387,7 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
     def test_standalone_final_cleanup_fatal_is_rethrown_after_known_terminal(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            joined = _build_profile_fixture_with_model(
-                root,
-                model_calls=root / "model-calls.log",
-                recall_count=0,
-                observe_count=1,
-                agent_runtime_source=_successful_model_agent_source(),
-            )
+            joined = _successful_profile(root)
             with mount_handoff(joined.fixture.mounted_runtime):
                 invocation_id = str(uuid4())
                 fatal = _CoordinatorFatal()
@@ -505,13 +447,43 @@ class MemoryAwareAgentCoordinatorBarrierTests(unittest.TestCase):
                 )
 
             self.assertEqual(release_states, ["observe_pending"])
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=lifecycle.job_id,
-            )
+            facts = _run_facts(joined, lifecycle.job_id)
             self.assertEqual(facts.validation_state, "completed", facts.errors)
             self.assertIsNotNone(facts.outer_trace_event)
             _assert_execution_released(self, joined, prepared)
+
+
+def _successful_profile(root):
+    return _build_profile_fixture_with_model(
+        root,
+        model_calls=root / "model-calls.log",
+        recall_count=0,
+        observe_count=1,
+        agent_runtime_source=_successful_model_agent_source(),
+    )
+
+
+def _forbid_model():
+    return patch.object(
+        memory_aware_coordinator,
+        "_invoke_bound_model_after_selection",
+        side_effect=AssertionError("model effect must remain unreachable"),
+    )
+
+
+def _forbid_observe():
+    return patch.object(
+        memory_aware_coordinator,
+        "_invoke_memory_observe_profile_plan",
+        side_effect=AssertionError("Observe must remain unreachable"),
+    )
+
+
+def _run_facts(joined, job_id):
+    return agent_run_terminalization.read_agent_run_facts(
+        app_home=joined.fixture.memory.app_home,
+        job_id=job_id,
+    )
 
 
 def _coordinate(prepared, *, invocation_id: str):
@@ -529,10 +501,7 @@ def _assert_interrupted_without_outer_terminal(
     job_id: str | None,
 ) -> None:
     test.assertIs(type(job_id), str)
-    facts = agent_run_terminalization.read_agent_run_facts(
-        app_home=joined.fixture.memory.app_home,
-        job_id=job_id,
-    )
+    facts = _run_facts(joined, job_id)
     test.assertEqual(facts.validation_state, "interrupted", facts.errors)
     test.assertIsNone(facts.failure_closure_event)
     test.assertIsNone(facts.outer_trace_event)
