@@ -21,8 +21,6 @@ from branespace.app.services.memory.provider_databases.queries import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
-    MEMORY_OBSERVE_CAPABILITY_NAME,
-    MEMORY_OBSERVE_CONTRACT_ID,
     seal_memory_provider_database_binding,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
@@ -301,44 +299,6 @@ def _prepare_profile(
         ),
         operation_binding_digest=_OPERATION_BINDING_DIGEST,
     )
-
-
-def _with_drifted_provider_reference(
-    activated: tuple[Any, ...],
-    provider: FixtureProvider,
-) -> tuple[Any, ...]:
-    altered = []
-    for record in activated:
-        if record.plugin_id != provider.plugin_id:
-            altered.append(record)
-            continue
-        provided = tuple(
-            replace(
-                capability,
-                contract_references=tuple(
-                    replace(reference, contract_digest=_OTHER_DIGEST)
-                    if reference.contract_id == MEMORY_OBSERVE_CONTRACT_ID
-                    else reference
-                    for reference in capability.contract_references
-                ),
-            )
-            if capability.name == MEMORY_OBSERVE_CAPABILITY_NAME
-            else capability
-            for capability in record.manifest.capabilities.provides
-        )
-        altered.append(
-            replace(
-                record,
-                manifest=replace(
-                    record.manifest,
-                    capabilities=replace(
-                        record.manifest.capabilities,
-                        provides=provided,
-                    ),
-                ),
-            )
-        )
-    return tuple(altered)
 
 
 if __name__ == "__main__":
