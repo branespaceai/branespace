@@ -104,7 +104,8 @@ class HttpAgentRunTests(unittest.TestCase):
                 )
             )
 
-            response = TestClient(app).post(PATH, content="not-json")
+            with closing(TestClient(app)) as client:
+                response = client.post(PATH, content="not-json")
 
             self.assertEqual(response.status_code, 401)
             self.assertFalse(app_home.exists())
@@ -113,14 +114,12 @@ class HttpAgentRunTests(unittest.TestCase):
     def test_update_pause_rejects_before_any_command_reservation_or_provider_work(self):
         with direct_plugins() as (home, source), ExitStack() as cleanup:
             grant_model_authority(home, source)
-            client = TestClient(_local_app(cleanup, home, source))
+            client = _local_client(cleanup, home, source)
             gate = client.app.state.services.agent_run_command._lifecycle_admission
             hold = gate.try_pause_for_update()
             self.assertIsNotNone(hold)
             before = command_idempotency_count(home)
-            rejected = client.post(
-                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=request_body(goal=PRIVATE_GOAL)
-            )
+            rejected = _post_run(client, goal=PRIVATE_GOAL)
             self.assertEqual(rejected.status_code, 503)
             self.assertEqual(
                 rejected.json()["detail"],
@@ -130,16 +129,14 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertNotIn(PRIVATE_GOAL, rejected.text)
             self.assertEqual(command_idempotency_count(home), before)
             gate.resume_after_update(hold)
-            accepted = client.post(
-                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=request_body(goal=PRIVATE_GOAL)
-            )
+            accepted = _post_run(client, goal=PRIVATE_GOAL)
             self.assertEqual(accepted.status_code, 200)
             self.assertEqual(command_idempotency_count(home), before + 1)
 
     def test_typed_request_completes_once_and_duplicate_omits_transient_response(self) -> None:
         with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
             grant_model_authority(app_home, source_root)
-            client = TestClient(_local_app(cleanup, app_home, source_root))
+            client = _local_client(cleanup, app_home, source_root)
 
             services = client.app.state.services
             provider = services.agent_run_command._storage_provider
@@ -151,21 +148,9 @@ class HttpAgentRunTests(unittest.TestCase):
                 provider,
             )
 
-            first = client.post(
-                PATH,
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
-            duplicate = client.post(
-                PATH,
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
-            conflict = client.post(
-                PATH,
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=request_body(goal="different goal"),
-            )
+            first = _post_run(client, goal=PRIVATE_GOAL)
+            duplicate = _post_run(client, goal=PRIVATE_GOAL)
+            conflict = _post_run(client, goal="different goal")
 
             self.assertEqual(first.status_code, 200, first.text)
             first_body = first.json()
@@ -219,11 +204,8 @@ class HttpAgentRunTests(unittest.TestCase):
             app = _local_app(cleanup, app_home, source_root)
 
             write_agent_plugin(source_root, behavior="raise")
-            response = TestClient(app).post(
-                PATH,
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
+            client = cleanup.enter_context(closing(TestClient(app)))
+            response = _post_run(client, goal=PRIVATE_GOAL)
 
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["result_state"], "completed", response.text)
@@ -240,7 +222,7 @@ class HttpAgentRunTests(unittest.TestCase):
                 }
             )
 
-            response = TestClient(_local_app(cleanup, app_home, source_root)).post(
+            response = _local_client(cleanup, app_home, source_root).post(
                 PATH,
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json=body,
@@ -253,20 +235,13 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertEqual(command_idempotency_count(app_home), 0)
 
     def test_transport_rejects_schema_coercion_before_command_execution(self) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
-        app = create_asgi_app(
-            services=HttpServices(
-                status_service=StaticStatusService(status),
-                local_http_command_authority_verifier=_AllowingVerifier(),
-                agent_run_command=_FailIfInvokedCommand(),
-            )
-        )
+        status = _healthy_status()
+        app = _command_app(status)
         body = request_body(goal="goal")
         body["request"]["schema_version"] = True  # type: ignore[index]
 
-        response = TestClient(app).post(
+        client = self.enterContext(closing(TestClient(app)))
+        response = client.post(
             PATH,
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             json=body,
@@ -275,17 +250,9 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
     def test_blocking_agent_provider_does_not_block_other_http_requests(self) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
+        status = _healthy_status()
         command = _BlockingAgentRunCommand()
-        app = create_asgi_app(
-            services=HttpServices(
-                status_service=StaticStatusService(status),
-                local_http_command_authority_verifier=_AllowingVerifier(),
-                agent_run_command=command,
-            )
-        )
+        app = _command_app(status, command)
 
         async def exercise() -> tuple[int, float]:
             transport = ASGITransport(app=app)
@@ -325,9 +292,7 @@ class HttpAgentRunTests(unittest.TestCase):
     def test_http_task_cancellation_does_not_stop_or_redispatch_model_only_work(
         self,
     ) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
+        status = _healthy_status()
         command = _BlockingAgentRunCommand()
         gate = PluginLifecycleAdmission()
         mutation = Mock()
@@ -338,13 +303,7 @@ class HttpAgentRunTests(unittest.TestCase):
             runtime_loading_result=PluginRuntimeLoadingResult.empty(),
             lifecycle_admission=gate,
         )
-        app = create_asgi_app(
-            services=HttpServices(
-                status_service=StaticStatusService(status),
-                local_http_command_authority_verifier=_AllowingVerifier(),
-                agent_run_command=host_command,
-            )
-        )
+        app = _command_app(status, host_command)
 
         async def exercise() -> None:
             transport = ASGITransport(app=app)
@@ -398,11 +357,7 @@ class HttpAgentRunTests(unittest.TestCase):
 
     def test_missing_model_grant_denies_before_idempotency_or_lifecycle(self) -> None:
         with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
-            response = TestClient(_local_app(cleanup, app_home, source_root)).post(
-                PATH,
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
+            response = _post_run(_local_client(cleanup, app_home, source_root), goal=PRIVATE_GOAL)
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
@@ -417,18 +372,14 @@ class HttpAgentRunTests(unittest.TestCase):
         self,
     ) -> None:
         with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
-            client = TestClient(_local_app(cleanup, app_home, source_root))
+            client = _local_client(cleanup, app_home, source_root)
 
             missing = client.get(
                 MODEL_AUTHORITY_PATH,
                 headers=AUTHORIZATION,
                 params=model_authority_selection(),
             )
-            denied = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "before-authority"},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
+            denied = _post_run(client, goal=PRIVATE_GOAL, key="before-authority")
             granted = client.put(
                 MODEL_AUTHORITY_PATH,
                 headers=AUTHORIZATION,
@@ -445,22 +396,14 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertEqual(granted.json()["model_id"], MODEL_ID)
             self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
 
-            completed = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "after-authority"},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
+            completed = _post_run(client, goal=PRIVATE_GOAL, key="after-authority")
             revoked = client.request(
                 "DELETE",
                 MODEL_AUTHORITY_PATH,
                 headers=AUTHORIZATION,
                 json=model_authority_selection(),
             )
-            denied_again = client.post(
-                PATH,
-                headers={**AUTHORIZATION, "Idempotency-Key": "after-revoke"},
-                json=request_body(goal=PRIVATE_GOAL),
-            )
+            denied_again = _post_run(client, goal=PRIVATE_GOAL, key="after-revoke")
 
             self.assertEqual(completed.status_code, 200, completed.text)
             self.assertEqual(completed.json()["result_state"], "completed")
@@ -491,7 +434,7 @@ class HttpAgentRunTests(unittest.TestCase):
         self,
     ) -> None:
         with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
-            client = TestClient(_local_app(cleanup, app_home, source_root))
+            client = _local_client(cleanup, app_home, source_root)
 
             untrusted_query = client.get(f"{MODEL_AUTHORITY_PATH}?unsupported=PRIVATE_QUERY_VALUE")
             untrusted_body = client.put(
@@ -526,17 +469,9 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertEqual(inspected.json()["state"], "missing")
 
     def test_malformed_json_and_missing_idempotency_are_bounded(self) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
-        app = create_asgi_app(
-            services=HttpServices(
-                status_service=StaticStatusService(status),
-                local_http_command_authority_verifier=_AllowingVerifier(),
-                agent_run_command=_FailIfInvokedCommand(),
-            )
-        )
-        client = TestClient(app)
+        status = _healthy_status()
+        app = _command_app(status)
+        client = self.enterContext(closing(TestClient(app)))
 
         missing_key = client.post(PATH, headers=AUTHORIZATION, json=request_body(goal="goal"))
         malformed = client.post(
@@ -595,7 +530,7 @@ class HttpAgentRunTests(unittest.TestCase):
 
     def test_generic_capability_endpoint_still_rejects_agent_run(self) -> None:
         with invocation_home() as (app_home, source_root), ExitStack() as cleanup:
-            response = TestClient(_local_app(cleanup, app_home, source_root)).post(
+            response = _local_client(cleanup, app_home, source_root).post(
                 "/api/v1/capability-invocations",
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json={
@@ -611,18 +546,35 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertEqual(command_idempotency_count(app_home), 0)
 
     def test_unconfigured_agent_command_returns_503(self) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
-        response = TestClient(
-            create_asgi_app(services=HttpServices(status_service=StaticStatusService(status)))
-        ).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=request_body(goal="goal"),
-        )
+        status = _healthy_status()
+        app = create_asgi_app(services=HttpServices(status_service=StaticStatusService(status)))
+        client = self.enterContext(closing(TestClient(app)))
+        response = _post_run(client, goal="goal")
 
         self.assertEqual(response.status_code, 503)
+
+
+def _healthy_status():
+    return KernelStatus(checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),))
+
+
+def _command_app(status, command=None):
+    return create_asgi_app(
+        services=HttpServices(
+            status_service=StaticStatusService(status),
+            local_http_command_authority_verifier=_AllowingVerifier(),
+            agent_run_command=_FailIfInvokedCommand() if command is None else command,
+        )
+    )
+
+
+def _post_run(client: TestClient, *, goal: str, key: str | None = None):
+    idempotency = IDEMPOTENCY if key is None else {"Idempotency-Key": key}
+    return client.post(PATH, headers={**AUTHORIZATION, **idempotency}, json=request_body(goal=goal))
+
+
+def _local_client(cleanup: ExitStack, home: Path, source: Path):
+    return cleanup.enter_context(closing(TestClient(_local_app(cleanup, home, source))))
 
 
 def _local_app(cleanup: ExitStack, home: Path, source: Path):
