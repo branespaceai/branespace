@@ -5,13 +5,13 @@ import sqlite3
 from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
 from branespace.data_layer.common.relevance.current.projection_checks import (
     _authorization,
-    _digest,
     _positive_revision,
     _recovery_limit,
     _revision,
     _text,
     _timestamp,
     acquisition_fence,
+    acquisition_values,
     authorized_coordination,
     is_invalidation_replay,
     is_promotion_replay,
@@ -391,14 +391,8 @@ class SQLiteRelevanceHostProjectionCoordinationStore:
                 )
             RETURNING {COLUMNS}
             """,
-            (
-                exact_now,
-                exact_now,
-                _text("job_id", job_id),
-                _digest("authorization_digest", authorization_digest),
-                exact_state.value,
-                exact_generation,
-                RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+            acquisition_values(
+                exact_now, job_id, authorization_digest, exact_state, exact_generation
             ),
         ).fetchone()
         if row is None:

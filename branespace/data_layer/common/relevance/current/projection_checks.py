@@ -410,6 +410,24 @@ def acquisition_fence(
     return exact_state, exact_generation
 
 
+def acquisition_values(
+    now: str,
+    job_id: str,
+    authorization_digest: str,
+    state: RelevanceHostProjectionLifecycleState,
+    generation: int,
+) -> tuple[str | int, ...]:
+    return (
+        now,
+        now,
+        _text("job_id", job_id),
+        _digest("authorization_digest", authorization_digest),
+        state.value,
+        generation,
+        RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    )
+
+
 def is_target_replay(
     current: RelevanceHostProjectionCoordinationRecord,
     target_fence: int,
