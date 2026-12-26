@@ -54,14 +54,13 @@ from tests.support.capabilities.admission import (
     initialized_permission_gate_home,
 )
 from tests.support.capabilities.invocation import (
-    FAILING_CALLER_PLUGIN_ID,
-    FAILING_CAPABILITY_NAME,
-    HOSTILE_RETURN_CALLER_PLUGIN_ID,
-    HOSTILE_RETURN_CAPABILITY_NAME,
     InvocationRecordingVault,
     context_invocation_inputs,
     failing_invocation_home,
+    failing_invocation_inputs,
     hostile_return_invocation_home,
+    hostile_return_invocation_inputs,
+    probe_invocation_inputs,
     write_caller_fixture_for_capability,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
@@ -149,13 +148,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             before_event_types = event_types(app_home)
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={"user_payload": "not persisted"},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                **probe_invocation_inputs(app_home, {"user_payload": "not persisted"})
             )
 
             self.assertIsInstance(result, CapabilityProviderTracedInvocationResult)
@@ -201,15 +194,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
-            invocation_result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            invocation_result = invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
             before_event_count = len(event_types(app_home))
 
             with patch(
@@ -229,13 +214,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             app_home, plugin_source_root = failing_invocation_home(Path(tmpdir))
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
-                capability_name=FAILING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **failing_invocation_inputs(app_home, plugin_source_root)
             )
 
             trace_event = read_events(app_home)[-1]
@@ -305,13 +284,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             app_home, plugin_source_root = hostile_return_invocation_home(Path(tmpdir))
 
             result = invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
-                capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **hostile_return_invocation_inputs(app_home, plugin_source_root)
             )
 
             trace_event = read_events(app_home)[-1]
@@ -532,13 +505,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             ):
                 store_class.side_effect = RuntimeError("database /tmp/secret.sqlite3 failed")
                 result = invoke_capability_provider_with_trace(
-                    storage_provider=pinned_sqlite_provider(app_home),
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload={},
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    **probe_invocation_inputs(app_home, {})
                 )
 
             self.assertEqual(invocation_call_count, 1)

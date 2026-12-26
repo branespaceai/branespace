@@ -11,6 +11,7 @@ from branespace.kernel.domain.substrate.secrets import SecretValue
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
+    PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
 )
@@ -42,6 +43,42 @@ CONTEXT_CALLER_PLUGIN_ID = "ai.branespace.fixture.context_caller"
 CONTEXT_CAPABILITY_NAME = "fixture.context.invoke"
 CONTEXT_PROVIDER_ID = "ai.branespace.provider.openai.context_fixture"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
+
+
+def _pinned_invocation_inputs(
+    home: Path,
+    source: Path,
+    caller_plugin_id: str,
+    capability_name: str,
+    payload: dict[str, object],
+):
+    return dict(
+        storage_provider=pinned_sqlite_provider(home),
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        payload=payload,
+        plugin_source_roots=(source,),
+    )
+
+
+def probe_invocation_inputs(home: Path, payload: dict[str, object]):
+    return _pinned_invocation_inputs(
+        home, PLUGIN_SOURCE_ROOT, CALLER_PLUGIN_ID, CAPABILITY_NAME, payload
+    )
+
+
+def failing_invocation_inputs(home: Path, source: Path):
+    return _pinned_invocation_inputs(
+        home, source, FAILING_CALLER_PLUGIN_ID, FAILING_CAPABILITY_NAME, {}
+    )
+
+
+def hostile_return_invocation_inputs(home: Path, source: Path):
+    return _pinned_invocation_inputs(
+        home, source, HOSTILE_RETURN_CALLER_PLUGIN_ID, HOSTILE_RETURN_CAPABILITY_NAME, {}
+    )
 
 
 def probe_trace_payload(**changes):

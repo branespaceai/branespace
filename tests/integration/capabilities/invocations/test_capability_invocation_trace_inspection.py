@@ -29,19 +29,17 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
     activate_probe,
     event_types,
 )
 from tests.support.capabilities.invocation import (
-    FAILING_CALLER_PLUGIN_ID,
-    FAILING_CAPABILITY_NAME,
-    HOSTILE_RETURN_CALLER_PLUGIN_ID,
-    HOSTILE_RETURN_CAPABILITY_NAME,
     failing_invocation_home,
+    failing_invocation_inputs,
     hostile_return_invocation_home,
+    hostile_return_invocation_inputs,
+    probe_invocation_inputs,
     probe_trace_payload,
 )
 from tests.support.substrate.home import (
@@ -52,15 +50,7 @@ from tests.support.substrate.home import (
 
 
 def _trace_probe(home: Path, payload: dict[str, object]):
-    return invoke_capability_provider_with_trace(
-        storage_provider=pinned_sqlite_provider(home),
-        home=home,
-        caller_plugin_id=CALLER_PLUGIN_ID,
-        capability_name=CAPABILITY_NAME,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=payload,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-    )
+    return invoke_capability_provider_with_trace(**probe_invocation_inputs(home, payload))
 
 
 def _read_traces(home: Path):
@@ -152,13 +142,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root = failing_invocation_home(Path(tmpdir))
             invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
-                capability_name=FAILING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **failing_invocation_inputs(app_home, plugin_source_root)
             )
 
             result = _read_traces(app_home)
@@ -172,13 +156,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root = hostile_return_invocation_home(Path(tmpdir))
             invoke_capability_provider_with_trace(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
-                capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **hostile_return_invocation_inputs(app_home, plugin_source_root)
             )
 
             result = _read_traces(app_home)

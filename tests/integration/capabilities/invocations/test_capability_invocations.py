@@ -48,10 +48,6 @@ from tests.support.capabilities.invocation import (
     CAPTURING_CAPABILITY_NAME,
     CAPTURING_PROVIDER_ID,
     CAPTURING_PROVIDER_PLUGIN_ID,
-    FAILING_CALLER_PLUGIN_ID,
-    FAILING_CAPABILITY_NAME,
-    HOSTILE_RETURN_CALLER_PLUGIN_ID,
-    HOSTILE_RETURN_CAPABILITY_NAME,
     INVALID_RETURN_CALLER_PLUGIN_ID,
     INVALID_RETURN_CAPABILITY_NAME,
     INVALID_RETURN_PROVIDER_PLUGIN_ID,
@@ -60,7 +56,10 @@ from tests.support.capabilities.invocation import (
     activate_capturing_plugins,
     context_invocation_inputs,
     failing_invocation_home,
+    failing_invocation_inputs,
     hostile_return_invocation_home,
+    hostile_return_invocation_inputs,
+    probe_invocation_inputs,
     write_invalid_return_caller_fixture,
     write_invalid_return_provider_fixture,
 )
@@ -77,15 +76,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
 
-            result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
 
             self.assertEqual(result.invocation_state, "succeeded")
             self.assertEqual(
@@ -340,13 +331,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 )
 
                 result = invoke_capability_provider(
-                    storage_provider=pinned_sqlite_provider(app_home),
-                    home=app_home,
-                    caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
-                    capability_name=FAILING_CAPABILITY_NAME,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload={},
-                    plugin_source_roots=(plugin_source_root,),
+                    **failing_invocation_inputs(app_home, plugin_source_root)
                 )
 
             self.assertEqual(result.invocation_state, "provider_failed")
@@ -365,13 +350,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
-                capability_name=FAILING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **failing_invocation_inputs(app_home, plugin_source_root)
             )
 
         self.assertEqual(result.invocation_state, "response_invalid")
@@ -520,13 +499,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             app_home, plugin_source_root = failing_invocation_home(Path(tmpdir))
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
-                capability_name=FAILING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **failing_invocation_inputs(app_home, plugin_source_root)
             )
 
             self.assertEqual(result.invocation_state, "provider_failed")
@@ -589,13 +562,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             app_home, plugin_source_root = hostile_return_invocation_home(Path(tmpdir))
 
             result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
-                capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
+                **hostile_return_invocation_inputs(app_home, plugin_source_root)
             )
 
             self.assertEqual(result.invocation_state, "response_invalid")
@@ -611,15 +578,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             before_lifecycle = lifecycle_states(app_home)
             before_grants = grant_keys(app_home)
 
-            result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            result = invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
 
             self.assertEqual(result.invocation_state, "succeeded")
             self.assertEqual(event_types(app_home), before_events)
@@ -631,15 +590,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
-            invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 

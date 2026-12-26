@@ -18,15 +18,13 @@ from branespace.app.services.governance.permissions.commands import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
-    CALLER_PLUGIN_ID,
-    CAPABILITY_NAME,
-    PLUGIN_SOURCE_ROOT,
     activate_probe,
 )
 from tests.support.capabilities.invocation import (
     CAPTURING_CALLER_PLUGIN_ID,
     CAPTURING_CAPABILITY_NAME,
     activate_capturing_plugins,
+    probe_invocation_inputs,
 )
 from tests.support.substrate.home import (
     initialized_home,
@@ -181,13 +179,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             app_home = activate_probe(initialized_home(Path(tmpdir)))
 
             prepared = prepare_capability_provider_invocation(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                **probe_invocation_inputs(app_home, {})
             )
             self.assertEqual(prepared.preparation.preparation_state, "ready")
             runtime_generation = prepared.runtime_loading_result
