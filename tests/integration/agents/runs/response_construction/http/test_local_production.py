@@ -9,12 +9,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
-    _open_approved_sequential_response_construction_initial_challenge,
-)
-from branespace.app.services.agents.runs.sequential.construction.initial.challenge_persistence import (
-    apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt,
-)
 from branespace.app.services.agents.runs.sequential.construction.local_http import (
     destination as destination_module,
 )
@@ -53,9 +47,6 @@ from branespace.app.services.agents.runs.sequential.http.challenge.live_control 
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agents.runs.sequential.http.construction.ceremony import (
-    _preflight_local_http_response_construction_start,
-)
 from branespace.app.services.agents.runs.sequential.http.construction.release_custody import (
     _SequentialHttpResponseConstructionStartReleaseCustody,
 )
@@ -75,13 +66,10 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     AgentRunSequentialResponseConstructionCommandResultState,
     parse_agent_run_sequential_response_construction_command_result,
 )
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunApprovalDecisionValue,
-)
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.agents.runs.response_construction.http.test_approval_source import (
     _arranged_http_source,
-    _later,
+    _published_http_approval,
 )
 from tests.integration.agents.runs.response_construction.http.test_release_custody import (
     _lane,
@@ -105,7 +93,7 @@ class _LiveLane:
 class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
     def test_exact_postapproval_owner_publishes_one_request_thread_handoff(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 executor, destination, live_lane = (
                     started.executor,
@@ -164,7 +152,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_operation_ack_return_loss_replays_without_a_second_terminal_attempt(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 original = destination_module._LocalHttpSequentialResponseConstructionDestination._acknowledge_operation
                 original_claim = (
@@ -225,7 +213,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_precommit_failure_settles_abandon_before_one_failed_cas(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 settle = SequentialResponseConstructionSessionInitializationHandoff.settle_pre_lifecycle_abandon
                 settle_attempts = 0
@@ -269,7 +257,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_commit_unknown_cleanup_stays_retained_until_readback_classifies(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 with (
                     patch.object(
@@ -306,7 +294,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_initial_outcome_unknown_reenters_only_the_retained_session_classifier(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 initialize = production_module._initialize_approved_sequential_response_construction_agent_session
                 handoffs: list[object] = []
@@ -344,7 +332,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_postcommit_cleanup_publishes_exact_lifecycle_metadata_without_cas(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 with patch.object(
                     session_module,
@@ -374,7 +362,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_pre_live_commit_marker_loss_uses_exact_cleanup_union(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 mark = SequentialResponseConstructionSessionInitializationHandoff._mark_lifecycle_committed
                 settle = production_cleanup_module._settle_sequential_response_construction_session_cleanup
@@ -422,7 +410,7 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
 
     def test_cleanup_and_projection_ack_return_loss_replays_without_republication(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 handoff_type = SequentialResponseConstructionSessionInitializationHandoff
                 cleanup_ack = handoff_type.acknowledge_cleanup_required
@@ -508,33 +496,6 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
             self.assertEqual(process.exitcode, 0)
             executor.close()
             self.assertEqual(executor._state, "closed")
-
-
-def _approve_and_preflight(arranged):
-    source = arranged.source
-    approved_destination = _open_approved_sequential_response_construction_initial_challenge()
-    source._bind_for_verified_approval(approved_destination)
-    approved = (
-        apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
-            app_home=arranged.fixture.app_home,
-            storage_provider=sqlite_storage_provider(arranged.fixture.app_home),
-            expected_history=None,
-            expected=arranged.prepared.challenge,
-            prepare_result=arranged.prepare_result,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-            transitioned_at=_later(arranged.prepared.challenge.payload["issued_at"], 1),
-        ).challenge
-    )
-    source._deposit_approved(approved_destination, approved)
-    source._publish_approved(approved_destination)
-    command_input = _preflight_local_http_response_construction_start(
-        source=source,
-        destination=approved_destination,
-        challenge_packet=arranged.prepare_result.challenge_packet,
-        verified_authority_scope=approved.payload["authority_scope"],
-        now=_later(approved.payload["approved_at"], 1),
-    )
-    return approved_destination, command_input
 
 
 def _start_executor(started, *, approved, command_input) -> None:

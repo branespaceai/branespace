@@ -27,9 +27,9 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
 )
 from tests.integration.agents.runs.response_construction.http.test_approval_source import (
     _arranged_http_source,
+    _published_http_approval,
 )
 from tests.integration.agents.runs.response_construction.http.test_local_production import (
-    _approve_and_preflight,
     _start_executor,
     _start_inputs,
     _take_result,
@@ -45,8 +45,8 @@ class SequentialResponseConstructionLocalHttpProductionRecoveryTests(unittest.Te
             _arranged_http_source() as arranged_a,
             _arranged_http_source() as arranged_b,
         ):
-            approved_a, input_a = _approve_and_preflight(arranged_a)
-            approved_b, input_b = _approve_and_preflight(arranged_b)
+            approved_a, input_a = _published_http_approval(arranged_a)
+            approved_b, input_b = _published_http_approval(arranged_b)
             with _start_inputs(arranged_a, command_input=input_a) as started:
                 with self.assertRaises(TypeError):
                     _start_executor(started, approved=approved_b, command_input=input_a)
@@ -104,7 +104,7 @@ class SequentialResponseConstructionLocalHttpProductionRecoveryTests(unittest.Te
 
     def test_initialized_ack_return_loss_replays_exact_live_adoption(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 handoff_type = SequentialResponseConstructionSessionInitializationHandoff
                 acknowledge = handoff_type.acknowledge_initialized
@@ -135,7 +135,7 @@ class SequentialResponseConstructionLocalHttpProductionRecoveryTests(unittest.Te
 
     def test_live_hook_open_failure_resumes_staged_foreground_construction(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 opener = production_module._open_local_http_response_construction_live_control_hooks
                 attempts = 0
@@ -164,7 +164,7 @@ class SequentialResponseConstructionLocalHttpProductionRecoveryTests(unittest.Te
 
     def test_post_adoption_interruption_reuses_exact_live_and_launch(self) -> None:
         with _arranged_http_source() as arranged:
-            approved, command_input = _approve_and_preflight(arranged)
+            approved, command_input = _published_http_approval(arranged)
             with _start_inputs(arranged, command_input=command_input) as started:
                 initialize = production_module._initialize_approved_sequential_response_construction_agent_session
                 open_launch = launch_owner_module._open_sequential_response_construction_production_launch_owner
