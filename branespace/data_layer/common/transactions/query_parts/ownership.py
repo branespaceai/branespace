@@ -106,6 +106,31 @@ def require_ownership_selectors(
     principal_scope.__post_init__()
 
 
+def read_owned_resource(
+    reader, resource_id: str, principal_scope: PrincipalScope, brane_type: str | None, *, observe
+) -> ResourceOwnership | None:
+    """Check the requested type against the observed ownership and resource pair."""
+    from branespace.data_layer.common.agent_custody.turns.private_owner import (
+        owned_resource_key,
+    )
+    from branespace.data_layer.common.agent_custody.turns.private_visit import (
+        admitted_or_current_ownership,
+    )
+
+    facts = observe(
+        reader,
+        participant="ownership",
+        key=owned_resource_key(reader, resource_id, principal_scope),
+        read=lambda: admitted_or_current_ownership(reader, resource_id, principal_scope),
+    )
+    if facts is None:
+        return None
+    ownership, resource = facts
+    if brane_type is not None and resource.brane_type != brane_type:
+        raise ResourceAuthorityError("Private resource has a different brane type.")
+    return ownership
+
+
 def decode_owned_resource(records, *, reader) -> tuple[ResourceOwnership, Brane] | None:
     if not records:
         return None

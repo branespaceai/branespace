@@ -14,6 +14,7 @@ from branespace.data_layer.common.transactions.query_parts.ownership import (
     decode_owned_resource,
     ownership_coordinates,
     ownership_page_parameters,
+    read_owned_resource,
     require_ownership_records,
     require_ownership_selectors,
 )
@@ -136,25 +137,9 @@ class SQLiteResourceOwnershipStore:
         self, resource_id: str, principal_scope: PrincipalScope, *, brane_type: str | None = None
     ) -> ResourceOwnership | None:
         require_ownership_selectors(resource_id, principal_scope, brane_type)
-        from branespace.data_layer.common.agent_custody.turns.private_owner import (
-            owned_resource_key,
+        return read_owned_resource(
+            self, resource_id, principal_scope, brane_type, observe=read_observed_record
         )
-        from branespace.data_layer.common.agent_custody.turns.private_visit import (
-            admitted_or_current_ownership,
-        )
-
-        facts = read_observed_record(
-            self,
-            participant="ownership",
-            key=owned_resource_key(self, resource_id, principal_scope),
-            read=lambda: admitted_or_current_ownership(self, resource_id, principal_scope),
-        )
-        if facts is None:
-            return None
-        ownership, resource = facts
-        if brane_type is not None and resource.brane_type != brane_type:
-            raise ResourceAuthorityError("Private resource has a different brane type.")
-        return ownership
 
     def _get_owned(self, resource_id, principal_scope):
         if resource_id in self.restored_exclusions():
