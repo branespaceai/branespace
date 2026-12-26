@@ -44,7 +44,7 @@ def create_server_app_with_local_secret(**kwargs: Any) -> Any:
     return app
 
 
-def create_permission_inspection_app(*, app_home, plugin_source_roots=()):
+def create_permission_inspection_app(*, app_home, plugin_source_roots=(), storage_provider=None):
     """Exercise real read surfaces even when normal Core startup is unavailable."""
     from branespace.app.server.features.governance.capabilities.composition import (
         AppCapabilityInvocationPreflightReader,
@@ -63,6 +63,8 @@ def create_permission_inspection_app(*, app_home, plugin_source_roots=()):
     from tests.support.substrate.home import sqlite_storage_provider
 
     runtime_inputs = dict(app_home=app_home, plugin_source_roots=plugin_source_roots)
+    if storage_provider is None:
+        storage_provider = sqlite_storage_provider(app_home)
     return create_asgi_app(
         services=HttpServices(
             status_service=StaticStatusService(KernelStatus(checks=())),
@@ -71,11 +73,11 @@ def create_permission_inspection_app(*, app_home, plugin_source_roots=()):
             permission_decision_reader=AppPermissionDecisionReader(**runtime_inputs),
             permission_promptability_reader=AppPermissionPromptabilityReader(**runtime_inputs),
             capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
-                **runtime_inputs, storage_provider=sqlite_storage_provider(app_home)
+                **runtime_inputs, storage_provider=storage_provider
             ),
             local_http_capability_invocation_preflight_reader=(
                 AppLocalHttpCapabilityInvocationPreflightReader(
-                    **runtime_inputs, storage_provider=sqlite_storage_provider(app_home)
+                    **runtime_inputs, storage_provider=storage_provider
                 )
             ),
             local_http_command_authority_verifier=LocalHttpCommandAuthorityVerifier(

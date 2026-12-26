@@ -1,23 +1,17 @@
 from __future__ import annotations
 
 import json
-import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 
-from fastapi.testclient import TestClient  # noqa: F401
+from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationPreflightReader,
 )
-from branespace.app.services.governance.permissions.commands import grant_permission
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
@@ -45,8 +39,12 @@ from tests.support.capabilities.admission import (
     RAISING_HANDLER_PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
+    activate_probe,
+    event_ids,
     event_types,
     grant_and_revoke_permission_gate,
+    grant_permission_gate,
+    initialized_permission_gate_home,
     write_caller_fixture,
     write_low_risk_handlerless_caller_fixture,
     write_low_risk_handlerless_provider_fixture,
@@ -54,11 +52,16 @@ from tests.support.capabilities.admission import (
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
 )
+from tests.support.http.local_server import (
+    LocalHttpTestCase,
+    create_permission_inspection_app,
+    create_server_app_with_local_secret,
+)
 from tests.support.plugins.lifecycle import (
     install_enable_activate_plugin,
     write_manifest,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, pinned_sqlite_provider
 
 SNAPSHOT_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.snapshot_provider"
 SNAPSHOT_PROVIDER_ID = "ai.branespace.fixture.snapshot_provider.default"
@@ -66,34 +69,33 @@ SNAPSHOT_CALLER_PLUGIN_ID = "ai.branespace.fixture.snapshot_caller"
 SNAPSHOT_CAPABILITY_NAME = "fixture.snapshot.observe"
 
 
-def event_ids(app_home: Path) -> tuple[str, ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
+PREFLIGHT = "/api/v1/capability-invocations/preflight"
+PROBE = {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": CAPABILITY_NAME}
+GATE = {
+    "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
+    "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
+    "provider_id": PERMISSION_GATE_PROVIDER_ID,
+}
 
 
-def _preflight_client(home, source_root=PLUGIN_SOURCE_ROOT):
-    from branespace.app.server.application.main import create_server_app
-
+def _mounted_client(home, source_root=PLUGIN_SOURCE_ROOT):
     return TestClient(create_server_app(app_home=home, plugin_source_roots=(source_root,)))
 
 
-class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
+class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
     def test_app_server_reader_projects_ready_preflight_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+        app_home = activate_probe(initialized_home(self.new_root()))
 
-            result = AppCapabilityInvocationPreflightReader(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                storage_provider=self.enterContext(
-                    select_core_storage(app_home)
-                ).conversation_storage(),
-            ).inspect_preflight(
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-            )
+        result = AppCapabilityInvocationPreflightReader(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            storage_provider=self.enterContext(
+                select_core_storage(app_home)
+            ).conversation_storage(),
+        ).inspect_preflight(
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            capability_name=CAPABILITY_NAME,
+        )
 
         self.assertEqual(result.app_home, str(app_home))
         self.assertEqual(result.command_origin, LOCAL_CLI_COMMAND_ORIGIN)
@@ -125,19 +127,10 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertTrue(provider.handler_registered)
 
     def test_preflight_endpoint_returns_ready_preflight_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+        app_home = activate_probe(initialized_home(self.new_root()))
 
-            with _preflight_client(app_home) as client:
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": CALLER_PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                    },
-                )
+        with _mounted_client(app_home) as client:
+            response = client.get(PREFLIGHT, params=PROBE)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -192,115 +185,104 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         )
 
     def test_server_runtime_diagnostic_gets_reuse_mounted_runtime_snapshot(self) -> None:
-        from tests.support.http.local_server import (
-            create_server_app_with_local_secret as create_server_app,
+        root = self.new_root()
+        app_home = initialized_home(root)
+        plugin_source_root = root / "plugins"
+        counter_path = root / "runtime-entrypoint-count.txt"
+        provider_manifest_path = write_counted_snapshot_runtime_fixtures(
+            plugin_source_root,
+            counter_path=counter_path,
+        )
+        install_enable_activate_plugin(app_home, SNAPSHOT_PROVIDER_PLUGIN_ID, plugin_source_root)
+        install_enable_activate_plugin(app_home, SNAPSHOT_CALLER_PLUGIN_ID, plugin_source_root)
+
+        app = create_server_app_with_local_secret(
+            app_home=app_home, plugin_source_roots=(plugin_source_root,)
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            counter_path = root / "runtime-entrypoint-count.txt"
-            provider_manifest_path = write_counted_snapshot_runtime_fixtures(
-                plugin_source_root,
-                counter_path=counter_path,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                SNAPSHOT_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                SNAPSHOT_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
-            with TestClient(app) as client:
-                for _ in range(2):
-                    assert_snapshot_runtime_diagnostics_ready(self, client)
-                self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
-
-                manifest = json.loads(provider_manifest_path.read_text(encoding="utf-8"))
-                manifest["version"] = "0.2.0"
-                provider_manifest_path.write_text(
-                    json.dumps(manifest, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-
+        self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
+        with TestClient(app) as client:
+            for _ in range(2):
                 assert_snapshot_runtime_diagnostics_ready(self, client)
-
             self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
+
+            manifest = json.loads(provider_manifest_path.read_text(encoding="utf-8"))
+            manifest["version"] = "0.2.0"
+            provider_manifest_path.write_text(
+                json.dumps(manifest, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+            assert_snapshot_runtime_diagnostics_ready(self, client)
+
+        self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
 
     def test_preflight_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from tests.support.http.local_server import (
-            create_permission_inspection_app as create_server_app,
+        app_home = self.new_root() / ".branespace"
+        app = create_permission_inspection_app(
+            app_home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
         )
+        self._assert_missing(app_home, self.client(app).get(PREFLIGHT, params=PROBE))
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
+    def test_preflight_recovers_on_the_same_provider_after_losing_the_home(self) -> None:
+        root = self.new_root()
+        app_home = activate_probe(initialized_home(root))
+        app = create_permission_inspection_app(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            storage_provider=pinned_sqlite_provider(app_home),
+        )
+        client = self.client(app)
+        before = event_ids(app_home)
+        online = client.get(PREFLIGHT, params=PROBE)
+        self.assertEqual(online.status_code, 200)
+        self.assertEqual(online.json()["preflight_state"], "ready")
+        offline = app_home.rename(root / "offline")
+        try:
+            self._assert_missing(app_home, client.get(PREFLIGHT, params=PROBE))
+        finally:
+            offline.rename(app_home)
+        restored = client.get(PREFLIGHT, params=PROBE)
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(restored.json(), online.json())
+        self.assertEqual(event_ids(app_home), before)
 
-            response = TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).get(
-                "/api/v1/capability-invocations/preflight",
-                params={
-                    "caller_plugin_id": CALLER_PLUGIN_ID,
-                    "capability_name": CAPABILITY_NAME,
-                },
-            )
-
-            self.assertEqual(response.status_code, 200)
-            body = response.json()
-            self.assertEqual(body["app_home"], str(app_home.resolve()))
-            self.assertEqual(body["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
-            self.assertTrue(body["command_allowed"])
-            self.assertEqual(body["preflight_state"], "unavailable")
-            self.assertEqual(body["admission_state"], "unavailable")
-            self.assertEqual(
-                body["database_error"], "Selected runtime storage facts are unavailable."
-            )
-            self.assertEqual(body["providers"], [])
-            self.assertFalse(database_path(app_home).exists())
-            self.assertFalse(app_home.exists())
+    def _assert_missing(self, app_home, response):
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["app_home"], str(app_home.resolve()))
+        self.assertEqual(body["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
+        self.assertTrue(body["command_allowed"])
+        self.assertEqual(body["preflight_state"], "unavailable")
+        self.assertEqual(body["admission_state"], "unavailable")
+        self.assertEqual(body["database_error"], "Selected runtime storage facts are unavailable.")
+        self.assertEqual(body["providers"], [])
+        self.assertFalse(database_path(app_home).exists())
+        self.assertFalse(app_home.exists())
 
     def test_preflight_endpoint_reports_handler_missing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_low_risk_handlerless_provider_fixture(plugin_source_root)
-            write_low_risk_handlerless_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+        root = self.new_root()
+        app_home = initialized_home(root)
+        plugin_source_root = root / "plugins"
+        write_low_risk_handlerless_provider_fixture(plugin_source_root)
+        write_low_risk_handlerless_caller_fixture(plugin_source_root)
+        install_enable_activate_plugin(
+            app_home, LOW_HANDLERLESS_PROVIDER_PLUGIN_ID, plugin_source_root
+        )
+        install_enable_activate_plugin(
+            app_home, LOW_HANDLERLESS_CALLER_PLUGIN_ID, plugin_source_root
+        )
 
-            with _preflight_client(app_home, plugin_source_root) as client:
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-                        "capability_name": LOW_HANDLERLESS_CAPABILITY_NAME,
-                    },
-                )
+        with _mounted_client(app_home, plugin_source_root) as client:
+            response = client.get(
+                PREFLIGHT,
+                params={
+                    "caller_plugin_id": LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+                    "capability_name": LOW_HANDLERLESS_CAPABILITY_NAME,
+                },
+            )
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -313,34 +295,27 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertEqual(body["provider_handler_count"], 0)
         self.assertFalse(body["providers"][0]["handler_registered"])
 
+    def _high_risk_preflight(self, provider_id):
+        root = self.new_root()
+        app_home = initialized_home(root)
+        plugin_source_root = root / "plugins"
+        write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
+        write_caller_fixture(plugin_source_root)
+        install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+        install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+
+        with _mounted_client(app_home, plugin_source_root) as client:
+            return client.get(
+                PREFLIGHT,
+                params={
+                    "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
+                    "capability_name": HIGH_CAPABILITY_NAME,
+                    "provider_id": provider_id,
+                },
+            )
+
     def test_preflight_endpoint_reports_not_routed_for_unknown_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                HIGH_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-
-            with _preflight_client(app_home, plugin_source_root) as client:
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
-                        "capability_name": HIGH_CAPABILITY_NAME,
-                        "provider_id": "ai.branespace.fixture.missing.default",
-                    },
-                )
-
+        response = self._high_risk_preflight("ai.branespace.fixture.missing.default")
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["preflight_state"], "not_routed")
@@ -350,33 +325,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertIsNone(body["permission_allowed"])
 
     def test_preflight_endpoint_reports_admission_denied(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                HIGH_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                HIGH_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-
-            with _preflight_client(app_home, plugin_source_root) as client:
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
-                        "capability_name": HIGH_CAPABILITY_NAME,
-                        "provider_id": HIGH_PROVIDER_ID,
-                    },
-                )
-
+        response = self._high_risk_preflight(HIGH_PROVIDER_ID)
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["preflight_state"], "admission_denied")
@@ -389,52 +338,13 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
     def test_preflight_endpoint_reports_permission_gate_denied_before_grant_then_ready_after_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            with _preflight_client(app_home) as client:
-                params = {
-                    "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
-                    "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
-                    "provider_id": PERMISSION_GATE_PROVIDER_ID,
-                }
+        app_home = initialized_permission_gate_home(self.new_root())
+        with _mounted_client(app_home) as client:
+            denied_response = client.get(PREFLIGHT, params=GATE)
+            grant_permission_gate(app_home)
+            ready_response = client.get(PREFLIGHT, params=GATE)
 
-                denied_response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params=params,
-                )
-
-                grant_permission(
-                    home=app_home,
-                    caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-                    capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-                    risk_class="high",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-
-                ready_response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params=params,
-                )
-
-        self.assertEqual(denied_response.status_code, 200)
-        denied = denied_response.json()
-        self.assertEqual(denied["preflight_state"], "admission_denied")
-        self.assertEqual(denied["preflight_reason"], HIGH_RISK_REASON)
-        self.assertEqual(denied["admission_state"], "denied")
-        self.assertEqual(denied["admission_reason"], HIGH_RISK_REASON)
-        self.assertEqual(denied["selected_provider_id"], PERMISSION_GATE_PROVIDER_ID)
-        self.assertEqual(
-            denied["selected_provider_plugin_id"],
-            PERMISSION_GATE_PROVIDER_PLUGIN_ID,
-        )
-        self.assertEqual(denied["selected_capability_name"], PERMISSION_GATE_CAPABILITY_NAME)
-        self.assertEqual(denied["selected_risk_class"], "high")
-        self.assertFalse(denied["permission_allowed"])
-        self.assertEqual(denied["permission_reason"], HIGH_RISK_REASON)
-        self.assertFalse(denied["handler_ready"])
-
+        self._assert_gate_denied(denied_response)
         self.assertEqual(ready_response.status_code, 200)
         ready = ready_response.json()
         self.assertEqual(ready["preflight_state"], "ready")
@@ -455,22 +365,14 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
     def test_preflight_endpoint_reports_permission_gate_denied_after_revoked_grant(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-            grant_and_revoke_permission_gate(app_home)
+        app_home = initialized_permission_gate_home(self.new_root())
+        grant_and_revoke_permission_gate(app_home)
 
-            with _preflight_client(app_home) as client:
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
-                        "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
-                        "provider_id": PERMISSION_GATE_PROVIDER_ID,
-                    },
-                )
+        with _mounted_client(app_home) as client:
+            response = client.get(PREFLIGHT, params=GATE)
+        self._assert_gate_denied(response)
 
+    def _assert_gate_denied(self, response):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["preflight_state"], "admission_denied")
@@ -489,32 +391,22 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertFalse(body["handler_ready"])
 
     def test_preflight_endpoint_ignores_unsupported_query_parameters(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
-            with _preflight_client(app_home) as client:
-                before_event_ids = event_ids(app_home)
+        app_home = activate_probe(initialized_home(self.new_root()))
+        with _mounted_client(app_home) as client:
+            before_event_ids = event_ids(app_home)
 
-                baseline_response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": CALLER_PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                    },
-                )
-                unsupported_response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": CALLER_PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                        "command_origin": "local.http",
-                        "payload_json": '{"probe": true}',
-                        "plugin_source_root": "ignored",
-                    },
-                )
+            baseline_response = client.get(PREFLIGHT, params=PROBE)
+            unsupported_response = client.get(
+                PREFLIGHT,
+                params={
+                    **PROBE,
+                    "command_origin": "local.http",
+                    "payload_json": '{"probe": true}',
+                    "plugin_source_root": "ignored",
+                },
+            )
 
-                self.assertEqual(event_ids(app_home), before_event_ids)
+            self.assertEqual(event_ids(app_home), before_event_ids)
 
         self.assertEqual(baseline_response.status_code, 200)
         self.assertEqual(unsupported_response.status_code, 200)
@@ -529,31 +421,26 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertNotIn("plugin_source_root", response_repr)
 
     def test_preflight_endpoint_does_not_invoke_provider_handler(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_raising_handler_provider_fixture(plugin_source_root)
-            write_raising_handler_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                RAISING_HANDLER_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                RAISING_HANDLER_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+        root = self.new_root()
+        app_home = initialized_home(root)
+        plugin_source_root = root / "plugins"
+        write_raising_handler_provider_fixture(plugin_source_root)
+        write_raising_handler_caller_fixture(plugin_source_root)
+        install_enable_activate_plugin(
+            app_home, RAISING_HANDLER_PROVIDER_PLUGIN_ID, plugin_source_root
+        )
+        install_enable_activate_plugin(
+            app_home, RAISING_HANDLER_CALLER_PLUGIN_ID, plugin_source_root
+        )
 
-            with _preflight_client(app_home, plugin_source_root) as client:
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": RAISING_HANDLER_CALLER_PLUGIN_ID,
-                        "capability_name": RAISING_HANDLER_CAPABILITY_NAME,
-                    },
-                )
+        with _mounted_client(app_home, plugin_source_root) as client:
+            response = client.get(
+                PREFLIGHT,
+                params={
+                    "caller_plugin_id": RAISING_HANDLER_CALLER_PLUGIN_ID,
+                    "capability_name": RAISING_HANDLER_CAPABILITY_NAME,
+                },
+            )
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -561,27 +448,18 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertTrue(body["handler_ready"])
 
     def test_preflight_endpoint_does_not_record_runtime_observations(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        app_home = initialized_home(self.new_root())
+        install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+        app = create_server_app(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-
-            with TestClient(app) as client:
-                before_event_types = event_types(app_home)
-                self.assertIn(RUNTIME_OBSERVATION_EVENT_TYPE, before_event_types)
-                response = client.get(
-                    "/api/v1/capability-invocations/preflight",
-                    params={
-                        "caller_plugin_id": CALLER_PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                    },
-                )
-                after_event_types = event_types(app_home)
+        with TestClient(app) as client:
+            before_event_types = event_types(app_home)
+            self.assertIn(RUNTIME_OBSERVATION_EVENT_TYPE, before_event_types)
+            response = client.get(PREFLIGHT, params=PROBE)
+            after_event_types = event_types(app_home)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(after_event_types, before_event_types)
@@ -591,32 +469,20 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         )
 
     def test_preflight_endpoint_rejects_invalid_identifier_parameters(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            with _preflight_client(app_home) as client:
-                for params in (
-                    {"caller_plugin_id": "", "capability_name": CAPABILITY_NAME},
-                    {"caller_plugin_id": " padded ", "capability_name": CAPABILITY_NAME},
-                    {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": ""},
-                    {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": " padded "},
-                    {
-                        "caller_plugin_id": CALLER_PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                        "provider_id": "",
-                    },
-                    {
-                        "caller_plugin_id": CALLER_PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                        "provider_id": " padded ",
-                    },
-                ):
-                    with self.subTest(params=params):
-                        response = client.get(
-                            "/api/v1/capability-invocations/preflight",
-                            params=params,
-                        )
+        app_home = initialized_home(self.new_root())
+        with _mounted_client(app_home) as client:
+            for params in (
+                {"caller_plugin_id": "", "capability_name": CAPABILITY_NAME},
+                {"caller_plugin_id": " padded ", "capability_name": CAPABILITY_NAME},
+                {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": ""},
+                {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": " padded "},
+                {**PROBE, "provider_id": ""},
+                {**PROBE, "provider_id": " padded "},
+            ):
+                with self.subTest(params=params):
+                    response = client.get(PREFLIGHT, params=params)
 
-                        self.assertEqual(response.status_code, 422)
+                    self.assertEqual(response.status_code, 422)
 
 
 def write_counted_snapshot_runtime_fixtures(
@@ -681,7 +547,7 @@ def assert_snapshot_runtime_diagnostics_ready(
     client: TestClient,
 ) -> None:
     preflight_requests = (
-        ("/api/v1/capability-invocations/preflight", {}),
+        (PREFLIGHT, {}),
         (
             "/api/v1/capability-invocations/local-http-preflight",
             {"Authorization": "Bearer local-secret"},
