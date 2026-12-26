@@ -6,6 +6,7 @@ from pyodbc import IntegrityError
 
 from branespace.data_layer.common.relevance.query.operations import (
     COMPACT_COLUMNS,
+    SELECT_OPERATION,
     creation_values,
     pending_records,
     recover_pending_operations,
@@ -119,15 +120,7 @@ class SQLServerRelevanceQueryOperationStore:
                     "NULL, 'prepared', NULL, %(12)s, %(13)s, NULL, NULL, %(14)s, 0, %(15)s)"
                 ),
                 creation_values(candidate),
-                select=(
-                    "SELECT operation_id, operation_nonce, operation_kind, "
-                    "runtime_generation, route_key_digest, operation_route_digest, "
-                    "source_plugin_id, authority_id, caller_plugin_id, purpose_id, "
-                    "focus_digest, authority_scope_digest, state, failure_code, "
-                    "created_at, updated_at, nonce_consumed_at, terminal_at, "
-                    "focus_session_id, availability_proven, provider_plugin_id FROM "
-                    "relevance_query_operations WHERE operation_id=%(1)s"
-                ),
+                select=f"{SELECT_OPERATION} WHERE operation_id=%(1)s",
                 select_bindings=("1",),
             )
         except IntegrityError as exc:
@@ -142,14 +135,7 @@ class SQLServerRelevanceQueryOperationStore:
         with self._snapshot():
             row = native_row(
                 self._connection,
-                (
-                    "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                    "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                    "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, "
-                    "state, failure_code, created_at, updated_at, nonce_consumed_at, "
-                    "terminal_at, focus_session_id, availability_proven, provider_plugin_id "
-                    "FROM relevance_query_operations WHERE operation_id = %(1)s"
-                ),
+                f"{SELECT_OPERATION} WHERE operation_id = %(1)s",
                 native_bindings((operation_id,)),
             )
             return self._journal.require_projection(
@@ -170,14 +156,7 @@ class SQLServerRelevanceQueryOperationStore:
                 "authority_scope_digest = %(5)s)"
             ),
             (authority_scope_digest, now, operation_id, operation_nonce, authority_scope_digest),
-            select=(
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, "
-                "state, failure_code, created_at, updated_at, nonce_consumed_at, "
-                "terminal_at, focus_session_id, availability_proven, provider_plugin_id "
-                "FROM relevance_query_operations WHERE operation_id=%(3)s"
-            ),
+            select=f"{SELECT_OPERATION} WHERE operation_id=%(3)s",
             select_bindings=("3",),
         )
         if row is None:
@@ -207,14 +186,7 @@ class SQLServerRelevanceQueryOperationStore:
                 "= 'prepared'"
             ),
             (now, now, operation_id, operation_nonce, kind.value, authority_scope_digest),
-            select=(
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, "
-                "state, failure_code, created_at, updated_at, nonce_consumed_at, "
-                "terminal_at, focus_session_id, availability_proven, provider_plugin_id "
-                "FROM relevance_query_operations WHERE operation_id=%(3)s"
-            ),
+            select=f"{SELECT_OPERATION} WHERE operation_id=%(3)s",
             select_bindings=("3",),
         )
         if row is None:
@@ -255,14 +227,7 @@ class SQLServerRelevanceQueryOperationStore:
                 terminal.value,
                 int(availability_proven),
             ),
-            select=(
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, "
-                "state, failure_code, created_at, updated_at, nonce_consumed_at, "
-                "terminal_at, focus_session_id, availability_proven, provider_plugin_id "
-                "FROM relevance_query_operations WHERE operation_id=%(6)s"
-            ),
+            select=f"{SELECT_OPERATION} WHERE operation_id=%(6)s",
             select_bindings=("6",),
         )
         if row is None:

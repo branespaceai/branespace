@@ -6,6 +6,7 @@ from oracledb import IntegrityError
 
 from branespace.data_layer.common.relevance.query.operations import (
     COMPACT_COLUMNS,
+    SELECT_OPERATION,
     creation_values,
     pending_records,
     recover_pending_operations,
@@ -114,14 +115,7 @@ class OracleRelevanceQueryOperationStore:
                 "VALUES (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, "
                 "NULL, 'prepared', NULL, :12, :13, NULL, NULL, :14, 0, :15)",
                 creation_values(candidate),
-                select=(
-                    "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                    "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                    "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, state, "
-                    "failure_code, created_at, updated_at, nonce_consumed_at, terminal_at, "
-                    "focus_session_id, availability_proven, provider_plugin_id FROM "
-                    "relevance_query_operations WHERE operation_id=:1"
-                ),
+                select=f"{SELECT_OPERATION} WHERE operation_id=:1",
                 select_bindings=("1",),
             )
         except IntegrityError as exc:
@@ -136,11 +130,7 @@ class OracleRelevanceQueryOperationStore:
         with self._snapshot():
             row = native_row(
                 self._connection,
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, route_key_digest, "
-                "operation_route_digest, source_plugin_id, authority_id, caller_plugin_id, purpose_id, "
-                "focus_digest, authority_scope_digest, state, failure_code, created_at, updated_at, "
-                "nonce_consumed_at, terminal_at, focus_session_id, availability_proven, provider_plugin_id FROM"
-                " relevance_query_operations WHERE operation_id = :1",
+                f"{SELECT_OPERATION} WHERE operation_id = :1",
                 native_bindings((operation_id,)),
             )
             return self._journal.require_projection(
@@ -158,14 +148,7 @@ class OracleRelevanceQueryOperationStore:
             "operation_id = :3 AND operation_nonce = :4 AND state = 'prepared' AND (authority_scope_digest "
             "IS NULL OR authority_scope_digest = :5)",
             (authority_scope_digest, now, operation_id, operation_nonce, authority_scope_digest),
-            select=(
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, state, "
-                "failure_code, created_at, updated_at, nonce_consumed_at, terminal_at, "
-                "focus_session_id, availability_proven, provider_plugin_id FROM "
-                "relevance_query_operations WHERE operation_id=:3"
-            ),
+            select=f"{SELECT_OPERATION} WHERE operation_id=:3",
             select_bindings=("3",),
         )
         if row is None:
@@ -192,14 +175,7 @@ class OracleRelevanceQueryOperationStore:
             "= :2 WHERE operation_id = :3 AND operation_nonce = :4 AND operation_kind = :5 AND "
             "authority_scope_digest = :6 AND state = 'prepared'",
             (now, now, operation_id, operation_nonce, kind.value, authority_scope_digest),
-            select=(
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, state, "
-                "failure_code, created_at, updated_at, nonce_consumed_at, terminal_at, "
-                "focus_session_id, availability_proven, provider_plugin_id FROM "
-                "relevance_query_operations WHERE operation_id=:3"
-            ),
+            select=f"{SELECT_OPERATION} WHERE operation_id=:3",
             select_bindings=("3",),
         )
         if row is None:
@@ -237,14 +213,7 @@ class OracleRelevanceQueryOperationStore:
                 terminal.value,
                 int(availability_proven),
             ),
-            select=(
-                "SELECT operation_id, operation_nonce, operation_kind, runtime_generation, "
-                "route_key_digest, operation_route_digest, source_plugin_id, authority_id, "
-                "caller_plugin_id, purpose_id, focus_digest, authority_scope_digest, state, "
-                "failure_code, created_at, updated_at, nonce_consumed_at, terminal_at, "
-                "focus_session_id, availability_proven, provider_plugin_id FROM "
-                "relevance_query_operations WHERE operation_id=:6"
-            ),
+            select=f"{SELECT_OPERATION} WHERE operation_id=:6",
             select_bindings=("6",),
         )
         if row is None:

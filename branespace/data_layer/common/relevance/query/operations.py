@@ -19,6 +19,7 @@ created_at, updated_at, nonce_consumed_at, terminal_at, focus_session_id, availa
 provider_plugin_id
 """
 COMPACT_COLUMNS = COLUMNS.strip().replace("\n", " ")
+SELECT_OPERATION = f"SELECT {COMPACT_COLUMNS} FROM relevance_query_operations"
 
 
 def creation_values(candidate: RelevanceQueryOperationRecord) -> tuple[str | None, ...]:
