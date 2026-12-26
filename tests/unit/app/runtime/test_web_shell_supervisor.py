@@ -163,6 +163,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 return_value=control,
             ),
             patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
+            patch("branespace.app.runtime.web_shell.core_child._close_quietly") as close_ready,
             patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
             patch(
                 "branespace.app.server.application.main.create_server_app",
@@ -183,6 +184,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.close.assert_called_once_with()
         control.close.assert_called_once_with()
         control_thread.join.assert_called_once_with(timeout=1.0)
+        close_ready.assert_called_once_with(11)
 
     def test_supervised_core_does_not_classify_armed_external_shutdown_as_rollover(
         self,
@@ -236,6 +238,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 return_value=control,
             ),
             patch("branespace.app.runtime.web_shell.core_child._require_supervision_pipe"),
+            patch("branespace.app.runtime.web_shell.core_child._close_quietly") as close_ready,
             patch("branespace.app.runtime.web_shell.core_child.start_parent_death_watcher"),
             patch(
                 "branespace.app.server.application.main.create_server_app",
@@ -256,6 +259,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         listener.close.assert_called_once_with()
         control.close.assert_called_once_with()
         control_thread.join.assert_called_once_with(timeout=1.0)
+        close_ready.assert_called_once_with(11)
 
     def test_core_control_issues_only_on_explicit_pair_request(self) -> None:
         left, right = socket.socketpair()
