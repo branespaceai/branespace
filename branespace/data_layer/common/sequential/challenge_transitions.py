@@ -109,6 +109,39 @@ def _invalidate_replaced_challenge(
     raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
 
 
+def expire_selected_runs(store, rows, *, now, now_value) -> None:
+    if len(rows) > SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+        raise SequentialRunChallengePersistenceError(
+            "active initial Run challenge cardinality exceeds its limit."
+        )
+    for row in rows:
+        current = store.get(row["challenge_id"])
+        if current is None or now_value < require_timestamp(
+            "expires_at", current.payload["expires_at"]
+        ):
+            raise SequentialRunChallengePersistenceError(
+                "stale initial Run challenge selection is inconsistent."
+            )
+        store._replace(
+            expected=current,
+            replacement=_expire_challenge(current, transitioned_at=now),
+        )
+
+
+def expire_selected_direct(direct, direct_rows, *, scope, now) -> None:
+    if len(direct_rows) > SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
+        raise SequentialRunChallengePersistenceError(
+            "active direct challenge cardinality exceeds its limit."
+        )
+    for row in direct_rows:
+        try:
+            direct.access_challenge(scope=scope, challenge_id=row["challenge_id"], now=now)
+        except Exception as exc:
+            raise SequentialRunChallengePersistenceError(
+                "stale direct challenge cannot expire safely."
+            ) from exc
+
+
 def prepare_after_expiry(self, direct, scope, exact, now):
     try:
         if (

@@ -15,7 +15,8 @@ from branespace.data_layer.common.sequential.challenge_transitions import (
     MUTABLE_COLUMNS as _MUTABLE_COLUMNS,
 )
 from branespace.data_layer.common.sequential.challenge_transitions import (
-    _expire_challenge,
+    expire_selected_direct,
+    expire_selected_runs,
     prepare_after_expiry,
     require_exact_transition,
 )
@@ -25,7 +26,6 @@ from branespace.data_layer.sqlite.agents.challenges.records import (
     _challenge_from_row_or_none,
     payload_values,
     placeholders,
-    require_timestamp,
     require_uuid,
 )
 from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
@@ -154,25 +154,7 @@ class SQLiteSequentialRunChallengeStore:
             """,
             (now, SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES + 1),
         ).fetchall()
-        if len(rows) > SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
-            raise SequentialRunChallengePersistenceError(
-                "active initial Run challenge cardinality exceeds its limit."
-            )
-        for row in rows:
-            current = self.get(row["challenge_id"])
-            if current is None or now_value < require_timestamp(
-                "expires_at", current.payload["expires_at"]
-            ):
-                raise SequentialRunChallengePersistenceError(
-                    "stale initial Run challenge selection is inconsistent."
-                )
-            self._replace(
-                expected=current,
-                replacement=_expire_challenge(
-                    current,
-                    transitioned_at=now,
-                ),
-            )
+        expire_selected_runs(self, rows, now=now, now_value=now_value)
 
         direct = SQLiteComputerExecutionStore(
             self._connection,
@@ -189,21 +171,7 @@ class SQLiteSequentialRunChallengeStore:
             """,
             (now, SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES + 1),
         ).fetchall()
-        if len(direct_rows) > SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES:
-            raise SequentialRunChallengePersistenceError(
-                "active direct challenge cardinality exceeds its limit."
-            )
-        for row in direct_rows:
-            try:
-                direct.access_challenge(
-                    scope=scope,
-                    challenge_id=row["challenge_id"],
-                    now=now,
-                )
-            except Exception as exc:
-                raise SequentialRunChallengePersistenceError(
-                    "stale direct challenge cannot expire safely."
-                ) from exc
+        expire_selected_direct(direct, direct_rows, scope=scope, now=now)
 
     def _active_for_tuple(
         self,
