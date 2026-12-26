@@ -59,7 +59,8 @@ from tests.integration.agents.runs.invocation.strict_model_child_fixture import 
     execute_child,
     intent_payload,
     known_attempt_facts,
-    prepare_child,
+    prepared_child,
+    prepared_leaf,
     provider_call_count,
     revoke_model_grant,
     strict_leaf_fixture,
@@ -103,9 +104,7 @@ PROVIDER_RESULT_FIELDS = {
 
 class AgentRunStrictModelChildTests(unittest.TestCase):
     def test_child_owns_two_writers_and_one_dispatch_read_without_raw_sessions(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             provider = prepared._storage_provider
             original = type(provider).phase_session
             phases, active = [], []
@@ -142,9 +141,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
 
     def test_postcommit_session_cleanup_failure_preserves_unknown_at_each_child_phase(self):
         for phase in range(1, 3):
-            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = strict_leaf_fixture(Path(tmpdir))
-                prepared = prepare_child(fixture)
+            with self.subTest(phase=phase), prepared_leaf() as (fixture, prepared):
                 provider = prepared._storage_provider
                 original = type(provider).phase_session
                 writes = 0
@@ -168,9 +165,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 self.assertEqual(provider_call_count(fixture), 0 if phase == 1 else 1)
 
     def test_success_commits_intent_and_started_before_one_leaf_side_effect(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             request = prepared.request_envelope
             assert request is not None
             child_invocation_id = request.invocation_id
@@ -319,9 +314,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             terminal_state,
             provider_failure_code,
         ) in cases:
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = strict_leaf_fixture(Path(tmpdir), mode=mode)
-                prepared = prepare_child(fixture)
+            with self.subTest(mode=mode), prepared_leaf(mode=mode) as (fixture, prepared):
                 child_invocation_id = prepared.request_envelope.invocation_id
 
                 attempt = execute_child(prepared)
@@ -369,9 +362,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 )
 
     def test_model_contract_exception_text_never_crosses_strict_boundary(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             secret_detail = "secret-bearing-model-contract-diagnostic"
 
             with patch.object(
@@ -400,9 +391,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             )
 
     def test_already_invalid_lower_result_is_normalized_before_trace_and_exposure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             secret_detail = "secret-bearing-lower-layer-diagnostic"
             poisoned = replace(
                 invocation_queries.handler_missing_result(preparation=prepared.preparation),
@@ -433,9 +422,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             )
 
     def test_grant_revocation_before_claim_leaves_no_model_facts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             revoke_model_grant(fixture.app_home)
             attempt = execute_child(prepared)
             self.assertEqual(attempt.attempt_state, "authority_denied")
@@ -452,8 +439,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 {"selected_provider_plugin_id": "ai.branespace.fixture.foreign"},
                 {"selected_provider_id": "ai.branespace.fixture.foreign.default"},
             ):
-                with self.subTest(changes=changes):
-                    prepared = prepare_child(fixture)
+                with self.subTest(changes=changes), prepared_child(fixture) as prepared:
                     changed = replace(
                         prepared, request_envelope=replace(prepared.request_envelope, **changes)
                     )
@@ -465,9 +451,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                     self.assertEqual(provider_call_count(fixture), 0)
 
     def test_grant_revocation_after_claim_prevents_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             child_invocation_id = prepared.request_envelope.invocation_id
             original = model_child.RunStorage.write
 
@@ -498,9 +482,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assert_provider_surface_is_sanitized(attempt)
 
     def test_composed_authority_revalidation_after_intent_prevents_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             child_invocation_id = prepared.request_envelope.invocation_id
             checks = 0
 
@@ -528,9 +510,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertIsNone(attempt.trace_event)
 
     def test_handler_disappearance_is_canonical_unavailable_child_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             child_invocation_id = prepared.request_envelope.invocation_id
             missing = invocation_queries.handler_missing_result(
                 preparation=prepared.preparation,
@@ -559,9 +539,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assert_content_free(events)
 
     def test_model_child_forwards_only_real_output_delta_activity_kind(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             emitted: list[tuple[str, dict[str, str]]] = []
 
             def emit_delta_then_report_missing(
@@ -593,9 +571,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             [("output_text_delta", {"text": "real upstream fragment"})],
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
 
             def spoof_agent_summary(_prepared: Any, **kwargs: Any) -> Any:
                 kwargs["activity_sink"](
@@ -623,9 +599,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
         )
 
     def test_returned_outcome_unknown_keeps_only_the_pre_effect_prefix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = strict_leaf_fixture(Path(tmpdir))
-            prepared = prepare_child(fixture)
+        with prepared_leaf() as (fixture, prepared):
             child_invocation_id = prepared.request_envelope.invocation_id
             unknown = replace(
                 invocation_queries.handler_missing_result(preparation=prepared.preparation),
@@ -682,8 +656,10 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = strict_leaf_fixture(Path(tmpdir))
             for stage, (attempt_state, expected_types, expected_calls) in expected.items():
-                with self.subTest(stage=stage):
-                    prepared = prepare_child(fixture, input_text=f"known-{stage}")
+                with (
+                    self.subTest(stage=stage),
+                    prepared_child(fixture, input_text=f"known-{stage}") as prepared,
+                ):
                     child_invocation_id = prepared.request_envelope.invocation_id
                     calls_before = provider_call_count(fixture)
 
@@ -752,11 +728,12 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             fixture = strict_leaf_fixture(Path(tmpdir))
             for uncertainty, error_type, persist_target in uncertainty_cases:
                 for stage in prior_types:
-                    with self.subTest(uncertainty=uncertainty, stage=stage):
-                        prepared = prepare_child(
-                            fixture,
-                            input_text=f"unknown-{uncertainty}-{stage}",
-                        )
+                    with (
+                        self.subTest(uncertainty=uncertainty, stage=stage),
+                        prepared_child(
+                            fixture, input_text=f"unknown-{uncertainty}-{stage}"
+                        ) as prepared,
+                    ):
                         child_invocation_id = prepared.request_envelope.invocation_id
                         calls_before = provider_call_count(fixture)
                         error = error_type(

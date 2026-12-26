@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 import branespace.app.services.agents.runs.core.model_child as model_child
 from branespace.app.services.agents.runs.core.model_child import execute_strict_model_child
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.models.inference import (
     prepare_model_inference_provider_invocation,
 )
@@ -165,7 +167,16 @@ def mutate_model_grant(app_home: Path, *, operation: str) -> None:
     raise ValueError(f"unsupported grant mutation: {operation}")
 
 
-def prepare_child(fixture: StrictLeafFixture, *, input_text: str = MODEL_INPUT_SENTINEL):
+@contextmanager
+def prepared_leaf(*, mode: str = "success"):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = strict_leaf_fixture(Path(tmpdir), mode=mode)
+        with prepared_child(fixture) as prepared:
+            yield fixture, prepared
+
+
+@contextmanager
+def prepared_child(fixture: StrictLeafFixture, *, input_text: str = MODEL_INPUT_SENTINEL):
     prepared = prepare_model_inference_provider_invocation(
         home=fixture.app_home,
         caller_plugin_id=AGENT_PROVIDER_PLUGIN_ID,
@@ -174,11 +185,12 @@ def prepare_child(fixture: StrictLeafFixture, *, input_text: str = MODEL_INPUT_S
         provider_id=MODEL_PROVIDER_ID,
         plugin_source_roots=(fixture.plugin_source_root,),
     )
-    if prepared.preparation.preparation_state != "ready":
-        raise AssertionError(prepared.preparation.preparation_reason)
-    if prepared.request_envelope is None:
-        raise AssertionError("strict child preparation did not allocate an invocation id")
-    return prepared
+    with runtime_result_scope(prepared.runtime_loading_result, owned=True):
+        if prepared.preparation.preparation_state != "ready":
+            raise AssertionError(prepared.preparation.preparation_reason)
+        if prepared.request_envelope is None:
+            raise AssertionError("strict child preparation did not allocate an invocation id")
+        yield prepared
 
 
 def execute_child(prepared: Any):
