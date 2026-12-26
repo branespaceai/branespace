@@ -714,6 +714,7 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
             *http_route_source_paths(),
             *http_schema_source_paths(),
             *http_transport_source_paths(),
+            PACKAGE_ROOT / "surfaces/http/application/dependencies.py",
         )
 
 
