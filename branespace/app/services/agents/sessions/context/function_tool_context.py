@@ -25,7 +25,7 @@ from branespace.app.services.agents.sessions.context.history import (
 )
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
-    _regular_file_snapshot,
+    _stat_snapshot,
 )
 from branespace.app.services.agents.sessions.context.selection import (
     read_context_selection,
@@ -630,8 +630,8 @@ def _require_input_files(directory, attachments, artifacts):
                 content = stream.read(artifact["size_bytes"] + 1)
             if (
                 content != base64.b64decode(artifact["data"], validate=True)
-                or _regular_file_snapshot(os.fstat(descriptor)) != _regular_file_snapshot(metadata)
-                or _regular_file_snapshot(path.lstat()) != _regular_file_snapshot(metadata)
+                or _stat_snapshot(os.fstat(descriptor)) != _stat_snapshot(metadata)
+                or _stat_snapshot(path.lstat()) != _stat_snapshot(metadata)
             ):
                 raise ValueError
         finally:

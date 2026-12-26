@@ -146,19 +146,7 @@ class AgentSessionOperationWorkspace:
                 return snapshot(self, collect=True)[1]
             _require_secure_workspace_primitives()
             directory_descriptor = _open_output_directory(self.outputs)
-            initial_directory = os.fstat(directory_descriptor)
-            _require_expected_output_directory(
-                initial_directory,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
-            _require_output_path_identity(
-                self.outputs,
-                initial_directory,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
-            initial_directory_snapshot = _directory_snapshot(initial_directory)
+            initial_snapshot = _initial_directory_snapshot(self, directory_descriptor)
             names = _list_output_names(directory_descriptor)
             aggregate = 0
             for name in names:
@@ -169,26 +157,12 @@ class AgentSessionOperationWorkspace:
                     raise AgentSessionOperationWorkspaceError(
                         "turn output aggregate exceeds the workspace limit."
                     )
-            _require_stable_output_directory(
-                directory_descriptor,
-                path=self.outputs,
-                names=names,
-                initial_snapshot=initial_directory_snapshot,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
+            _require_stable_output_directory(self, directory_descriptor, names, initial_snapshot)
             for collected in collected_outputs:
                 _revalidate_collected_output(directory_descriptor, collected)
             for collected in collected_outputs:
                 _revalidate_collected_output_metadata(directory_descriptor, collected)
-            _require_stable_output_directory(
-                directory_descriptor,
-                path=self.outputs,
-                names=names,
-                initial_snapshot=initial_directory_snapshot,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
+            _require_stable_output_directory(self, directory_descriptor, names, initial_snapshot)
             return tuple(
                 _output_draft(position, collected.name, collected.content)
                 for position, collected in enumerate(collected_outputs, start=1)
@@ -217,19 +191,7 @@ class AgentSessionOperationWorkspace:
                 return snapshot(self, collect=False)[0]
             _require_secure_workspace_primitives()
             directory_descriptor = _open_output_directory(self.outputs)
-            initial_directory = os.fstat(directory_descriptor)
-            _require_expected_output_directory(
-                initial_directory,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
-            _require_output_path_identity(
-                self.outputs,
-                initial_directory,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
-            initial_directory_snapshot = _directory_snapshot(initial_directory)
+            initial_snapshot = _initial_directory_snapshot(self, directory_descriptor)
             names = _list_output_names(directory_descriptor)
             snapshots: dict[str, tuple[int, ...]] = {}
             aggregate = 0
@@ -240,20 +202,13 @@ class AgentSessionOperationWorkspace:
                     follow_symlinks=False,
                 )
                 _require_bounded_regular_output(metadata)
-                snapshots[name] = _regular_file_snapshot(metadata)
+                snapshots[name] = _stat_snapshot(metadata)
                 aggregate += metadata.st_size
                 if aggregate > MAX_WORKSPACE_OUTPUT_AGGREGATE_BYTES:
                     raise AgentSessionOperationWorkspaceError(
                         "turn output aggregate exceeds the workspace limit."
                     )
-            _require_stable_output_directory(
-                directory_descriptor,
-                path=self.outputs,
-                names=names,
-                initial_snapshot=initial_directory_snapshot,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
+            _require_stable_output_directory(self, directory_descriptor, names, initial_snapshot)
             for name, snapshot in snapshots.items():
                 current = os.stat(
                     name,
@@ -261,18 +216,11 @@ class AgentSessionOperationWorkspace:
                     follow_symlinks=False,
                 )
                 _require_bounded_regular_output(current)
-                if _regular_file_snapshot(current) != snapshot:
+                if _stat_snapshot(current) != snapshot:
                     raise AgentSessionOperationWorkspaceError(
                         "turn output changed while it was being inspected."
                     )
-            _require_stable_output_directory(
-                directory_descriptor,
-                path=self.outputs,
-                names=names,
-                initial_snapshot=initial_directory_snapshot,
-                expected_device=self._outputs_device,
-                expected_inode=self._outputs_inode,
-            )
+            _require_stable_output_directory(self, directory_descriptor, names, initial_snapshot)
             return AgentSessionOperationWorkspaceOutputBudget(
                 names=frozenset(names),
                 aggregate_bytes=aggregate,
@@ -431,7 +379,7 @@ def _collect_open_output_file(
                 "turn output changed while it was being collected."
             )
         after = os.fstat(descriptor)
-        if _regular_file_snapshot(after) != _regular_file_snapshot(before):
+        if _stat_snapshot(after) != _stat_snapshot(before):
             raise AgentSessionOperationWorkspaceError(
                 "turn output changed while it was being collected."
             )
@@ -441,14 +389,14 @@ def _collect_open_output_file(
             follow_symlinks=False,
         )
         _require_bounded_regular_output(named)
-        if _regular_file_snapshot(named) != _regular_file_snapshot(after):
+        if _stat_snapshot(named) != _stat_snapshot(after):
             raise AgentSessionOperationWorkspaceError(
                 "turn output changed while it was being collected."
             )
         return _CollectedOutput(
             name=name,
             descriptor=descriptor,
-            snapshot=_regular_file_snapshot(after),
+            snapshot=_stat_snapshot(after),
             content=content,
         )
     except BaseException:
@@ -474,7 +422,7 @@ def _revalidate_collected_output_metadata(
 ) -> None:
     opened = os.fstat(collected.descriptor)
     _require_bounded_regular_output(opened)
-    if _regular_file_snapshot(opened) != collected.snapshot:
+    if _stat_snapshot(opened) != collected.snapshot:
         raise AgentSessionOperationWorkspaceError(
             "turn output changed while it was being collected."
         )
@@ -484,7 +432,7 @@ def _revalidate_collected_output_metadata(
         follow_symlinks=False,
     )
     _require_bounded_regular_output(named)
-    if _regular_file_snapshot(named) != collected.snapshot:
+    if _stat_snapshot(named) != collected.snapshot:
         raise AgentSessionOperationWorkspaceError(
             "turn output changed while it was being collected."
         )
@@ -511,80 +459,51 @@ def _require_bounded_regular_output(metadata: os.stat_result) -> None:
         raise AgentSessionOperationWorkspaceError("turn output file exceeds the workspace limit.")
 
 
-def _require_expected_output_directory(
-    metadata: os.stat_result,
-    *,
-    expected_device: int,
-    expected_inode: int,
-) -> None:
-    if not stat.S_ISDIR(metadata.st_mode) or (metadata.st_dev, metadata.st_ino) != (
-        expected_device,
-        expected_inode,
-    ):
-        raise AgentSessionOperationWorkspaceError("turn output workspace custody changed.")
-
-
-def _require_output_path_identity(
-    path: Path,
+def _require_output_directory(
+    workspace: AgentSessionOperationWorkspace,
     opened: os.stat_result,
-    *,
-    expected_device: int,
-    expected_inode: int,
 ) -> None:
-    named = os.stat(path, follow_symlinks=False)
-    _require_expected_output_directory(
-        named,
-        expected_device=expected_device,
-        expected_inode=expected_inode,
-    )
+    def check(metadata: os.stat_result) -> None:
+        if not stat.S_ISDIR(metadata.st_mode) or (metadata.st_dev, metadata.st_ino) != (
+            workspace._outputs_device,
+            workspace._outputs_inode,
+        ):
+            raise AgentSessionOperationWorkspaceError("turn output workspace custody changed.")
+
+    check(opened)
+    named = os.stat(workspace.outputs, follow_symlinks=False)
+    check(named)
     if (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino):
         raise AgentSessionOperationWorkspaceError("turn output workspace custody changed.")
 
 
+def _initial_directory_snapshot(
+    workspace: AgentSessionOperationWorkspace, directory_descriptor: int
+) -> tuple[int, ...]:
+    opened = os.fstat(directory_descriptor)
+    _require_output_directory(workspace, opened)
+    return _stat_snapshot(opened)
+
+
 def _require_stable_output_directory(
+    workspace: AgentSessionOperationWorkspace,
     directory_descriptor: int,
-    *,
-    path: Path,
     names: tuple[str, ...],
     initial_snapshot: tuple[int, ...],
-    expected_device: int,
-    expected_inode: int,
 ) -> None:
     if _list_output_names(directory_descriptor) != names:
         raise AgentSessionOperationWorkspaceError(
             "turn output workspace changed while it was being collected."
         )
     current = os.fstat(directory_descriptor)
-    if _directory_snapshot(current) != initial_snapshot:
+    if _stat_snapshot(current) != initial_snapshot:
         raise AgentSessionOperationWorkspaceError(
             "turn output workspace changed while it was being collected."
         )
-    _require_expected_output_directory(
-        current,
-        expected_device=expected_device,
-        expected_inode=expected_inode,
-    )
-    _require_output_path_identity(
-        path,
-        current,
-        expected_device=expected_device,
-        expected_inode=expected_inode,
-    )
+    _require_output_directory(workspace, current)
 
 
-def _directory_snapshot(metadata: os.stat_result) -> tuple[int, ...]:
-    return (
-        metadata.st_dev,
-        metadata.st_ino,
-        metadata.st_mode,
-        metadata.st_nlink,
-        metadata.st_size,
-        metadata.st_mtime_ns,
-        metadata.st_ctime_ns,
-    )
-
-
-def _regular_file_snapshot(metadata: os.stat_result) -> tuple[int, ...]:
+def _stat_snapshot(metadata: os.stat_result) -> tuple[int, ...]:
     return (
         metadata.st_dev,
         metadata.st_ino,
