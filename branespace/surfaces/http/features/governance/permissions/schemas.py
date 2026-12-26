@@ -29,16 +29,7 @@ class PermissionGrantResponse(BaseModel):
         cls,
         grant: PermissionGrantProjection,
     ) -> PermissionGrantResponse:
-        return cls(
-            caller_plugin_id=grant.caller_plugin_id,
-            capability_name=grant.capability_name,
-            risk_class=grant.risk_class,
-            granted_by=grant.granted_by,
-            granted_at=grant.granted_at,
-            status=grant.status,
-            revoked_by=grant.revoked_by,
-            revoked_at=grant.revoked_at,
-        )
+        return cls(**{field: getattr(grant, field) for field in cls.model_fields})
 
 
 class PermissionGrantListResponse(BaseModel):
@@ -84,17 +75,7 @@ class PermissionGrantAuditEntryResponse(BaseModel):
         cls,
         projection: PermissionGrantAuditEntryProjection,
     ) -> PermissionGrantAuditEntryResponse:
-        return cls(
-            sequence=projection.sequence,
-            event_id=projection.event_id,
-            actor_id=projection.actor_id,
-            source=projection.source,
-            created_at=projection.created_at,
-            action=projection.action,
-            caller_plugin_id=projection.caller_plugin_id,
-            capability_name=projection.capability_name,
-            risk_class=projection.risk_class,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class InvalidPermissionGrantAuditEntryResponse(BaseModel):
@@ -109,13 +90,7 @@ class InvalidPermissionGrantAuditEntryResponse(BaseModel):
         cls,
         projection: InvalidPermissionGrantAuditEntryProjection,
     ) -> InvalidPermissionGrantAuditEntryResponse:
-        return cls(
-            sequence=projection.sequence,
-            event_id=projection.event_id,
-            created_at=projection.created_at,
-            event_type=projection.event_type,
-            error=projection.error,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class PermissionGrantAuditListResponse(BaseModel):
@@ -183,31 +158,7 @@ class PermissionDecisionResponse(BaseModel):
         cls,
         projection: PermissionDecisionProjection,
     ) -> PermissionDecisionResponse:
-        return cls(
-            app_home=projection.app_home,
-            database_error=projection.database_error,
-            runtime_lifecycle_error=projection.runtime_lifecycle_error,
-            runtime_activation_error=projection.runtime_activation_error,
-            runtime_failed_import_count=projection.runtime_failed_import_count,
-            runtime_failed_entrypoint_count=projection.runtime_failed_entrypoint_count,
-            runtime_failed_provider_validation_count=(
-                projection.runtime_failed_provider_validation_count
-            ),
-            source_error_count=projection.source_error_count,
-            source_conflict_count=projection.source_conflict_count,
-            caller_plugin_id=projection.caller_plugin_id,
-            capability_name=projection.capability_name,
-            decision_available=projection.decision_available,
-            allowed=projection.allowed,
-            reason=projection.reason,
-            provider_status=projection.provider_status,
-            provider_count=projection.provider_count,
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            risk_class=projection.risk_class,
-            caller_active=projection.caller_active,
-            caller_declares_capability=projection.caller_declares_capability,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class PermissionPromptabilityResponse(BaseModel):
@@ -249,42 +200,7 @@ class PermissionPromptabilityResponse(BaseModel):
         cls,
         projection: PermissionPromptabilityProjection,
     ) -> PermissionPromptabilityResponse:
-        return cls(
-            app_home=projection.app_home,
-            source_surface=projection.source_surface,
-            diagnostic_source=projection.diagnostic_source,
-            caller_plugin_id=projection.caller_plugin_id,
-            capability_name=projection.capability_name,
-            requested_provider_id=projection.requested_provider_id,
-            selected_provider_id=projection.selected_provider_id,
-            selected_provider_plugin_id=projection.selected_provider_plugin_id,
-            selected_capability_name=projection.selected_capability_name,
-            selected_risk_class=projection.selected_risk_class,
-            preflight_state=projection.preflight_state,
-            preflight_reason=projection.preflight_reason,
-            admission_state=projection.admission_state,
-            admission_reason=projection.admission_reason,
-            permission_allowed=projection.permission_allowed,
-            permission_reason=projection.permission_reason,
-            caller_active=projection.caller_active,
-            caller_declares_capability=projection.caller_declares_capability,
-            handler_ready=projection.handler_ready,
-            effective_grant_state=projection.effective_grant_state,
-            promptability=projection.promptability,
-            promptability_reason=projection.promptability_reason,
-            missing_subject_facts=projection.missing_subject_facts,
-            database_error=projection.database_error,
-            grant_read_error=projection.grant_read_error,
-            runtime_lifecycle_error=projection.runtime_lifecycle_error,
-            runtime_activation_error=projection.runtime_activation_error,
-            runtime_failed_import_count=projection.runtime_failed_import_count,
-            runtime_failed_entrypoint_count=projection.runtime_failed_entrypoint_count,
-            runtime_failed_provider_validation_count=(
-                projection.runtime_failed_provider_validation_count
-            ),
-            source_error_count=projection.source_error_count,
-            source_conflict_count=projection.source_conflict_count,
-        )
+        return cls(**{field: getattr(projection, field) for field in cls.model_fields})
 
 
 class PermissionRecoveryResponse(BaseModel):
