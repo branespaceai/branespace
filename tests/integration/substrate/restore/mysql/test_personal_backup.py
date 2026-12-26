@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.backup_archive import read_retained_manifest
 from branespace.app.runtime.storage.selection import (
     _initialize_admitted_core,
     admitted_provider,
@@ -17,11 +16,7 @@ from branespace.app.runtime.storage.selection import (
 from branespace.app.services.agents.conversations import create_text_message
 from branespace.app.services.backups import personal
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
-from branespace.bootstrap.storage.runtime import (
-    personal_storage_maintenance,
-    personal_storage_runtime,
-)
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 from branespace.data_layer.mysql.database.connection import open_connection
 from branespace.data_layer.mysql.database.destination import MySQLCoreDestination
 from branespace.data_layer.mysql.database.schema import _initialization_lock
@@ -32,13 +27,11 @@ from branespace.data_layer.mysql.runtime.objects import capture_object_roster
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionAdmissionBusy,
-    TransactionError,
-)
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.integration.substrate.restore.contracts.personal_backup import (
     require_backup_receipt,
     require_failed_export,
+    require_writer_loss,
 )
 from tests.integration.substrate.restore.custody.test_personal_backup import (
     PendingCommandBackupContract,
@@ -166,32 +159,7 @@ class MySQLPersonalBackupTests(
             )
 
     def test_writer_custody_loss_after_capture_cannot_publish_completion(self):
-        observed = []
-        require_open = adapter._PersonalCaptureLease._require_open
-        capture_configuration = personal.capture_configuration
-
-        def inspect(lease):
-            observed[:] = [lease]
-            return require_open(lease)
-
-        def lose_writer(*args, **kwargs):
-            result = capture_configuration(*args, **kwargs)
-            observed[0]._transactions._connection.rollback()
-            return result
-
-        with (
-            patch.object(adapter._PersonalCaptureLease, "_require_open", inspect),
-            patch.object(personal, "capture_configuration", side_effect=lose_writer),
-            self.assertRaises((CoreStorageUnavailable, TransactionError)),
-        ):
-            self.create()
-        binding = read_history_binding(self.home, self.selected.binding.identity)
-        with (
-            personal_storage_maintenance(self.home) as custody,
-            exclusive_history(self.home, custody=custody, binding=binding) as anchor,
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            read_retained_manifest(self.directory, anchor)
+        require_writer_loss(self, adapter, lambda connection: connection.rollback())
 
     def test_changed_history_revision_or_managed_namespace_refuses_personal_capture(self):
         from branespace.data_layer.mysql.runtime.namespace import MySQLManagedNamespace

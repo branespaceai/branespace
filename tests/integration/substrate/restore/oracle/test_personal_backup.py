@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.backup_archive import read_retained_manifest
 from branespace.app.runtime.storage.managed_history import HistoryBoundStorage
 from branespace.app.runtime.storage.selection import (
     _initialize_admitted_core,
@@ -28,11 +27,7 @@ from branespace.app.services.backups.personal_restore import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.bootstrap.storage.history import exclusive_history, read_history_binding
-from branespace.bootstrap.storage.runtime import (
-    personal_storage_maintenance,
-    personal_storage_runtime,
-)
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 from branespace.data_layer.oracle.database.connection import open_connection
 from branespace.data_layer.oracle.database.destination import OracleCoreDestination
 from branespace.data_layer.oracle.database.schema import _initialization_lock
@@ -49,13 +44,11 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionAdmissionBusy,
-    TransactionError,
-)
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.integration.substrate.restore.contracts.personal_backup import (
     require_backup_receipt,
     require_failed_export,
+    require_writer_loss,
 )
 from tests.integration.substrate.restore.custody.test_personal_backup import (
     PendingCommandBackupContract,
@@ -193,32 +186,7 @@ class OraclePersonalBackupTests(
             )
 
     def test_writer_custody_loss_after_capture_cannot_publish_completion(self):
-        observed = []
-        require_open = adapter._PersonalCaptureLease._require_open
-        capture_configuration = personal.capture_configuration
-
-        def inspect(lease):
-            observed[:] = [lease]
-            return require_open(lease)
-
-        def lose_writer(*args, **kwargs):
-            result = capture_configuration(*args, **kwargs)
-            observed[0]._transactions._connection.rollback()
-            return result
-
-        with (
-            patch.object(adapter._PersonalCaptureLease, "_require_open", inspect),
-            patch.object(personal, "capture_configuration", side_effect=lose_writer),
-            self.assertRaises((CoreStorageUnavailable, TransactionError)),
-        ):
-            self.create()
-        binding = read_history_binding(self.home, self.selected.binding.identity)
-        with (
-            personal_storage_maintenance(self.home) as custody,
-            exclusive_history(self.home, custody=custody, binding=binding) as anchor,
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            read_retained_manifest(self.directory, anchor)
+        require_writer_loss(self, adapter, lambda connection: connection.rollback())
 
     def test_changed_history_revision_or_managed_namespace_refuses_personal_capture(self):
         from branespace.data_layer.oracle.runtime.namespace import OracleManagedNamespace
