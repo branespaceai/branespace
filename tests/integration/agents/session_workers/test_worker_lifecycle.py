@@ -4,7 +4,8 @@ import asyncio
 import base64
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, asynccontextmanager, closing, contextmanager
+from functools import partial
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -13,12 +14,11 @@ from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
 )
+from branespace.app.server.features.agents.agent_sessions.polling import AgentWorkPolling
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
-from branespace.app.services.agents.sessions import (
-    AgentSessionService,
-)
+from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -47,12 +47,73 @@ from tests.support.agents.runs.session_service import (
 )
 
 
+@contextmanager
+def _temporary_service():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with closing(service):
+            yield service, preset_id, preset_revision
+
+
+@contextmanager
+def _service_with_submit():
+    with _temporary_service() as (service, preset_id, preset_revision):
+        submit = partial(
+            create_and_submit, service, preset_id=preset_id, preset_revision=preset_revision
+        )
+        yield service, submit
+
+
+def _reopen(service):
+    return closing(
+        AgentSessionService(
+            app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
+        )
+    )
+
+
+def _worker(service, command, *, poll_seconds=0.01, work_poll=None, activity_hub=None):
+    return AgentSessionWorker(
+        service=service,
+        command=command,
+        authority_scope=AUTHORITY_SCOPE,
+        generation_id=new_worker_generation_id(),
+        poll_seconds=poll_seconds,
+        work_poll=work_poll,
+        activity_hub=activity_hub,
+    )
+
+
+@asynccontextmanager
+async def _running(worker, *, release=None):
+    try:
+        await worker.start()
+        yield
+    finally:
+        if release is not None:
+            release.set()
+        await worker.stop()
+
+
 class DurableAgentSessionWorkerTests(unittest.TestCase):
+    def _run_until(self, service, command, turn, state, failure):
+        worker = _worker(service, command)
+
+        async def exercise():
+            async with _running(worker):
+                for _ in range(200):
+                    current = service.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
+                    if current.state == state.value:
+                        return
+                    await asyncio.sleep(0.01)
+                self.fail(failure)
+
+        asyncio.run(exercise())
+
     def test_worker_dispatches_contextual_profile_with_exact_transient_artifact_bytes(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with _temporary_service() as (service, preset_id, preset_revision):
             content = b"worker contextual attachment"
             imported = import_artifact(
                 home=service.app_home,
@@ -91,30 +152,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 idempotency_key="contextual-worker-submit",
             )
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
+            self._run_until(
+                service,
+                command,
+                submitted.turn,
+                AgentSessionTurnState.COMPLETED,
+                "contextual durable session worker did not complete",
             )
-
-            async def exercise() -> None:
-                await worker.start()
-                try:
-                    for _ in range(200):
-                        current = service.get_turn(
-                            session_id=submitted.turn.session_id,
-                            turn_id=submitted.turn.turn_id,
-                        )
-                        if current.state == AgentSessionTurnState.COMPLETED.value:
-                            return
-                        await asyncio.sleep(0.01)
-                    self.fail("contextual durable session worker did not complete")
-                finally:
-                    await worker.stop()
-
-            asyncio.run(exercise())
 
         self.assertEqual(command.invocation_count, 1)
         call = command.calls[0]
@@ -141,58 +185,54 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self._exercise_thread_wake(shared=True)
 
     def _exercise_thread_wake(self, *, shared):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+        with (
+            _temporary_service() as (service, preset_id, preset_revision),
+            ExitStack() as cleanup,
+        ):
             created = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key="thread-wake-create",
             )
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            from branespace.app.server.features.agents.agent_sessions.polling import (
-                AgentWorkPolling,
-            )
 
             polling = AgentWorkPolling(service._execution.provider) if shared else None
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
+            if polling is not None:
+                cleanup.callback(polling.stop)
+            worker = _worker(
+                service,
+                command,
                 poll_seconds=30.0,
                 work_poll=None if polling is None else polling.subscribe(),
             )
             endpoint = AppAgentSessionEndpoint(service=service, worker=worker)
 
             async def exercise() -> str:
-                if polling is not None:
-                    polling.start()
-                await worker.start()
-                try:
-                    await asyncio.sleep(0.05)
-                    submitted = await asyncio.to_thread(
-                        endpoint.submit_turn,
-                        session_id=created.session.session_id,
-                        preset_id=preset_id,
-                        preset_revision=preset_revision,
-                        model_id=None,
-                        text_blocks=("Wake Core from the HTTP worker thread.",),
-                        authority_scope=AUTHORITY_SCOPE,
-                        idempotency_key="thread-wake-submit",
-                    )
-                    for _ in range(100):
-                        current = service.get_turn(
-                            session_id=created.session.session_id,
-                            turn_id=submitted.turn.turn_id,
-                        )
-                        if current.state == AgentSessionTurnState.COMPLETED.value:
-                            return submitted.turn.turn_id
-                        await asyncio.sleep(0.01)
-                    self.fail("cross-thread wake did not dispatch before the 30s poll")
-                finally:
-                    await worker.stop()
+                # Construct outside the loop, but stop polling before the loop closes.
+                with cleanup.pop_all():
                     if polling is not None:
-                        polling.stop()
+                        polling.start()
+                    async with _running(worker):
+                        await asyncio.sleep(0.05)
+                        submitted = await asyncio.to_thread(
+                            endpoint.submit_turn,
+                            session_id=created.session.session_id,
+                            preset_id=preset_id,
+                            preset_revision=preset_revision,
+                            model_id=None,
+                            text_blocks=("Wake Core from the HTTP worker thread.",),
+                            authority_scope=AUTHORITY_SCOPE,
+                            idempotency_key="thread-wake-submit",
+                        )
+                        for _ in range(100):
+                            current = service.get_turn(
+                                session_id=created.session.session_id,
+                                turn_id=submitted.turn.turn_id,
+                            )
+                            if current.state == AgentSessionTurnState.COMPLETED.value:
+                                return submitted.turn.turn_id
+                            await asyncio.sleep(0.01)
+                        self.fail("cross-thread wake did not dispatch before the 30s poll")
 
             turn_id = asyncio.run(exercise())
             completed = service.get_turn(
@@ -204,26 +244,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(completed.state, AgentSessionTurnState.COMPLETED.value)
 
     def test_running_cancellation_fences_output_and_settles_after_provider_returns(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            submitted = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="running-cancel",
-            )
+        with _service_with_submit() as (service, submit):
+            submitted = submit(suffix="running-cancel")
             command = _BlockingSuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
-            )
+            worker = _worker(service, command)
 
             async def exercise() -> None:
-                await worker.start()
-                try:
+                async with _running(worker, release=command.release):
                     started = await asyncio.to_thread(command.started.wait, 1.0)
                     self.assertTrue(started, "provider call did not start")
                     requested = await asyncio.to_thread(
@@ -248,9 +275,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             return
                         await asyncio.sleep(0.01)
                     self.fail("running cancellation did not settle")
-                finally:
-                    command.release.set()
-                    await worker.stop()
 
             asyncio.run(exercise())
             current = service.get_turn(
@@ -264,43 +288,18 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(current.job_id, command.job_id)
 
     def test_worker_completes_in_background_and_reload_reads_output(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            submitted = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="worker",
-            )
+        with _service_with_submit() as (service, submit):
+            submitted = submit(suffix="worker")
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
+            self._run_until(
+                service,
+                command,
+                submitted,
+                AgentSessionTurnState.COMPLETED,
+                "durable session worker did not complete the queued turn.",
             )
-
-            async def exercise() -> None:
-                await worker.start()
-                try:
-                    for _ in range(200):
-                        current = service.get_turn(
-                            session_id=submitted.session_id,
-                            turn_id=submitted.turn_id,
-                        )
-                        if current.state == AgentSessionTurnState.COMPLETED.value:
-                            return
-                        await asyncio.sleep(0.01)
-                    self.fail("durable session worker did not complete the queued turn.")
-                finally:
-                    await worker.stop()
-
-            asyncio.run(exercise())
-            reopened = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            ).get_session(session_id=submitted.session_id)
+            with _reopen(service) as reader:
+                reopened = reader.get_session(session_id=submitted.session_id)
 
         self.assertEqual(command.invocation_count, 1)
         self.assertEqual(reopened.turns[0].state, AgentSessionTurnState.COMPLETED.value)
@@ -308,34 +307,15 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertEqual(reopened.turns[0].job_id, command.job_id)
 
     def test_activity_sink_failure_does_not_strand_turns_or_stop_the_worker(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            first = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="activity-failure-first",
-            )
-            second = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="activity-failure-second",
-            )
+        with _service_with_submit() as (service, submit):
+            first = submit(suffix="activity-failure-first")
+            second = submit(suffix="activity-failure-second")
             command = _SuccessfulAgentRunCommand(app_home=service.app_home)
             activity_hub = _ThrowingActivityHub()
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                activity_hub=activity_hub,
-                poll_seconds=0.01,
-            )
+            worker = _worker(service, command, activity_hub=activity_hub)
 
             async def exercise() -> None:
-                await worker.start()
-                try:
+                async with _running(worker):
                     for _ in range(300):
                         states = tuple(
                             service.get_turn(
@@ -351,8 +331,6 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             return
                         await asyncio.sleep(0.01)
                     self.fail("activity sink failure stranded a durable conversation turn")
-                finally:
-                    await worker.stop()
 
             asyncio.run(exercise())
 
@@ -361,49 +339,23 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertGreaterEqual(activity_hub.delivery_attempts, 4)
 
     def test_worker_persists_safe_specific_agent_run_failure_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            submitted = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="worker-known-failure",
-            )
+        with _service_with_submit() as (service, submit):
+            submitted = submit(suffix="worker-known-failure")
             command = _FailedAgentRunCommand(
                 app_home=service.app_home,
                 reason="bound_model_failed",
             )
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
+            self._run_until(
+                service,
+                command,
+                submitted,
+                AgentSessionTurnState.FAILED,
+                "durable session worker did not persist the known failure",
             )
-
-            async def exercise() -> None:
-                await worker.start()
-                try:
-                    for _ in range(200):
-                        current = service.get_turn(
-                            session_id=submitted.session_id,
-                            turn_id=submitted.turn_id,
-                        )
-                        if current.state == AgentSessionTurnState.FAILED.value:
-                            return
-                        await asyncio.sleep(0.01)
-                    self.fail("durable session worker did not persist the known failure")
-                finally:
-                    await worker.stop()
-
-            asyncio.run(exercise())
-            reopened = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            ).get_turn(
-                session_id=submitted.session_id,
-                turn_id=submitted.turn_id,
-            )
+            with _reopen(service) as reader:
+                reopened = reader.get_turn(
+                    session_id=submitted.session_id, turn_id=submitted.turn_id
+                )
             with closing(connect_database(database_path(service.app_home))) as connection:
                 lineage = SQLiteRelationStore(connection).list_relations_for_target_by_types(
                     target_type="brane",
@@ -432,42 +384,19 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         )
 
     def test_worker_does_not_persist_untrusted_provider_failure_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            submitted = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="worker-untrusted-failure",
-            )
+        with _service_with_submit() as (service, submit):
+            submitted = submit(suffix="worker-untrusted-failure")
             command = _FailedAgentRunCommand(
                 app_home=service.app_home,
                 reason="provider body contained sensitive upstream content",
             )
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
+            self._run_until(
+                service,
+                command,
+                submitted,
+                AgentSessionTurnState.FAILED,
+                "durable session worker did not persist the fallback failure",
             )
-
-            async def exercise() -> None:
-                await worker.start()
-                try:
-                    for _ in range(200):
-                        current = service.get_turn(
-                            session_id=submitted.session_id,
-                            turn_id=submitted.turn_id,
-                        )
-                        if current.state == AgentSessionTurnState.FAILED.value:
-                            return
-                        await asyncio.sleep(0.01)
-                    self.fail("durable session worker did not persist the fallback failure")
-                finally:
-                    await worker.stop()
-
-            asyncio.run(exercise())
             reopened = service.get_turn(
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
@@ -478,59 +407,40 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
         self.assertNotIn("sensitive upstream content", reopened.reason)
 
     def test_worker_shutdown_waits_for_an_in_flight_provider_call_to_settle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            submitted = create_and_submit(
-                service,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                suffix="shutdown",
-            )
+        with _service_with_submit() as (service, submit):
+            submitted = submit(suffix="shutdown")
             command = _BlockingSuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
-            )
+            worker = _worker(service, command)
 
             async def exercise() -> None:
-                await worker.start()
-                started = await asyncio.to_thread(command.started.wait, 1.0)
-                self.assertTrue(started, "provider call did not start")
-                stopping = asyncio.create_task(worker.stop())
-                await asyncio.sleep(0.02)
-                self.assertFalse(stopping.done(), "shutdown abandoned active provider custody")
-                command.release.set()
-                await asyncio.wait_for(stopping, timeout=1.0)
+                stopping = None
+                try:
+                    await worker.start()
+                    started = await asyncio.to_thread(command.started.wait, 1.0)
+                    self.assertTrue(started, "provider call did not start")
+                    stopping = asyncio.create_task(worker.stop())
+                    await asyncio.sleep(0.02)
+                    self.assertFalse(stopping.done(), "shutdown abandoned active provider custody")
+                finally:
+                    command.release.set()
+                    await asyncio.wait_for(
+                        stopping if stopping is not None else worker.stop(), timeout=1.0
+                    )
 
             asyncio.run(exercise())
-            reopened = AgentSessionService(
-                app_home=service.app_home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-            ).get_turn(
-                session_id=submitted.session_id,
-                turn_id=submitted.turn_id,
-            )
+            with _reopen(service) as reader:
+                reopened = reader.get_turn(
+                    session_id=submitted.session_id, turn_id=submitted.turn_id
+                )
 
         self.assertEqual(reopened.state, AgentSessionTurnState.COMPLETED.value)
         self.assertEqual(reopened.output_text_blocks, ("durable model output",))
 
     def test_update_hold_finishes_claimed_turn_and_defers_next_turn(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            service, preset_id, preset_revision = configured_service(Path(tmpdir))
-            first = create_and_submit(
-                service, preset_id=preset_id, preset_revision=preset_revision, suffix="update-first"
-            )
+        with _service_with_submit() as (service, submit):
+            first = submit(suffix="update-first")
             command = _BlockingSuccessfulAgentRunCommand(app_home=service.app_home)
-            worker = AgentSessionWorker(
-                service=service,
-                command=command,
-                authority_scope=AUTHORITY_SCOPE,
-                generation_id=new_worker_generation_id(),
-                poll_seconds=0.01,
-            )
+            worker = _worker(service, command)
 
             async def completed(turn):
                 async with asyncio.timeout(3):
@@ -543,8 +453,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                         await asyncio.sleep(0.01)
 
             async def exercise():
-                await worker.start()
-                try:
+                async with _running(worker, release=command.release):
                     self.assertTrue(await asyncio.to_thread(command.started.wait, 1.0))
                     hold = worker.pause_for_update()
                     self.assertFalse(worker.update_pause_settled(hold))
@@ -555,13 +464,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                             await asyncio.sleep(0.01)
                     # A command admitted before the surrounding coordinator seals
                     # intake may still enqueue; this worker must not claim it.
-                    second = await asyncio.to_thread(
-                        create_and_submit,
-                        service,
-                        preset_id=preset_id,
-                        preset_revision=preset_revision,
-                        suffix="update-second",
-                    )
+                    second = await asyncio.to_thread(submit, suffix="update-second")
                     for _ in range(5):
                         worker.wake()
                         await asyncio.sleep(0.01)
@@ -573,18 +476,13 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     await completed(second)
                     self.assertEqual(command.invocation_count, 2)
                     return second
-                finally:
-                    command.release.set()
-                    await worker.stop()
 
             second = asyncio.run(exercise())
-            reopened = AgentSessionService(
-                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
-            )
-            for turn in (first, second):
-                result = reopened.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
-                self.assertEqual(result.state, AgentSessionTurnState.COMPLETED.value)
-                self.assertEqual(result.output_text_blocks, ("durable model output",))
+            with _reopen(service) as reopened:
+                for turn in (first, second):
+                    result = reopened.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
+                    self.assertEqual(result.state, AgentSessionTurnState.COMPLETED.value)
+                    self.assertEqual(result.output_text_blocks, ("durable model output",))
 
 
 class WorkerUpdatePauseTests(unittest.IsolatedAsyncioTestCase):
@@ -594,13 +492,7 @@ class WorkerUpdatePauseTests(unittest.IsolatedAsyncioTestCase):
             reconcile_interrupted_turns=lambda: SimpleNamespace(outcome_unknown_turn_ids=()),
             poll_next_turn=claim,
         )
-        return AgentSessionWorker(
-            service=service,
-            command=None,
-            authority_scope=AUTHORITY_SCOPE,
-            generation_id=new_worker_generation_id(),
-            poll_seconds=0.01,
-        )
+        return _worker(service, None)
 
     async def settled(self, worker, hold):
         async with asyncio.timeout(2):
