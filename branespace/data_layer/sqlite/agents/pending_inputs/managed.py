@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 
-from branespace.data_layer.common.agent_custody.inputs.managed_facts import (
+from branespace.data_layer.common.agent_custody.managed.input_facts import (
     review_required,
     reviewed_turn_matches,
 )

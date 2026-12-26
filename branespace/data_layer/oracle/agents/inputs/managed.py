@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from branespace.data_layer.common.agent_custody.inputs.managed_facts import (
+from branespace.data_layer.common.agent_custody.managed.input_facts import (
     control_matches,
     head_matches,
     input_link_matches,
