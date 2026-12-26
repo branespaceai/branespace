@@ -13,10 +13,13 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _text,
     _timestamp,
     acquisition_fence,
+    authorized_coordination,
     is_invalidation_replay,
     is_promotion_replay,
     is_reservation_replay,
     is_target_replay,
+    require_live_projection_job,
+    require_projection_job_metadata,
     settled_finalization,
     target_growth_state,
 )
@@ -748,13 +751,7 @@ class MySQLRelevanceHostProjectionCoordinationStore:
         self, job_id: str, authorization_digest: str
     ) -> RelevanceHostProjectionCoordinationRecord:
         record = self.get(_text("job_id", job_id))
-        if record is None or record.authorization_digest != _digest(
-            "authorization_digest", authorization_digest
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection coordination does not match its authorization."
-            )
-        return record
+        return authorized_coordination(record, authorization_digest)
 
     def _require_matching_job(self, authorization: RelevanceHostProjectionJobAuthorization) -> None:
         row = native_row(
@@ -762,14 +759,7 @@ class MySQLRelevanceHostProjectionCoordinationStore:
             "SELECT job_type, state, payload_json FROM jobs WHERE id = %(1)s",
             native_bindings((authorization.job_id,)),
         )
-        if (
-            row is None
-            or row["job_type"] != RELEVANCE_HOST_PROJECTION_JOB_TYPE
-            or row["state"] not in {JobState.QUEUED.value, JobState.RUNNING.value}
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection authorization requires its exact nonterminal Job."
-            )
+        require_live_projection_job(row)
         try:
             metadata = RelevanceHostProjectionJobMetadata.from_payload(
                 decode_json(row["payload_json"])
@@ -778,13 +768,7 @@ class MySQLRelevanceHostProjectionCoordinationStore:
             raise RelevanceHostProjectionValidationError(
                 "host relevance projection Job metadata is invalid."
             ) from exc
-        expected = RelevanceHostProjectionJobAuthorization.from_metadata(
-            job_id=authorization.job_id, metadata=metadata
-        )
-        if expected.payload != authorization.payload:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection Job metadata does not match authorization."
-            )
+        require_projection_job_metadata(authorization, metadata)
 
     def _require_create_scope(self, scope: TransactionScope) -> None:
         if self._transactions is None:

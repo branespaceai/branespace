@@ -12,6 +12,7 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _text,
     _timestamp,
     acquisition_fence,
+    authorized_coordination,
     is_invalidation_replay,
     is_promotion_replay,
     is_reservation_replay,
@@ -816,13 +817,7 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
         authorization_digest: str,
     ) -> RelevanceHostProjectionCoordinationRecord:
         record = self.get(_text("job_id", job_id))
-        if record is None or record.authorization_digest != _digest(
-            "authorization_digest", authorization_digest
-        ):
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection coordination does not match its authorization."
-            )
-        return record
+        return authorized_coordination(record, authorization_digest)
 
     def _require_matching_job(self, authorization: RelevanceHostProjectionJobAuthorization) -> None:
         _bases.require_matching_job(self._connection, authorization)

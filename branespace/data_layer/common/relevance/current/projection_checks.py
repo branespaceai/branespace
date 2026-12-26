@@ -2,11 +2,14 @@
 
 import re
 
+from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCheckpoint,
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
     RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperation,
     RelevanceHostProjectionOperationKind,
@@ -74,6 +77,42 @@ def _authorization(value: object) -> RelevanceHostProjectionJobAuthorization:
             "authorization must be a RelevanceHostProjectionJobAuthorization."
         )
     return value
+
+
+def authorized_coordination(
+    record: RelevanceHostProjectionCoordinationRecord | None, authorization_digest: str
+) -> RelevanceHostProjectionCoordinationRecord:
+    if record is None or record.authorization_digest != _digest(
+        "authorization_digest", authorization_digest
+    ):
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection coordination does not match its authorization."
+        )
+    return record
+
+
+def require_live_projection_job(row) -> None:
+    if (
+        row is None
+        or row["job_type"] != RELEVANCE_HOST_PROJECTION_JOB_TYPE
+        or row["state"] not in {JobState.QUEUED.value, JobState.RUNNING.value}
+    ):
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection authorization requires its exact nonterminal Job."
+        )
+
+
+def require_projection_job_metadata(
+    authorization: RelevanceHostProjectionJobAuthorization,
+    metadata: RelevanceHostProjectionJobMetadata,
+) -> None:
+    expected = RelevanceHostProjectionJobAuthorization.from_metadata(
+        job_id=authorization.job_id, metadata=metadata
+    )
+    if expected.payload != authorization.payload:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection Job metadata does not match authorization."
+        )
 
 
 def _ranking_descriptor(value: object) -> RelevanceHostProjectionRankingDescriptor:
