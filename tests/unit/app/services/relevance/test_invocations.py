@@ -596,7 +596,7 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
                 )
         self.assertEqual(handler_calls, 1)
 
-    def test_post_dispatch_revocation_and_invalid_response_are_not_exposed(self) -> None:
+    def external_response_route(self):
         response_box: dict[str, object] = {}
 
         def handler(_envelope: object, _context: object) -> object:
@@ -604,6 +604,10 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
 
         mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
         request = self.make_request("external")
+        return mounted, sealed, request, response_box
+
+    def test_post_dispatch_revocation_and_invalid_response_are_not_exposed(self) -> None:
+        mounted, sealed, request, response_box = self.external_response_route()
         response_box["response"] = _response_for(request)
         currentness_values = iter((True, False))
         revoked = _invoke_ready(
@@ -620,13 +624,7 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         self.assertIsNone(invalid.response)
 
     def test_response_revalidation_cannot_race_final_grant_or_handler_release(self) -> None:
-        response_box: dict[str, object] = {}
-
-        def handler(_envelope: object, _context: object) -> object:
-            return response_box["response"]
-
-        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
-        request = self.make_request("external")
+        mounted, sealed, request, response_box = self.external_response_route()
         response_box["response"] = _response_for(request)
         grant_current = [True]
 
@@ -672,13 +670,7 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         self.assertIsNone(drifted.response)
 
     def test_response_revalidation_cannot_accept_after_the_deadline(self) -> None:
-        response_box: dict[str, object] = {}
-
-        def handler(_envelope: object, _context: object) -> object:
-            return response_box["response"]
-
-        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
-        request = self.make_request("external")
+        mounted, sealed, request, response_box = self.external_response_route()
         response_box["response"] = _response_for(request)
         for callback_result in (True, False):
             with self.subTest(callback_result=callback_result):
@@ -728,13 +720,7 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         self.assertIsNone(result.response)
 
     def test_valid_partial_response_remains_explicit_instead_of_becoming_no_match(self) -> None:
-        response_box: dict[str, object] = {}
-
-        def handler(_envelope: object, _context: object) -> object:
-            return response_box["response"]
-
-        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
-        request = self.make_request("external")
+        mounted, sealed, request, response_box = self.external_response_route()
         response_box["response"] = _response_for(
             request,
             state="degraded",
