@@ -12,6 +12,7 @@ from branespace.app.services.memory.revectorizations import (
     MemoryRevectorizationStartResult,
     MemoryRevectorizationStatusResult,
 )
+from branespace.app.services.memory.revectorizations.operator import foreground
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 APP_HOME = Path("/tmp/brane-memory-revectorization-cli-home")
@@ -150,21 +151,19 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
 
         driver.wake_job.side_effect = wake_job
         with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.load_and_mount_plugin_runtime",
-                side_effect=load_runtime,
+            patch.object(
+                foreground, "load_and_mount_plugin_runtime", side_effect=load_runtime
             ) as load,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.start_memory_revectorization_from_local_operator",
+            patch.object(
+                foreground,
+                "start_memory_revectorization_from_local_operator",
                 side_effect=start_command,
             ) as start,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground._MemoryRevectorizationDriver",
-                side_effect=build_driver,
+            patch.object(
+                foreground, "_MemoryRevectorizationDriver", side_effect=build_driver
             ) as driver_type,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.get_memory_revectorization_status",
-                side_effect=status_query,
+            patch.object(
+                foreground, "get_memory_revectorization_status", side_effect=status_query
             ) as status,
         ):
             code, stdout, stderr = self.run_cli(self.start_args())
@@ -240,21 +239,19 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
 
         driver.wake_job.side_effect = wake_job
         with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.load_and_mount_plugin_runtime",
-                side_effect=load_runtime,
+            patch.object(
+                foreground, "load_and_mount_plugin_runtime", side_effect=load_runtime
             ) as load,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.cancel_memory_revectorization_from_local_operator",
+            patch.object(
+                foreground,
+                "cancel_memory_revectorization_from_local_operator",
                 side_effect=cancel_command,
             ) as cancel,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground._MemoryRevectorizationDriver",
-                side_effect=build_driver,
+            patch.object(
+                foreground, "_MemoryRevectorizationDriver", side_effect=build_driver
             ) as driver_type,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.get_memory_revectorization_status",
-                side_effect=status_query,
+            patch.object(
+                foreground, "get_memory_revectorization_status", side_effect=status_query
             ) as status,
         ):
             code, stdout, stderr = self.run_cli(self.cancel_args())
@@ -310,20 +307,14 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             job_state=None,
         )
         with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.start_memory_revectorization_from_local_operator",
+            patch.object(foreground, "load_and_mount_plugin_runtime", return_value=runtime),
+            patch.object(
+                foreground,
+                "start_memory_revectorization_from_local_operator",
                 return_value=no_generation,
             ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground._MemoryRevectorizationDriver"
-            ) as driver_type,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.get_memory_revectorization_status"
-            ) as status,
+            patch.object(foreground, "_MemoryRevectorizationDriver") as driver_type,
+            patch.object(foreground, "get_memory_revectorization_status") as status,
         ):
             code, stdout, stderr = self.run_cli(self.start_args())
 
@@ -344,24 +335,14 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             authorization_state="invalidated",
         )
         with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ) as load,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
+            patch.object(foreground, "load_and_mount_plugin_runtime", return_value=runtime) as load,
+            patch.object(
+                foreground,
                 "cancel_memory_revectorization_from_local_operator",
                 return_value=terminal,
             ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "_MemoryRevectorizationDriver"
-            ) as driver_type,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "get_memory_revectorization_status"
-            ) as status,
+            patch.object(foreground, "_MemoryRevectorizationDriver") as driver_type,
+            patch.object(foreground, "get_memory_revectorization_status") as status,
         ):
             code, stdout, stderr = self.run_cli(self.cancel_args())
 
@@ -381,21 +362,22 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
                 "branespace.app.cli.commands.agentic.memory.get_memory_revectorization_status",
                 return_value=found,
             ) as status,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.load_and_mount_plugin_runtime",
+            patch.object(
+                foreground,
+                "load_and_mount_plugin_runtime",
                 side_effect=AssertionError("status must not load plugins"),
             ) as load,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.start_memory_revectorization_from_local_operator",
+            patch.object(
+                foreground,
+                "start_memory_revectorization_from_local_operator",
                 side_effect=AssertionError("status must not start work"),
             ) as start,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.cancel_memory_revectorization_from_local_operator",
+            patch.object(
+                foreground,
+                "cancel_memory_revectorization_from_local_operator",
                 side_effect=AssertionError("status must not cancel work"),
             ) as cancel,
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground._MemoryRevectorizationDriver"
-            ) as driver_type,
+            patch.object(foreground, "_MemoryRevectorizationDriver") as driver_type,
         ):
             code, stdout, stderr = self.run_cli(
                 [
@@ -428,12 +410,10 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         calls: list[str] = []
         runtime = _MountedRuntimeStub(calls)
         with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground.start_memory_revectorization_from_local_operator",
+            patch.object(foreground, "load_and_mount_plugin_runtime", return_value=runtime),
+            patch.object(
+                foreground,
+                "start_memory_revectorization_from_local_operator",
                 side_effect=RuntimeError("PRIVATE_PROVIDER_EXCEPTION"),
             ),
         ):
@@ -446,28 +426,9 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def test_start_drive_failure_preserves_the_committed_job_result(self) -> None:
-        calls: list[str] = []
-        runtime = _MountedRuntimeStub(calls)
-        driver = Mock()
-        driver.wake_job.side_effect = RuntimeError("PRIVATE_DRIVE_EXCEPTION")
-        with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "start_memory_revectorization_from_local_operator",
-                return_value=start_result(),
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "_MemoryRevectorizationDriver",
-                return_value=driver,
-            ),
-        ):
-            code, stdout, stderr = self.run_cli(self.start_args())
+        code, stdout, stderr, calls = self._run_failed_start_drive(
+            RuntimeError("PRIVATE_DRIVE_EXCEPTION")
+        )
 
         self.assertEqual(code, 1)
         self.assertIn("Memory revectorization start: queued", stdout)
@@ -481,28 +442,9 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def test_cancel_drive_failure_preserves_the_committed_job_result(self) -> None:
-        calls: list[str] = []
-        runtime = _MountedRuntimeStub(calls)
-        driver = Mock()
-        driver.wake_job.side_effect = RuntimeError("PRIVATE_DRIVE_EXCEPTION")
-        with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "cancel_memory_revectorization_from_local_operator",
-                return_value=cancel_result(),
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "_MemoryRevectorizationDriver",
-                return_value=driver,
-            ),
-        ):
-            code, stdout, stderr = self.run_cli(self.cancel_args())
+        code, stdout, stderr, calls = self._run_failed_cancel_drive(
+            RuntimeError("PRIVATE_DRIVE_EXCEPTION")
+        )
 
         self.assertEqual(code, 1)
         self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
@@ -516,28 +458,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def test_start_interrupt_preserves_the_committed_job_result(self) -> None:
-        calls: list[str] = []
-        runtime = _MountedRuntimeStub(calls)
-        driver = Mock()
-        driver.wake_job.side_effect = KeyboardInterrupt
-        with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "start_memory_revectorization_from_local_operator",
-                return_value=start_result(),
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "_MemoryRevectorizationDriver",
-                return_value=driver,
-            ),
-        ):
-            code, stdout, stderr = self.run_cli(self.start_args())
+        code, stdout, stderr, calls = self._run_failed_start_drive(KeyboardInterrupt)
 
         self.assertEqual(code, 1)
         self.assertIn("Memory revectorization start: queued", stdout)
@@ -550,28 +471,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def test_cancel_interrupt_preserves_the_committed_job_result(self) -> None:
-        calls: list[str] = []
-        runtime = _MountedRuntimeStub(calls)
-        driver = Mock()
-        driver.wake_job.side_effect = KeyboardInterrupt
-        with (
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "cancel_memory_revectorization_from_local_operator",
-                return_value=cancel_result(),
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "load_and_mount_plugin_runtime",
-                return_value=runtime,
-            ),
-            patch(
-                "branespace.app.services.memory.revectorizations.operator.foreground."
-                "_MemoryRevectorizationDriver",
-                return_value=driver,
-            ),
-        ):
-            code, stdout, stderr = self.run_cli(self.cancel_args())
+        code, stdout, stderr, calls = self._run_failed_cancel_drive(KeyboardInterrupt)
 
         self.assertEqual(code, 1)
         self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
@@ -582,6 +482,40 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             "Memory revectorization foreground drive unavailable.\n",
         )
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
+
+    def _run_failed_start_drive(self, failure):
+        calls: list[str] = []
+        runtime = _MountedRuntimeStub(calls)
+        driver = Mock()
+        driver.wake_job.side_effect = failure
+        with (
+            patch.object(foreground, "load_and_mount_plugin_runtime", return_value=runtime),
+            patch.object(
+                foreground,
+                "start_memory_revectorization_from_local_operator",
+                return_value=start_result(),
+            ),
+            patch.object(foreground, "_MemoryRevectorizationDriver", return_value=driver),
+        ):
+            code, stdout, stderr = self.run_cli(self.start_args())
+        return code, stdout, stderr, calls
+
+    def _run_failed_cancel_drive(self, failure):
+        calls: list[str] = []
+        runtime = _MountedRuntimeStub(calls)
+        driver = Mock()
+        driver.wake_job.side_effect = failure
+        with (
+            patch.object(
+                foreground,
+                "cancel_memory_revectorization_from_local_operator",
+                return_value=cancel_result(),
+            ),
+            patch.object(foreground, "load_and_mount_plugin_runtime", return_value=runtime),
+            patch.object(foreground, "_MemoryRevectorizationDriver", return_value=driver),
+        ):
+            code, stdout, stderr = self.run_cli(self.cancel_args())
+        return code, stdout, stderr, calls
 
     def start_args(self) -> list[str]:
         return [
