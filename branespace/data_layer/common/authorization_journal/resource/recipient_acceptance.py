@@ -17,6 +17,7 @@ from branespace.kernel.domain.substrate.connections import (
     parse_connection_updated_payload,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import CATALOG_CALLER_PLUGIN_ID
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
@@ -31,6 +32,30 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
 from branespace.kernel.ports.tools.recipient_acceptance import (
     RecipientAcceptanceConflict,
 )
+
+
+def replay_recipient_rows(store, identity, rows, decode_event):
+    current = first = relation_event = None
+    for row in rows:
+        event = decode_event(row)
+        if (event.source, event.actor_id) != (
+            RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
+            "local.node.operator",
+        ):
+            raise ValueError
+        payload = parse_bounded_json(row["payload_json"], maximum_bytes=8192)
+        current = replay_recipient_acceptance(current, event.event_type, payload)
+        if current.payload["acceptance_id"] != identity:
+            raise ValueError
+        store._require_connection_event(current, before_sequence=event.sequence)
+        if event.event_type == RECIPIENT_ACCEPTANCE_EVENTS[0]:
+            grant_event, _ = store._require_grant_event(current, payload["catalog_grant_event_id"])
+            if not grant_event.sequence < event.sequence:
+                raise ValueError
+            relation_event = event
+        if first is None:
+            first = event
+    return current, first, relation_event
 
 
 class RecipientAcceptanceJournal:

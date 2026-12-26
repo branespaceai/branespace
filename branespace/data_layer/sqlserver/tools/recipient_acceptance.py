@@ -9,6 +9,7 @@ from pyodbc import Error
 
 from branespace.data_layer.common.authorization_journal.resource.recipient_acceptance import (
     RecipientAcceptanceJournal,
+    replay_recipient_rows,
 )
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
@@ -28,14 +29,11 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
 )
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
-    RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
     RECIPIENT_ACCEPTANCE_EVENTS,
     RECIPIENT_ACCEPTANCE_RELATION,
     STATIC_MCP_RECIPIENT_SCHEMA_ID,
     recipient_accepted_event,
-    replay_recipient_acceptance,
 )
 from branespace.kernel.ports.tools.recipient_acceptance import (
     RecipientAcceptanceConflict as RecipientAcceptanceConflict,
@@ -115,30 +113,8 @@ class SQLServerRecipientAcceptanceStore(RecipientAcceptanceJournal):
             ),
             (*RECIPIENT_ACCEPTANCE_EVENTS, identity),
         )
-        current = first = relation_event = None
         with closing(rows):
-            for row in rows:
-                event = _event(row)
-                if (event.source, event.actor_id) != (
-                    RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
-                    "local.node.operator",
-                ):
-                    raise ValueError
-                payload = parse_bounded_json(row["payload_json"], maximum_bytes=8192)
-                current = replay_recipient_acceptance(current, event.event_type, payload)
-                if current.payload["acceptance_id"] != identity:
-                    raise ValueError
-                self._require_connection_event(current, before_sequence=event.sequence)
-                if event.event_type == RECIPIENT_ACCEPTANCE_EVENTS[0]:
-                    grant_event, _ = self._require_grant_event(
-                        current, payload["catalog_grant_event_id"]
-                    )
-                    if not grant_event.sequence < event.sequence:
-                        raise ValueError
-                    relation_event = event
-                if first is None:
-                    first = event
-        return (current, first, relation_event)
+            return replay_recipient_rows(self, identity, rows, _event)
 
     def _require_current_connection(self, record):
         value = record.payload
