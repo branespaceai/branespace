@@ -1,10 +1,16 @@
-"""Projection checks shared by the operational failure stores."""
+"""Operational failure projections shared by native stores."""
 
 from __future__ import annotations
 
+import json
+
 from branespace.data_layer.common.transactions.phase import read_observed_record
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (
+    OperationalFailure,
     OperationalStatusUnavailable,
+    RecoveryRequest,
     identity,
 )
 
@@ -58,3 +64,40 @@ def require_scope_page(operation: str, scope_id: str, plugin_id: str, limit: int
         identity(value)
     if type(limit) is not int or not 1 <= limit <= 256:
         raise ValueError("operational failure page is invalid")
+
+
+# The four server stores use strict JSON. SQLite keeps its own payload codecs.
+def request_from_row(row) -> RecoveryRequest | None:
+    try:
+        return None if row is None else RecoveryRequest.from_payload(_json(row["payload_json"]))
+    except (TypeError, ValueError, KeyError) as exc:
+        raise OperationalStatusUnavailable("operational recovery projection is invalid") from exc
+
+
+def decode_failure(payload: str) -> OperationalFailure:
+    try:
+        return OperationalFailure.from_payload(_json(payload))
+    except (TypeError, ValueError, KeyError) as exc:
+        raise OperationalStatusUnavailable("operational failure projection is invalid") from exc
+
+
+def encode_payload(payload: dict) -> str:
+    return json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    )
+
+
+def _json(value):
+    return json.loads(value, object_pairs_hook=json_object_without_duplicate_keys)
+
+
+def event_from_row(row) -> Event:
+    return Event(
+        sequence=row["sequence"],
+        id=row["id"],
+        event_type=row["event_type"],
+        actor_id=row["actor_id"],
+        source=row["source"],
+        payload=_json(row["payload_json"]),
+        created_at=row["created_at"],
+    )

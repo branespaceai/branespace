@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
 import pyodbc
 
 from branespace.data_layer.common.runtime import operational_failures as projection
+from branespace.data_layer.common.runtime.operational_failures import event_from_row
 from branespace.data_layer.sqlserver.database.event_queries import (
     identity_match,
 )
@@ -25,7 +24,6 @@ from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import _correlation
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from branespace.kernel.domain.substrate.operational_failures import (
     OPERATIONAL_FAILURE_EVENT_TYPES,
     OPERATIONAL_FAILURE_SOURCE,
@@ -133,12 +131,7 @@ class SQLServerOperationalFailureStore:
             "SELECT payload_json FROM operational_failure_requests WHERE request_id=%(1)s",
             (request_id,),
         )
-        try:
-            return None if row is None else RecoveryRequest.from_payload(_json(row["payload_json"]))
-        except (TypeError, ValueError, KeyError) as exc:
-            raise OperationalStatusUnavailable(
-                "operational recovery projection is invalid"
-            ) from exc
+        return projection.request_from_row(row)
 
     def active_count(self) -> int:
         with authority_snapshot(self._connection, self._transactions):
@@ -231,7 +224,7 @@ class SQLServerOperationalFailureStore:
             ):
                 raise OperationalFailureConflict("operational projection receipt differs")
             previous_request = None if request is None else self.request(request.request_id)
-            payload = _encode(failure.payload())
+            payload = projection.encode_payload(failure.payload())
             values = {
                 "failure_id": failure.failure_id,
                 "problem_key": failure.problem_key,
@@ -270,7 +263,7 @@ class SQLServerOperationalFailureStore:
                         "request_id": request.request_id,
                         "failure_id": request.failure_id,
                         "event_sequence": event.sequence,
-                        "payload_json": _encode(request.payload()),
+                        "payload_json": projection.encode_payload(request.payload()),
                     },
                     keys=("request_id",),
                 )
@@ -336,31 +329,4 @@ class SQLServerOperationalFailureStore:
                 last_sequence = event.sequence
             self.audit()
 
-    @staticmethod
-    def _decode(payload: str) -> OperationalFailure:
-        try:
-            return OperationalFailure.from_payload(_json(payload))
-        except (TypeError, ValueError, KeyError) as exc:
-            raise OperationalStatusUnavailable("operational failure projection is invalid") from exc
-
-
-def _encode(payload: dict) -> str:
-    return json.dumps(
-        payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    )
-
-
-def _json(value):
-    return json.loads(value, object_pairs_hook=json_object_without_duplicate_keys)
-
-
-def event_from_row(row):
-    return Event(
-        sequence=row["sequence"],
-        id=row["id"],
-        event_type=row["event_type"],
-        actor_id=row["actor_id"],
-        source=row["source"],
-        payload=_json(row["payload_json"]),
-        created_at=row["created_at"],
-    )
+    _decode = staticmethod(projection.decode_failure)
