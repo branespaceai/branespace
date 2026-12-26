@@ -17,11 +17,9 @@ from branespace.kernel.domain.extensions.registry_sources import (
     PLUGIN_REGISTRY_SOURCE_DELETED_EVENT_TYPE,
     PLUGIN_REGISTRY_SOURCE_EVENT_SOURCE,
     PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE,
-    PluginRegistrySourceDocument,
     PluginRegistrySourceRecord,
     PluginRegistrySourceStatus,
     PluginRegistrySourceValidationError,
-    PluginRegistryTrustedKey,
     validate_plugin_registry_list_limit,
     validate_plugin_registry_source_id,
     validate_plugin_registry_source_revision,
@@ -296,41 +294,7 @@ class PostgreSQLPluginRegistrySourceStore:
             """,
             (row["source_id"], MAX_TRUSTED_KEYS + 1),
         ).fetchall()
-        keys = tuple(
-            PluginRegistryTrustedKey(
-                key_id=key_row["key_id"],
-                algorithm=key_row["algorithm"],
-                public_key=key_row["public_key"],
-                fingerprint=key_row["fingerprint"],
-                status=key_row["status"],
-            )
-            for key_row in key_rows
-        )
-        return PluginRegistrySourceRecord(
-            source_id=row["source_id"],
-            document=PluginRegistrySourceDocument(
-                kind=row["kind"],
-                registry_id=row["registry_id"],
-                display_name=row["display_name"],
-                base_url=row["base_url"],
-                api_base_url=row["api_base_url"],
-                protocol_version=row["protocol_version"],
-                anonymous_access=_postgresql_bool("anonymous_access", row["anonymous_access"]),
-                enabled=_postgresql_bool("enabled", row["enabled"]),
-                priority=row["priority"],
-                allow_insecure_http=_postgresql_bool(
-                    "allow_insecure_http",
-                    row["allow_insecure_http"],
-                ),
-                identity_digest=row["identity_digest"],
-                trusted_keys=keys,
-            ),
-            revision=row["revision"],
-            status=row["status"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-            deleted_at=row["deleted_at"],
-        )
+        return registry.record_from_row(row, key_rows, decode_bool=_postgresql_bool)
 
     def _required_record(self, source_id: str) -> PluginRegistrySourceRecord:
         record = self.get(source_id)

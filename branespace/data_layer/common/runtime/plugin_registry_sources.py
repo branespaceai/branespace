@@ -1,8 +1,10 @@
 """Checks shared by native registry source projections."""
 
 from branespace.kernel.domain.extensions.registry_sources import (
+    PluginRegistrySourceDocument,
     PluginRegistrySourceRecord,
     PluginRegistrySourceStatus,
+    PluginRegistryTrustedKey,
 )
 from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
@@ -65,3 +67,62 @@ def prior_for_tombstone(
             "registry source tombstone changed its retained document."
         )
     return current
+
+
+def record_from_row(row, key_rows, *, decode_bool) -> PluginRegistrySourceRecord:
+    keys = tuple(
+        PluginRegistryTrustedKey(
+            key_id=key_row["key_id"],
+            algorithm=key_row["algorithm"],
+            public_key=key_row["public_key"],
+            fingerprint=key_row["fingerprint"],
+            status=key_row["status"],
+        )
+        for key_row in key_rows
+    )
+    return PluginRegistrySourceRecord(
+        source_id=row["source_id"],
+        document=PluginRegistrySourceDocument(
+            kind=row["kind"],
+            registry_id=row["registry_id"],
+            display_name=row["display_name"],
+            base_url=row["base_url"],
+            api_base_url=row["api_base_url"],
+            protocol_version=row["protocol_version"],
+            anonymous_access=decode_bool("anonymous_access", row["anonymous_access"]),
+            enabled=decode_bool("enabled", row["enabled"]),
+            priority=row["priority"],
+            allow_insecure_http=decode_bool(
+                "allow_insecure_http",
+                row["allow_insecure_http"],
+            ),
+            identity_digest=row["identity_digest"],
+            trusted_keys=keys,
+        ),
+        revision=row["revision"],
+        status=row["status"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        deleted_at=row["deleted_at"],
+    )
+
+
+def integer_write_values(record: PluginRegistrySourceRecord) -> tuple[object, ...]:
+    document = record.document
+    return (
+        record.source_id,
+        document.kind.value,
+        document.registry_id,
+        document.display_name,
+        document.base_url,
+        document.api_base_url,
+        document.protocol_version,
+        int(document.anonymous_access),
+        int(document.enabled),
+        document.priority,
+        int(document.allow_insecure_http),
+        document.identity_digest,
+        record.revision,
+        record.created_at,
+        record.updated_at,
+    )
