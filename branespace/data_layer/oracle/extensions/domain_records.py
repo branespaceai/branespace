@@ -35,7 +35,6 @@ from branespace.kernel.domain.domain_records.projections import (
     DomainRecordLifecycleState,
     DomainRecordProjectionConflict,
     _identity_values,
-    _next_revision,
     _require_unpadded,
 )
 from branespace.kernel.domain.domain_records.storage import (
@@ -169,46 +168,23 @@ class OracleDomainRecordProjectionStore:
         changed_event_at: str,
     ) -> DomainRecordCurrentRow:
         self._require_write()
-        current = self.get(
+        candidate = projection.replacement(
+            self,
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
             record_id=record_id,
-        )
-        if current is None:
-            raise DomainRecordProjectionConflict("domain record projection was not found.")
-        candidate = DomainRecordCurrentRow(
-            declaring_plugin_id=current.declaring_plugin_id,
-            record_type_id=current.record_type_id,
-            record_id=current.record_id,
             declaration_digest=declaration_digest,
-            stable_brane_type=current.stable_brane_type,
-            version_brane_type=current.version_brane_type,
-            revision=_next_revision(expected_revision),
+            expected_revision=expected_revision,
             current_version_brane_id=current_version_brane_id,
             content_object_id=content_object_id,
-            lifecycle_state=DomainRecordLifecycleState.ACTIVE,
             label=label,
             summary=summary,
             semantic_text=semantic_text,
-            created_event_id=current.created_event_id,
-            created_event_sequence=current.created_event_sequence,
-            created_event_at=current.created_event_at,
             changed_event_id=changed_event_id,
             changed_event_sequence=changed_event_sequence,
             changed_event_at=changed_event_at,
         )
-        fields = (
-            "declaration_digest",
-            "revision",
-            "current_version_brane_id",
-            "content_object_id",
-            "label",
-            "summary",
-            "semantic_text",
-            "changed_event_id",
-            "changed_event_sequence",
-            "changed_event_at",
-        )
+        fields = projection.REPLACEMENT_FIELDS
         values = {name: getattr(candidate, name) for name in fields}
         values.update(
             storage_key=_key(declaring_plugin_id, record_type_id, record_id),
@@ -247,10 +223,7 @@ class OracleDomainRecordProjectionStore:
     ) -> DomainRecordCurrentRow:
         self._require_write()
         self._require_owned(record_id)
-        _require_unpadded("changed_event_id", changed_event_id)
-        _require_unpadded("changed_event_at", changed_event_at)
-        if type(changed_event_sequence) is not int or changed_event_sequence < 1:
-            raise ValueError("changed_event_sequence must be a positive integer.")
+        projection.require_change_event(changed_event_id, changed_event_sequence, changed_event_at)
         current = self.get(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
