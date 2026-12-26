@@ -4,7 +4,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.governance.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
@@ -17,15 +16,11 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 )
 from branespace.app.services.governance.capabilities.invocation_traces import (
     invoke_capability_provider_with_trace,
-    trace_capability_provider_invocation_result,
 )
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
-)
-from branespace.app.services.governance.capabilities.invocations import (
-    membrane as invocation_membrane,
 )
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
@@ -40,6 +35,10 @@ from branespace.kernel.domain.governance.commands import (
 from tests.contract.agents.runs.generic_exclusion_checks import (
     assert_envelope_denied,
     local_http_attempt,
+)
+from tests.contract.capabilities.generic_exclusion_checks import (
+    assert_forged_handlers_denied,
+    assert_forged_traces_denied,
 )
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
@@ -190,40 +189,14 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             return {"unexpected": True}
 
         identity_cases = three_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
-        for request_name, selected_name, handler_name in identity_cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=OTHER_CAPABILITY_NAME,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            handler_ref = ProviderHandlerReference(
-                provider_id=PROVIDER_ID,
-                provider_plugin_id=PROVIDER_PLUGIN_ID,
-                capability_name=handler_name,
-                handler=handler,
-            )
-            with (
-                self.subTest(
-                    request_name=request_name,
-                    selected_name=selected_name,
-                    handler_name=handler_name,
-                ),
-                patch.object(
-                    invocation_membrane,
-                    "default_secret_vault_registry",
-                ) as vault_registry,
-            ):
-                result = invocation_queries.invoke_provider_handler(
-                    preparation=prepared.preparation,
-                    request_envelope=prepared.request_envelope,
-                    handler_ref=handler_ref,
-                    plugin_source_roots=(),
-                    vault=None,
-                )
-
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertEqual(result.invocation_reason, UNSUPPORTED_REASON)
-            vault_registry.assert_not_called()
+        assert_forged_handlers_denied(
+            self,
+            _INVOCATION,
+            identity_cases,
+            other_name=OTHER_CAPABILITY_NAME,
+            handler=handler,
+            reason=UNSUPPORTED_REASON,
+        )
 
         self.assertEqual(handler_calls, 0)
 
@@ -254,30 +227,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
 
     def test_trace_sinks_reject_every_forged_identity_before_database_work(self) -> None:
         identity_cases = four_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
-        for result_name, preparation_name, request_name, selected_name in identity_cases:
-            forged = _INVOCATION.forged_result(
-                result_capability_name=result_name,
-                preparation_capability_name=preparation_name,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            with (
-                self.subTest(
-                    result_name=result_name,
-                    preparation_name=preparation_name,
-                    request_name=request_name,
-                    selected_name=selected_name,
-                ),
-                patch.object(trace_commands, "connection_storage") as connection_storage,
-                patch.object(trace_commands, "record_trace_event") as record_trace,
-            ):
-                traced = trace_capability_provider_invocation_result(forged)
-
-            self.assertEqual(traced.invocation_result.invocation_state, "command_denied")
-            self.assertEqual(traced.invocation_result.invocation_reason, UNSUPPORTED_REASON)
-            self.assertEqual(traced.trace_state, "skipped")
-            connection_storage.assert_not_called()
-            record_trace.assert_not_called()
+        assert_forged_traces_denied(self, _INVOCATION, identity_cases, UNSUPPORTED_REASON)
 
         forged = _INVOCATION.forged_result(
             result_capability_name=CAPABILITY_NAME,
