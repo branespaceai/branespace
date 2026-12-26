@@ -13,6 +13,7 @@ from branespace.data_layer.common.agent_custody.computer.execution_records impor
     _reservation_matches_operation,
     _run_intent_from_event,
     _run_intent_matches_operation,
+    _run_projection_locks,
     _run_terminal_clears_intent,
     _terminal_evidence_for_operation,
     _validate_terminal_evidence,
@@ -38,9 +39,11 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
-    SequentialRunComputerExecutionValidationError,
     SequentialRunComputerOperationRecord,
     SequentialRunComputerOperationState,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerExecutionValidationError as SequentialRunComputerExecutionValidationError,
 )
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
@@ -204,30 +207,7 @@ class MySQLComputerQuarantineReader:
             raise ComputerExecutionPersistenceError(
                 "run-delegated computer intent projections could not be read."
             ) from exc
-        locks: list[str] = []
-        for row in rows:
-            try:
-                operation = SequentialRunComputerOperationRecord(
-                    {column: row[column] for column in _RUN_OPERATION_COLUMNS}
-                )
-            except (
-                IndexError,
-                KeyError,
-                TypeError,
-                ValueError,
-                SequentialRunComputerExecutionValidationError,
-            ) as exc:
-                raise ComputerExecutionPersistenceError(
-                    "run-delegated computer intent projection is invalid."
-                ) from exc
-            if operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED:
-                raise ComputerExecutionPersistenceError(
-                    "run-delegated computer intent projection has invalid state."
-                )
-            if excluded_operation is not None and operation == excluded_operation:
-                continue
-            locks.append(operation.payload["physical_resource_lock_id"])
-        return tuple(locks)
+        return _run_projection_locks(rows, excluded_operation=excluded_operation)
 
     def _require_exact_run_operation_exclusion_evidence(
         self, operation: SequentialRunComputerOperationRecord

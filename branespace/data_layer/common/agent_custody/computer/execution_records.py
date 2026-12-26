@@ -14,6 +14,8 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SequentialRunComputerExecutionIntent,
     SequentialRunComputerExecutionTerminal,
     SequentialRunComputerExecutionValidationError,
+    SequentialRunComputerOperationRecord,
+    SequentialRunComputerOperationState,
     create_intent_sequential_run_computer_operation,
     validate_sequential_run_computer_execution_terminal_intent,
 )
@@ -404,6 +406,34 @@ def _require_active_run_intent(reader, operation, *, event, intent) -> None:
         raise ComputerExecutionPersistenceError(
             "excluded run-delegated computer intent lineage is not active and exact."
         )
+
+
+def _run_projection_locks(rows, *, excluded_operation) -> tuple[str, ...]:
+    """Refuse malformed rows and retain every surviving intent except the proven owner."""
+    locks: list[str] = []
+    for row in rows:
+        try:
+            operation = SequentialRunComputerOperationRecord(
+                {column: row[column] for column in _RUN_OPERATION_COLUMNS}
+            )
+        except (
+            IndexError,
+            KeyError,
+            TypeError,
+            ValueError,
+            SequentialRunComputerExecutionValidationError,
+        ) as exc:
+            raise ComputerExecutionPersistenceError(
+                "run-delegated computer intent projection is invalid."
+            ) from exc
+        if operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED:
+            raise ComputerExecutionPersistenceError(
+                "run-delegated computer intent projection has invalid state."
+            )
+        if excluded_operation is not None and operation == excluded_operation:
+            continue
+        locks.append(operation.payload["physical_resource_lock_id"])
+    return tuple(locks)
 
 
 def _run_intent_matches_operation(event, *, intent, operation):
