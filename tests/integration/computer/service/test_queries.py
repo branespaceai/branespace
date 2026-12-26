@@ -7,7 +7,7 @@ import pickle
 import traceback
 import unittest
 from collections.abc import Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -30,25 +30,16 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
 )
-from branespace.kernel.domain.computer.resources.execution_limits_policies import (
-    ComputerExecutionLimits,
-)
-from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
-    ComputerResourceDescriptorDeclaration,
-    ComputerResourceShellProfile,
-)
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     inspect_computer_resource,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
-    COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
 )
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_computer_resource_descriptor,
 )
+from tests.support.computer.resources.descriptors import _declaration, _limits
 
 _APP_HOME = Path("/private/fixture/.branespace")
 _OPERATION_ID = "00000000-0000-4000-8000-000000000001"
@@ -66,8 +57,7 @@ class _FakeConnection:
         self.closed = True
 
 
-@contextmanager
-def _storage_scope(connection, store):
+def _storage_provider(connection, store):
     def require_coherent_read():
         if connection.closed or not connection.in_transaction:
             raise AssertionError("coherent read requires its open snapshot")
@@ -94,7 +84,7 @@ def _storage_scope(connection, store):
         finally:
             connection.close()
 
-    yield SimpleNamespace(session=Mock(side_effect=open_session))
+    return SimpleNamespace(session=Mock(side_effect=open_session))
 
 
 class _Catalog:
@@ -124,6 +114,17 @@ class _OpaquePayload:
         raise AssertionError("opaque payload copy hook must not run")
 
 
+def _command(
+    payload: object, origin: str, *, scope: str = "scope", key: str | None
+) -> ExecuteSupervisedComputerCommand:
+    return ExecuteSupervisedComputerCommand(
+        packet_payload=payload,
+        command_origin=origin,
+        authority_scope=scope,
+        idempotency_key=key,
+    )
+
+
 class ExecuteSupervisedComputerCommandTests(unittest.TestCase):
     def test_exact_transport_tree_is_snapshotted_without_exposing_internal_copy(
         self,
@@ -132,12 +133,7 @@ class ExecuteSupervisedComputerCommandTests(unittest.TestCase):
             "schema_id": "computer.execute.challenge_packet.direct_supervised.v1",
             "request": {"arguments": ["one", "two"]},
         }
-        command = ExecuteSupervisedComputerCommand(
-            packet_payload=payload,
-            command_origin="local.http",
-            authority_scope="app_home:/fixture",
-            idempotency_key="request-1",
-        )
+        command = _command(payload, "local.http", scope="app_home:/fixture", key="request-1")
 
         payload["request"]["arguments"].append("mutated")
         first_read = command.packet_payload
@@ -161,12 +157,7 @@ class ExecuteSupervisedComputerCommandTests(unittest.TestCase):
     def test_non_builtin_payload_fails_closed_without_copy_hooks(self) -> None:
         payload = _OpaquePayload()
         with self.assertRaises(ValueError):
-            ExecuteSupervisedComputerCommand(
-                packet_payload=payload,
-                command_origin="local.cli",
-                authority_scope="app_home:/fixture",
-                idempotency_key=None,
-            )
+            _command(payload, "local.cli", scope="app_home:/fixture", key=None)
         self.assertFalse(payload.deepcopy_called)
 
     def test_cyclic_over_depth_and_nonfinite_packet_trees_fail_closed(self) -> None:
@@ -178,42 +169,17 @@ class ExecuteSupervisedComputerCommandTests(unittest.TestCase):
 
         for payload in (cyclic, over_depth, {"number": float("nan")}):
             with self.subTest(payload_type=type(payload)), self.assertRaises(ValueError):
-                ExecuteSupervisedComputerCommand(
-                    packet_payload=payload,
-                    command_origin="local.cli",
-                    authority_scope="app_home:/fixture",
-                    idempotency_key=None,
-                )
+                _command(payload, "local.cli", scope="app_home:/fixture", key=None)
 
     def test_origin_and_idempotency_matrix_is_exact(self) -> None:
-        cli = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.cli",
-            authority_scope="scope",
-            idempotency_key=None,
-        )
-        http = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.http",
-            authority_scope="scope",
-            idempotency_key="request-1",
-        )
+        cli = _command({}, "local.cli", key=None)
+        http = _command({}, "local.http", key="request-1")
         self.assertIsNone(cli.idempotency_key)
         self.assertEqual(http.idempotency_key, "request-1")
         challenge_shaped_key = "A" * 43
-        token_shaped = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.http",
-            authority_scope="scope",
-            idempotency_key=challenge_shaped_key,
-        )
+        token_shaped = _command({}, "local.http", key=challenge_shaped_key)
         self.assertEqual(token_shaped.idempotency_key, challenge_shaped_key)
-        provider_key_prefix = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.http",
-            authority_scope="scope",
-            idempotency_key="sk-proj-generic-idempotency-key",
-        )
+        provider_key_prefix = _command({}, "local.http", key="sk-proj-generic-idempotency-key")
         self.assertEqual(
             provider_key_prefix.idempotency_key,
             "sk-proj-generic-idempotency-key",
@@ -236,60 +202,35 @@ class ExecuteSupervisedComputerCommandTests(unittest.TestCase):
     def test_authority_scope_is_bounded_exact_and_not_normalized(self) -> None:
         for invalid_scope in ("", " padded", "padded ", "nul\x00scope", "x" * 8_193):
             with self.subTest(scope=invalid_scope[:20]), self.assertRaises(ValueError):
-                ExecuteSupervisedComputerCommand(
-                    packet_payload={},
-                    command_origin="local.cli",
-                    authority_scope=invalid_scope,
-                    idempotency_key=None,
-                )
+                _command({}, "local.cli", scope=invalid_scope, key=None)
 
         exact_scope = "tenant:Żółć"
-        command = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.cli",
-            authority_scope=exact_scope,
-            idempotency_key=None,
-        )
+        command = _command({}, "local.cli", scope=exact_scope, key=None)
         self.assertEqual(command.authority_scope, exact_scope)
 
     def test_http_idempotency_key_uses_strict_utf8_byte_boundary_without_normalizing(
         self,
     ) -> None:
         exact_boundary = "é" * 64
-        command = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.http",
-            authority_scope="scope",
-            idempotency_key=exact_boundary,
-        )
+        command = _command({}, "local.http", key=exact_boundary)
         self.assertEqual(command.idempotency_key, exact_boundary)
         self.assertEqual(len(exact_boundary.encode("utf-8")), 128)
 
         decomposed = ("e\u0301" * 20) + "-request"
-        preserved = ExecuteSupervisedComputerCommand(
-            packet_payload={},
-            command_origin="local.http",
-            authority_scope="scope",
-            idempotency_key=decomposed,
-        )
+        preserved = _command({}, "local.http", key=decomposed)
         self.assertEqual(preserved.idempotency_key, decomposed)
 
         for invalid_key in ("é" * 65, "\ud800"):
             with self.subTest(key_repr=ascii(invalid_key)), self.assertRaises(ValueError):
-                ExecuteSupervisedComputerCommand(
-                    packet_payload={},
-                    command_origin="local.http",
-                    authority_scope="scope",
-                    idempotency_key=invalid_key,
-                )
+                _command({}, "local.http", key=invalid_key)
 
     def test_command_is_redacted_noncopyable_and_nonserializable(self) -> None:
         secrets = ("challenge-token-secret", "authority/private/path", "request-secret")
-        command = ExecuteSupervisedComputerCommand(
-            packet_payload={"token": secrets[0], "request": secrets[2]},
-            command_origin="local.http",
-            authority_scope=secrets[1],
-            idempotency_key="idempotency-secret",
+        command = _command(
+            {"token": secrets[0], "request": secrets[2]},
+            "local.http",
+            scope=secrets[1],
+            key="idempotency-secret",
         )
         representation = repr(command)
         self.assertEqual(representation, "<ExecuteSupervisedComputerCommand redacted>")
@@ -306,7 +247,27 @@ class ExecuteSupervisedComputerCommandTests(unittest.TestCase):
                 operation(command)
 
 
+def _listed_resources(connection, locks):
+    store = Mock()
+    store.list_quarantining_physical_resource_lock_ids.return_value = locks
+    record = _safe_resource_record()
+    catalog = _Catalog(connection=connection, records=(record,))
+    result = list_mounted_computer_resources(
+        storage_provider=_storage_provider(connection, store),
+        home=_APP_HOME,
+        catalog=catalog,  # type: ignore[arg-type]
+    )
+    return catalog, record, result
+
+
 class ComputerExecutionServiceQueryTests(unittest.TestCase):
+    def _query_error(
+        self, query, storage_provider, **inputs
+    ) -> ComputerExecutionQueryUnavailableError:
+        with self.assertRaises(ComputerExecutionQueryUnavailableError) as caught:
+            query(storage_provider=storage_provider, home=_APP_HOME, **inputs)
+        return caught.exception
+
     def test_durable_quarantine_query_returns_exact_snapshot_after_fresh_close(
         self,
     ) -> None:
@@ -315,13 +276,10 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         locks = (_LOCK_ONE, _LOCK_TWO)
         store.list_quarantining_physical_resource_lock_ids.return_value = locks
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-        ):
-            result = durable_quarantined_computer_resource_lock_ids(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-            )
+        storage_provider = _storage_provider(connection, store)
+        result = durable_quarantined_computer_resource_lock_ids(
+            storage_provider=storage_provider, home=_APP_HOME
+        )
 
         self.assertIs(result, locks)
         self.assertTrue(connection.closed)
@@ -340,17 +298,13 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
                 connection = _FakeConnection()
                 store = Mock()
                 store.list_quarantining_physical_resource_lock_ids.return_value = snapshot
-                with (
-                    _storage_scope(connection, store) as storage_provider,
-                    self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
-                ):
-                    durable_quarantined_computer_resource_lock_ids(
-                        storage_provider=storage_provider,
-                        home=_APP_HOME,
-                    )
+                error = self._query_error(
+                    durable_quarantined_computer_resource_lock_ids,
+                    _storage_provider(connection, store),
+                )
 
                 self.assertTrue(connection.closed)
-                self._assert_fixed_error(caught.exception)
+                self._assert_fixed_error(error)
 
     def test_durable_quarantine_query_collapses_database_failure_without_detail(
         self,
@@ -361,36 +315,19 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             "database /Users/operator/private.sqlite3 contains request-secret"
         )
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-            self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
-        ):
-            durable_quarantined_computer_resource_lock_ids(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-            )
+        error = self._query_error(
+            durable_quarantined_computer_resource_lock_ids, _storage_provider(connection, store)
+        )
 
         self.assertTrue(connection.closed)
-        self._assert_fixed_error(caught.exception)
+        self._assert_fixed_error(error)
 
     def test_resource_list_passes_exact_immutable_quarantine_snapshot_after_close(
         self,
     ) -> None:
         connection = _FakeConnection()
-        store = Mock()
         locks = (_LOCK_ONE, _LOCK_TWO)
-        store.list_quarantining_physical_resource_lock_ids.return_value = locks
-        record = _safe_resource_record()
-        catalog = _Catalog(connection=connection, records=(record,))
-
-        with (
-            _storage_scope(connection, store) as storage_provider,
-        ):
-            result = list_mounted_computer_resources(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                catalog=catalog,  # type: ignore[arg-type]
-            )
+        catalog, record, result = _listed_resources(connection, locks)
 
         self.assertTrue(connection.closed)
         self.assertEqual(catalog.calls, [locks])
@@ -399,20 +336,7 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         self.assertIsNot(result[0], record)
 
     def test_resource_list_returns_only_closed_safe_descriptor_projection(self) -> None:
-        connection = _FakeConnection()
-        store = Mock()
-        store.list_quarantining_physical_resource_lock_ids.return_value = ()
-        record = _safe_resource_record()
-        catalog = _Catalog(connection=connection, records=(record,))
-
-        with (
-            _storage_scope(connection, store) as storage_provider,
-        ):
-            (safe_record,) = list_mounted_computer_resources(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                catalog=catalog,  # type: ignore[arg-type]
-            )
+        _, _, (safe_record,) = _listed_resources(_FakeConnection(), ())
 
         payload = safe_record.payload
         payload_keys = _payload_keys(payload)
@@ -442,19 +366,13 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         )
         catalog = Mock()
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-            self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
-        ):
-            list_mounted_computer_resources(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                catalog=catalog,
-            )
+        error = self._query_error(
+            list_mounted_computer_resources, _storage_provider(connection, store), catalog=catalog
+        )
 
         self.assertTrue(connection.closed)
         catalog.inspection_records.assert_not_called()
-        self._assert_fixed_error(caught.exception)
+        self._assert_fixed_error(error)
 
     def test_persistence_exception_is_fixed_and_catalog_is_never_called(self) -> None:
         connection = _FakeConnection()
@@ -464,18 +382,12 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         )
         catalog = Mock()
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-            self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
-        ):
-            list_mounted_computer_resources(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                catalog=catalog,
-            )
+        error = self._query_error(
+            list_mounted_computer_resources, _storage_provider(connection, store), catalog=catalog
+        )
 
         catalog.inspection_records.assert_not_called()
-        self._assert_fixed_error(caught.exception)
+        self._assert_fixed_error(error)
 
     def test_operation_inspection_uses_fresh_connection_and_closes_before_validation(
         self,
@@ -491,13 +403,9 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             self.assertIs(value, durable_inspection)
             return safe_inspection
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-            patch.object(
-                queries,
-                "revalidate_computer_execution_operation_inspection",
-                side_effect=revalidate,
-            ),
+        storage_provider = _storage_provider(connection, store)
+        with patch.object(
+            queries, "revalidate_computer_execution_operation_inspection", side_effect=revalidate
         ):
             result = inspect_computer_execution_operation(
                 storage_provider=storage_provider,
@@ -514,32 +422,25 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         store = Mock()
         store.inspect_operation.return_value = None
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-        ):
-            result = inspect_computer_execution_operation(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                operation_id=_OPERATION_ID,
-            )
+        result = inspect_computer_execution_operation(
+            storage_provider=_storage_provider(connection, store),
+            home=_APP_HOME,
+            operation_id=_OPERATION_ID,
+        )
 
         self.assertIsNone(result)
         self.assertTrue(connection.closed)
 
     def test_invalid_operation_ids_fail_before_database_open_without_echo(self) -> None:
-        connection_factory = Mock()
-        with (
-            nullcontext(SimpleNamespace(session=connection_factory)) as storage_provider,
-            self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
-        ):
-            inspect_computer_execution_operation(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                operation_id="../../private.sqlite3",
-            )
+        storage_provider = SimpleNamespace(session=Mock())
+        error = self._query_error(
+            inspect_computer_execution_operation,
+            storage_provider,
+            operation_id="../../private.sqlite3",
+        )
 
-        connection_factory.assert_not_called()
-        self._assert_fixed_error(caught.exception)
+        storage_provider.session.assert_not_called()
+        self._assert_fixed_error(error)
 
     def test_quarantining_operation_query_validates_lock_and_closes_before_revalidation(
         self,
@@ -555,13 +456,9 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             self.assertIs(value, durable_operation)
             return safe_operation
 
-        with (
-            _storage_scope(connection, store) as storage_provider,
-            patch.object(
-                queries,
-                "revalidate_computer_execution_operation_record",
-                side_effect=revalidate,
-            ),
+        storage_provider = _storage_provider(connection, store)
+        with patch.object(
+            queries, "revalidate_computer_execution_operation_record", side_effect=revalidate
         ):
             result = get_quarantining_computer_execution_for_physical_resource(
                 storage_provider=storage_provider,
@@ -574,19 +471,15 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         self.assertTrue(connection.closed)
 
     def test_invalid_physical_lock_fails_before_database_open(self) -> None:
-        connection_factory = Mock()
-        with (
-            nullcontext(SimpleNamespace(session=connection_factory)) as storage_provider,
-            self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
-        ):
-            get_quarantining_computer_execution_for_physical_resource(
-                storage_provider=storage_provider,
-                home=_APP_HOME,
-                physical_resource_lock_id="sha256:SECRET/path",
-            )
+        storage_provider = SimpleNamespace(session=Mock())
+        error = self._query_error(
+            get_quarantining_computer_execution_for_physical_resource,
+            storage_provider,
+            physical_resource_lock_id="sha256:SECRET/path",
+        )
 
-        connection_factory.assert_not_called()
-        self._assert_fixed_error(caught.exception)
+        storage_provider.session.assert_not_called()
+        self._assert_fixed_error(error)
 
     def _assert_fixed_error(self, error: ComputerExecutionQueryUnavailableError) -> None:
         self.assertEqual(str(error), COMPUTER_EXECUTION_QUERY_UNAVAILABLE_REASON)
@@ -629,50 +522,8 @@ class ComputerExecutionServiceQueryArchitectureTests(unittest.TestCase):
 
 
 def _safe_resource_record():
-    limits = ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=120_000,
-        stdout_bytes=786_432,
-        stderr_bytes=786_432,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
-        command_line_limit=None,
-        command_line_unit="none",
-        concurrency=1,
-    )
-    declaration = ComputerResourceDescriptorDeclaration(
-        schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
-        provider_resource_id="local.current_host",
-        provider_principal_revision="provider-principal-revision",
-        display_label="Local macOS computer",
-        target_kind="local_current_host",
-        platform_family="macos",
-        platform_release="15.5",
-        platform_build="24F74",
-        architecture="arm64",
-        shell_profiles=(
-            ComputerResourceShellProfile(
-                shell_profile_id="shell.posix.sh.v1",
-                executable="/bin/sh",
-                executable_revision="fixture-shell-revision",
-                dialect_id="shell.posix.v1",
-            ),
-        ),
-        principal_class="current_user",
-        trust_class="trusted_host",
-        containment="none",
-        affordances=ComputerResourceAffordances(
-            filesystem="ambient",
-            network="ambient",
-            persistence="ambient",
-            stdin="eof",
-            pty="unsupported",
-            streaming="buffered",
-            background="unsupported",
-            descendant_lifetime="unmanaged",
-        ),
-        limits=limits,
+    declaration = _declaration(
+        provider_principal_revision="provider-principal-revision", limits=_limits()
     )
     descriptor = seal_computer_resource_descriptor(
         declaration=declaration,
