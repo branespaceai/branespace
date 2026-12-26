@@ -240,8 +240,8 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
             content = original_read(descriptor, count)
             returned_bytes += len(content)
             if content and not mutated:
-                mutated = True
                 mutate()
+                mutated = True
             return content
 
         with (
@@ -249,7 +249,7 @@ class AgentSessionOperationWorkspaceTests(unittest.TestCase):
             self.assertRaises(AgentSessionOperationWorkspaceError),
         ):
             workspace.collect_output_drafts()
-        self.assertTrue(mutated)
+        self.assertTrue(mutated, "output mutation did not complete")
         return returned_bytes
 
     def test_stops_output_enumeration_after_the_fifth_name(self) -> None:
