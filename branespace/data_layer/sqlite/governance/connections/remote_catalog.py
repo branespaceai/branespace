@@ -30,6 +30,7 @@ from branespace.data_layer.common.authorization_journal.catalog.operations impor
     has_catalog_projection,
     observation_conflict,
     readiness_mismatch,
+    replay_lineage,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
@@ -72,7 +73,6 @@ from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_RELATION,
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
-    replay_catalog_event,
 )
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
@@ -552,28 +552,7 @@ class SQLiteCatalogOperationStore:
         return self._replay_lineage(identity, rows)
 
     def _replay_lineage(self, identity, rows, *, parents=None):
-        if len(rows) > 3:
-            raise ValueError
-        current = first = participants = None
-        for row in rows:
-            event = event_from_row(row)
-            if event.source != CATALOG_EVENT_SOURCE:
-                raise ValueError
-            current = replay_catalog_event(
-                current,
-                event.event_type,
-                parse_bounded_json(row["payload_json"], maximum_bytes=32_768),
-            )
-            if current.record.payload["operation_id"] != identity:
-                raise ValueError
-            if first is None:
-                first = event
-                participants = (
-                    self._participants(current.record, first)
-                    if parents is None
-                    else self._participants(current.record, first, parents=parents)
-                )
-        return current, first, participants
+        return replay_lineage(self, identity, rows, parents, event_from_row)
 
     def _require_current(self, record):
         value, authority = record.payload, record.payload["authority_scope"]

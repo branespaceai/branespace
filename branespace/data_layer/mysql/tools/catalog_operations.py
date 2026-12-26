@@ -31,11 +31,12 @@ from branespace.data_layer.common.authorization_journal.catalog import operation
 from branespace.data_layer.common.authorization_journal.catalog.operations import (
     has_catalog_projection,
     observation_conflict,
+    read_server_batch,
     readiness_mismatch,
+    replay_lineage,
 )
 from branespace.data_layer.common.transactions.observations import (
     graph_reader_implementations,
-    read_graph_observation,
 )
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import execute as native_execute
@@ -122,26 +123,7 @@ class MySQLCatalogOperationStore:
         return self.get_many((operation_id,))[0]
 
     def get_many(self, operation_ids: tuple[str, ...]) -> tuple[CatalogOperation | None, ...]:
-        """One snapshot, one set acquisition; preserve caller order and repeated identities.
-
-        This validates historical facts and projections, without current authority,
-        credential custody, caches or an engine-specific adjacency projection.
-        """
-        if type(operation_ids) is not tuple or len(operation_ids) > 64:
-            raise ValueError("catalog batch requires at most 64 operation identities")
-        for identity in operation_ids:
-            require_correlation_id(identity)
-        if not operation_ids:
-            return ()
-        with self._read_snapshot():
-            return read_graph_observation(
-                self,
-                operation_ids,
-                lambda: self._get_batch_snapshot(operation_ids),
-                participant="catalog_operations",
-                implementations=_GRAPH_READERS,
-                retain_writer=False,
-            )
+        return read_server_batch(self, operation_ids, _GRAPH_READERS, retain_writer=False)
 
     def _get_batch_snapshot(self, identities):
         result = read_catalog_batch(self, identities, dialect="mysql")
@@ -582,28 +564,7 @@ class MySQLCatalogOperationStore:
         return self._replay_lineage(identity, rows)
 
     def _replay_lineage(self, identity, rows, *, parents=None):
-        if len(rows) > 3:
-            raise ValueError
-        current = first = participants = None
-        for row in rows:
-            event = _event(row)
-            if event.source != CATALOG_EVENT_SOURCE:
-                raise ValueError
-            current = replay_catalog_event(
-                current,
-                event.event_type,
-                parse_bounded_json(row["payload_json"], maximum_bytes=32_768),
-            )
-            if current.record.payload["operation_id"] != identity:
-                raise ValueError
-            if first is None:
-                first = event
-                participants = (
-                    self._participants(current.record, first)
-                    if parents is None
-                    else self._participants(current.record, first, parents=parents)
-                )
-        return (current, first, participants)
+        return replay_lineage(self, identity, rows, parents, _event)
 
     def _require_current(self, record):
         value, authority = (record.payload, record.payload["authority_scope"])

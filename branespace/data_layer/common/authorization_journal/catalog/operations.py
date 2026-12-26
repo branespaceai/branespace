@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from branespace.data_layer.common.transactions.observations import read_graph_observation
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.domain.tools.remote.operations import (
+    CATALOG_EVENT_SOURCE,
     CATALOG_EVENTS,
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperation,
@@ -234,3 +237,51 @@ def require_brane(brane, first):
         first.id,
     ):
         raise ValueError
+
+
+def read_server_batch(self, operation_ids, implementations, *, retain_writer=True):
+    """One snapshot, one set acquisition; preserve caller order and repeated identities.
+
+    This validates historical facts and projections, without current authority,
+    credential custody, caches or an engine-specific adjacency projection.
+    """
+    if type(operation_ids) is not tuple or len(operation_ids) > 64:
+        raise ValueError("catalog batch requires at most 64 operation identities")
+    for identity in operation_ids:
+        require_correlation_id(identity)
+    if not operation_ids:
+        return ()
+    with self._read_snapshot():
+        return read_graph_observation(
+            self,
+            operation_ids,
+            lambda: self._get_batch_snapshot(operation_ids),
+            participant="catalog_operations",
+            implementations=implementations,
+            retain_writer=retain_writer,
+        )
+
+
+def replay_lineage(self, identity, rows, parents, decode_event):
+    if len(rows) > 3:
+        raise ValueError
+    current = first = participants = None
+    for row in rows:
+        event = decode_event(row)
+        if event.source != CATALOG_EVENT_SOURCE:
+            raise ValueError
+        current = replay_catalog_event(
+            current,
+            event.event_type,
+            parse_bounded_json(row["payload_json"], maximum_bytes=32_768),
+        )
+        if current.record.payload["operation_id"] != identity:
+            raise ValueError
+        if first is None:
+            first = event
+            participants = (
+                self._participants(current.record, first)
+                if parents is None
+                else self._participants(current.record, first, parents=parents)
+            )
+    return (current, first, participants)
