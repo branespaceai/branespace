@@ -58,6 +58,7 @@ from tests.support.agents.runs.invocation_fixtures import (
     direct_plugins,
     invocation_home,
 )
+from tests.support.extensions.runtime_artifacts import all_events
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -69,6 +70,22 @@ from tests.support.plugins.lifecycle import (
     grant_model_authority,
     invoke_fixture,
 )
+
+
+def _job(app_home, job_id):
+    return next(job for job in read_jobs(database_path(app_home), limit=20) if job.id == job_id)
+
+
+def _events_and_relations(app_home, move_id):
+    with closing(connect_database(database_path(app_home))) as connection:
+        events = SQLiteEventStore(connection).list_events()
+        relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
+            target_type="move",
+            target_id=move_id,
+            relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
+            limit=10,
+        )
+        return events, relations
 
 
 class AgentRunInvocationTests(unittest.TestCase):
@@ -113,14 +130,7 @@ class AgentRunInvocationTests(unittest.TestCase):
                 run_id=result.run_id,
                 limit=20,
             )
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
-                relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=result.move_id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=10,
-                )
+            events, relations = _events_and_relations(app_home, result.move_id)
 
         job = next(job for job in jobs if job.id == result.job_id)
         self.assertEqual(job.state.value, "completed")
@@ -187,13 +197,8 @@ class AgentRunInvocationTests(unittest.TestCase):
             self.assertEqual(result.initiator_id, AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID)
             self.assertIsNone(result.caller_plugin_id)
             assert result.job_id is not None
-            job = next(
-                job
-                for job in read_jobs(database_path(app_home), limit=20)
-                if job.id == result.job_id
-            )
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            job = _job(app_home, result.job_id)
+            events = all_events(app_home)
 
         self.assertEqual(job.payload["schema_id"], "agent.run.job_metadata.v2")
         self.assertNotIn("caller_plugin_id", job.payload)
@@ -329,14 +334,9 @@ class AgentRunInvocationTests(unittest.TestCase):
                 self.assertEqual(result.invocation_reason, expected_reason)
                 self.assertIsNone(result.response_envelope)
                 assert result.job_id is not None
-                job = next(
-                    job
-                    for job in read_jobs(database_path(app_home), limit=20)
-                    if job.id == result.job_id
-                )
+                job = _job(app_home, result.job_id)
                 self.assertEqual(job.state.value, "failed")
-                with closing(connect_database(database_path(app_home))) as connection:
-                    events = SQLiteEventStore(connection).list_events()
+                events = all_events(app_home)
                 closures = [
                     event
                     for event in events
@@ -385,8 +385,7 @@ class AgentRunInvocationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "agent_authority_denied")
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            events = all_events(app_home)
 
         self.assertFalse(
             any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
@@ -554,13 +553,8 @@ class AgentRunInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "unavailable", result)
             self.assertEqual(result.invocation_reason, "agent_lifecycle_invalid")
             assert result.job_id is not None
-            job = next(
-                job
-                for job in read_jobs(database_path(app_home), limit=20)
-                if job.id == result.job_id
-            )
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            job = _job(app_home, result.job_id)
+            events = all_events(app_home)
 
         self.assertEqual(job.state.value, "running")
         self.assertFalse(
@@ -595,19 +589,8 @@ class AgentRunInvocationTests(unittest.TestCase):
                 AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
             )
             assert result.job_id is not None
-            job = next(
-                job
-                for job in read_jobs(database_path(app_home), limit=20)
-                if job.id == result.job_id
-            )
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
-                relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=result.move_id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=10,
-                )
+            job = _job(app_home, result.job_id)
+            events, relations = _events_and_relations(app_home, result.move_id)
 
         self.assertEqual(job.state.value, "running")
         self.assertEqual(relations, ())
@@ -625,8 +608,7 @@ class AgentRunInvocationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "bound_model_authority_denied")
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            events = all_events(app_home)
 
         self.assertFalse(
             any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
@@ -657,8 +639,7 @@ class AgentRunInvocationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "failed", result)
             self.assertEqual(result.invocation_reason, "bound_model_authority_denied")
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            events = all_events(app_home)
 
         self.assertEqual(
             sum(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events),
@@ -685,14 +666,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "agent_terminal_provenance_failed")
             assert result.move_id is not None
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
-                relations = SQLiteRelationStore(connection).list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=result.move_id,
-                    relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                    limit=10,
-                )
+            events, relations = _events_and_relations(app_home, result.move_id)
 
         self.assertEqual(relations, ())
         closure = next(
@@ -711,8 +685,7 @@ class AgentRunInvocationTests(unittest.TestCase):
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "agent_terminal_provenance_failed")
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            events = all_events(app_home)
 
         closure = next(
             event for event in events if event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE
@@ -739,11 +712,7 @@ class AgentRunInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "agent_terminalization_failed")
             assert result.job_id is not None
-            job = next(
-                job
-                for job in read_jobs(database_path(app_home), limit=20)
-                if job.id == result.job_id
-            )
+            job = _job(app_home, result.job_id)
 
         self.assertEqual(job.state.value, "failed")
 
