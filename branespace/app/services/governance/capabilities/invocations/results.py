@@ -3,7 +3,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
@@ -36,14 +36,20 @@ HANDLER_MISSING_AT_INVOCATION_REASON = (
 )
 
 
-def _provider_failure_result(
-    *,
-    preparation: Any,
-    request_envelope: CapabilityInvocationRequestEnvelope,
-    invocation_state: str,
-    provider_failure_code: str,
-) -> CapabilityProviderInvocationResult:
-    return CapabilityProviderInvocationResult(
+class _PreparationMetadata(TypedDict):
+    app_home: Path | None
+    command_name: str
+    command_origin: str
+    command_allowed: bool
+    command_reason: str
+    caller_plugin_id: str
+    capability_name: str
+    requested_provider_id: str | None
+    preparation: Any
+
+
+def _preparation_metadata(preparation: Any) -> _PreparationMetadata:
+    return _PreparationMetadata(
         app_home=preparation.app_home,
         command_name=preparation.command_name,
         command_origin=preparation.command_origin,
@@ -52,9 +58,21 @@ def _provider_failure_result(
         caller_plugin_id=preparation.caller_plugin_id,
         capability_name=preparation.capability_name,
         requested_provider_id=preparation.requested_provider_id,
+        preparation=preparation,
+    )
+
+
+def _provider_failure_result(
+    *,
+    preparation: Any,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+    invocation_state: str,
+    provider_failure_code: str,
+) -> CapabilityProviderInvocationResult:
+    return CapabilityProviderInvocationResult(
+        **_preparation_metadata(preparation),
         invocation_state=invocation_state,
         invocation_reason=PROVIDER_FAILED_REASON,
-        preparation=preparation,
         request_envelope=request_envelope,
         response_envelope=None,
         provider_error_type=PROVIDER_FAILED_ERROR_TYPE,
@@ -97,17 +115,9 @@ def result_from_provider_return(
 ) -> CapabilityProviderInvocationResult:
     def invalid_response() -> CapabilityProviderInvocationResult:
         return CapabilityProviderInvocationResult(
-            app_home=preparation.app_home,
-            command_name=preparation.command_name,
-            command_origin=preparation.command_origin,
-            command_allowed=preparation.command_allowed,
-            command_reason=preparation.command_reason,
-            caller_plugin_id=preparation.caller_plugin_id,
-            capability_name=preparation.capability_name,
-            requested_provider_id=preparation.requested_provider_id,
+            **_preparation_metadata(preparation),
             invocation_state="response_invalid",
             invocation_reason=RESPONSE_INVALID_REASON,
-            preparation=preparation,
             request_envelope=request_envelope,
             response_envelope=None,
             provider_error_type=None,
@@ -143,17 +153,9 @@ def result_from_provider_return(
         return invalid_response()
 
     return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
+        **_preparation_metadata(preparation),
         invocation_state="succeeded",
         invocation_reason=PROVIDER_SUCCEEDED_REASON,
-        preparation=preparation,
         request_envelope=request_envelope,
         response_envelope=response_envelope,
         provider_error_type=None,
@@ -196,17 +198,9 @@ def provider_payload_contains_revealed_secret(
 
 def result_from_preparation(*, preparation: Any) -> CapabilityProviderInvocationResult:
     return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
+        **_preparation_metadata(preparation),
         invocation_state=preparation.preparation_state,
         invocation_reason=preparation.preparation_reason,
-        preparation=preparation,
         request_envelope=preparation.request_envelope,
         response_envelope=None,
         provider_error_type=None,
@@ -217,17 +211,9 @@ def result_from_preparation(*, preparation: Any) -> CapabilityProviderInvocation
 
 def handler_missing_result(*, preparation: Any) -> CapabilityProviderInvocationResult:
     return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
+        **_preparation_metadata(preparation),
         invocation_state="handler_missing",
         invocation_reason=HANDLER_MISSING_AT_INVOCATION_REASON,
-        preparation=preparation,
         request_envelope=preparation.request_envelope,
         response_envelope=None,
         provider_error_type=None,
