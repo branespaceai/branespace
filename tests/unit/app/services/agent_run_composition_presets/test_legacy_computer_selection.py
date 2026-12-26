@@ -48,7 +48,6 @@ from branespace.kernel.domain.extensions.runtime import (
 from branespace.kernel.domain.substrate.events import Event
 
 MODULE = "branespace.app.services.agents.sequential_presets.legacy_computer_selection"
-_HOME = Path("/tmp/branespace-legacy-lineage-test")
 _REFERENCE = "11111111-1111-4111-8111-111111111111"
 _INFERENCE_ID = f"preset_{'1' * 32}"
 _MANAGED_ID = standard_sequential_preset_id(_INFERENCE_ID)

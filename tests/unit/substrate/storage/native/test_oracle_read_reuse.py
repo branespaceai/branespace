@@ -740,7 +740,6 @@ class OracleConnectionOwnershipTests(unittest.TestCase):
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
-@unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
 class OracleAuthorizationWriterReplayTests(unittest.TestCase):
     def setUp(self):
         from branespace.data_layer.oracle.tools import authorization_ceremonies as ceremonies
@@ -755,7 +754,6 @@ class OracleAuthorizationWriterReplayTests(unittest.TestCase):
             step = 10
             transaction_id = "fixture-native-transaction"
 
-        self.module = ceremonies
         self.database = NativeConnectionFixture()
         self.enterContext(patch.object(ceremonies, "Connection", NativeConnectionFixture))
         self.transactions = OracleUnitOfWork(self.database)

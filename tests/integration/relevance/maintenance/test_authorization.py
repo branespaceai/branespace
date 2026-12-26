@@ -72,7 +72,6 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.home = Path(self.temporary_directory.name)
         initialize_selected_core(self.home)
-        self.database_sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         self.scope = _scope()
 
     def tearDown(self) -> None:

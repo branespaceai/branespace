@@ -52,13 +52,6 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
-class UnselectedSessions:
-    def existing(self):
-        raise AssertionError("maintenance opened an unselected Core database")
-
-    readonly = existing
-
-
 class SelectedJobCustodyContract:
     def test_fixed_commands_keep_exact_cas_events_and_failure_boundaries(self):
         from tests.integration.relevance.commands.projection_contract import (
