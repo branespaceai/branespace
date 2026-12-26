@@ -284,7 +284,7 @@ class CeremonyRefreshReplayIndexTests(
             indexed, avoided = inspect(True)
             repeated, repeated_avoided = inspect(True)
             ordinary, ordinary_avoided = inspect(False)
-        self.assertEqual(indexed, refreshed)
+        self.assert_durable_current(refreshed, history=indexed)
         self.assertEqual(repeated, indexed)
         self.assertEqual(ordinary, indexed)
         self.assertEqual(authorities[0], authorities[1])
