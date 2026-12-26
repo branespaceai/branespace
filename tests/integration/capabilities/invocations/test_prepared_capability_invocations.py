@@ -31,7 +31,11 @@ from tests.support.capabilities.invocation import (
     write_capturing_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 
 class PreparedCapabilityInvocationTests(unittest.TestCase):
@@ -55,7 +59,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             call_log_path = root / "provider-calls.log"
 
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
                 capability_name=CAPTURING_CAPABILITY_NAME,
@@ -159,7 +163,11 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             call_log_path = root / "provider-calls.log"
-            selected = sqlite_storage_provider(app_home)
+            selected = (
+                sqlite_storage_provider(app_home)
+                if supplied_runtime
+                else pinned_sqlite_provider(app_home)
+            )
             runtime_generation = None
             if supplied_runtime:
                 runtime_generation = resources.enter_context(
@@ -211,7 +219,7 @@ class PreparedCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             prepared = prepare_capability_provider_invocation(
-                storage_provider=sqlite_storage_provider(app_home),
+                storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
