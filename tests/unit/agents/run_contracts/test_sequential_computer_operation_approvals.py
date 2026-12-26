@@ -139,6 +139,26 @@ def _prepared():
     )
 
 
+def _approve(prepared, packet):
+    return approve_sequential_computer_operation_approval(
+        prepared,
+        approval_id=prepared.approval_id,
+        approval_plan_commitment=packet.approval_plan_commitment,
+        presenter_nonce=packet.plan.payload["presenter_nonce"],
+        transitioned_at="2026-07-26T12:02:00Z",
+    )
+
+
+def _validate_t1(approval, packet, delegation) -> None:
+    validate_sequential_computer_operation_approval_for_t1(
+        approval,
+        packet=packet,
+        delegation=delegation,
+        challenge_token=_TOKEN,
+        observed_at="2026-07-26T12:03:00Z",
+    )
+
+
 def _fixed_web_plan() -> SequentialComputerOperationApprovalPlan:
     return SequentialComputerOperationApprovalPlan(
         {
@@ -194,20 +214,8 @@ class SequentialComputerOperationApprovalTests(unittest.TestCase):
         prepared = new_prepared_sequential_computer_operation_approval(
             packet, challenge_token=_TOKEN, delegation=delegation
         )
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
-        validate_sequential_computer_operation_approval_for_t1(
-            approved,
-            packet=packet,
-            delegation=delegation,
-            challenge_token=_TOKEN,
-            observed_at="2026-07-26T12:03:00Z",
-        )
+        approved = _approve(prepared, packet)
+        _validate_t1(approved, packet, delegation)
         consumed = consume_sequential_computer_operation_approval(
             approved, transitioned_at="2026-07-26T12:03:00Z"
         )
@@ -348,13 +356,7 @@ class SequentialComputerOperationApprovalTests(unittest.TestCase):
 
     def test_approval_and_consumption_are_one_use_and_unexpired(self) -> None:
         packet, prepared = _prepared()
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
+        approved = _approve(prepared, packet)
         self.assertEqual(approved.state, SequentialComputerOperationApprovalState.APPROVED)
         with self.assertRaises(SequentialComputerOperationApprovalValidationError):
             approve_sequential_computer_operation_approval(
@@ -423,13 +425,7 @@ class SequentialComputerOperationApprovalTests(unittest.TestCase):
         self.assertEqual(expired.state, SequentialComputerOperationApprovalState.EXPIRED)
         self.assertIsNone(expired.payload["approved_at"])
 
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
+        approved = _approve(prepared, packet)
         expired_after_approval = expire_sequential_computer_operation_approval(
             approved,
             transitioned_at="2026-07-26T12:06:00Z",
@@ -459,20 +455,8 @@ class SequentialComputerOperationApprovalTests(unittest.TestCase):
 
     def test_t1_requires_approved_packet_and_unchanged_delegation(self) -> None:
         packet, prepared = _prepared()
-        approved = approve_sequential_computer_operation_approval(
-            prepared,
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=packet.approval_plan_commitment,
-            presenter_nonce=packet.plan.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
-        validate_sequential_computer_operation_approval_for_t1(
-            approved,
-            packet=packet,
-            delegation=_delegation(),
-            challenge_token=_TOKEN,
-            observed_at="2026-07-26T12:03:00Z",
-        )
+        approved = _approve(prepared, packet)
+        _validate_t1(approved, packet, _delegation())
         changed = reserve_sequential_run_delegation_operation(
             _delegation(),
             expected_revision=1,
@@ -480,21 +464,9 @@ class SequentialComputerOperationApprovalTests(unittest.TestCase):
             transitioned_at="2026-07-26T12:02:30Z",
         )
         with self.assertRaises(SequentialComputerOperationApprovalValidationError):
-            validate_sequential_computer_operation_approval_for_t1(
-                approved,
-                packet=packet,
-                delegation=changed,
-                challenge_token=_TOKEN,
-                observed_at="2026-07-26T12:03:00Z",
-            )
+            _validate_t1(approved, packet, changed)
         with self.assertRaises(SequentialComputerOperationApprovalValidationError):
-            validate_sequential_computer_operation_approval_for_t1(
-                prepared,
-                packet=packet,
-                delegation=_delegation(),
-                challenge_token=_TOKEN,
-                observed_at="2026-07-26T12:03:00Z",
-            )
+            _validate_t1(prepared, packet, _delegation())
 
     def test_relation_helper_has_the_exact_three_participant_contract(self) -> None:
         participants = sequential_run_computer_execution_relation_participants(
