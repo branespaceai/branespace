@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
 import unittest
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.memory.operation_contracts.bindings import MemoryDependencyProfile
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryDownstreamFlowProfile,
@@ -147,16 +150,23 @@ def _build_fixture(
         home=app_home,
         plugin_source_roots=(source_root,),
     )
-    if MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID in {
-        activation.plugin_id for activation in runtime.activated_manifest_digests
-    }:
-        raise AssertionError("source-only contract steward acquired lifecycle authority")
-    activated = {item.plugin_id for item in runtime.activated_manifest_digests}
-    if not {PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID} <= activated:
-        raise AssertionError("Memory operation fixture did not activate its exact providers")
-    if any((app_home / "data" / "plugins").rglob("*.sqlite3")):
-        raise AssertionError("Memory operation fixture created a private database")
-    return _Fixture(app_home=app_home, source_root=source_root, runtime=runtime, call_logs=logs)
+    with runtime_result_handoff(runtime, owned=True):
+        activated = {item.plugin_id for item in runtime.activated_manifest_digests}
+        if MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID in activated:
+            raise AssertionError("source-only contract steward acquired lifecycle authority")
+        if not {PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID} <= activated:
+            raise AssertionError("Memory operation fixture did not activate its exact providers")
+        if any((app_home / "data" / "plugins").rglob("*.sqlite3")):
+            raise AssertionError("Memory operation fixture created a private database")
+        return _Fixture(app_home=app_home, source_root=source_root, runtime=runtime, call_logs=logs)
+
+
+@contextmanager
+def _plan_fixture():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fixture = _build_fixture(Path(tmpdir))
+        with fixture.runtime:
+            yield fixture
 
 
 def _write_caller(source_root: Path) -> None:
