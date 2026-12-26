@@ -27,9 +27,6 @@ from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryRead
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
-from branespace.kernel.domain.agents.sessions.managed_input_content import (
-    require_managed_input_content,
-)
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     CAPTURE_RELATION,
@@ -39,7 +36,6 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     PendingInputFact,
     input_relation_id,
     require_initial_input,
-    require_input_change,
     require_managed_input_record,
     require_uuid,
 )
@@ -328,31 +324,9 @@ class SQLServerPendingInputStore:
 
     def create(self, record, capture, *, command, scope):
         self._active(scope)
-        require_initial_input(record, capture)
-        require_managed_input_content(record, command)
-        if self._content is None:
-            raise PendingInputConflict("Managed input content custody is unavailable.")
-        self._require_current_capture(capture, scope)
-        current = self.get(record.session_id, record.input_id, scope=scope)
+        current = input_operations.check_create(self, record, capture, command=command, scope=scope)
         if current is not None:
-            previous_capture = self.get_capture(record.session_id, record.input_id, scope=scope)
-            if (
-                current.record.request_digest != record.request_digest
-                or previous_capture.payload() != capture.payload()
-            ):
-                raise PendingInputConflict("Managed queue request identity was already used.")
             return current
-        if len(self.list_active(record.session_id, scope=scope)) >= MAX_PENDING_INPUTS:
-            raise PendingInputConflict("The queue is full (16 inputs).")
-        if self._owner(record.session_id) != capture.authority_scope.principal_scope:
-            raise PendingInputConflict("Managed queue private ownership differs.")
-        node = self._nodes.get_node(capture.node_id, scope=scope)
-        if node is None or (
-            node.state != "active"
-            or node.authority_scope != capture.authority_scope
-            or node.enrollment_event_id != capture.enrollment_event_id
-        ):
-            raise PendingInputConflict("Managed queue origin enrollment differs.")
         with self._transactions.savepoint():
             event = self._append(record, capture)
             self._branes.create_brane(
@@ -378,25 +352,7 @@ class SQLServerPendingInputStore:
             result = self.get(record.session_id, record.input_id, scope=scope)
         return result
 
-    def update(self, record, *, previous, scope):
-        self._active(scope)
-        if type(previous) is not PendingInputFact:
-            raise PendingInputConflict("Managed queue prior fact is invalid.")
-        require_input_change(record, previous.record)
-        current = self.get(record.session_id, record.input_id, scope=scope)
-        if current != previous:
-            raise PendingInputConflict("Managed queue input changed. Refresh before editing.")
-        capture = self.get_capture(record.session_id, record.input_id, scope=scope)
-        self._require_current_capture(capture, scope)
-        with self._transactions.savepoint():
-            event = self._append(record, capture)
-            if record.command_object_id != previous.record.command_object_id:
-                self._content_relation(record, event.id)
-            if record.turn_id != previous.record.turn_id:
-                self._create_relation(record, "turn", "turn", record.turn_id, event.id)
-            self._project(record, event.id)
-            result = self.get(record.session_id, record.input_id, scope=scope)
-        return result
+    update = input_operations.update
 
     def set_control(
         self,
@@ -550,14 +506,7 @@ class SQLServerPendingInputStore:
     _require_relation = input_operations._require_relation
     _create_relation = input_operations._create_relation
     _content_relation = input_operations._content_relation
-
-    def _append(self, record, capture):
-        return self._events.append(
-            event_type=INPUT_EVENT,
-            source=INPUT_SOURCE,
-            actor_id=capture.authority_scope.principal_scope.principal_id,
-            payload=record.payload(),
-        )
+    _append = input_operations._append
 
     def _project(self, record, event_id):
         project(
