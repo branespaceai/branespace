@@ -7,9 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.server.features.extensions.domain_records.composition import (
-    AppDomainRecordEndpoint,
-)
+from branespace.app.server.features.extensions.domain_records import composition
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
@@ -46,12 +44,13 @@ _AUTHORITY_SCOPE_DIGEST = "sha256:" + "d" * 64
 
 class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.endpoint = AppDomainRecordEndpoint(
+        self.endpoint = composition.AppDomainRecordEndpoint(
             app_home=Path("/example/home"),
             plugin_source_roots=(Path("/example/plugins"),),
             mounted_runtime=SimpleNamespace(),
             vault=SimpleNamespace(),
         )
+        self.addCleanup(self.endpoint.close)
         # This projection-only fixture mocks authority/catalogue/dispatch; selected
         # storage is exercised by the paired-engine HTTP integration contract.
         self.enterContext(
@@ -66,52 +65,47 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
             declaration=SimpleNamespace(),
         )
 
-    def test_external_inspection_dispatches_exact_read_only_action_once(self) -> None:
-        response = DomainRecordExternalAuthorityResponse.from_payload(
-            {
-                "schema_version": 1,
-                "operation": "inspect_action",
-                "corpus_revision": 7,
-                "provider_trace": {
-                    "provider_id": "ai.example.records.external",
-                    "provider_plugin_id": _PLUGIN_ID,
-                    "request_schema": DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
-                    "response_schema": DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID,
-                },
-                "action_id": _ACTION_ID,
-                "request_digest": _REQUEST_DIGEST,
-                "inspection_state": "missing",
-            }
-        )
-        invocation = ExternalDomainRecordInvocationResult(
-            invocation_state="succeeded",
-            invocation_reason="External domain-record operation succeeded.",
-            response=response,
+    def _inspect_action(self, action_id: str = _ACTION_ID):
+        return self.endpoint.inspect_action(
+            declaring_plugin_id=_PLUGIN_ID,
+            action_id=action_id,
+            request_digest=_REQUEST_DIGEST,
             authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
         )
+
+    def _read(self):
+        return self.endpoint.read(
+            declaring_plugin_id=_PLUGIN_ID,
+            record_type_id=_RECORD_TYPE_ID,
+            declaration_digest=_DECLARATION_DIGEST,
+            record_id=_ACTION_ID,
+        )
+
+    def _create(self):
+        return self.endpoint.create(
+            authority_scope="local-node:test",
+            idempotency_key=_ACTION_ID,
+            declaring_plugin_id=_PLUGIN_ID,
+            record_type_id=_RECORD_TYPE_ID,
+            declaration_digest=_DECLARATION_DIGEST,
+            action_id=_ACTION_ID,
+            document={"title": "Private value"},
+        )
+
+    def test_external_inspection_dispatches_exact_read_only_action_once(self) -> None:
+        invocation = _inspection_result(_AUTHORITY_SCOPE_DIGEST)
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "list_activated_domain_record_types",
-                return_value=(self.activated,),
+            patch.object(
+                composition, "list_activated_domain_record_types", return_value=(self.activated,)
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=_external_authority(),
+            patch.object(
+                composition, "resolve_domain_record_authority", return_value=_external_authority()
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record",
-                return_value=invocation,
+            patch.object(
+                composition, "invoke_external_domain_record", return_value=invocation
             ) as invoke,
         ):
-            result = self.endpoint.inspect_action(
-                declaring_plugin_id=_PLUGIN_ID,
-                action_id=_ACTION_ID,
-                request_digest=_REQUEST_DIGEST,
-                authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
-            )
+            result = self._inspect_action()
 
         self.assertEqual(result.authority_kind, "external_provider")
         self.assertEqual(result.inspection_state, "missing")
@@ -192,28 +186,15 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
             projections=(projection,),
         )
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_activated_domain_record_type",
-                return_value=self.activated,
+            patch.object(
+                composition, "resolve_activated_domain_record_type", return_value=self.activated
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=_external_authority(),
+            patch.object(
+                composition, "resolve_domain_record_authority", return_value=_external_authority()
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record",
-                return_value=invocation,
-            ),
+            patch.object(composition, "invoke_external_domain_record", return_value=invocation),
         ):
-            result = self.endpoint.read(
-                declaring_plugin_id=_PLUGIN_ID,
-                record_type_id=_RECORD_TYPE_ID,
-                declaration_digest=_DECLARATION_DIGEST,
-                record_id=_ACTION_ID,
-            )
+            result = self._read()
 
         self.assertEqual(result.version_brane_id, version_brane_id)
         self.assertEqual(result.record.revision, 3)
@@ -240,55 +221,31 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
             corpus_revision=8,
         )
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_activated_domain_record_type",
-                return_value=self.activated,
+            patch.object(
+                composition, "resolve_activated_domain_record_type", return_value=self.activated
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=_local_authority(),
+            patch.object(
+                composition, "resolve_domain_record_authority", return_value=_local_authority()
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition.read_domain_record",
-                return_value=canonical,
-            ),
+            patch.object(composition, "read_domain_record", return_value=canonical),
         ):
-            result = self.endpoint.read(
-                declaring_plugin_id=_PLUGIN_ID,
-                record_type_id=_RECORD_TYPE_ID,
-                declaration_digest=_DECLARATION_DIGEST,
-                record_id=_ACTION_ID,
-            )
+            result = self._read()
 
         self.assertEqual(result.version_brane_id, version_brane_id)
         self.assertEqual(result.record.revision, 4)
 
     def test_local_authority_fails_closed_without_dispatch(self) -> None:
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "list_activated_domain_record_types",
-                return_value=(self.activated,),
+            patch.object(
+                composition, "list_activated_domain_record_types", return_value=(self.activated,)
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=_local_authority(),
+            patch.object(
+                composition, "resolve_domain_record_authority", return_value=_local_authority()
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record",
-            ) as invoke,
+            patch.object(composition, "invoke_external_domain_record") as invoke,
             self.assertRaises(DomainRecordEndpointUnavailable),
         ):
-            self.endpoint.inspect_action(
-                declaring_plugin_id=_PLUGIN_ID,
-                action_id=_ACTION_ID,
-                request_digest=_REQUEST_DIGEST,
-                authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
-            )
+            self._inspect_action()
 
         invoke.assert_not_called()
 
@@ -305,27 +262,8 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
                     cursor=None,
                 ),
             ),
-            (
-                "read",
-                lambda: self.endpoint.read(
-                    declaring_plugin_id=_PLUGIN_ID,
-                    record_type_id=_RECORD_TYPE_ID,
-                    declaration_digest=_DECLARATION_DIGEST,
-                    record_id=_ACTION_ID,
-                ),
-            ),
-            (
-                "create",
-                lambda: self.endpoint.create(
-                    authority_scope="local-node:test",
-                    idempotency_key=_ACTION_ID,
-                    declaring_plugin_id=_PLUGIN_ID,
-                    record_type_id=_RECORD_TYPE_ID,
-                    declaration_digest=_DECLARATION_DIGEST,
-                    action_id=_ACTION_ID,
-                    document={"title": "Private value"},
-                ),
-            ),
+            ("read", self._read),
+            ("create", self._create),
             (
                 "replace",
                 lambda: self.endpoint.replace(
@@ -353,55 +291,23 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
                     expected_revision=1,
                 ),
             ),
-            (
-                "inspect_action",
-                lambda: self.endpoint.inspect_action(
-                    declaring_plugin_id=_PLUGIN_ID,
-                    action_id=_ACTION_ID,
-                    request_digest=_REQUEST_DIGEST,
-                    authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
-                ),
-            ),
+            ("inspect_action", self._inspect_action),
         )
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_activated_domain_record_type",
-                return_value=self.activated,
+            patch.object(
+                composition, "resolve_activated_domain_record_type", return_value=self.activated
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "list_activated_domain_record_types",
-                return_value=(self.activated,),
+            patch.object(
+                composition, "list_activated_domain_record_types", return_value=(self.activated,)
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=plugin_local,
-            ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition.query_domain_records"
-            ) as query_local,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition.read_domain_record"
-            ) as read_local,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition.create_domain_record"
-            ) as create_local,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition.replace_domain_record"
-            ) as replace_local,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition.tombstone_domain_record"
-            ) as tombstone_local,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record"
-            ) as invoke_external,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "validate_domain_record_document"
-            ) as validate_document,
+            patch.object(composition, "resolve_domain_record_authority", return_value=plugin_local),
+            patch.object(composition, "query_domain_records") as query_local,
+            patch.object(composition, "read_domain_record") as read_local,
+            patch.object(composition, "create_domain_record") as create_local,
+            patch.object(composition, "replace_domain_record") as replace_local,
+            patch.object(composition, "tombstone_domain_record") as tombstone_local,
+            patch.object(composition, "invoke_external_domain_record") as invoke_external,
+            patch.object(composition, "validate_domain_record_document") as validate_document,
         ):
             for name, operation in operations:
                 with (
@@ -422,71 +328,26 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         validate_document.assert_not_called()
 
     def test_external_inspection_fails_closed_on_unbound_success_result(self) -> None:
-        response = DomainRecordExternalAuthorityResponse.from_payload(
-            {
-                "schema_version": 1,
-                "operation": "inspect_action",
-                "corpus_revision": 7,
-                "provider_trace": {
-                    "provider_id": "ai.example.records.external",
-                    "provider_plugin_id": _PLUGIN_ID,
-                    "request_schema": DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
-                    "response_schema": DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID,
-                },
-                "action_id": _ACTION_ID,
-                "request_digest": _REQUEST_DIGEST,
-                "inspection_state": "missing",
-            }
-        )
-        invocation = ExternalDomainRecordInvocationResult(
-            invocation_state="succeeded",
-            invocation_reason="External domain-record operation succeeded.",
-            response=response,
-            authority_scope_digest="sha256:" + "e" * 64,
-        )
+        invocation = _inspection_result("sha256:" + "e" * 64)
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "list_activated_domain_record_types",
-                return_value=(self.activated,),
+            patch.object(
+                composition, "list_activated_domain_record_types", return_value=(self.activated,)
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=_external_authority(),
+            patch.object(
+                composition, "resolve_domain_record_authority", return_value=_external_authority()
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record",
-                return_value=invocation,
-            ),
+            patch.object(composition, "invoke_external_domain_record", return_value=invocation),
             self.assertRaises(DomainRecordEndpointUnavailable),
         ):
-            self.endpoint.inspect_action(
-                declaring_plugin_id=_PLUGIN_ID,
-                action_id=_ACTION_ID,
-                request_digest=_REQUEST_DIGEST,
-                authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
-            )
+            self._inspect_action()
 
     def test_invalid_correlation_is_rejected_before_catalog_or_dispatch(self) -> None:
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "list_activated_domain_record_types",
-            ) as catalog,
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record",
-            ) as invoke,
+            patch.object(composition, "list_activated_domain_record_types") as catalog,
+            patch.object(composition, "invoke_external_domain_record") as invoke,
             self.assertRaises(DomainRecordEndpointInvalid),
         ):
-            self.endpoint.inspect_action(
-                declaring_plugin_id=_PLUGIN_ID,
-                action_id="not-an-action",
-                request_digest=_REQUEST_DIGEST,
-                authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
-            )
+            self._inspect_action(action_id="not-an-action")
 
         catalog.assert_not_called()
         invoke.assert_not_called()
@@ -498,37 +359,23 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
             authority_scope_digest=_AUTHORITY_SCOPE_DIGEST,
         )
         with (
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_activated_domain_record_type",
-                return_value=self.activated,
+            patch.object(
+                composition, "resolve_activated_domain_record_type", return_value=self.activated
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "resolve_domain_record_authority",
-                return_value=_external_authority(),
+            patch.object(
+                composition, "resolve_domain_record_authority", return_value=_external_authority()
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
+            patch.object(
+                composition,
                 "validate_domain_record_document",
                 return_value={"title": "Private value"},
             ),
-            patch(
-                "branespace.app.server.features.extensions.domain_records.composition."
-                "invoke_external_domain_record",
-                return_value=invocation,
+            patch.object(
+                composition, "invoke_external_domain_record", return_value=invocation
             ) as invoke,
             self.assertRaises(DomainRecordEndpointOutcomeUnknown) as raised,
         ):
-            self.endpoint.create(
-                authority_scope="local-node:test",
-                idempotency_key=_ACTION_ID,
-                declaring_plugin_id=_PLUGIN_ID,
-                record_type_id=_RECORD_TYPE_ID,
-                declaration_digest=_DECLARATION_DIGEST,
-                action_id=_ACTION_ID,
-                document={"title": "Private value"},
-            )
+            self._create()
 
         error = raised.exception
         self.assertTrue(error.has_recovery_correlation)
@@ -538,6 +385,31 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
         dispatched = invoke.call_args.kwargs["request"]
         self.assertEqual(error.request_digest, dispatched.payload["request_digest"])
         self.assertNotEqual(error.request_digest, _REQUEST_DIGEST)
+
+
+def _inspection_result(authority_scope_digest: str) -> ExternalDomainRecordInvocationResult:
+    response = DomainRecordExternalAuthorityResponse.from_payload(
+        {
+            "schema_version": 1,
+            "operation": "inspect_action",
+            "corpus_revision": 7,
+            "provider_trace": {
+                "provider_id": "ai.example.records.external",
+                "provider_plugin_id": _PLUGIN_ID,
+                "request_schema": DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
+                "response_schema": DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID,
+            },
+            "action_id": _ACTION_ID,
+            "request_digest": _REQUEST_DIGEST,
+            "inspection_state": "missing",
+        }
+    )
+    return ExternalDomainRecordInvocationResult(
+        invocation_state="succeeded",
+        invocation_reason="External domain-record operation succeeded.",
+        response=response,
+        authority_scope_digest=authority_scope_digest,
+    )
 
 
 def _external_authority() -> ResolvedDomainRecordAuthority:
