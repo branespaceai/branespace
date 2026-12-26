@@ -372,91 +372,65 @@ class SequentialAgentRunCoordinator:
                 )
                 if cancellation_result is not None:
                     return cancellation_result
-                host.finish_execution_ownership()
-            else:
-                host.finish_execution_ownership()
+            host.finish_execution_ownership()
+
+            def finish_failure(reason_code: str) -> SequentialAgentRunExecutionResult:
+                return _finish_failure_with_currentness_precedence(
+                    prepared=prepared,
+                    host=host,
+                    terminalizer=terminalizer,
+                    storage=storage,
+                    observation=observation,
+                    reason_code=reason_code,
+                    image_drafts=native_tools.image_drafts,
+                    destination=result_destination,
+                )
+
+            def finish_known_failure(reason_code: str) -> SequentialAgentRunExecutionResult:
+                return _finish_known_failure(
+                    prepared=prepared,
+                    host=host,
+                    terminalizer=terminalizer,
+                    storage=storage,
+                    observation=observation,
+                    reason_code=reason_code,
+                    image_drafts=native_tools.image_drafts,
+                    destination=result_destination,
+                )
+
+            def unknown(reason: str) -> SequentialAgentRunExecutionResult:
+                return _unknown(
+                    prepared,
+                    observation,
+                    reason=reason,
+                    image_drafts=native_tools.image_drafts,
+                    destination=result_destination,
+                )
 
             try:
                 if worker_error is not None:
                     raise worker_error
                 provider_result = worker_result
             except AgentRunSequentialWorkerCallbackInvalidError:
-                return _finish_failure_with_currentness_precedence(
-                    prepared=prepared,
-                    host=host,
-                    terminalizer=terminalizer,
-                    storage=storage,
-                    observation=observation,
-                    reason_code="callback_invalid",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return finish_failure("callback_invalid")
             except AgentRunSequentialWorkerCallbackFailedError:
                 callback_reason = _classify_callback_failure(host)
                 if callback_reason is None:
-                    return _unknown(
-                        prepared,
-                        observation,
-                        reason="role_effect_outcome_unknown",
-                        image_drafts=native_tools.image_drafts,
-                        destination=result_destination,
-                    )
-                return _finish_failure_with_currentness_precedence(
-                    prepared=prepared,
-                    host=host,
-                    terminalizer=terminalizer,
-                    storage=storage,
-                    observation=observation,
-                    reason_code=callback_reason,
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                    return unknown("role_effect_outcome_unknown")
+                return finish_failure(callback_reason)
             except AgentRunSequentialWorkerProtocolInvalidError:
-                return _finish_failure_with_currentness_precedence(
-                    prepared=prepared,
-                    host=host,
-                    terminalizer=terminalizer,
-                    storage=storage,
-                    observation=observation,
-                    reason_code="worker_protocol_invalid",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return finish_failure("worker_protocol_invalid")
             except AgentRunSequentialWorkerHandlerFailedError:
-                return _finish_failure_with_currentness_precedence(
-                    prepared=prepared,
-                    host=host,
-                    terminalizer=terminalizer,
-                    storage=storage,
-                    observation=observation,
-                    reason_code="worker_failed",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return finish_failure("worker_failed")
             except AgentRunSequentialWorkerAgentResultInvalidError:
-                return _finish_failure_with_currentness_precedence(
-                    prepared=prepared,
-                    host=host,
-                    terminalizer=terminalizer,
-                    storage=storage,
-                    observation=observation,
-                    reason_code="agent_result_invalid",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return finish_failure("agent_result_invalid")
             except AgentRunSequentialWorkerUnavailableError:
                 currentness_reason = initialization_reason or _currentness_precedence(
                     prepared,
                     storage=storage,
                 )
                 if currentness_reason == "outcome_unknown":
-                    return _unknown(
-                        prepared,
-                        observation,
-                        reason="binding_or_authority_currentness_unknown",
-                        image_drafts=native_tools.image_drafts,
-                        destination=result_destination,
-                    )
+                    return unknown("binding_or_authority_currentness_unknown")
                 callback_reason = (
                     None if host.last_fatal_callback is None else _classify_callback_failure(host)
                 )
@@ -465,55 +439,22 @@ class SequentialAgentRunCoordinator:
                     and prepared.worker.termination_evidence is not None
                     and host.relevant_effect_outcomes_are_known()
                 ):
-                    return _finish_known_failure(
-                        prepared=prepared,
-                        host=host,
-                        terminalizer=terminalizer,
-                        storage=storage,
-                        observation=observation,
-                        reason_code=currentness_reason or callback_reason,
-                        image_drafts=native_tools.image_drafts,
-                        destination=result_destination,
-                    )
+                    return finish_known_failure(currentness_reason or callback_reason)
                 evidence = prepared.worker.termination_evidence
                 if (
                     currentness_reason is not None
                     and evidence is not None
                     and host.relevant_effect_outcomes_are_known()
                 ):
-                    return _finish_known_failure(
-                        prepared=prepared,
-                        host=host,
-                        terminalizer=terminalizer,
-                        storage=storage,
-                        observation=observation,
-                        reason_code=currentness_reason,
-                        image_drafts=native_tools.image_drafts,
-                        destination=result_destination,
-                    )
+                    return finish_known_failure(currentness_reason)
                 if (
                     evidence is not None
                     and not evidence.normal_exit
                     and host.relevant_effect_outcomes_are_known()
                     and not host.state_snapshot().cancellation_revoked
                 ):
-                    return _finish_known_failure(
-                        prepared=prepared,
-                        host=host,
-                        terminalizer=terminalizer,
-                        storage=storage,
-                        observation=observation,
-                        reason_code="worker_failed",
-                        image_drafts=native_tools.image_drafts,
-                        destination=result_destination,
-                    )
-                return _unknown(
-                    prepared,
-                    observation,
-                    reason=_unknown_reason(host),
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                    return finish_known_failure("worker_failed")
+                return unknown(_unknown_reason(host))
             except BaseException:
                 with suppress(BaseException):
                     prepared.worker.terminate()
@@ -522,45 +463,18 @@ class SequentialAgentRunCoordinator:
             if type(provider_result) is not AgentRunProviderResult:
                 with suppress(BaseException):
                     prepared.worker.terminate()
-                return _unknown(
-                    prepared,
-                    observation,
-                    reason="worker_custody_unproven",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return unknown("worker_custody_unproven")
             proof, close_reason = _clean_worker_proof(prepared=prepared, host=host)
             if close_reason is not None:
-                return _finish_failure_with_currentness_precedence(
-                    prepared=prepared,
-                    host=host,
-                    terminalizer=terminalizer,
-                    storage=storage,
-                    observation=observation,
-                    reason_code=close_reason,
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return finish_failure(close_reason)
             if proof is None:
-                return _unknown(
-                    prepared,
-                    observation,
-                    reason="worker_custody_unproven",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return unknown("worker_custody_unproven")
             latest_delegation = _latest_delegation(
                 storage,
                 initialized=delegation,
             )
             if latest_delegation is None:
-                return _unknown(
-                    prepared,
-                    observation,
-                    reason="delegation_readback_unknown",
-                    image_drafts=native_tools.image_drafts,
-                    destination=result_destination,
-                )
+                return unknown("delegation_readback_unknown")
             terminal = terminalizer.terminalize_success(
                 job_id=job.id,
                 run_id=run.id,
