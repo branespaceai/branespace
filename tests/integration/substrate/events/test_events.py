@@ -4,7 +4,8 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -43,37 +44,18 @@ CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"
 REQUIREMENT_NAME = "api_key"
 ORIGIN = SecretOrigin(surface="cli", authority="trusted_local_command")
 
+INSERT_EVENT = """
+    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+    VALUES (?, ?, ?, ?, ?)
+"""
+
 
 class EventRepositoryTests(unittest.TestCase):
     def test_event_accepts_valid_secret_lifecycle_payloads_for_secret_source(self) -> None:
         cases = (
-            (
-                SECRET_STORED_EVENT_TYPE,
-                secret_stored_payload(
-                    secret_ref=SECRET_REF,
-                    connection_id=CONNECTION_ID,
-                    requirement_name=REQUIREMENT_NAME,
-                    origin=ORIGIN,
-                ),
-            ),
-            (
-                SECRET_UPDATED_EVENT_TYPE,
-                secret_updated_payload(
-                    secret_ref=SECRET_REF,
-                    connection_id=CONNECTION_ID,
-                    requirement_name=REQUIREMENT_NAME,
-                    origin=ORIGIN,
-                ),
-            ),
-            (
-                SECRET_DELETED_EVENT_TYPE,
-                secret_deleted_payload(
-                    secret_ref=SECRET_REF,
-                    connection_id=CONNECTION_ID,
-                    requirement_name=REQUIREMENT_NAME,
-                    origin=ORIGIN,
-                ),
-            ),
+            (SECRET_STORED_EVENT_TYPE, _secret_payload(secret_stored_payload)),
+            (SECRET_UPDATED_EVENT_TYPE, _secret_payload(secret_updated_payload)),
+            (SECRET_DELETED_EVENT_TYPE, _secret_payload(secret_deleted_payload)),
         )
 
         for event_type, payload in cases:
@@ -91,12 +73,7 @@ class EventRepositoryTests(unittest.TestCase):
                 self.assertEqual(event.payload, payload)
 
     def test_secret_lifecycle_payload_is_rejected_for_non_secret_event_contexts(self) -> None:
-        payload = secret_stored_payload(
-            secret_ref=SECRET_REF,
-            connection_id=CONNECTION_ID,
-            requirement_name=REQUIREMENT_NAME,
-            origin=ORIGIN,
-        )
+        payload = _secret_payload(secret_stored_payload)
         cases = (
             {"event_type": SECRET_STORED_EVENT_TYPE, "source": "test"},
             {"event_type": "kernel.unrelated", "source": SECRET_EVENT_SOURCE},
@@ -115,18 +92,10 @@ class EventRepositoryTests(unittest.TestCase):
                 )
 
     def test_append_secret_lifecycle_event_persists_and_reads_payload(self) -> None:
-        payload = secret_stored_payload(
-            secret_ref=SECRET_REF,
-            connection_id=CONNECTION_ID,
-            requirement_name=REQUIREMENT_NAME,
-            origin=ORIGIN,
-        )
+        payload = _secret_payload(secret_stored_payload)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 event = repository.append(
                     event_type=SECRET_STORED_EVENT_TYPE,
                     actor_id="system",
@@ -142,10 +111,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_append_event_persists_and_reads_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 event = repository.append(
                     event_type="kernel.started",
                     actor_id="system",
@@ -166,54 +132,49 @@ class EventRepositoryTests(unittest.TestCase):
             self.assertEqual(events, (event,))
 
     def test_get_event_returns_exact_materialized_event_or_none(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-                first = repository.append(
-                    event_type="first",
-                    actor_id="system",
-                    source="test",
-                    payload={"value": 1},
-                )
-                repository.append(
-                    event_type="second",
-                    actor_id=None,
-                    source="test",
-                    payload={"value": 2},
-                )
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            _event_store(tmpdir) as repository,
+        ):
+            first = repository.append(
+                event_type="first",
+                actor_id="system",
+                source="test",
+                payload={"value": 1},
+            )
+            repository.append(
+                event_type="second",
+                actor_id=None,
+                source="test",
+                payload={"value": 2},
+            )
 
-                self.assertEqual(repository.get_event(first.id), first)
-                self.assertIsNone(repository.get_event("missing-event"))
+            self.assertEqual(repository.get_event(first.id), first)
+            self.assertIsNone(repository.get_event("missing-event"))
 
     def test_get_event_applies_event_row_validation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-                connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        "invalid-event",
-                        "kernel.test.event",
-                        "system",
-                        "test",
-                        '{"token":"raw-secret"}',
-                    ),
-                )
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            closing(connect_database(initialized_database_path(tmpdir))) as connection,
+        ):
+            repository = SQLiteEventStore(connection)
+            connection.execute(
+                INSERT_EVENT,
+                (
+                    "invalid-event",
+                    "kernel.test.event",
+                    "system",
+                    "test",
+                    '{"token":"raw-secret"}',
+                ),
+            )
 
-                with self.assertRaises(EventValidationError):
-                    repository.get_event("invalid-event")
+            with self.assertRaises(EventValidationError):
+                repository.get_event("invalid-event")
 
     def test_events_are_read_back_in_append_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 first = repository.append(
                     event_type="first",
                     actor_id=None,
@@ -234,29 +195,10 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_events_by_type_returns_only_matching_events_in_sequence_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
             with closing(connect_database(db_path)) as connection:
                 repository = SQLiteEventStore(connection)
-                repository.append(
-                    event_type="fixture.operation.failed",
-                    actor_id="system",
-                    source="test",
-                    payload={"plugin_id": "ai.branespace.a"},
-                )
-                repository.append(
-                    event_type="kernel.unrelated",
-                    actor_id="system",
-                    source="test",
-                    payload={},
-                )
-                repository.append(
-                    event_type="fixture.operation.succeeded",
-                    actor_id="system",
-                    source="test",
-                    payload={"plugin_id": "ai.branespace.b"},
-                )
+                _append_operation_events(repository)
 
             events = read_events_by_type(
                 db_path,
@@ -285,9 +227,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_latest_event_sequence_returns_zero_for_empty_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
 
             sequence = read_latest_event_sequence(db_path)
 
@@ -295,23 +235,11 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_latest_event_sequence_returns_current_max_sequence(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
             with closing(connect_database(db_path)) as connection:
                 store = SQLiteEventStore(connection)
-                store.append(
-                    event_type="kernel.started",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 1},
-                )
-                second = store.append(
-                    event_type="kernel.finished",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 2},
-                )
+                _append_numbered_event(store, "kernel.started", 1)
+                second = _append_numbered_event(store, "kernel.finished", 2)
 
             sequence = read_latest_event_sequence(db_path)
 
@@ -319,26 +247,14 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_events_by_type_after_filters_sequence_type_limit_and_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
             with closing(connect_database(db_path)) as connection:
                 repository = SQLiteEventStore(connection)
-                repository.append(
-                    event_type="target", actor_id=None, source="test", payload={"n": 1}
-                )
-                repository.append(
-                    event_type="other", actor_id=None, source="test", payload={"n": 2}
-                )
-                repository.append(
-                    event_type="target", actor_id=None, source="test", payload={"n": 3}
-                )
-                repository.append(
-                    event_type="target", actor_id=None, source="test", payload={"n": 4}
-                )
-                repository.append(
-                    event_type="target", actor_id=None, source="test", payload={"n": 5}
-                )
+                _append_numbered_event(repository, "target", 1)
+                _append_numbered_event(repository, "other", 2)
+                _append_numbered_event(repository, "target", 3)
+                _append_numbered_event(repository, "target", 4)
+                _append_numbered_event(repository, "target", 5)
 
             events = read_events_by_type_after(
                 db_path,
@@ -365,38 +281,17 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_event_results_by_type_after_returns_row_errors_without_aborting(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
             invalid_event_id = "invalid-target-event"
             raw_payload_json = '{"token":"never-print-this"}'
             with closing(connect_database(db_path)) as connection:
-                valid_event = SQLiteEventStore(connection).append(
-                    event_type="target",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 1},
-                )
+                valid_event = _append_numbered_event(SQLiteEventStore(connection), "target", 1)
                 connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        invalid_event_id,
-                        "target",
-                        None,
-                        "test",
-                        raw_payload_json,
-                    ),
+                    INSERT_EVENT,
+                    (invalid_event_id, "target", None, "test", raw_payload_json),
                 )
                 invalid_row = connection.execute(
-                    """
-                    SELECT sequence, created_at
-                    FROM events
-                    WHERE id = ?
-                    """,
-                    (invalid_event_id,),
+                    "SELECT sequence, created_at FROM events WHERE id = ?", (invalid_event_id,)
                 ).fetchone()
 
             results = read_event_results_by_type_after(
@@ -423,9 +318,7 @@ class EventRepositoryTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
             invalid_event_id = "invalid-permission-event"
             raw_payload_json = '{"token":"never-print-this"}'
             with closing(connect_database(db_path)) as connection:
@@ -440,12 +333,7 @@ class EventRepositoryTests(unittest.TestCase):
                         "risk_class": "high",
                     },
                 )
-                ignored = store.append(
-                    event_type="kernel.unrelated",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 1},
-                )
+                ignored = _append_numbered_event(store, "kernel.unrelated", 1)
                 revoked = store.append(
                     event_type="kernel.permission.revoked",
                     actor_id="revoke-user",
@@ -457,10 +345,7 @@ class EventRepositoryTests(unittest.TestCase):
                     },
                 )
                 connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
+                    INSERT_EVENT,
                     (
                         invalid_event_id,
                         "kernel.permission.granted",
@@ -470,12 +355,7 @@ class EventRepositoryTests(unittest.TestCase):
                     ),
                 )
                 invalid_row = connection.execute(
-                    """
-                    SELECT sequence, created_at
-                    FROM events
-                    WHERE id = ?
-                    """,
-                    (invalid_event_id,),
+                    "SELECT sequence, created_at FROM events WHERE id = ?", (invalid_event_id,)
                 ).fetchone()
 
             results = read_event_results_by_types_after(
@@ -505,29 +385,12 @@ class EventRepositoryTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            db_path = database_path(app_home)
+            db_path = initialized_database_path(tmpdir)
             with closing(connect_database(db_path)) as connection:
                 store = SQLiteEventStore(connection)
-                first = store.append(
-                    event_type="target.a",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 1},
-                )
-                second = store.append(
-                    event_type="target.b",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 2},
-                )
-                third = store.append(
-                    event_type="target.a",
-                    actor_id=None,
-                    source="test",
-                    payload={"n": 3},
-                )
+                first = _append_numbered_event(store, "target.a", 1)
+                second = _append_numbered_event(store, "target.b", 2)
+                third = _append_numbered_event(store, "target.a", 3)
 
             results = read_event_results_by_types_after(
                 db_path,
@@ -570,7 +433,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_event_result_by_id_returns_materialized_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = initialized_database_path(tmpdir)
+            db_path = initialized_database_path(tmpdir, directory="home")
             with closing(connect_database(db_path)) as connection:
                 event = SQLiteEventStore(connection).append(
                     event_type="kernel.test.event",
@@ -591,22 +454,13 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_event_result_by_id_returns_bounded_error_for_invalid_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = initialized_database_path(tmpdir)
+            db_path = initialized_database_path(tmpdir, directory="home")
             invalid_event_id = "invalid-payload-event"
             raw_payload_json = '{"token":"never-print-this"}'
             with closing(connect_database(db_path)) as connection:
                 connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        invalid_event_id,
-                        "kernel.test.event",
-                        "tester",
-                        "tests",
-                        raw_payload_json,
-                    ),
+                    INSERT_EVENT,
+                    (invalid_event_id, "kernel.test.event", "tester", "tests", raw_payload_json),
                 )
 
             result = read_event_result_by_id(db_path, event_id=invalid_event_id)
@@ -619,7 +473,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_read_event_result_by_id_returns_none_for_missing_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = initialized_database_path(tmpdir)
+            db_path = initialized_database_path(tmpdir, directory="home")
 
             result = read_event_result_by_id(db_path, event_id="missing-event")
 
@@ -627,27 +481,8 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-                repository.append(
-                    event_type="fixture.operation.failed",
-                    actor_id="system",
-                    source="test",
-                    payload={"plugin_id": "ai.branespace.a"},
-                )
-                repository.append(
-                    event_type="kernel.unrelated",
-                    actor_id="system",
-                    source="test",
-                    payload={},
-                )
-                repository.append(
-                    event_type="fixture.operation.succeeded",
-                    actor_id="system",
-                    source="test",
-                    payload={"plugin_id": "ai.branespace.b"},
-                )
+            with _event_store(tmpdir) as repository:
+                _append_operation_events(repository)
 
                 self.assertTrue(hasattr(repository, "list_events_by_type"))
                 events = repository.list_events_by_type(
@@ -667,8 +502,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_payload_is_stored_as_canonical_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
+            with closing(connect_database(initialized_database_path(tmpdir))) as connection:
                 repository = SQLiteEventStore(connection)
 
                 event = repository.append(
@@ -686,10 +520,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_payload_arrays_remain_json_list_shaped_when_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 event = repository.append(
                     event_type="payload.test",
                     actor_id="system",
@@ -715,8 +546,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_events_are_append_only_at_database_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
+            with closing(connect_database(initialized_database_path(tmpdir))) as connection:
                 repository = SQLiteEventStore(connection)
                 event = repository.append(
                     event_type="kernel.started",
@@ -739,10 +569,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_invalid_payload_is_rejected_without_writing_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 with self.assertRaises(EventValidationError):
                     repository.append(
                         event_type="bad.payload",
@@ -757,10 +584,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_raw_secret_payload_is_rejected_without_writing_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 invalid_payloads = (
                     {"api_key": "sk-raw-secret"},
                     {"auth": {"token": "raw-token"}},
@@ -781,10 +605,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_secret_reference_payload_is_allowed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 event = repository.append(
                     event_type="secret.payload",
                     actor_id="system",
@@ -796,10 +617,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_non_string_payload_keys_are_rejected_without_writing_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 for payload in ({1: "integer key"}, {"nested": {1: "integer key"}}):
                     with self.subTest(payload=payload), self.assertRaises(EventValidationError):
                         repository.append(
@@ -815,10 +633,7 @@ class EventRepositoryTests(unittest.TestCase):
 
     def test_actor_id_must_be_none_or_non_padded_non_empty_string(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 for actor_id in ("", " user ", 42):
                     with self.subTest(actor_id=actor_id), self.assertRaises(EventValidationError):
                         repository.append(
@@ -848,25 +663,20 @@ class EventRepositoryTests(unittest.TestCase):
             self.assertEqual(events, (system_event, anonymous_event))
 
     def test_actor_id_shape_is_enforced_at_database_boundary(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                for actor_id in ("", " user "):
-                    with self.subTest(actor_id=actor_id), self.assertRaises(sqlite3.IntegrityError):
-                        connection.execute(
-                            """
-                            INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                            VALUES (?, ?, ?, ?, ?)
-                            """,
-                            (f"event-{actor_id!r}", "kernel.started", actor_id, "test", "{}"),
-                        )
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            closing(connect_database(initialized_database_path(tmpdir))) as connection,
+        ):
+            for actor_id in ("", " user "):
+                with self.subTest(actor_id=actor_id), self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute(
+                        INSERT_EVENT,
+                        (f"event-{actor_id!r}", "kernel.started", actor_id, "test", "{}"),
+                    )
 
     def test_event_type_and_source_are_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            connection = self.open_initialized_connection(tmpdir)
-            with closing(connection):
-                repository = SQLiteEventStore(connection)
-
+            with _event_store(tmpdir) as repository:
                 cases = (
                     {"event_type": "", "source": "test"},
                     {"event_type": " kernel.started ", "source": "test"},
@@ -886,17 +696,39 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, ())
 
-    def open_initialized_connection(self, tmpdir: str):
-        app_home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_database(app_home)
-        return connect_database(database_path(app_home))
 
-
-def initialized_database_path(tmpdir: str) -> Path:
-    app_home = Path(tmpdir) / "home"
-    ensure_home(app_home)
+def initialized_database_path(tmpdir: str, *, directory: str = ".branespace") -> Path:
+    app_home = ensure_home(Path(tmpdir) / directory)
     initialize_database(app_home)
     return database_path(app_home)
+
+
+@contextmanager
+def _event_store(tmpdir: str) -> Iterator[SQLiteEventStore]:
+    with closing(connect_database(initialized_database_path(tmpdir))) as connection:
+        yield SQLiteEventStore(connection)
+
+
+def _secret_payload(build: Callable[..., dict[str, object]]) -> dict[str, object]:
+    return build(
+        secret_ref=SECRET_REF,
+        connection_id=CONNECTION_ID,
+        requirement_name=REQUIREMENT_NAME,
+        origin=ORIGIN,
+    )
+
+
+def _append_operation_events(store: SQLiteEventStore) -> None:
+    for event_type, payload in (
+        ("fixture.operation.failed", {"plugin_id": "ai.branespace.a"}),
+        ("kernel.unrelated", {}),
+        ("fixture.operation.succeeded", {"plugin_id": "ai.branespace.b"}),
+    ):
+        store.append(event_type=event_type, actor_id="system", source="test", payload=payload)
+
+
+def _append_numbered_event(store: SQLiteEventStore, event_type: str, n: int) -> Event:
+    return store.append(event_type=event_type, actor_id=None, source="test", payload={"n": n})
 
 
 if __name__ == "__main__":
