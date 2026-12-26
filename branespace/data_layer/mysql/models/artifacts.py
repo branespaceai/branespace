@@ -3,6 +3,8 @@
 from branespace.data_layer.common.relevance.vectors.artifact_values import (
     artifact_value,
     inherited_scope_coordinates,
+    require_base_membership,
+    require_generation_match,
     require_operation_outputs,
     scope_coordinates,
 )
@@ -52,13 +54,7 @@ class MySQLVectorArtifacts:
         base_id = None if parent.base_generation is None else parent.base_generation.job_id
         epoch = parent.authorization.target_generation.generation
         if current is not None:
-            if (
-                current["scope_digest"] != coordinates[0]
-                or current["epoch"] != epoch
-                or current["base_job_id"] != base_id
-                or current["retired"]
-            ):
-                raise ProjectionGenerationError("Vector membership generation differs.")
+            require_generation_match(current, coordinates, epoch, base_id)
             return current
         scope = self.row(
             "SELECT * FROM relevance_artifact_scopes WHERE scope_digest=%s", (coordinates[0],)
@@ -68,14 +64,7 @@ class MySQLVectorArtifacts:
         elif tuple(scope.values()) != coordinates:
             raise ProjectionGenerationError("Vector artifact scope conflicts.")
         base = None if base_id is None else self.generation(base_id)
-        if base_id is not None and (
-            base is None
-            or base["scope_digest"] != coordinates[0]
-            or base["published_epoch"] is None
-            or base["retired"]
-            or epoch <= base["epoch"]
-        ):
-            raise ProjectionGenerationError("Published base membership is unavailable.")
+        require_base_membership(base_id, base, coordinates, epoch)
         lineage = parent.job_id if base is None else base["lineage_id"]
         self._execute(
             "INSERT INTO relevance_artifact_generations "

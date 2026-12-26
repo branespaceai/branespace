@@ -61,6 +61,27 @@ def inherited_scope_coordinates(parent, base, scope):
     )
 
 
+def require_generation_match(current, coordinates, epoch, base_id):
+    if (
+        current["scope_digest"] != coordinates[0]
+        or current["epoch"] != epoch
+        or current["base_job_id"] != base_id
+        or current["retired"]
+    ):
+        raise ProjectionGenerationError("Vector membership generation differs.")
+
+
+def require_base_membership(base_id, base, coordinates, epoch):
+    if base_id is not None and (
+        base is None
+        or base["scope_digest"] != coordinates[0]
+        or base["published_epoch"] is None
+        or base["retired"]
+        or epoch <= base["epoch"]
+    ):
+        raise ProjectionGenerationError("Published base membership is unavailable.")
+
+
 def source_kind(parent):
     return (
         "message"
