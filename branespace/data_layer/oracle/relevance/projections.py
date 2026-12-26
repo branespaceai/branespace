@@ -13,6 +13,8 @@ from branespace.data_layer.common.relevance.current.projection_checks import (
     _text,
     _timestamp,
     acquisition_fence,
+    is_invalidation_replay,
+    is_target_replay,
     settled_finalization,
     target_growth_state,
 )
@@ -46,7 +48,6 @@ from branespace.data_layer.oracle.relevance.source_settings import read_source_s
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
@@ -384,20 +385,8 @@ class OracleRelevanceHostProjectionCoordinationStore:
         exact_target_fence = _revision("expected_target_revision", expected_target_revision)
         exact_target = _revision("target_corpus_revision", target_corpus_revision)
         exact_now = _timestamp("now", now)
-        if exact_target < current.checkpoint.target_corpus_revision:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection target revision cannot move backwards."
-            )
-        if exact_target == current.checkpoint.target_corpus_revision:
-            if current.checkpoint.target_revision in {exact_target_fence, exact_target_fence + 1}:
-                return current
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection target replay lost its exact fence."
-            )
-        if exact_target_fence == MAX_RELEVANCE_HOST_PROJECTION_REVISION:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection target revision is exhausted."
-            )
+        if is_target_replay(current, exact_target_fence, exact_target):
+            return current
         coverage, readiness = target_growth_state(current)
         row = mutate_returning(
             self._connection,
@@ -695,20 +684,8 @@ class OracleRelevanceHostProjectionCoordinationStore:
         exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
         exact_target = _revision("expected_target_revision", expected_target_revision)
         exact_now = _timestamp("now", now)
-        if current.lifecycle_state is RelevanceHostProjectionLifecycleState.INVALIDATED:
-            if (
-                current.acquisition_generation == exact_acquisition
-                and current.checkpoint.revision == exact_checkpoint
-                and (current.checkpoint.target_revision == exact_target)
-            ):
-                return current
-            raise RelevanceHostProjectionValidationError(
-                "invalidated relevance projection does not match the expected fence."
-            )
-        if current.inflight_operation is not None:
-            raise RelevanceHostProjectionValidationError(
-                "in-flight relevance projection requires an exact recovery outcome."
-            )
+        if is_invalidation_replay(current, exact_acquisition, exact_checkpoint, exact_target):
+            return current
         row = mutate_returning(
             self._connection,
             self._transactions,

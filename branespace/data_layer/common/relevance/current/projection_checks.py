@@ -155,6 +155,28 @@ def acquisition_fence(
     return exact_state, exact_generation
 
 
+def is_target_replay(
+    current: RelevanceHostProjectionCoordinationRecord,
+    target_fence: int,
+    target: int,
+) -> bool:
+    if target < current.checkpoint.target_corpus_revision:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection target revision cannot move backwards."
+        )
+    if target == current.checkpoint.target_corpus_revision:
+        if current.checkpoint.target_revision in {target_fence, target_fence + 1}:
+            return True
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection target replay lost its exact fence."
+        )
+    if target_fence == MAX_RELEVANCE_HOST_PROJECTION_REVISION:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection target revision is exhausted."
+        )
+    return False
+
+
 def target_growth_state(
     current: RelevanceHostProjectionCoordinationRecord,
 ) -> tuple[RelevanceHostProjectionCoverageState, RelevanceHostProjectionReadinessState]:
@@ -212,6 +234,29 @@ def promotion_fences_match(
             )
         )
     )
+
+
+def is_invalidation_replay(
+    current: RelevanceHostProjectionCoordinationRecord,
+    acquisition: int,
+    checkpoint: int,
+    target: int,
+) -> bool:
+    if current.lifecycle_state is RelevanceHostProjectionLifecycleState.INVALIDATED:
+        if (
+            current.acquisition_generation == acquisition
+            and current.checkpoint.revision == checkpoint
+            and (current.checkpoint.target_revision == target)
+        ):
+            return True
+        raise RelevanceHostProjectionValidationError(
+            "invalidated relevance projection does not match the expected fence."
+        )
+    if current.inflight_operation is not None:
+        raise RelevanceHostProjectionValidationError(
+            "in-flight relevance projection requires an exact recovery outcome."
+        )
+    return False
 
 
 def abandonment_from_rows(row, event, record, automatic_claim=None, promotion_proof=None):
