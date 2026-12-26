@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from contextlib import closing
 from dataclasses import replace
 
 from fastapi import HTTPException
@@ -53,6 +54,10 @@ from tests.support.agents.memory_aware.http_contract import (
 from tests.support.http.fakes import StaticStatusService
 
 
+def _post_json(client: TestClient, body: dict[str, object]) -> Response:
+    return client.post(PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=body)
+
+
 class HttpMemoryAwareAgentRunTests(unittest.TestCase):
     def test_update_pause_refuses_before_memory_or_agent_invocation(self):
         from pathlib import Path
@@ -85,9 +90,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             ),
         ):
             hold = gate.try_pause_for_update()
-            rejected = self._client(command).post(
-                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=_request_body()
-            )
+            rejected = self._invoke(command)
             self.assertEqual(rejected.status_code, 503)
             self.assertEqual(
                 rejected.json()["detail"],
@@ -97,9 +100,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertNotIn(PRIVATE_GOAL, rejected.text)
             invoke.assert_not_called()
             gate.resume_after_update(hold)
-            accepted = self._client(command).post(
-                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=_request_body()
-            )
+            accepted = self._invoke(command)
             self.assertEqual(accepted.status_code, 200)
             self.assertEqual(invoke.call_count, 1)
 
@@ -112,11 +113,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 memory_observe=OBSERVE_SELECTIONS,
             )
         )
-        response = self._client(command).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        response = self._invoke(command)
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_no_store(response)
         self.assertEqual(
@@ -179,11 +176,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         self.assertEqual(command.calls, [])
         self.assertEqual(verifier.calls, ["Bearer denied"])
 
-        missing_command = self._client(None).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        missing_command = self._invoke(None)
         self.assertEqual(missing_command.status_code, 503)
         self.assert_no_store(missing_command)
 
@@ -194,6 +187,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             self._app(command, verifier=verifier),
             raise_server_exceptions=False,
         )
+        self.addCleanup(client.close)
 
         response = client.post(
             PATH,
@@ -253,32 +247,16 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         )
         extra_body = _request_body()
         extra_body["caller_plugin_id"] = "PRIVATE_SPOOFED_CALLER"
-        extra = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=extra_body,
-        )
+        extra = _post_json(client, extra_body)
         coerced_body = _request_body()
         coerced_body["request"]["schema_version"] = True  # type: ignore[index]
-        coerced = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=coerced_body,
-        )
+        coerced = _post_json(client, coerced_body)
         metadata_body = _request_body()
         metadata_body["request"]["metadata"] = {"private": PRIVATE_GOAL}  # type: ignore[index]
-        metadata = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=metadata_body,
-        )
+        metadata = _post_json(client, metadata_body)
         padded_body = _request_body()
         padded_body["agent_provider_id"] = f" {AGENT_PROVIDER_ID}"
-        padded = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=padded_body,
-        )
+        padded = _post_json(client, padded_body)
 
         expected = ((malformed, 400), (extra, 422), (coerced, 422), (metadata, 422), (padded, 422))
         for response, status_code in expected:
@@ -295,18 +273,10 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
         missing_body = _request_body()
         del missing_body["memory_recall"][0]["required"]  # type: ignore[index]
-        missing = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=missing_body,
-        )
+        missing = _post_json(client, missing_body)
         coerced_body = _request_body()
         coerced_body["memory_observe"][0]["required"] = "true"  # type: ignore[index]
-        coerced = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=coerced_body,
-        )
+        coerced = _post_json(client, coerced_body)
 
         for response in (missing, coerced):
             self.assertEqual(response.status_code, 422, response.text)
@@ -332,13 +302,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                     "required": False,
                 },
             ]
-            responses.append(
-                client.post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=duplicate_body,
-                )
-            )
+            responses.append(_post_json(client, duplicate_body))
 
         role_maxima = {
             "memory_recall": AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
@@ -354,13 +318,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 }
                 for i in range(maximum + 1)
             ]
-            responses.append(
-                client.post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=excessive_body,
-                )
-            )
+            responses.append(_post_json(client, excessive_body))
 
         for response in responses:
             self.assertEqual(response.status_code, 422, response.text)
@@ -382,11 +340,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
         for result_state, expected_status in expected_statuses.items():
             with self.subTest(result_state=result_state):
-                response = self._client(_Command(_projection(result_state=result_state))).post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=_request_body(),
-                )
+                response = self._invoke(_Command(_projection(result_state=result_state)))
 
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assert_no_store(response)
@@ -399,11 +353,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             result_reason="memory_recall_failed",
             invocation_reason="memory_recall_failed",
         )
-        safe = self._client(_Command(safe_projection)).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        safe = self._invoke(_Command(safe_projection))
 
         private_projection = _projection(result_state="failed")
         private_projection = replace(
@@ -411,32 +361,20 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             result_reason="PRIVATE_PROVIDER_RESULT_REASON",
             invocation_reason="PRIVATE_PROVIDER_RESULT_REASON",
         )
-        private = self._client(_Command(private_projection)).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        private = self._invoke(_Command(private_projection))
 
         unavailable_projection = replace(
             _projection(result_state="unavailable"),
             result_reason="PRIVATE_IDEMPOTENCY_REASON",
         )
-        unavailable = self._client(_Command(unavailable_projection)).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        unavailable = self._invoke(_Command(unavailable_projection))
 
         confused_projection = replace(
             _projection(result_state="failed"),
             result_reason="agent run completed.",
             invocation_reason="agent run completed.",
         )
-        confused = self._client(_Command(confused_projection)).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        confused = self._invoke(_Command(confused_projection))
 
         self.assertEqual(safe.json()["result_reason"], "memory_recall_failed")
         self.assertEqual(safe.json()["invocation_reason"], "memory_recall_failed")
@@ -506,11 +444,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
         for state, projection in cases.items():
             with self.subTest(invocation_state=state):
-                response = self._client(_Command(projection)).post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=_request_body(),
-                )
+                response = self._invoke(_Command(projection))
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
                 body = response.json()
@@ -519,11 +453,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 self.assertIsNone(body["response"])
 
     def test_closed_pre_lifecycle_failure_shape_remains_available(self) -> None:
-        response = self._client(_Command(_pre_lifecycle_failure_projection())).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-        )
+        response = self._invoke(_Command(_pre_lifecycle_failure_projection()))
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_no_store(response)
@@ -542,11 +472,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                     trace_event_id=TRACE_EVENT_ID,
                     trace_event_sequence=7,
                 )
-                response = self._client(_Command(projection)).post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=_request_body(),
-                )
+                response = self._invoke(_Command(projection))
 
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assert_no_store(response)
@@ -774,11 +700,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
         for projection in malformed:
             with self.subTest(projection=repr(projection)[:80]):
-                response = self._client(_Command(projection)).post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=_request_body(),
-                )
+                response = self._invoke(_Command(projection))
 
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
@@ -795,11 +717,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         ):
             with self.subTest(failure=type(failure).__name__):
                 command = _Command(_projection(), failure=failure)
-                response = self._client(command).post(
-                    PATH,
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=_request_body(),
-                )
+                response = self._invoke(command)
 
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
@@ -867,13 +785,17 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
     def assert_no_store(self, response: Response) -> None:
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def _invoke(self, command) -> Response:
+        with closing(TestClient(self._app(command))) as client:
+            return _post_json(client, _request_body())
+
     def _client(
         self,
         command: _Command | _BlockingCommand | None,
         *,
         verifier: _Verifier | None = None,
     ) -> TestClient:
-        return TestClient(self._app(command, verifier=verifier))
+        return self.enterContext(closing(TestClient(self._app(command, verifier=verifier))))
 
     def _app(
         self,
