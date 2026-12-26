@@ -46,8 +46,7 @@ from .context_preview import ContextPreviewResult, preview_context_for_conversat
 from .model_turns import (
     _explicit_provider_id,
     _optional_str_attribute,
-    _selected_metadata_from_invocation,
-    _selected_metadata_from_prepared,
+    _selected_metadata,
 )
 from .storage import conversation_history, event_head, terminal_model_fact
 
@@ -170,7 +169,7 @@ def run_context_bound_conversation_model_turn(
         plugin_source_roots=source_roots,
         vault=vault,
     )
-    prepared_selected = _selected_metadata_from_prepared(prepared)
+    prepared_selected = _selected_metadata(prepared)
     if prepared.preparation.preparation_state != "ready" or prepared.request_envelope is None:
         return failed_turn(
             reason=CONVERSATION_CONTEXT_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
@@ -206,7 +205,7 @@ def run_context_bound_conversation_model_turn(
 
     request_envelope = invocation_result.request_envelope
     invocation_id = _optional_str_attribute(request_envelope, "invocation_id")
-    selected = _selected_metadata_from_invocation(invocation_result, prepared)
+    selected = _selected_metadata(prepared, request_envelope)
     terminal = None
     if invocation_id is not None:
         terminal = terminal_model_fact(

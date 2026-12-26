@@ -130,7 +130,7 @@ def run_conversation_model_turn(
         plugin_source_roots=source_roots,
         vault=vault,
     )
-    prepared_selected = _selected_metadata_from_prepared(prepared)
+    prepared_selected = _selected_metadata(prepared)
     if prepared.preparation.preparation_state != "ready" or prepared.request_envelope is None:
         return failed_turn(
             reason=CONVERSATION_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
@@ -164,7 +164,7 @@ def run_conversation_model_turn(
 
     request_envelope = invocation_result.request_envelope
     invocation_id = _optional_str_attribute(request_envelope, "invocation_id")
-    selected = _selected_metadata_from_invocation(invocation_result, prepared)
+    selected = _selected_metadata(prepared, request_envelope)
     terminal = None
     if invocation_id is not None:
         terminal = terminal_model_fact(
@@ -328,32 +328,14 @@ def _failed_result(
     )
 
 
-def _selected_metadata_from_invocation(
-    invocation_result: Any,
-    prepared: Any,
-) -> dict[str, str | None]:
-    request_envelope = invocation_result.request_envelope
-    if request_envelope is not None:
-        return {
-            "selected_provider_id": _optional_str_attribute(
-                request_envelope,
-                "selected_provider_id",
-            ),
-            "selected_provider_plugin_id": _optional_str_attribute(
-                request_envelope,
-                "selected_provider_plugin_id",
-            ),
-        }
-    return _selected_metadata_from_prepared(prepared)
-
-
-def _selected_metadata_from_prepared(prepared: Any) -> dict[str, str | None]:
-    preflight = getattr(prepared.preparation, "preflight", None)
+def _selected_metadata(prepared: Any, request_envelope: Any = None) -> dict[str, str | None]:
+    source = request_envelope
+    if source is None:
+        source = getattr(prepared.preparation, "preflight", None)
     return {
-        "selected_provider_id": _optional_str_attribute(preflight, "selected_provider_id"),
+        "selected_provider_id": _optional_str_attribute(source, "selected_provider_id"),
         "selected_provider_plugin_id": _optional_str_attribute(
-            preflight,
-            "selected_provider_plugin_id",
+            source, "selected_provider_plugin_id"
         ),
     }
 
